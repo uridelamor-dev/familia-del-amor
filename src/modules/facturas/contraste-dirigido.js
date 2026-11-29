@@ -6,17 +6,7 @@ import { compararLecturas, controlesLectura, CAMPOS_REVISION } from './validacio
 import { normNif, nifValido, esNuestra } from './emisor.js';
 const nombre = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 
-export function nifComprobable(v) {
-  const n=normNif(v);
-  if(!nifValido(n)) return false;
-  if(!/^[ABCDEFGHJNPQRSUVW]/.test(n)) return true;
-  const digitos=n.slice(1,8).split('').map(Number);
-  const suma=digitos.reduce((s,x,i)=>s+(i%2 ? x : Math.floor(x*2/10)+(x*2)%10),0);
-  const control=(10-suma%10)%10;
-  if(/[ABEH]/.test(n[0])) return n[8]===String(control);
-  if(/[KPQS]/.test(n[0])) return n[8]==='JABCDEFGHI'[control];
-  return n[8]===String(control) || n[8]==='JABCDEFGHI'[control];
-}
+export const nifComprobable = nifValido;
 function varianteMinima(a,b) {
   const x=nombre(a),y=nombre(b);
   return x.length>=10 && x.length===y.length && [...x].filter((c,i)=>c!==y[i]).length<=1;

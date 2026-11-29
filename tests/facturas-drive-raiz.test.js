@@ -10,26 +10,12 @@ const facturas = readFileSync(new URL("../facturas.js", import.meta.url), "utf8"
 const server = readFileSync(new URL("../server.js", import.meta.url), "utf8");
 const panel = readFileSync(new URL("../public/panel/app.js", import.meta.url), "utf8");
 
-describe("la carpeta raíz de facturas vive en Mi unidad", () => {
-  const fn = (() => {
-    const i = facturas.indexOf("async function findOrCreateFolder(");
-    assert.notEqual(i, -1, "falta findOrCreateFolder");
-    return facturas.slice(i, facturas.indexOf("\n}\n", i));
-  })();
-
-  test("la búsqueda SIEMPRE lleva padre, también la de la raíz", () => {
-    // `q` sin `in parents` busca por toda la cuenta, incluido «Compartido conmigo».
-    assert.match(fn, /const padre = parentId \|\| "root"/);
-    assert.match(fn, /and '\$\{padre\}' in parents/);
-    assert.ok(!/\(parentId \? ` and '\$\{parentId\}' in parents` : ""\)/.test(fn),
-      "el parámetro de padre no puede volver a ser opcional");
-  });
-
-  test("y al crearla se ancla al mismo sitio donde se buscó", () => {
-    assert.match(fn, /driveCrearCarpeta\(token, nombre, padre\)/);
-    assert.ok(!/driveCrearCarpeta\(token, nombre, parentId\)/.test(fn),
-      "crear con parentId null la deja suelta");
-  });
+test("la raíz y las subcarpetas usan el mismo buscador, acotado al padre", () => {
+  const archivo = readFileSync(new URL("../src/modules/facturas/archivo-drive.js", import.meta.url), "utf8");
+  assert.match(facturas, /const padre = parentId \|\| 'root'/);
+  assert.match(facturas, /carpetaDrive\(token,nombre,padre\)/);
+  assert.match(archivo, /const q=`'\$\{escapeDrive\(padre\)\}' in parents /);
+  assert.match(archivo, /parents:\[padre\]/);
 });
 
 describe("el diagnóstico dice si la raíz está donde se puede encontrar", () => {

@@ -15,7 +15,7 @@ import {guardarIvaLeido} from './src/modules/facturas/iva.js';
 import {sincronizarArchivo,reintentarArchivos} from './src/modules/facturas/drive-sync.js';
 import {esAdjuntoDecorativo,tipoInformativo} from './src/modules/facturas/clasificacion.js';
 import {pagoPorEmpresa} from './src/modules/facturas/pago-empresa.js';
-import { carpetaDocumento, nombreArchivo, moverVerificado } from "./src/modules/facturas/archivo-drive.js";
+import { carpetaDocumento, carpetaDrive, claveCarpetaDrive, empresaDrive, nombreArchivo, moverVerificado, ALIAS_NOMBRE_DRIVE, extensionArchivoDrive, renombrarArchivoDrive, idArchivoDrive } from "./src/modules/facturas/archivo-drive.js";
 import { sincronizarAnuales as sincronizarAnualesBase, archivarHistoricos } from "./src/modules/facturas/sheets-anuales.js";
 import { fetchFactura as fetch } from "./src/modules/facturas/red.js";
 import { canalFactura } from "./src/modules/facturas/recepcion.js";
@@ -674,64 +674,22 @@ export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatos
 
 // ── Google Drive API (via fetch) ────────────────────────────────────────────
 
-async function driveHeaders(token) {
-  return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-}
-
-async function driveBuscar(token, query) {
-  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name)&spaces=drive`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  const data = await r.json();
-  if (data.error) throw new Error("Drive buscar: " + JSON.stringify(data.error));
-  return data.files || [];
-}
-
-async function driveCrearCarpeta(token, nombre, parentId) {
-  const body = {
-    name: nombre,
-    mimeType: "application/vnd.google-apps.folder",
-    ...(parentId ? { parents: [parentId] } : {})
-  };
-  const r = await fetch("https://www.googleapis.com/drive/v3/files", {
-    method: "POST",
-    headers: await driveHeaders(token),
-    body: JSON.stringify(body)
-  });
-  const data = await r.json();
-  if (data.error) throw new Error("Drive crear carpeta: " + JSON.stringify(data.error));
-  return data.id;
-}
-
-// Cache de promesas por clave "parentId|nombre" — evita race conditions y llamadas duplicadas
+// El bloqueo y la comparación de nombres son los mismos en todos los caminos de archivo.
 const _folderCache = new Map();
-
-/**
- * Busca la carpeta y, si no está, la crea.
- *
- * OJO CON LA RAÍZ. Sin `parentId` la búsqueda era «cualquier carpeta que se llame así», y eso
- * incluye las que están en «Compartido conmigo» y las huérfanas —las que no cuelgan de ninguna
- * parte porque alguien borró su carpeta madre—. Si la raíz resolvía a una de esas, TODA la
- * estructura colgaba de un sitio que no aparece en «Mi unidad»: los archivos se veían en la
- * página principal de Drive y en «Reciente», pero no había forma de llegar a ellos navegando.
- *
- * Por eso la raíz se ancla explícitamente a `root`, que es la primera pantalla de Mi unidad.
- */
-async function findOrCreateFolder(token, nombre, parentId = null) {
-  const cacheKey = `${parentId || "root"}|${nombre}`;
-  if (_folderCache.has(cacheKey)) return _folderCache.get(cacheKey);
-
-  const padre = parentId || "root";
-  const promise = (async () => {
-    const q = `name = '${nombre.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
-      + ` and '${padre}' in parents`;
-    const files = await driveBuscar(token, q);
-    if (files.length) return files[0].id;
-    return driveCrearCarpeta(token, nombre, padre);
-  })();
-
-  _folderCache.set(cacheKey, promise);
-  setTimeout(() => _folderCache.delete(cacheKey), 60000); // TTL 60s
-  return promise;
+async function findOrCreateFolder(token, nombre, parentId = 'root') {
+  const padre = parentId || 'root';
+  const clave = padre + '|' + claveCarpetaDrive(nombre);
+  if (_folderCache.has(clave)) return _folderCache.get(clave);
+  const encontrada = carpetaDrive(token,nombre,padre);
+  _folderCache.set(clave,encontrada);
+  try {
+    const id = await encontrada;
+    setTimeout(() => _folderCache.delete(clave),60000).unref();
+    return id;
+  } catch (error) {
+    _folderCache.delete(clave);
+    throw error;
+  }
 }
 
 async function driveSubirArchivo(token, folderId, filename, buffer, mimeType) {
@@ -895,7 +853,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   // 6. Subir archivo a Drive con nuevo formato de nombre
   const ext = mimeType === "application/pdf" ? ".pdf"
     : mimeType.startsWith("image/png") ? ".png" : ".jpg";
-  const driveFilename = nombreArchivo({...datos,local}, ext);
+  const driveFilename = nombreArchivo({...datos,local:localContable},ext,dbAll ? await dbAll(ALIAS_NOMBRE_DRIVE) : []);
   const driveFile = await driveSubirArchivo(token, mesId, driveFilename, buffer, mimeType);
   console.log(`[Facturas] Archivo subido: ${driveFile.url}`);
 
@@ -963,7 +921,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     }
   } catch (e) { console.error("[Facturas] no se pudo guardar el detalle:", e.message); }
 
-  await reubicarEnDrive({factura:{...datos,id:facturaId,empresa,local,drive_url:driveFile.url},getToken,dbGet,dbRun});
+  await reubicarEnDrive({factura:{...datos,id:facturaId,empresa,local,drive_url:driveFile.url},getToken,dbGet,dbRun,dbAll});
 
   // 9. Proyectar al Sheet (NO fatal). Si algo falla, queda sheet_synced=0 y lo recoge el reintento.
   try {
@@ -980,20 +938,17 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
 }
 
 // Nueva copia conjunta: nunca sobrescribir ni enviar a la papelera los originales.
-export async function archivarPaginasFactura(f,buffer,getToken){
+export async function archivarPaginasFactura(f,buffer,getToken,dbAll){
  const id=idDeDriveUrl(f.drive_url);if(!id)throw new Error('La factura no tiene original archivado');
  const token=await getToken();
  const meta=await (await fetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=parents`,{headers:{Authorization:`Bearer ${token}`}})).json();
  if(!meta.parents?.[0])throw new Error('No se pudo localizar la carpeta del original');
- return (await driveSubirArchivo(token,meta.parents[0],nombreArchivo(f,'.pdf'),buffer,'application/pdf')).url;
+ return (await driveSubirArchivo(token,meta.parents[0],nombreArchivo(f,'.pdf',dbAll ? await dbAll(ALIAS_NOMBRE_DRIVE) : []),buffer,'application/pdf')).url;
 }
 
 // ── Migración retroactiva a estructura Raíz→Empresa→Local→Mes ──────────────
 
-function extractDriveFileId(url) {
-  const m = (url || "").match(/(?:file\/d\/|id=)([a-zA-Z0-9_-]+)/);
-  return m ? m[1] : null;
-}
+const extractDriveFileId = idArchivoDrive;
 
 /**
  * Deja UNA factura en la carpeta que le toca por su empresa, su local y su mes.
@@ -1004,10 +959,10 @@ function extractDriveFileId(url) {
  *
  * Devuelve `{ movido, motivo }`. NUNCA lanza: mover un archivo no puede costar la corrección.
  */
-export async function reubicarEnDrive({ factura, getToken, dbGet, dbRun }) {
-  return sincronizarArchivo({dbGet,dbRun},factura.id,actual=>moverArchivoActual({factura:actual,getToken,dbGet,dbRun}));
+export async function reubicarEnDrive({ factura, getToken, dbGet, dbRun, dbAll }) {
+  return sincronizarArchivo({dbGet,dbRun},factura.id,actual=>moverArchivoActual({factura:actual,getToken,dbGet,dbRun,dbAll}));
 }
-async function moverArchivoActual({ factura, getToken, dbGet, dbRun }) {
+async function moverArchivoActual({ factura, getToken, dbGet, dbRun, dbAll }) {
   try {
     const fileId = extractDriveFileId(factura?.drive_url);
     if (!fileId) return { movido: false, motivo: "sin archivo en Drive" };
@@ -1026,9 +981,17 @@ async function moverArchivoActual({ factura, getToken, dbGet, dbRun }) {
     const localContable = localRow?.local_contable || factura.local;
     const fechaDoc = factura.fecha ? new Date(factura.fecha + "T12:00:00") : new Date(factura.creado_en);
     const mesLabel = `${MESES_ES[fechaDoc.getMonth()]} ${fechaDoc.getFullYear()}`;
+    const alias = dbAll ? await dbAll(ALIAS_NOMBRE_DRIVE) : [];
+    const nombre = nombreArchivo({...factura,local:localContable},extensionArchivoDrive(meta.name),alias);
+    if (factura.drive_solo_nombre) {
+      const renombrado = await renombrarArchivoDrive(token,{dbRun},{id:factura.id,driveId:fileId,nuevo:nombre});
+      return renombrado ? {movido:true} : {movido:false,motivo:'ya estaba en su sitio'};
+    }
     const mesId = await carpetaDocumento(token,rootIdDe(cfgRaiz),{...factura,empresa,local:localContable},findOrCreateFolder);
-    const nombre = nombreArchivo({...factura,local:localContable},meta.name?.match(/\.[a-zA-Z0-9]+$/)?.[0] || '.pdf');
-    const movido = await moverVerificado(token,{dbRun},fileId,mesId,nombre);
+    const mismoPadre = meta.parents?.length === 1 && meta.parents[0] === mesId;
+    const movido = mismoPadre
+      ? await renombrarArchivoDrive(token,{dbRun},{id:factura.id,driveId:fileId,nuevo:nombre})
+      : await moverVerificado(token,{dbRun},fileId,mesId,nombre);
     if (!movido) return {movido:false,motivo:"ya estaba en su sitio"};
     console.log(`[Facturas] #${factura.id} movido a ${empresa}/${localContable}/${mesLabel}`);
     return { movido: true, carpeta: `${empresa}/${localContable}/${mesLabel}` };
@@ -1046,7 +1009,7 @@ export async function migrarEstructuraDrive({getToken,dbAll,dbGet,dbRun}) {
   for(const f of rows){
     // El mismo bloqueo y lectura actual que una corrección manual: la migración no puede
     // devolver el PDF a una carpeta antigua mientras alguien cambia el local.
-    const r=await reubicarEnDrive({factura:f,getToken,dbGet,dbRun});
+    const r=await reubicarEnDrive({factura:f,getToken,dbGet,dbRun,dbAll});
     if(r.movido)res.movidos++;
     else if(r.motivo==='ya estaba en su sitio'||r.motivo==='Factura eliminada')res.omitidos++;
     else res.errores.push(`#${f.id}: ${r.motivo||'Movimiento pendiente de verificar'}`);
@@ -1289,7 +1252,7 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
     await dbRun("INSERT INTO config (key, value, updated_at) VALUES ('drive_facturas_root_id', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at", [rootId]);
   }
 
-  const empresaId  = await findOrCreateFolder(token, empresa, rootId);
+  const empresaId  = await findOrCreateFolder(token, empresaDrive(empresa), rootId);
   const pendId     = await findOrCreateFolder(token, "_Por asignar", empresaId);
   const ext = mimeType === "application/pdf" ? ".pdf" : mimeType.startsWith("image/png") ? ".png" : ".jpg";
   const driveFile  = await driveSubirArchivo(token, pendId, buildDriveFilename(datos, ext), buffer, mimeType);
@@ -1401,7 +1364,7 @@ export async function asignarFacturaPendiente({ pendiente, local, reparto = null
 
   await dbRun("DELETE FROM facturas_pendientes WHERE id = ?", [pendiente.id]);
 
-  await reubicarEnDrive({factura:{...pendiente,id:facturaId,empresa,local:localContable,drive_url:driveUrl},getToken,dbGet,dbRun});
+  await reubicarEnDrive({factura:{...pendiente,id:facturaId,empresa,local:localContable,drive_url:driveUrl},getToken,dbGet,dbRun,dbAll});
 
   // Proyectar al Sheet (NO fatal): si falla, sheet_synced=0 y lo recoge el reintento.
   try {

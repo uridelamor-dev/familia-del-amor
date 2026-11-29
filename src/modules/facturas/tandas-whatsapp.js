@@ -31,7 +31,8 @@ El archivo no se ha guardado. ${instruccion}` : null;
 export function crearTandas({db,enviar,lock,permitido=async()=>true}) {
  async function registrar({grupo,mensaje,recepcionId,citado,respondeA}) {
    // Solo relacionar una respuesta explícita, dentro del mismo grupo, a una solicitud nuestra.
-   const anterior=respondeA ? await db.get("SELECT a.recepcion_id FROM facturas_avisos_grupo a JOIN facturas_recepciones r ON r.id=a.recepcion_id WHERE a.grupo=? AND (a.solicitud_id=? OR a.mensaje=?) AND a.solicitud_estado='enviado' AND r.estado='revision' LIMIT 1",[grupo,respondeA,respondeA]) : null;
+   const anterior=respondeA ? await db.get(`SELECT a.recepcion_id FROM facturas_avisos_grupo a JOIN facturas_recepciones r ON r.id=a.recepcion_id WHERE a.grupo=? AND (a.solicitud_id=? OR a.mensaje=?) AND a.solicitud_estado='enviado' AND r.estado='revision'
+     AND COALESCE(r.resultado->'solicitarPaginas','[]'::jsonb)='[]'::jsonb LIMIT 1`,[grupo,respondeA,respondeA]) : null;
    await db.run(`INSERT INTO facturas_avisos_grupo(grupo,mensaje,recepcion_id,citado,reemplaza) VALUES (?,?,?,?::jsonb,?) ON CONFLICT(grupo,mensaje) DO NOTHING`,[grupo,mensaje,recepcionId,JSON.stringify(citado),anterior?.recepcion_id || null]);
  }
  async function revisar() {
@@ -42,7 +43,7 @@ export function crearTandas({db,enviar,lock,permitido=async()=>true}) {
    const grupos=await db.all(`SELECT grupo FROM facturas_avisos_grupo GROUP BY grupo HAVING MAX(recibido)<NOW()-INTERVAL '2 minutes'`);
    for(const {grupo} of grupos) {
     if(!await permitido(grupo)) continue;
-    const fotos=await db.all(`SELECT DISTINCT ON (r.id) a.id,a.citado,r.id AS recepcion_id
+    const fotos=await db.all(`SELECT DISTINCT ON (r.id) a.id,a.citado,r.id AS recepcion_id,r.resultado->'solicitarPaginas' AS paginas
       FROM facturas_avisos_grupo a JOIN facturas_recepciones r ON r.id=a.recepcion_id
       WHERE a.grupo=? AND r.estado='revision' AND r.resultado->>'solicitarFoto'='true' AND a.solicitud_estado IS NULL
         AND NOT EXISTS (SELECT 1 FROM facturas_avisos_grupo anterior
@@ -52,7 +53,11 @@ export function crearTandas({db,enviar,lock,permitido=async()=>true}) {
      // No repetir automáticamente un envío de resultado incierto tras caída de conexión.
      await db.run("UPDATE facturas_avisos_grupo SET solicitud_estado='enviando' WHERE id=?",[f.id]);
      try {
-      const r=await enviar(grupo,`📷 *Necesitamos repetir esta foto · #${f.recepcion_id}*\n\nNo se distinguen todos los datos. Envía una foto completa, enfocada y sin reflejos respondiendo a este mensaje. Así podremos asociarla al documento correcto.`,citarOriginalFactura(f.citado));
+      const paginas=Array.isArray(f.paginas) ? f.paginas.filter(n=>Number.isSafeInteger(n)&&n>0) : [];
+      const mensaje=paginas.length
+        ? `📄 *Faltan páginas del documento · #${f.recepcion_id}*\n\nEnvía ${paginas.length===1?'la página':'las páginas'} ${paginas.join(', ')} respondiendo a este mensaje.`
+        : `📷 *Necesitamos repetir esta foto · #${f.recepcion_id}*\n\nNo se distinguen todos los datos. Envía una foto completa, enfocada y sin reflejos respondiendo a este mensaje. Así podremos asociarla al documento correcto.`;
+      const r=await enviar(grupo,mensaje,citarOriginalFactura(f.citado));
       await db.run("UPDATE facturas_avisos_grupo SET solicitud_estado='enviado',solicitud_id=? WHERE id=?",[r?.key?.id || null,f.id]);
      } catch(e) {
       await db.run("UPDATE facturas_avisos_grupo SET solicitud_estado=? WHERE id=?",[/WhatsApp no conectado/.test(e.message || "") ? null : "comprobar_envio",f.id]);

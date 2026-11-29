@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {validarFormato} from './memoria-formato.js';
 import { crearRecuperacionValidacion } from './recuperar-validacion.js';
-import { nombreArchivo } from './archivo-drive.js';
+import { nombreRecepcionArchivo } from './archivo-drive.js';
 import { datosRevision, controlesLectura } from './validacion-lectura.js';
 import { ADJUNTOS_DECORATIVOS_VERIFICADOS } from './adjuntos-verificados.js';
 import { diagnosticarRecepcion } from './error-recepcion.js';
@@ -29,7 +29,7 @@ export function nombreRecepcion(f) {
   const datos=f.resultado?.datos || {};
   const ext=({'application/pdf':'.pdf','image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp','image/heic':'.heic','image/heif':'.heif','image/gif':'.gif','image/tiff':'.tiff'})[f.mime] || String(f.nombre||'').match(/\.[a-zA-Z0-9]{1,8}$/)?.[0] || '';
   const ref=f.id ? `Recepción-${f.id}` : `Recepción-${String(f.hash||'').slice(0,12)}`;
-  return nombreArchivo({...datos,local:f.local||'Local por asignar',id:ref},ext);
+  return nombreRecepcionArchivo({...datos,local:f.local||'Local por asignar',id:ref},ext);
 }
 export function errorRecibido(id) {
   const e = new Error(`Documento recibido (#${id}). La lectura está pendiente; puedes seguirla en Compras → Documentos recibidos.`);

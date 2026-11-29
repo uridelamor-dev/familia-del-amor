@@ -18,7 +18,7 @@
 
 import { claveProveedor } from "./categorias.js";
 import { distancia } from "./duplicados.js";
-import { normNif } from "./emisor.js";
+import { NIFS_PROPIOS, normNif } from "./emisor.js";
 
 const limpiaNif = (s) => normNif(s);
 
@@ -64,7 +64,7 @@ export function gruposDuplicados(filas = [], { minimo = MINIMO_NOMBRE, nuestrosC
   // empresas que no tienen nada que ver compartiendo NIF, y esta pantalla las proponía para
   // UNIR con un botón que habría fusionado treinta y una facturas ajenas en una sola ficha.
   // Que dos proveedores compartan NUESTRO CIF no dice nada de ellos: dice que la lectura falló.
-  const mios = new Set((["B70799135", "46535781L", "46533801V", ...(nuestrosCif || [])]).map((c) => nifUtil(c)).filter(Boolean));
+  const mios = new Set(([...NIFS_PROPIOS, ...(nuestrosCif || [])]).map((c) => nifUtil(c)).filter(Boolean));
   const items = (filas || [])
     .filter((f) => f && f.proveedor)
     .map((f) => {

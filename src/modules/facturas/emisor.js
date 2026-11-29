@@ -18,6 +18,12 @@ export const normNif = (s) => {
   return /^ES(?:[0-9]{8}[A-Z]|[XYZ][0-9]{7}[A-Z]|[ABCDEFGHJNPQRSUVW][0-9]{7}[0-9A-J])$/.test(n) ? n.slice(2) : n;
 };
 
+export const NIFS_PROPIOS = Object.freeze(['B70799135','46535781L','46533801V','77620565G']);
+export function esNifPropio(nif, titulares = []) {
+  const n = normNif(nif);
+  return !!n && (NIFS_PROPIOS.includes(n) || titulares.some(t => normNif(t.cif) === n));
+}
+
 // La barra y el guion separan igual que un espacio: «P.AYLLON/CAN MATEU» son tres palabras, no
 // una. Sin esto, un nombre nuestro pegado con barra a otra cosa no se reconocía.
 const norm = (s) => String(s || "").trim().toLowerCase()
@@ -40,9 +46,18 @@ export function nifValido(valor) {
   if (dni) return LETRAS_DNI[Number(dni[1]) % 23] === dni[2];
   const nie = /^([XYZ])(\d{7})([A-Z])$/.exec(n);
   if (nie) return LETRAS_DNI[Number("XYZ".indexOf(nie[1]) + nie[2]) % 23] === nie[3];
-  // CIF: no se comprueba el dígito de control (hay dos variantes según la letra inicial); se
-  // comprueba la FORMA, que ya descarta un número de cliente suelto.
-  return /^[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]$/.test(n);
+  const cif = /^([ABCDEFGHJNPQRSUVW])(\d{7})([0-9A-J])$/.exec(n);
+  if (!cif) return false;
+  const [, clase, cifras, control] = cif;
+  const suma = [...cifras].reduce((total, cifra, i) => {
+    const doble = Number(cifra) * 2;
+    return total + (i % 2 ? Number(cifra) : (doble > 9 ? doble - 9 : doble));
+  }, 0);
+  const digito = (10 - suma % 10) % 10;
+  const letra = 'JABCDEFGHI'[digito];
+  if ('ABEH'.includes(clase)) return control === String(digito);
+  if ('KPQS'.includes(clase)) return control === letra;
+  return control === letra || control === String(digito);
 }
 
 /**
@@ -63,7 +78,7 @@ export const nombresPropios = (locales = [], extra = []) =>
 
 export function esNuestra(nombre, nif, nuestras = [], propios = []) {
   const n = normNif(nif);
-  if (n && nuestras.some((x) => normNif(x.cif) && normNif(x.cif) === n)) return "cif";
+  if (esNifPropio(n, nuestras)) return "cif";
   const nom = norm(nombre);
   if (!nom) return null;
   // Los nombres de nuestros establecimientos y los que se hayan marcado a mano. Se comparan

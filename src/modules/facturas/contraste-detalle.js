@@ -41,19 +41,21 @@ export function compararDetalle(a,b) {
   if(a.lineas_iva_incluido!==b.lineas_iva_incluido)avisos.push(aviso('Las lecturas no coinciden en si los precios incluyen IVA.'));
   return avisos;
 }
+export function paginasAusentes(numeracion) {
+  const total=numeracion?.total;
+  if (!Number.isSafeInteger(total) || total < 2 || total > 2000 || !Array.isArray(numeracion.visibles)) return [];
+  const visibles=new Set(numeracion.visibles.filter(n=>Number.isSafeInteger(n)&&n>=1&&n<=total));
+  return visibles.size ? Array.from({length:total},(_,i)=>i+1).filter(n=>!visibles.has(n)) : [];
+}
+
 export function comprobarCobertura(d) {
   const c=d.cobertura;
-  const numeracion = c?.numeracion_impresa;
-  if (Number.isSafeInteger(numeracion?.total) && numeracion.total > 1 && Array.isArray(numeracion.visibles)) {
-    const visibles = new Set(numeracion.visibles.filter(p => Number.isSafeInteger(p) && p >= 1 && p <= numeracion.total));
-    if (visibles.size && visibles.size < numeracion.total) {
-      const faltan = numeracion.total - visibles.size;
-      return [{
-        campo: 'imagen',
-        codigo: 'paginas_ausentes',
-        texto: `El original indica ${numeracion.total} páginas y se han identificado ${visibles.size}. Aporta ${faltan === 1 ? 'la página que falta' : 'las páginas que faltan'} para comprobar el documento completo.`,
-      }];
-    }
+  const paginas = paginasAusentes(c?.numeracion_impresa);
+  if (paginas.length) {
+    return [{
+      campo:'imagen', codigo:'paginas_ausentes', paginas,
+      texto: paginas.length === 1 ? `Falta la página ${paginas[0]} del original.` : `Faltan páginas del original: ${paginas.join(', ')}.`,
+    }];
   }
   if(!d._exigirCobertura)return [];
   if(d._paginasOriginal && c?.paginas_leidas!==d._paginasOriginal)return [{campo:'imagen',texto:'La lectura no coincide con el número real de páginas del archivo. Comprueba el original completo.'}];

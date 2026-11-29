@@ -5,7 +5,7 @@ afterEach(()=>configurarBloqueoDrive(null));
 function entorno(){
  const row={id:1,local:'Girona',drive_url:'pdf',drive_revision:2,drive_revision_sync:1};
  configurarBloqueoDrive(async(id,fn)=>fn());
- const deps={dbGet:async()=>({...row}),dbAll:async()=>row.drive_revision_sync<row.drive_revision?[{id:1}]:[],dbRun:async(sql,p)=>{if(sql.includes('SET drive_revision_sync')&&row.drive_revision===p[2]){row.drive_revision_sync=p[0];return {id:row.id};}}};
+ const deps={dbGet:async sql=>sql.includes("facturas_recepciones")?null:({...row}),dbAll:async()=>row.drive_revision_sync<row.drive_revision?[{id:1}]:[],dbRun:async(sql,p)=>{if(sql.includes('SET drive_revision_sync')&&row.drive_revision===p[2]){row.drive_revision_sync=p[0];return {id:row.id};}}};
  return {row,deps};
 }
 test('fallo Google persiste y el siguiente ciclo mueve los datos actuales',async()=>{
