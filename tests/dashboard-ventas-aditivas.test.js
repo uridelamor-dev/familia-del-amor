@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { ventasRecientes, completarVentasRecientes, normalizarVentasRango } from '../src/modules/dashboard/ventas-recientes.js';
+import { ventasRecientes, completarVentasRecientes, normalizarVentasRango, conservarVentasPorLocal } from '../src/modules/dashboard/ventas-recientes.js';
 import { resumenHoy } from '../src/modules/dashboard/hoy.js';
 const hoy = '2026-10-13';
 const vivo = { hoy, locales: [{ local:'Blanes', dias:[
@@ -35,7 +35,7 @@ test('un cero leído es válido; una caché de ayer no es lectura de hoy',()=>{
 });
 test('el rango inclusivo del dashboard se convierte al extremo exclusivo de Ágora',async()=>{
   const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
-  const start=source.indexOf('async function ventasRangoLive(local, from, to)');
+  const start=source.indexOf('async function ventasRangoLive(');
   const end=source.indexOf('// Ejecuta un informe de Ágora',start);
   const calls=[];
   const ctx=vm.createContext({Date,Promise,Map,Math,Object,setTimeout:()=>0,
@@ -86,11 +86,11 @@ for (const caso of [
       hoyISO: () => fecha, addDaysISO: sumarDias,
       INV_LOCALES: ['Blanes'], LOCALES_SIN_PUBLICO: new Set(), fuentesVentas: l => [l],
       ventasRecientes, completarVentasRecientes, normalizarVentasRango, agruparDesglose,
-      _ventasVivoCache:{ts:Date.now(),data:{hoy:fecha,locales:[{local:'Blanes',dias:filas.filter(f=>f.dia>=inicioReciente)}]}},
+      instantaneaVentasDashboard:async()=>({hoy:fecha,locales:[{local:'Blanes',dias:filas.filter(f=>f.dia>=inicioReciente)}]}),
       dbAll: async () => [], dbGet: async () => ({ n: 0, total: 0, base: 0 }),
       SIN_DUDAS: 'TRUE', resultadoRegistrado: () => null,
     });
-    vm.runInContext(source.slice(source.indexOf('async function ventasRangoLive(local, from, to)'), source.indexOf('// Ejecuta un informe de Ágora')), ctx);
+    vm.runInContext(source.slice(source.indexOf('async function ventasRangoLive('), source.indexOf('// Ejecuta un informe de Ágora')), ctx);
     vm.runInContext(source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0],ctx);
     vm.runInContext(source.slice(source.indexOf('async function periodoDeLocal('), source.indexOf('// Estado de la integración por local (NUNCA expone el token).')), ctx);
     const mes = await ctx.periodoDeLocal({ from: inicio, to: hasta }, null);
@@ -162,7 +162,7 @@ test('lectura en vivo paralela: local sin ventas completo y local caido distingu
  const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
  const iniciados=[];let liberar;const espera=new Promise(r=>{liberar=r;});
  const ctx=vm.createContext({_ventasVivoCache:{ts:0},hoyISO:()=>hoy,hoyMas:n=>n===1?'2026-10-14':'2026-10-06',
- cacheLeer:async()=>null,cacheGuardar:async()=>{},CLAVE_VIVO:'vivo',normalizarVentasRango,
+ cacheLeer:async()=>null,cacheGuardar:async()=>{},CLAVE_VIVO:'vivo',normalizarVentasRango,conservarVentasPorLocal,edadEnPalabras:()=>'',
  loadAgoraConfigsActive:async()=>['A','B'].map(local=>({local,usuario:'u',password:'p'})),
  createAgoraClient:cfg=>({getVentasRango:async()=>{iniciados.push(cfg.local);await espera;if(cfg.local==='B')throw Error('offline');return [];}}),dbRun:async()=>{}});
  vm.runInContext(source.slice(source.indexOf('async function leerVentasVivo(force)'),source.indexOf('app.get("/api/agora/ventas-vivo"')),ctx);
@@ -178,11 +178,66 @@ test('el histórico empieza mientras la lectura reciente sigue pendiente',async(
  let soltar;const puerta=new Promise(r=>soltar=r);const pedidos=[];
  const ctx=vm.createContext({hoyISO:()=>hoy,addDaysISO:(s,n)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},
  INV_LOCALES:['A'],LOCALES_SIN_PUBLICO:new Set(),fuentesVentas:l=>[l],normalizarVentasRango,agruparDesglose,ventasRecientes,completarVentasRecientes,
- _ventasVivoCache:{ts:0},ventasRangoLive:async(l,from)=>{pedidos.push(from);if(from!=='2026-09-01')await puerta;return [];},
+ instantaneaVentasDashboard:async()=>({hoy,locales:[]}),ventasRangoLive:async(l,from)=>{pedidos.push(from);if(from!=='2026-09-01')await puerta;return [];},
  dbAll:async()=>[],dbGet:async()=>({n:0,total:0,base:0}),SIN_DUDAS:'TRUE',resultadoRegistrado:()=>null});
  vm.runInContext(source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0],ctx);
     vm.runInContext(source.slice(source.indexOf('async function periodoDeLocal('),source.indexOf('// Estado de la integración por local (NUNCA expone el token).')),ctx);
  const tarea=ctx.periodoDeLocal({from:'2026-09-01',to:hoy},null);
  await new Promise(r=>setImmediate(r));assert.equal(pedidos.length,2);assert.ok(pedidos.includes('2026-09-01'));
  soltar();const per=await tarea;assert.equal(per.ventas.parcial,false);
+});
+
+test('Blanes: el TPV caído conserva la lectura de la noche aunque otro local responda y el proceso se reinicie',async()=>{
+ const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
+ const consulta='2026-11-29';
+ const leidoEn='2026-11-29T22:51:00.000Z';
+ let base={valor:{hoy:consulta,generado:leidoEn,locales:[{
+  local:'La Tapeta - Blanes',error:null,dias:[{dia:consulta,ventas:1518.45,tickets:42}],
+ }]},guardadoEn:leidoEn};
+ const reloj=Date.parse('2026-11-29T22:59:00.000Z');
+ class FechaPrueba extends Date {
+  constructor(...args){super(...(args.length?args:[reloj]));}
+  static now(){return reloj;}
+ }
+ const ctx=vm.createContext({Date:FechaPrueba,_ventasVivoCache:{ts:0},hoyISO:()=>consulta,
+  hoyMas:n=>n===1?'2026-11-30':'2026-11-22',cacheLeer:async()=>base,
+  cacheGuardar:async(_clave,valor)=>{base={valor,guardadoEn:valor.generado};},
+  CLAVE_VIVO:'ventas_vivo',normalizarVentasRango,conservarVentasPorLocal,edadEnPalabras:()=>'',tocaRefrescar:()=>true,
+  loadAgoraConfigsActive:async()=>['La Tapeta - Blanes','Girona'].map(local=>({local,usuario:'u',password:'p'})),
+  createAgoraClient:cfg=>({getVentasRango:async()=>{
+   if(cfg.local==='La Tapeta - Blanes')throw Error('TPV sin conexión');
+   return [{dia:consulta,ventas:110,tickets:10}];
+  }}),dbRun:async()=>{}});
+ vm.runInContext(source.slice(source.indexOf('async function leerVentasVivo(force)'),source.indexOf('app.get("/api/agora/ventas-vivo"')),ctx);
+ await ctx.leerVentasVivo(true);
+ ctx._ventasVivoCache={ts:0};
+ const reinicio=await ctx.instantaneaVentasDashboard(consulta);
+ const blanes=resumenHoy(reinicio,{hoy:consulta,locales:['La Tapeta - Blanes']});
+ assert.equal(blanes.actual.ventas,1518.45);
+ assert.equal(blanes.actualizado,leidoEn);
+ assert.equal(blanes.sinRespuesta,true);
+ const ambos=resumenHoy(reinicio,{hoy:consulta,locales:['La Tapeta - Blanes','Girona']});
+ assert.equal(ambos.actual.ventas,1628.45);
+ assert.equal(ambos.actualizado,leidoEn);
+ const fresca=conservarVentasPorLocal([{local:'La Tapeta - Blanes',error:null,dias:[{dia:consulta,ventas:0}]}],
+  base.valor,consulta,consulta);
+ assert.equal(resumenHoy({hoy:consulta,locales:fresca},{hoy:consulta,locales:['La Tapeta - Blanes']}).actual.ventas,0);
+});
+
+test('después de medianoche conserva Ayer y prefiere el total cerrado sin duplicarlo',async()=>{
+ const hoy='2026-11-30',ayer='2026-11-29',local='La Tapeta - Blanes';
+ const vivo={hoy,locales:[{local,error:null,guardada:true,dias:[{dia:ayer,ventas:1518.45,tickets:42}]}]};
+ const recuperada=await completarVentasRecientes({vivo,locales:[local],from:ayer,to:hoy,hoy,leer:async()=>null});
+ const opciones={vivo:recuperada,locales:[local],from:ayer,to:hoy,hoy};
+ const guardada=ventasRecientes(opciones);
+ assert.equal(guardada.serie[0].ventas,1518.45);
+ assert.equal(guardada.guardada,true);
+ assert.equal(guardada.hoyEnVivo,false);
+ assert.equal(resumenHoy(recuperada,{hoy,locales:[local]}).actual,null);
+ const cerrado=ventasRecientes({...opciones,respaldo:[{local,dia:ayer,ventas:1534.12,tickets:43}]});
+ assert.deepEqual(cerrado.serie,[{dia:ayer,ventas:1534.12,tickets:43}]);
+ assert.equal(cerrado.guardada,undefined);
+ const recuperado=await completarVentasRecientes({vivo,locales:[local],from:ayer,to:hoy,hoy,
+  leer:async()=>[{dia:ayer,ventas:1534.12,tickets:43},{dia:hoy,ventas:12,tickets:1}]});
+ assert.equal(ventasRecientes({...opciones,vivo:recuperado}).hoyEnVivo,true);
 });

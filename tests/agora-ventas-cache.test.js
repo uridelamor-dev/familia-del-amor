@@ -24,7 +24,7 @@ describe("lo que cuesta pedir se guarda en la BASE, no en memoria", () => {
   });
 
   test("y las del Dashboard también", () => {
-    const fn = server.slice(server.indexOf("async function ventasRangoLive(local, from, to)"), server.indexOf("async function runInformeAgora("));
+    const fn = server.slice(server.indexOf("async function ventasRangoLive("), server.indexOf("async function runInformeAgora("));
     assert.match(fn, /const dbc = await cacheLeer\(claveRango\(local, from, to\) \+ "\|inclusive-v2"\)/);
     assert.match(fn, /await cacheGuardar\(claveRango\(local, from, to\) \+ "\|inclusive-v2", serie\)/);
   });
@@ -52,11 +52,11 @@ describe("si el TPV no contesta, no se pisa lo bueno con un cero", () => {
     const fn = server.slice(server.indexOf("async function ventasVivoData(force)"), server.indexOf('app.get("/api/agora/ventas-vivo"'));
     assert.match(fn, /const algo = locales\.some\(\(L\) => !L\.error && \(L\.dias \|\| \[\]\)\.length\)/);
     assert.match(fn, /if \(algo \|\| !dbc\) await cacheGuardar/);
-    assert.match(fn, /sinRespuesta: true/);
+    assert.match(fn, /conservarVentasPorLocal\(locales, anterior, desde, hoy\)/);
   });
 
   test("y en las del Dashboard", () => {
-    const fn = server.slice(server.indexOf("async function ventasRangoLive(local, from, to)"), server.indexOf("async function runInformeAgora("));
+    const fn = server.slice(server.indexOf("async function ventasRangoLive("), server.indexOf("async function runInformeAgora("));
     assert.match(fn, /if \(dbc && sirveGuardado\(\{ guardadoEn: dbc\.guardadoEn/);
   });
 });

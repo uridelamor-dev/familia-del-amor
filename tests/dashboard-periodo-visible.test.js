@@ -20,3 +20,32 @@ test('carga y fallo de un periodo no muestran las cifras de hoy',()=>{
  for(const estado of ['cargando','error'])assert.doesNotMatch(render('2026-10-10','2026-10-10',null,estado),/99999|Facturación hoy/);
 });
 test('hoy conserva las cifras en vivo',()=>assert.match(render('2026-10-11','2026-10-11',null),/99999/));
+
+function renderAhora(ocupacion, hoy) {
+ const env={esc:String,num:String,nombreCortoLocal:String,eur2:n=>Number(n).toFixed(2)};
+ vm.runInNewContext(panel.slice(start,panel.indexOf('function renderDashboard(d)',start)),env);
+ return env.renderLocalesAhora(ocupacion,undefined,hoy);
+}
+test('facturación diaria y saldo abierto aparecen separados por local',()=>{
+ const ocupacion={cobertura:{ocupacion:1,saldo:1,total:2},ocupadas:3,pendienteCentimos:24540,porLocal:[
+  {local:'Blanes',disponible:true,capacidad:20,ocupadas:3,pendienteCentimos:24540,
+   zonas:{mesas:{ocupadas:2,total:15},barra:{ocupadas:1,total:5},otras:{ocupadas:0,total:0}},tickets:[]},
+  {local:'Girona',disponible:false},
+ ]};
+ const hoy={actual:{ventas:2601.52,parcial:false},porLocal:[
+  {local:'Blanes',ventas:2601.52},{local:'Girona',ventas:0},
+ ]};
+ const html=renderAhora(ocupacion,hoy);
+ assert.match(html,/Facturado hoy/);
+ assert.match(html,/Blanes[^]*?3 \/ 20[^]*?2601\.52[^]*?245\.40/);
+ assert.match(html,/Girona[^]*?—[^]*?0\.00[^]*?—/);
+ assert.match(html,/Mesas 2 de 15 · Barra 1 de 5/);
+});
+test('una lectura de ventas parcial se conserva aunque falle la ocupación',()=>{
+ const html=renderAhora(null,{actual:{ventas:102.35,parcial:true,localesDisponibles:['Lloret'],totalLocales:2},
+  porLocal:[{local:'Lloret',ventas:102.35},{local:'Girona',ventas:null}]});
+ assert.match(html,/102\.35[^]*?Facturado hoy[^]*?1 de 2 locales/);
+ assert.match(html,/Lloret[^]*?102\.35/);
+ assert.match(html,/Girona[^]*?—/);
+ assert.doesNotMatch(html,/0\.00/);
+});

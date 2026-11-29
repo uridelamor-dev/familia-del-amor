@@ -74,7 +74,8 @@ export function fusionarPeriodo(partes = []) {
     },
     ventas: {
       porLocal: agruparDesglose(buenas.flatMap(p=>p.ventas?.porLocal||[])),
-      disponible: hayVentas, parcial: !buenas.every((p) => p.ventas?.disponible && !p.ventas?.parcial), total: red(ventasTotal), tickets,
+      disponible: hayVentas, parcial: !buenas.every((p) => p.ventas?.disponible && !p.ventas?.parcial),
+      guardada: buenas.some(p => p.ventas?.guardada), total: red(ventasTotal), tickets,
       ticket_medio: tickets ? red(ventasTotal / tickets) : 0,
       serie: serie((p) => p.ventas?.serie || [], ["ventas", "tickets"]),
       fuente: buenas.some((p) => p.ventas?.fuente === "live") ? "live" : primera.ventas?.fuente,

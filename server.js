@@ -120,7 +120,7 @@ import { validarPlan, planesQueTocan, alCompletar } from "./src/modules/mantenim
 import { normalizarEstado, ABIERTOS as MANT_ABIERTOS } from "./src/modules/mantenimiento/estados.js";
 import { getDashboard } from "./src/modules/dashboard/dashboard.service.js";
 import { guardarHorasFicha } from "./src/modules/rrhh/horas-ficha.js";
-import { ventasRecientes, completarVentasRecientes, normalizarVentasRango } from "./src/modules/dashboard/ventas-recientes.js";
+import { ventasRecientes, completarVentasRecientes, normalizarVentasRango, conservarVentasPorLocal } from "./src/modules/dashboard/ventas-recientes.js";
 import { crearLecturaOcupacion } from './src/integrations/agora/ocupacion.js';
 import { resumenHoy } from "./src/modules/dashboard/hoy.js";
 import { fusionarDashboards, fusionarPeriodo } from "./src/modules/dashboard/fusion.js";
@@ -8810,23 +8810,36 @@ async function leerVentasVivo(force) {
           );
         } catch { /* no crítico */ }
       }
-      return { local: cfg.local, dias, error: null };
+      return { local: cfg.local, dias, error: null, leidoEn: new Date().toISOString() };
     } catch (e) {
       return { local: cfg.local, dias: [], error: (e && e.message) ? String(e.message).slice(0, 220) : "error" };
     }
   }));
-  const data = { hoy, desde, locales, generado: new Date().toISOString() };
-  _ventasVivoCache = { ts: ahora, data, guardadoEn: data.generado };
-  // Si NINGÚN TPV ha respondido, no se pisa lo que había: un cero recién hecho es peor que un
-  // número de hace veinte minutos con su hora al lado.
+  const anterior = dbc ? { ...dbc.valor, guardadoEn: dbc.guardadoEn } : _ventasVivoCache.data;
   const algo = locales.some((L) => !L.error && (L.dias || []).length);
+  const data = { hoy, desde, locales: conservarVentasPorLocal(locales, anterior, desde, hoy),
+    generado: new Date().toISOString(), sinRespuesta: !algo && !!anterior };
+  const tiempos = data.locales.map(local => local.leidoEn).filter(Boolean).sort();
+  const guardadoEn = tiempos[0] || data.generado;
+  _ventasVivoCache = { ts: ahora, data, guardadoEn };
+  // Si falla todo, conservar también en la base la hora del último éxito.
   if (algo || !dbc) await cacheGuardar(CLAVE_VIVO, data);
-  else if (dbc && sirveGuardado({ guardadoEn: dbc.guardadoEn, ahora: nowIso })) {
-    return { cache: true, guardadoEn: dbc.guardadoEn, edad: edadEnPalabras({ guardadoEn: dbc.guardadoEn, ahora: nowIso }),
-             sinRespuesta: true, ...dbc.valor };
-  }
-  return { cache: false, guardadoEn: data.generado, edad: "ahora mismo", ...data };
+  return { cache: false, guardadoEn, edad: edadEnPalabras({guardadoEn, ahora:nowIso}), ...data };
 }
+
+// Tras reiniciar o al cambiar de día se conservan las filas por fecha, con su hora original.
+async function instantaneaVentasDashboard(hoy) {
+  const memoria = _ventasVivoCache.data;
+  if (memoria?.hoy === hoy && Date.now()-_ventasVivoCache.ts < 180000) return memoria;
+  const dbc = await cacheLeer(CLAVE_VIVO);
+  const previa = dbc?.valor || memoria;
+  const guardadoEn = dbc?.guardadoEn || previa?.generado;
+  const guardada = previa?.hoy !== hoy || tocaRefrescar({ guardadoEn, ahora: new Date().toISOString() });
+  return { hoy, locales:(previa?.locales || []).map(local=>({
+    ...local, guardada: local.guardada || guardada, leidoEn: local.leidoEn || guardadoEn,
+  })) };
+}
+
 app.get("/api/agora/ventas-vivo", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const force = req.query.force === "1" || req.query.force === "true";
@@ -8849,8 +8862,15 @@ app.get('/api/dashboard/locales-ahora', requireAuth(['direccion','encargado','co
 app.get("/api/dashboard/hoy", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res, next) => {
   try {
     const scope = localesScope(req);
-    const centros = scope.length ? scope : INV_LOCALES.filter(l => !LOCALES_SIN_PUBLICO.has(l));
-    const locales = [...new Set(centros.flatMap(l => fuentesVentas(l)))];
+    const centros = scope.length ? scope : localesAccesibles(req);
+    const locales = [...new Set(centros.filter(l => !LOCALES_SIN_PUBLICO.has(l)).flatMap(l => fuentesVentas(l)))];
+    res.setHeader("Cache-Control", "no-store");
+    const hoy = hoyISO();
+    const instantanea = resumenHoy(await instantaneaVentasDashboard(hoy), { hoy, locales });
+    if (instantanea.actual) {
+      ventasVivoData(false).catch(() => {});
+      return res.json({ ok: true, data: instantanea });
+    }
     const vivo = await ventasVivoData(false);
     res.json({ ok: true, data: resumenHoy(vivo, { hoy: hoyISO(), locales }) });
   } catch (e) { next(e); }
@@ -8919,14 +8939,14 @@ app.get("/api/agora/informe/:tipo", requireAuth(["direccion", "contabilidad"]), 
 // hay credenciales / el TPV no responde (para que el endpoint use ventas_diarias de respaldo).
 const _ventasRangoCache = new Map();
 const _ventasRangoPendientes = new Map();
-async function ventasRangoLive(local, from, to) {
-  const key=JSON.stringify([local,from,to]);
+async function ventasRangoLive(local, from, to, { soloReciente = false } = {}) {
+  const key=JSON.stringify([local,from,to,soloReciente]);
   if(_ventasRangoPendientes.has(key))return _ventasRangoPendientes.get(key);
-  const tarea=leerVentasRangoLive(local,from,to).finally(()=>_ventasRangoPendientes.delete(key));
+  const tarea=leerVentasRangoLive(local,from,to,soloReciente).finally(()=>_ventasRangoPendientes.delete(key));
   _ventasRangoPendientes.set(key,tarea);
   return tarea;
 }
-async function leerVentasRangoLive(local, from, to) {
+async function leerVentasRangoLive(local, from, to, soloReciente) {
   const key = `${local || "*"}|${from}_${to}`;
   const nowIso = new Date().toISOString();
   const cached = _ventasRangoCache.get(key);
@@ -8947,7 +8967,7 @@ async function leerVentasRangoLive(local, from, to) {
   if (!ok.length) {
     // Ningún TPV ha respondido. Si hay algo guardado y no está rancio, mejor eso que nada: un
     // dato de hace media hora con su hora al lado es más útil que una pantalla girando.
-    if (dbc && sirveGuardado({ guardadoEn: dbc.guardadoEn, ahora: nowIso })) return dbc.valor;
+    if (dbc && sirveGuardado({ guardadoEn: dbc.guardadoEn, ahora: nowIso }) && !soloReciente) return dbc.valor;
     return null; // TPV cerrado/errores → respaldo en ventas_diarias
   }
   const byDia = {};
@@ -9162,10 +9182,9 @@ async function periodoDeLocal(query, local, empresaPartes = null) {
     const resRows = await dbAll(`SELECT dia, COUNT(*)::int n, COALESCE(SUM(personas),0)::int personas FROM reservas WHERE dia >= ? AND dia <= ?${lf} GROUP BY dia ORDER BY dia`, [from, to, ...lp]);
     const hoy = hoyISO();
     let ventasSerie = [], hoyEnVivo = false, fuenteVentas = "bd";
-    let ventasParcial = false;
+    let ventasParcial = false, ventasGuardadas = false;
     const seriesLocal=new Map();
-    // Hoy, ayer y esta semana usan la MISMA instantánea por día y local.
-    // No sumar copias del día de hoy persistidas en BD a su lectura en vivo.
+    // Hoy, ayer y esta semana comparten la última lectura conocida de cada fecha y local.
     const inicioReciente = addDaysISO(hoy, -7);
     const recientesDesde = from > inicioReciente ? from : inicioReciente;
     const barras = local ? fuentesVentas(local) : [...new Set(
@@ -9175,13 +9194,15 @@ async function periodoDeLocal(query, local, empresaPartes = null) {
     const lecturasHistoricas = new Map(from < inicioReciente ? barras.map(l =>
       [l, Promise.resolve().then(() => ventasRangoLive(l, from, finHistorico)).catch(() => null)]) : []);
     if (to >= inicioReciente) {
-      const instantanea = _ventasVivoCache.data?.hoy===hoy && Date.now()-_ventasVivoCache.ts<180000 ? _ventasVivoCache.data : {hoy,locales:[]};
-      const vivo = await completarVentasRecientes({vivo:instantanea,locales:barras,from:recientesDesde,to,hoy,leer:ventasRangoLive});
+      const instantanea = await instantaneaVentasDashboard(hoy);
+      const vivo = await completarVentasRecientes({vivo:instantanea,locales:barras,from:recientesDesde,to,hoy,
+        leer:(local,desde,hasta)=>ventasRangoLive(local,desde,hasta,{soloReciente:true})});
       const respaldo = await dbAll(`SELECT local, dia, ventas::float ventas, tickets::int tickets FROM ventas_diarias WHERE dia >= ? AND dia <= ? AND local = ANY(?)`, [recientesDesde, to, barras]);
       const recientes = ventasRecientes({ vivo, respaldo, locales: barras, from: recientesDesde, to, hoy });
       ventasSerie = recientes.serie;
       for(const l of barras){const r=ventasRecientes({vivo,respaldo,locales:[l],from:recientesDesde,to,hoy});seriesLocal.set(l,{serie:r.serie,parcial:r.parcial});}
       ventasParcial = recientes.parcial;
+      ventasGuardadas = !!recientes.guardada;
       hoyEnVivo = recientes.hoyEnVivo;
       fuenteVentas = "live";
     }
@@ -9219,7 +9240,7 @@ async function periodoDeLocal(query, local, empresaPartes = null) {
     return {
       from, to, hoy, hoyEnVivo,
       reservas: { total: reservasTotal, personas: personasTotal, serie: resRows },
-      ventas: { disponible: ventasSerie.length > 0, parcial: ventasParcial, total: Math.round(ventasTotal * 100) / 100, tickets: ticketsTotal, ticket_medio: ticketsTotal ? Math.round(ventasTotal / ticketsTotal * 100) / 100 : 0, serie: ventasSerie, fuente: fuenteVentas, porLocal: agruparDesglose([...seriesLocal].map(([local,r])=>({local,total:r.serie.reduce((s,d)=>s+(Number(d.ventas)||0),0),disponible:r.serie.length>0,parcial:r.parcial}))) },
+      ventas: { disponible: ventasSerie.length > 0, parcial: ventasParcial, guardada: ventasGuardadas, total: Math.round(ventasTotal * 100) / 100, tickets: ticketsTotal, ticket_medio: ticketsTotal ? Math.round(ventasTotal / ticketsTotal * 100) / 100 : 0, serie: ventasSerie, fuente: fuenteVentas, porLocal: agruparDesglose([...seriesLocal].map(([local,r])=>({local,total:r.serie.reduce((s,d)=>s+(Number(d.ventas)||0),0),disponible:r.serie.length>0,parcial:r.parcial}))) },
       gastos: {
         // `disponible` mira también la parte imputada: un local puede no tener ninguna factura
         // propia en el rango y aun así cargar con su trozo de la gestoría.

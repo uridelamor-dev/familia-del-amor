@@ -1337,8 +1337,8 @@ function dashCategoriasEntrega(desglose){
   const porcentaje=n=>n==null?'—':dec1(n)+' %';
   return `<div class="dash-local-breakdown">
     <h4>En qué se va el dinero</h4>
-    <div class="rows">${filas.map(r=>`<div class="row"><div class="grow">${esc(r.categoria)}${r.estimado?`<div class="mut" style="font-size:12px">${eur2(r.estimado)} estimados</div>`: ""}</div><b class="tnum">${eur2(r.importe)}</b><span class="tnum mut">${porcentaje(r.porcentaje)}</span></div>`).join('')}</div>
-    <p class="mut">Clasificación por proveedor. Importe estimado por reparto entre varias categorías: <b>${eur2(desglose.estimado)}</b>.</p>
+    <div class="rows">${filas.map(r=>`<div class="row dash-category-row"><div class="grow">${esc(r.categoria)}${r.estimado?`<div class="mut dash-category-note">${eur2(r.estimado)} estimados</div>`: ""}</div><span class="dash-category-meter${r.categoria==='Sin clasificar'?' unclassified':''}" aria-hidden="true"><i style="width:${Math.max(0,Math.min(100,Number(r.porcentaje)||0))}%"></i></span><b class="tnum">${eur2(r.importe)}</b><span class="dash-category-percent tnum mut">${porcentaje(r.porcentaje)}</span></div>`).join('')}</div>
+    <p class="mut"><b>${eur2(desglose.estimado)}</b> estimados por reparto entre categorías · IVA incluido</p>
   </div>`;
 }
 function graficoVentasDashboard(per, mensaje) {
@@ -1349,40 +1349,62 @@ function graficoVentasDashboard(per, mensaje) {
   if(serie.length===1)return `<div class="dash-sales-trend"><b>Ventas del día</b><p>${esc(fechaCorta(serie[0].dia))} · ${eur(serie[0].ventas)}</p></div>`;
   return `<div class="dash-sales-trend"><div class="between"><b>Ventas por día</b><span class="mut">Importes en euros</span></div>${area({valores:serie.map(d=>Number(d.ventas)),etiquetas:serie.map(d=>fechaCorta(d.dia))},{h:140,fmt:eur})}<div class="between mut"><span>${esc(fechaCorta(serie[0].dia))}</span><span>${esc(fechaCorta(serie.at(-1).dia))}</span></div></div>`;
 }
-function renderLocalesAhora(datos, abiertos = new Set()) {
+function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) {
   const enlace = '<a href="https://my.agorapos.com/#/occupancy" target="_blank" rel="noopener">Ver en My Ágora</a>';
-  const saldo = importe => importe == null ? 'Sin datos' : eur2(importe / 100);
-  const hora = datos?.actualizado ? new Date(datos.actualizado).toLocaleTimeString('es-ES', {
+  const saldo = importe => importe == null ? '—' : eur2(importe / 100);
+  const importe = valor => valor == null ? '—' : eur2(valor);
+  const hora = fecha => fecha ? new Date(fecha).toLocaleTimeString('es-ES', {
     timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit',
   }) : '';
   const c = datos?.cobertura;
-  const cobertura = (n, total) => n === total ? '' : ` · ${num(n)} de ${num(total)} locales`;
-  const titulo = (l) => `<span class="dash-live-name">${esc(nombreCortoLocal(l.local))}</span>`;
+  const cobertura = (n, total) => n < total ? `${num(n)} de ${num(total)} locales` : '';
+  const porNombre = new Map((datos?.porLocal || []).map(local => [local.local, local]));
+  for (const { local, ventas } of diario?.porLocal || []) {
+    porNombre.set(local, { ...porNombre.get(local), local, ventas });
+  }
   const zonas = [['mesas','Mesas'],['barra','Barra'],['otras','Otras ubicaciones']];
-  const ocupacion = l => l.capacidad > 0 ? l.ocupadas / l.capacidad : -1;
-  const filas = [...(datos?.porLocal || [])].sort((a,b)=>Number(b.disponible)-Number(a.disponible)
+  const ocupacion = local => local.disponible && local.capacidad > 0 ? local.ocupadas / local.capacidad : -1;
+  const filas = [...porNombre.values()].sort((a,b)=>Number(!!b.disponible)-Number(!!a.disponible)
     || ocupacion(b)-ocupacion(a) || (b.ocupadas || 0)-(a.ocupadas || 0));
-  const lista = filas.map(l=>{
-    if (!l.disponible) return `<div class="dash-live-row">${titulo(l)}<span class="mut">Sin datos del TPV</span></div>`;
-    const centros = l.porCentro?.filter(c=>c.nombre) || [];
-    const resumenCentros = centros.length > 1 ? `<ul class="dash-live-tickets dash-live-centros">${centros.map(c=>`<li>
-      <span>${esc(c.nombre)} · ${num(c.ocupadas)} ${c.ocupadas===1?'ocupada':'ocupadas'}</span><b>${saldo(c.pendienteCentimos)}</b></li>`).join('')}</ul>` : '';
-    const detalle = l.tickets.length ? `<ul class="dash-live-tickets">${l.tickets.map(t=>`<li>
-      <span>${esc([t.centro,t.ubicacion].filter(Boolean).join(' · ') || 'Sin ubicación asignada')}</span>
-      <b>${saldo(t.pendienteCentimos)}</b></li>`).join('')}</ul>` : '<p class="mut">Sin tickets abiertos.</p>';
-    return `<details data-ahora-local="${esc(l.local)}" ${abiertos.has(l.local)?'open':''}>
-      <summary class="dash-live-row">${titulo(l)}<span class="dash-live-count">${num(l.ocupadas)}${l.capacidad==null?'':` de ${num(l.capacidad)}`} ${l.ocupadas===1?'ocupada':'ocupadas'}</span>
-        <strong class="dash-live-amount tnum">${saldo(l.pendienteCentimos)}</strong></summary>
-      <div class="dash-live-detail"><p class="mut">${zonas.filter(([z])=>l.zonas[z].ocupadas || l.zonas[z].total).map(([z,etiqueta])=>`${etiqueta} ${num(l.zonas[z].ocupadas)}${l.zonas[z].total==null?'':` de ${num(l.zonas[z].total)}`}`).join(' · ')}</p>${resumenCentros}${detalle}</div></details>`;
+  const lista = filas.map((local,i)=>{
+    const clase = i >= 3 ? 'dash-live-extra' : '';
+    const ocupadas = local.disponible ? num(local.ocupadas) + (local.capacidad == null ? '' : ' / ' + num(local.capacidad)) : '—';
+    const resumen = `<span class="dash-live-name">${esc(nombreCortoLocal(local.local))}</span>
+      <span class="dash-live-count tnum">${ocupadas}</span><span class="tnum">${importe(local.ventas)}</span>
+      <strong class="dash-live-amount tnum">${saldo(local.pendienteCentimos)}</strong>`;
+    if (!local.disponible) return `<div class="dash-live-row ${clase}">${resumen}</div>`;
+    const centros = local.porCentro?.filter(centro=>centro.nombre) || [];
+    const resumenCentros = centros.length > 1 ? `<ul class="dash-live-tickets dash-live-centros">${centros.map(centro=>`<li>
+      <span>${esc(centro.nombre)} · ${num(centro.ocupadas)} ocupadas</span><b>${saldo(centro.pendienteCentimos)}</b></li>`).join('')}</ul>` : '';
+    const detalle = local.tickets.length ? `<ul class="dash-live-tickets">${local.tickets.map(ticket=>`<li>
+      <span>${esc([ticket.centro,ticket.ubicacion].filter(Boolean).join(' · ') || 'Sin ubicación asignada')}</span>
+      <b>${saldo(ticket.pendienteCentimos)}</b></li>`).join('')}</ul>` : '<p>Sin tickets abiertos.</p>';
+    const resumenZonas = zonas.filter(([z])=>local.zonas[z].ocupadas || local.zonas[z].total)
+      .map(([z,etiqueta])=>`${etiqueta} ${num(local.zonas[z].ocupadas)}${local.zonas[z].total==null?'':` de ${num(local.zonas[z].total)}`}`).join(' · ');
+    return `<details class="${clase}" data-ahora-local="${esc(local.local)}" ${abiertos.has(local.local)?'open':''}>
+      <summary class="dash-live-row">${resumen}</summary>
+      <div class="dash-live-detail">${resumenZonas?`<p>${resumenZonas}</p>`:''}${resumenCentros}${detalle}</div></details>`;
   }).join('');
-  return `<div class="ch dash-live-head"><div><h3 id="dash-live-title">Locales ahora</h3>
-    <span class="mut">${hora ? `Última lectura ${esc(hora)}` : datos === undefined ? 'Consultando Ágora…' : 'Sin lectura de Ágora'}</span></div>
-    <div class="dash-live-actions">${!c?.saldo || c.saldo < c.total || c.ocupacion < c.total ? enlace : ''}
-      <button type="button" class="btn sm" data-ahora-refrescar>Actualizar</button></div></div>
-  ${c?.total ? `<div class="dash-live-kpis"><div><span>Pendiente de cobrar${cobertura(c.saldo,c.total)}</span>
-    <strong class="tnum">${saldo(datos.pendienteCentimos)}</strong></div><div><span>Ubicaciones ocupadas${cobertura(c.ocupacion,c.total)}</span>
-    <strong class="tnum">${datos.ocupadas==null?'Sin datos':num(datos.ocupadas)}</strong></div></div><div class="dash-live-list">${lista}</div>` : ''}
-  ${c && !c.total ? '<p class="mut">El establecimiento seleccionado no tiene actividad de sala.</p>' : ''}`;
+  const ocupacionHora = hora(datos?.actualizado);
+  const ventasHora = diario?.actual ? hora(diario.actualizado) : '';
+  const estado = ocupacionHora ? `Sala ${ocupacionHora}` : datos === undefined ? 'Consultando Ágora…' : 'Sin lectura de sala';
+  const lectura = ventasHora ? `${estado} · Ventas ${ventasHora}${diario.sinRespuesta?' (última lectura disponible)':''}` : estado;
+  const kpi = (valor, etiqueta, nota='') => `<div><strong class="tnum">${valor}</strong><span>${etiqueta}</span>${nota?`<small>${nota}</small>`:''}</div>`;
+  const actual = diario?.actual;
+  return `<div class="dash-live-main">
+    <div class="dash-live-head"><div><h3 id="dash-live-title">Locales ahora</h3><p>${esc(lectura)}</p></div>
+      <div class="dash-live-actions"><button type="button" class="btn sm" data-ahora-refrescar>Actualizar</button></div></div>
+    ${filas.length ? `<div class="dash-live-kpis">
+      ${kpi(saldo(datos?.pendienteCentimos),'Pendiente de cobrar',c?cobertura(c.saldo,c.total):'')}
+      ${kpi(importe(actual?.ventas),'Facturado hoy',actual?.parcial?cobertura(actual.localesDisponibles?.length || 0,actual.totalLocales):'')}
+      ${kpi(datos?.ocupadas==null?'—':num(datos.ocupadas),'Ubicaciones ocupadas',c?cobertura(c.ocupacion,c.total):'')}
+    </div>` : ''}
+    ${datos !== undefined && (!c || c.saldo < c.total || c.ocupacion < c.total) ? enlace : ''}
+  </div>
+  ${filas.length ? `<div class="dash-live-list${opciones.todos?' dash-live-all':''}" id="dash-live-locales"><div class="dash-live-row dash-live-cols">
+    <span>Local</span><span>Ocupadas</span><span title="Importe de los tickets cerrados hoy">Facturado hoy</span><span>Por cobrar</span>
+    </div>${lista}${filas.length > 3 ? `<button type="button" class="btn sm dash-live-more" data-ahora-locales aria-expanded="${!!opciones.todos}" aria-controls="dash-live-locales">${opciones.todos?'Ver menos locales':`Ver todos los locales (${filas.length})`}</button>` : ''}</div>` : ''}
+  ${c && !c.total ? '<p>El establecimiento seleccionado no tiene actividad de sala.</p>' : ''}`;
 }
 
 function renderDashboard(d) {
@@ -1392,9 +1414,7 @@ function renderDashboard(d) {
   // Con varios establecimientos, «todo el grupo» sería mentira: se dice cuáles son. El
   // servidor manda la etiqueta ya hecha («Lloret y Girona») junto a los datos sumados.
   const etiqueta = d.scope && d.scope.etiqueta;
-  const ambito = localName ? "Estado de <b>" + esc(localName) + "</b>"
-    : etiqueta ? "Estado de <b>" + esc(etiqueta) + "</b>, sumado"
-    : "El estado de todo el grupo, de un vistazo.";
+  const ambito = esc(localName ? nombreCortoLocal(localName) : etiqueta || "Todos los establecimientos");
   // ── Sara: el parte del día, detrás de un botón ──
   // Era una tarjeta de 94 px en lo más alto de la pantalla que casi siempre dice lo mismo. El
   // parte no se ha perdido: se lee cuando se quiere leer, y mientras tanto el sitio lo ocupan
@@ -1403,7 +1423,7 @@ function renderDashboard(d) {
   DASH_PARTE = { titular: d.titular || "", contexto };
   const hayParte = !!(d.titular || contexto);
   const fechaSeleccionada = DASH_RANGE.from === DASH_RANGE.to ? fechaLarga(DASH_RANGE.from) : fechaCorta(DASH_RANGE.from) + " – " + fechaCorta(DASH_RANGE.to);
-  const header = `<div class="ph"><div><div class="eyebrow">${saludoHora()}${USER.nombre ? ", " + esc(nombreCorto(USER.nombre)) : ""}</div><h1>Dashboard ejecutivo</h1><div class="sub">${ambito}${fechaSeleccionada ? " · " + fechaSeleccionada : ""}</div></div><div class="acts">${hayParte ? `<button class="btn" data-act="dash-parte">${ic("chat", 15)} El parte de Sara</button>` : ""}</div></div>`;
+  const header = `<div class="ph"><div><div class="eyebrow">${saludoHora()}${USER.nombre ? ", " + esc(nombreCorto(USER.nombre)) : ""}</div><h1>Dashboard ejecutivo</h1><div class="sub">${ambito}</div></div><div class="acts">${hayParte ? `<button class="btn" data-act="dash-parte">${ic("chat", 15)} El parte de Sara</button>` : ""}</div></div>`;
   // Ventas del día: sin sustituir datos ausentes por cero ni por reservas.
   const diario = d.diario, actual = diario?.actual;
   const esHoy = DASH_RANGE.from === todayStr() && DASH_RANGE.to === todayStr();
@@ -1421,11 +1441,11 @@ function renderDashboard(d) {
   // con el mes anterior, no con «los 31 días de antes»). Si no la manda, no se pinta nada.
   const cmp = (per && per.comparacion) || null;
   const ventas = esHoy && actual?.ventas != null ? {
-    total:actual.ventas,tickets:actual.tickets,ticket_medio:actual.ticketMedio,parcial:actual.parcial,
+    total:actual.ventas,tickets:actual.tickets,ticket_medio:actual.ticketMedio,parcial:actual.parcial,guardada:diario.sinRespuesta,
   } : vOk ? per.ventas : null;
   const metrica = (lab, valor, nota='') => `<div class="dash-metric"><div class="dash-metric-label">${lab}</div>
     <div class="dash-metric-value tnum">${valor}</div>${nota ? `<div class="dash-metric-note">${esc(nota)}</div>` : ''}</div>`;
-  const metricas = metrica('Facturación',ventas ? eur(ventas.total) : '—',ventas?.parcial ? 'Importe parcial' : '')
+  const metricas = metrica('Facturación',ventas ? eur(ventas.total) : '—',[ventas?.parcial?'Importe parcial':'',ventas?.guardada?'Última lectura disponible':''].filter(Boolean).join(' · '))
     + metrica('Tickets cerrados',ventas?.tickets == null ? '—' : num(ventas.tickets))
     + metrica('Ticket medio',ventas?.ticket_medio == null ? '—' : eur2(ventas.ticket_medio))
     + metrica('Reservas',totalPeriodo == null ? '—' : num(totalPeriodo),
@@ -1436,12 +1456,16 @@ function renderDashboard(d) {
   const grafico = graficoVentasDashboard(per, periodoMensaje);
 
   const desgloseVentas = vOk && per.ventas.porLocal?.length > 1
-    ? `<details class="dash-sales-breakdown"><summary>Facturación por local</summary>${dashDesgloseLocales(per.ventas.porLocal)}</details>`
+    ? `<details class="dash-sales-breakdown" data-dash-detail="ventas-local"><summary>Facturación por local</summary>${dashDesgloseLocales(per.ventas.porLocal)}</details>`
     : !per && DASH_AVANCE.length ? '<p class="mut">Consultando la facturación por local…</p>' : '';
-  const actividad = `<div class="card c8 dash-activity"><div class="ch"><h3>Actividad del negocio</h3>
-    <span class="pill" style="text-transform:capitalize">${esc(winLbl)}</span></div>
-    <div class="dash-business-metrics">${metricas}</div>${!ventas && !per ? `<p class="mut" role="status">${esc(periodoMensaje)}</p>` : ''}${comparador}${lecturaPeriodo}
-    <div class="dash-activity-trend">${grafico}</div>${desgloseVentas}</div>`;
+  const actividad = `<section class="dash-period-metrics"><div class="between"><h3>Actividad del periodo</h3>
+    <span class="mut">${esc(fechaSeleccionada || winLbl)}</span></div>
+    <div class="dash-business-metrics">${metricas}</div>${!ventas && !per ? `<p class="mut" role="status">${esc(periodoMensaje)}</p>` : ''}</section>`;
+  const ventasPanel = `<section class="card dash-activity dash-sales-panel"><div class="ch"><h3>Evolución de ventas</h3></div>
+    <div class="dash-activity-trend">${grafico}</div>${lecturaPeriodo}
+    <details class="dash-sales-breakdown" data-dash-detail="comparacion"><summary><span>Comparar facturación</span>
+    ${cmp?.totales?.ventas!=null?`<b class="tnum">${eur(cmp.totales.ventas)}${cmp.ventasParcial?' · Parcial':''}</b>`:''}</summary>${comparador}</details>
+    ${desgloseVentas}</section>`;
 
   // El gasto usa el mes actual por defecto y el rango elegido al cambiar el periodo.
   const compras = DASH_GASTOS;
@@ -1451,28 +1475,40 @@ function renderDashboard(d) {
   const fechasCompras = compras
     ? esc(fechaCorta(compras.from))+' – '+esc(fechaCorta(compras.to))
     : DASH_GASTOS_ESTADO==='error'?'No se pudieron cargar las compras.':'Consultando compras…';
-  const gasto = `<div class="card c4"><div class="ch"><h3>${esHoy?'Compras del mes':'Compras del periodo'}</h3></div>
-    <p class="mut">${fechasCompras}</p>
-    <h4>Gasto por fecha de entrega</h4><div class="big tnum">${entregas?eur2(entregas.total):'—'}</div>
-    ${entregas?.porLocal.length?dashDesgloseLocales(entregas.porLocal,eur2):''}
-    <p class="mut">Importes con IVA. Los albaranes cuentan por fecha de entrega. Los tickets y la parte de las facturas sin entrega vinculada cuentan por fecha de emisión.${entregas?.sinImporte?' · '+num(entregas.sinImporte)+' documentos sin importe registrado':''}</p>
+  const gasto = `<section class="card dash-spend-panel"><div class="ch"><div><h3>Compras por fecha de entrega</h3>
+    <strong class="dash-spend-total tnum">${entregas?eur2(entregas.total):'—'}</strong></div><span class="mut">${fechasCompras}</span></div>
     ${dashCategoriasEntrega(entregas?.porCategoria)}
-    <details class="dash-buy-detail"><summary>Facturas y albaranes pendientes</summary>
+    <details class="dash-buy-detail" data-dash-detail="compras"><summary>Facturas y albaranes pendientes</summary>
+    <p class="mut">Importes con IVA. Los albaranes cuentan por fecha de entrega. Los tickets y la parte de las facturas sin entrega vinculada cuentan por fecha de emisión.${entregas?.sinImporte?' · '+num(entregas.sinImporte)+' documentos sin importe registrado':''}</p>
+    ${entregas?.porLocal.length?`<h4>Gasto por local</h4>${dashDesgloseLocales(entregas.porLocal,eur2)}`:''}
     <h4>Facturas y tickets registrados</h4><div class="big tnum">${compras?eur2(compras.total):'—'}</div>
     ${compras?.porLocal.length?dashDesgloseLocales(compras.porLocal,eur2):''}
     ${notaGasto ? `<p class="mut">${esc(notaGasto)}.</p>` : ''}
     <h4>Albaranes pendientes de facturar</h4><div class="big tnum">${pendientes?eur2(pendientes.total):'—'}</div>
     ${pendientes?.porLocal.length?dashDesgloseLocales(pendientes.porLocal,eur2):''}
     ${pendientes?`<p class="mut">${num(pendientes.cantidad)} sin factura vinculada${pendientes.sinImporte?' · '+num(pendientes.sinImporte)+' sin importe registrado':''}. Las entregas ya facturadas se excluyen cuando se vinculan en Conciliaciones.</p>`:''}
-    </details></div>`;
+    </details></section>`;
 
   // ── Estado por establecimiento (radar real) ──
   const radar = d.radarLocales || [];
-  const estado = `<details class="card fold c12 p0"><summary style="padding:18px 18px 14px"><h3>Estado por establecimiento</h3><span class="foldr"><span class="mut">${radar.length ? num(radar.length) : "—"}</span><span class="car">${ic("chev", 16)}</span></span></summary>${radar.length ? `<div class="rows">${radar.map((e) => { const st = estadoState(e); return `<button class="row" data-act="estab-pick" data-local="${esc(e.local)}" style="width:100%;text-align:left"><span class="sdot st-${st.k}"></span><div class="grow"><div class="t1">${esc(nombreCortoLocal(e.local))}</div><div class="t2">${num(e.hoyPersonas)} comensales · ${e.incidenciasAbiertas} incid. · ${eur2(e.gastoMes)} en compras registradas</div></div><span class="pill ${st.k === "crit" ? "bad" : st.k === "warn" ? "warn" : st.k === "off" ? "" : "ok"}">${st.t}</span></button>`; }).join("")}</div>` : `<div style="padding:18px" class="mut">${localName ? "Estás viendo un solo establecimiento. Vuelve a «Todos» para comparar." : "Sin datos por establecimiento."}</div>`}</details>`;
+  const estado = `<details class="card fold c12 p0" data-dash-detail="establecimientos"><summary style="padding:18px 18px 14px"><h3>Estado por establecimiento</h3><span class="foldr"><span class="mut">${radar.length ? num(radar.length) : "—"}</span><span class="car">${ic("chev", 16)}</span></span></summary>${radar.length ? `<div class="rows">${radar.map((e) => { const st = estadoState(e); return `<button class="row" data-act="estab-pick" data-local="${esc(e.local)}" style="width:100%;text-align:left"><span class="sdot st-${st.k}"></span><div class="grow"><div class="t1">${esc(nombreCortoLocal(e.local))}</div><div class="t2">${num(e.hoyPersonas)} comensales · ${e.incidenciasAbiertas} incid. · ${eur2(e.gastoMes)} en compras registradas</div></div><span class="pill ${st.k === "crit" ? "bad" : st.k === "warn" ? "warn" : st.k === "off" ? "" : "ok"}">${st.t}</span></button>`; }).join("")}</div>` : `<div style="padding:18px" class="mut">${localName ? "Estás viendo un solo establecimiento. Vuelve a «Todos» para comparar." : "Sin datos por establecimiento."}</div>`}</details>`;
 
-  const row1 = `<div class="grid g12" style="margin-top:16px">${actividad}${gasto}</div>`;
-  const row2 = radar.length ? `<div class="grid g12" style="margin-top:16px">${estado}</div>` : "";
-  return header + localesAhora + row1 + row2;
+  const pestañas = `<nav class="dash-tabs" aria-label="Secciones del dashboard">
+    <button type="button" data-act="dash-tab" data-tab="resumen" aria-pressed="true">Resumen</button>
+    <button type="button" data-act="dash-tab" data-tab="ventas" aria-pressed="false">Ventas</button>
+    <button type="button" data-act="dash-tab" data-tab="compras" aria-pressed="false">Compras</button></nav>`;
+  const comprasAtajo = `<button type="button" class="dash-spend-shortcut" data-act="dash-tab" data-tab="compras">
+    <span>${esHoy?'Compras del mes':'Compras del periodo'}</span><strong class="tnum">${entregas?eur2(entregas.total):'—'} ›</strong></button>`;
+  return header + pestañas + localesAhora + actividad + comprasAtajo
+    + `<div class="dash-overview-grid">${ventasPanel}${gasto}</div>`
+    + (radar.length ? `<div class="dash-radar">${estado}</div>` : '');
+}
+
+function seleccionarPestañaDashboard(view, pestaña) {
+  view.dataset.dashTab = pestaña;
+  for (const boton of view.querySelectorAll('.dash-tabs [data-tab]')) {
+    boton.setAttribute('aria-pressed', String(boton.dataset.tab === pestaña));
+  }
 }
 async function loadDashboard() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
@@ -1495,7 +1531,7 @@ async function loadDashboard() {
   }};
   let diario;
   DASH_AVANCE=[];
-  let ahora, actualizandoAhora = false;
+  let ahora, actualizandoAhora = false, ventasAhora, mostrarTodos = false;
   const localesAbiertos = new Set();
   const estadoAhora = () => {
     const bloque = view.querySelector('#dash-locales-ahora');
@@ -1509,12 +1545,21 @@ async function loadDashboard() {
     const bloque = view.querySelector('#dash-locales-ahora');
     if (!bloque) return;
     const foco = document.activeElement?.closest?.('[data-ahora-local]')?.dataset.ahoraLocal;
-    const focoActualizar = bloque.contains(document.activeElement)
-      && document.activeElement.hasAttribute('data-ahora-refrescar');
-    bloque.innerHTML = renderLocalesAhora(ahora,localesAbiertos);
+    const control = bloque.contains(document.activeElement) ? document.activeElement : null;
+    const focoActualizar = control?.hasAttribute('data-ahora-refrescar');
+    const focoMasLocales = control?.hasAttribute('data-ahora-locales');
+    bloque.innerHTML = renderLocalesAhora(ahora,localesAbiertos,ventasAhora,{todos:mostrarTodos});
+    const masLocales = bloque.querySelector('[data-ahora-locales]');
+    if (masLocales) masLocales.onclick = () => {
+      estadoAhora();
+      mostrarTodos = !mostrarTodos;
+      pintarAhora();
+      bloque.querySelector('[data-ahora-locales]')?.focus();
+    };
     const boton = bloque.querySelector('[data-ahora-refrescar]');
     boton.onclick = actualizarAhora;
     if (focoActualizar) boton.focus({preventScroll:true});
+    else if (focoMasLocales) masLocales?.focus({preventScroll:true});
     else if (foco) [...bloque.querySelectorAll('[data-ahora-local]')]
       .find(el=>el.dataset.ahoraLocal===foco)?.querySelector('summary')?.focus({preventScroll:true});
   };
@@ -1523,15 +1568,29 @@ async function loadDashboard() {
     if (!vigente() || actualizandoAhora) return;
     clearTimeout(proximaLectura);
     actualizandoAhora = true;
-    ahora = await apiDashboard('/api/dashboard/locales-ahora' + (q ? '?' + q : ''));
+    const query = q ? '?' + q : '';
+    const ocupacion = apiDashboard('/api/dashboard/locales-ahora' + query).then(datos => {
+      if (!vigente()) return;
+      ahora = datos;
+      estadoAhora();
+      pintarAhora();
+    });
+    const ventas = apiDashboard('/api/dashboard/hoy' + query).then(datos => {
+      if (!vigente()) return;
+      const antes = diario;
+      ventasAhora = datos?.hoy === todayStr() ? datos : null;
+      diario = ventasAhora;
+      if (from === todayStr() && to === from && d && !antes && diario) {
+        d.diario = diario;
+        pintar();
+      } else {
+        estadoAhora();
+        pintarAhora();
+      }
+    });
+    await Promise.all([ocupacion,ventas]);
     actualizandoAhora = false;
-    if (!vigente()) return;
-    estadoAhora();
-    pintarAhora();
-    proximaLectura = setTimeout(() => {
-      if (document.visibilityState !== 'hidden') actualizarAhora();
-      else if (vigente()) proximaLectura = setTimeout(esperarVisible,45000);
-    },45000);
+    if (vigente()) proximaLectura = setTimeout(esperarVisible,45000);
   }
   function esperarVisible() {
     if (!vigente()) return;
@@ -1540,17 +1599,18 @@ async function loadDashboard() {
   }
   const pintar = () => {
     if (!d || !vigente()) return;
-    if (typeof view.querySelector === 'function') estadoAhora();
+    const dom = typeof view.querySelector === 'function';
+    if (dom) estadoAhora();
+    const detalles = dom ? new Set([...view.querySelectorAll('[data-dash-detail][open]')].map(el=>el.dataset.dashDetail)) : null;
     view.innerHTML = renderDashboard(d);
-    if (typeof view.querySelector === 'function') pintarAhora();
+    if (dom) {
+      seleccionarPestañaDashboard(view,view.dataset.dashTab || 'resumen');
+      for (const detalle of view.querySelectorAll('[data-dash-detail]')) detalle.open = detalles.has(detalle.dataset.dashDetail);
+      pintarAhora();
+    }
   };
   pintar();
   if (typeof view.querySelector === 'function') actualizarAhora();
-  if (from === todayStr() && to === todayStr()) apiOptional("/api/dashboard/hoy" + (q ? "?" + q : "")).then((valor) => {
-    if (!vigente()) return;
-    diario = valor?.hoy ? valor : null;
-    if (d) { d.diario = diario; pintar(); }
-  });
   const mesPorDefecto=from===todayStr()&&to===todayStr();
   const gastoDesde=mesPorDefecto?todayStr().slice(0,7)+'-01':from;
   const gastoHasta=mesPorDefecto?new Date(Number(todayStr().slice(0,4)),Number(todayStr().slice(5,7)),0,12).toISOString().slice(0,10):to;
@@ -16233,7 +16293,7 @@ function renderAgoraVivo(vivo) {
     if (L.error) return `<div class="card"><div class="ch"><h3>${esc(nombreCortoLocal(L.local))}</h3><span class="pill bad">Sin datos</span></div><div class="mut" style="font-size:12px">${esc(L.error)}</div></div>`;
     const r = resumenVivoLocal(L.dias, hoy);
     const bars = barrasDia([...r.cerrados, ...(r.hoy ? [r.hoy] : [])], { hoy });
-    return `<div class="card"><div class="ch"><h3>${esc(nombreCortoLocal(L.local))}</h3>${r.hoy ? '<span class="pill ok">En vivo</span>' : ""}</div>
+    return `<div class="card"><div class="ch"><h3>${esc(nombreCortoLocal(L.local))}</h3>${r.hoy ? (L.guardada ? '<span class="pill">Última lectura disponible</span>' : '<span class="pill ok">En vivo</span>') : ""}</div>
       <div class="grid g2" style="gap:10px">
         <div><div class="mut" style="font-size:11px;text-transform:uppercase;letter-spacing:.04em">Hoy (en curso)</div><div style="font-size:22px;font-weight:700;font-variant-numeric:tabular-nums">${r.hoy ? eur(r.hoy.ventas) : "—"}</div><div class="mut" style="font-size:11px">${r.hoy ? num(r.hoy.tickets) + " tickets · " + eur(r.hoy.ticket_medio) + "/tk" : ""}</div></div>
         <div><div class="mut" style="font-size:11px;text-transform:uppercase;letter-spacing:.04em">Ayer</div><div style="font-size:22px;font-weight:700;font-variant-numeric:tabular-nums">${r.ayer ? eur(r.ayer.ventas) : "—"}</div><div class="mut" style="font-size:11px">${r.ayer ? num(r.ayer.tickets) + " tickets · " + eur(r.ayer.ticket_medio) + "/tk" : ""}</div></div>
@@ -19209,6 +19269,12 @@ document.addEventListener("click", (e) => {
     recargarPorPeriodo();
   }
   else if (act === "dash-compare-retry") loadDashboard();
+  else if (act === "dash-tab") {
+    const vista = document.getElementById("view");
+    const pestaña = t.dataset.tab;
+    seleccionarPestañaDashboard(vista,pestaña);
+    vista.querySelector(`.dash-tabs [data-tab="${pestaña}"]`)?.focus();
+  }
   else if (act === "dash-compare") openPeriodoCustom(true);
   else if (act === "dash-compare-auto") {DASH_COMPARAR=null;loadDashboard();}
   else if (act === "period-custom") openPeriodoCustom();

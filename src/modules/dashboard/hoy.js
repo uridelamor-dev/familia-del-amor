@@ -27,7 +27,11 @@ export function resumenHoy(vivo, { hoy, locales = [] }) {
   });
   // Comparar exactamente los mismos locales que aportan ventas de hoy.
   const previo = actual ? sumar(anterior, fuentes.filter(l => actual.localesDisponibles.includes(l?.local)), true) : null;
+  const usadas = fuentes.filter(l => actual?.localesDisponibles.includes(l?.local));
+  const guardada = usadas.some(l => l.guardada);
+  const horas = usadas.map(l => l.leidoEn).filter(Boolean).sort();
   return { hoy, anterior, actual, previo, porLocal,
     variacion: actual && previo && previo.ventas > 0 ? red((actual.ventas - previo.ventas) / previo.ventas * 100) : null,
-    actualizado: vivo?.guardadoEn || vivo?.generado || null, sinRespuesta: !!vivo?.sinRespuesta };
+    actualizado: horas[0] || vivo?.guardadoEn || vivo?.generado || null,
+    sinRespuesta: guardada || !!vivo?.sinRespuesta };
 }
