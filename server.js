@@ -9,7 +9,7 @@ import {conciliarDocumentos} from './src/modules/facturas/conciliar-decision.js'
 import {nifsConfirmados} from './src/modules/facturas/identidad-confirmada.js';
 import {recordarProveedorRevision} from './src/modules/facturas/aprendizaje-revision.js';
 import {guardarDeshacerRevision,deshacerRevision} from './src/modules/facturas/deshacer-revision.js';
-import { criterioFechaCompras, listadoFacturasSQL } from './src/modules/facturas/fecha-listado.js';
+import { ALBARAN_VINCULADO_SQL, criterioFechaCompras, listadoFacturasSQL } from './src/modules/facturas/fecha-listado.js';
 import { completarIva } from './src/modules/facturas/iva-inferido.js';
 import { recuperarCarnet, clubEnReserva, consultarClubReserva, telefonoCarnet } from './src/modules/messaging/sara-carnet.js';
 import {rutasPaginas} from './src/modules/facturas/paginas-rutas.js';
@@ -3187,7 +3187,8 @@ const ALBARAN_YA_CONTADO = `(COALESCE(f.tipo,'factura') = 'albaran' AND f.concil
        AND ff.lineas_estado IN ('ok','dudas','descuadre')))`;
 
 function facturasWhere(query = {}) {
-  const { local, empresa, tipo, estado, from, to, q, proveedor } = query;
+  const { local, empresa, tipo, from, to, q, proveedor } = query;
+  const estado = query.vista === "albaranes" ? "" : query.estado;
   const cond = [SIN_DUDAS], params = [];
   if (local) { cond.push("local = ?"); params.push(local); }
   if (empresa) { cond.push("empresa = ?"); params.push(empresa); }
@@ -3198,7 +3199,14 @@ function facturasWhere(query = {}) {
   }
   // Varios tipos a la vez ("factura,albaran"): el filtro es de casillas, no de una sola
   // opción, y pedir albaranes Y tickets a la vez es lo normal.
-  if (tipo) {
+  if (query.vista === "albaranes") {
+    cond.push("tipo = 'albaran'");
+    if (query.vinculo === "pendiente") cond.push(`NOT ${ALBARAN_VINCULADO_SQL}`);
+    if (query.vinculo === "vinculado") cond.push(ALBARAN_VINCULADO_SQL);
+  } else if (query.vista === "facturas") {
+    cond.push(SIN_ALBARANES);
+  }
+  if (tipo && query.vista !== "albaranes") {
     const tipos = String(tipo).split(",").map((t) => t.trim()).filter(Boolean);
     if (tipos.length === 1) { cond.push("tipo = ?"); params.push(tipos[0]); }
     else if (tipos.length > 1) { cond.push(`tipo IN (${tipos.map(() => "?").join(",")})`); params.push(...tipos); }
@@ -3242,12 +3250,12 @@ async function actualizarCuadreVisibleTickets(filas) {
 }
 app.get("/api/facturas", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    await actualizarPagosEmpresa();
     const scope = localScope(req);
     const query = scope ? { ...req.query, local: scope } : req.query;
     const { where, params } = facturasWhere(await facturasQueryCategorias(query));
     const LIMITE = 500;
     const hoyMad = instanteMadrid(new Date()).fecha;
+    if (query.vista !== "albaranes") await actualizarPagosEmpresa();
     // Totales y lista son lecturas independientes, después de actualizar pagos.
     // La lista no se entrega hasta comprobar también la vigencia de sus distintivos.
     const filasCarga = dbAll(listadoFacturasSQL({where,orden:criterioFechaCompras(query).orden,limite:LIMITE}), params).then(async rows => {
@@ -3277,6 +3285,10 @@ app.get("/api/facturas", requireAuth(["direccion", "contabilidad"]), async (req,
               -- Lo que de verdad se mira al abrir Compras no es cuánto se ha gastado —eso ya
               -- pasó— sino qué hay que pagar y cuándo. Sin esto había que ir a la pestaña de
               -- Pagos para saber si algo estaba vencido.
+              count(*) FILTER (WHERE tipo = 'albaran' AND ${ALBARAN_VINCULADO_SQL})::int AS albaranes_vinculados,
+              count(*) FILTER (WHERE tipo = 'albaran' AND NOT ${ALBARAN_VINCULADO_SQL})::int AS albaranes_pendientes,
+              COALESCE(SUM(total) FILTER (WHERE tipo = 'albaran' AND NOT ${ALBARAN_VINCULADO_SQL}),0)::float AS albaranes_pendientes_importe,
+              count(*) FILTER (WHERE tipo = 'albaran' AND NOT ${ALBARAN_VINCULADO_SQL} AND total IS NULL)::int AS albaranes_pendientes_sin_importe,
               count(*) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND COALESCE(vencimiento,'') <> '' AND vencimiento < ?)::int AS vencidas,
               COALESCE(SUM(total) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND COALESCE(vencimiento,'') <> '' AND vencimiento < ?),0)::float AS vencido_importe,
               count(*) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND vencimiento >= ? AND vencimiento <= ?)::int AS semana,
@@ -3520,7 +3532,8 @@ async function facturasCsv(req, res) {
 
 app.get("/api/facturas/export.csv", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    await actualizarPagosEmpresa(); await facturasCsv(req, res); } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+    if (req.query.vista !== "albaranes") await actualizarPagosEmpresa();
+    await facturasCsv(req, res); } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 app.post("/api/facturas/export.csv", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try { await facturasCsv(req, res); } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
@@ -4034,7 +4047,9 @@ app.post("/api/facturas/recepciones/:id/reintentar", requireAuth(["direccion", "
 // Acceso directo desde avisos, independiente del límite y filtros de la lista.
 app.get("/api/facturas/documento/:id", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
-    const row=await dbGet("SELECT * FROM facturas WHERE id=?",[req.params.id]);
+    const row=await dbGet(`SELECT facturas.*,
+      CASE WHEN tipo = 'albaran' THEN ${ALBARAN_VINCULADO_SQL} END AS albaran_vinculado
+      FROM facturas WHERE id=?`,[req.params.id]);
     if(!row)return res.status(404).json({ok:false,error:"El documento ya no está disponible"});
     if(!puedeAccederLocal(req,row.local))return res.status(403).json({ok:false,error:"Sin acceso a este documento"});
     await actualizarCuadreVisibleTickets([row]);

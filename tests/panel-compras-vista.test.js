@@ -26,8 +26,8 @@ function helper(nombre, siguiente, contexto={}) {
   assert.ok(fin>inicio);
   return vm.runInNewContext(panel.slice(inicio,fin).replace(/async\s*$/, '')+';'+nombre,contexto);
 }
-const texto={esc:String,num:String,eur:n=>n+' €'};
-function kpis(t){return helper('facKpisHtml','facRevisarTxt',{...texto,FAC_TOT:t,facFiltrosActivos:()=>[]})();}
+const texto={esc:String,num:String,eur:n=>n+' €',eur2:n=>n+' €'};
+function kpis(t){return helper('facKpisHtml','facRevisarTxt',{...texto,FAC_TOT:t,FACTAB:'facturas',FACF:{tipo:'factura'},facFiltrosActivos:()=>[]})();}
 function fechaCelda(tipo,f){return helper('facFechaCelda','facAlternarFecha',{
  esc:String,FACF:{fecha_tipo:tipo},facFechaPrincipal:x=>tipo==='recepcion'?x.fecha_recepcion:x.fecha,
  fechaMini:x=>x?new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(x+'T12:00:00Z')):''})(f);}
@@ -44,6 +44,27 @@ describe("Compras: las cifras de arriba contestan la pregunta del día", () => {
     const html=kpis({docs:2,total:121,base:100,iva:21,desgloseIncompleto:1,totalAusente:1});
     assert.match(html,/base disponible 100 € · IVA disponible 21 €/);
     assert.match(html,/sin base o IVA completos/);assert.match(html,/sin importe total/);
+  });
+
+  test("Albaranes muestra el vínculo y conserva un importe ausente", () => {
+    const ctx = {
+      ...texto, FACTAB: "albaranes", FACF: {fecha_tipo: "factura"}, FAC_SEL: new Set(), FAC_HAY_MAS: false,
+      facFechaPrincipal: f => f.fecha, facDistintivoAuditoria: () => "", facFechaCelda: f => f.fecha,
+      localActualFE: () => "Blanes", ic: () => "", bandasDeMes: (filas, fila) => filas.map(fila).join(""),
+      facPillPago: () => {throw Error("Albaranes no muestra el estado de pago");},
+    };
+    const inicio = panel.indexOf("function facPillVinculo(");
+    const fin = panel.indexOf("function facSelToggle(", inicio);
+    const tabla = vm.runInNewContext(panel.slice(inicio, fin) + ";facTablaHtml", ctx);
+    const html = tabla([
+      {id:11,tipo:"albaran",fecha:"2026-11-01",total:40,albaran_vinculado:true,conciliado_con:"22"},
+      {id:12,tipo:"albaran",fecha:"2026-11-02",total:null,albaran_vinculado:false,conciliado_con:"99"},
+    ]);
+    assert.match(html, /Importe del albarán/);
+    assert.match(html, /Vinculado a factura/);
+    assert.match(html, /data-id="22">Ver factura/);
+    assert.doesNotMatch(html, /data-id="99"|Marcar pagada/);
+    assert.match(html, /<b>—<\/b>[\s\S]*Pendiente de facturar/);
   });
 
   test("el servidor los calcula con el MISMO filtro que la tabla", () => {

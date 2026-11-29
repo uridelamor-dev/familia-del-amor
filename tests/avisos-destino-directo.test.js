@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {ALBARAN_VINCULADO_SQL} from '../src/modules/facturas/fecha-listado.js';
 import {puedeLocal} from '../src/modules/usuarios/locales.js';
 import {barras as barrasDelCentro,ambitoDeRuta} from '../src/modules/locales/centros.js';
 import {readFileSync} from 'node:fs';
@@ -34,7 +35,7 @@ test('la lectura individual de factura comprueba ámbito y rol',async()=>{
  assert.match(route,/requireAuth\(\["direccion", "contabilidad"\]\)/);
  const acceso=server.slice(server.indexOf('function puedeAccederLocal('),server.indexOf('// Auth endpoints'));
  let handler,roles;const consultas=[];
- const ctx=vm.createContext({puedeLocal,barrasDelCentro,ambitoDeRuta,
+ const ctx=vm.createContext({puedeLocal,barrasDelCentro,ambitoDeRuta,ALBARAN_VINCULADO_SQL,
   app:{get:(_path,_middleware,fn)=>{handler=fn;}},requireAuth:r=>{roles=Array.from(r);},
   dbGet:async(sql,args)=>{consultas.push({sql,args:Array.from(args)});return {id:999,local:'La Tapeta - Girona',drive_thumb:'privado'};},
   estadoPago:()=>({}),instanteMadrid:()=>({fecha:'2026-11-17'})});

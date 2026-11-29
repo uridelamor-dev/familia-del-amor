@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {listadoFacturasSQL} from '../src/modules/facturas/fecha-listado.js';
+import {ALBARAN_VINCULADO_SQL,listadoFacturasSQL} from '../src/modules/facturas/fecha-listado.js';
 
 const source = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const start = source.indexOf('async function actualizarCuadreVisibleTickets(');
@@ -22,7 +22,7 @@ async function consultar({facturas, albaranes}) {
     facturasQueryCategorias:async q=>q,
     facturasWhere:()=>({where:'',params:[]}),
     criterioFechaCompras:()=>({orden:'fecha DESC'}),
-    listadoFacturasSQL,
+    listadoFacturasSQL, ALBARAN_VINCULADO_SQL,
     SIN_ALBARANES:"COALESCE(tipo,'factura') <> 'albaran'",
     dbAll:async sql=>{
       const limite=Number(/LIMIT (\d+)/.exec(sql)?.[1]);

@@ -26,3 +26,16 @@ test('una carga antigua no sustituye la lista ni los totales del nuevo filtro',a
  peticiones[0].resolve({data:[{tipo:'ticket'},{tipo:'albaran'}],totales:{total:999}});await antigua;
  assert.equal(view.innerHTML,'factura');assert.equal(ctx.FAC_TOT.total,100);
 });
+
+test('las pestañas comparten los filtros de compra y aíslan los de pago y facturación',()=>{
+ const contexto=vm.createContext({URLSearchParams,FACTAB:'albaranes',FACF:{tipo:'ticket',estado:'pagada',vinculo:'pendiente',q:'Grau',from:'2026-11-01',to:'2026-11-30'}});
+ vm.runInContext(app.slice(app.indexOf('const FAC_FILTROS ='),app.indexOf('// Los avisos y el repaso')),contexto);
+ const albaranes=new URLSearchParams(contexto.facQS('Blanes'));
+ assert.equal(albaranes.get('vista'),'albaranes');assert.equal(albaranes.get('vinculo'),'pendiente');
+ assert.equal(albaranes.get('tipo'),null);assert.equal(albaranes.get('estado'),null);
+ for(const [k,v] of Object.entries({q:'Grau',from:'2026-11-01',to:'2026-11-30',local:'Blanes'}))assert.equal(albaranes.get(k),v);
+ contexto.FACTAB='facturas';
+ const facturas=new URLSearchParams(contexto.facQS('Blanes'));
+ assert.equal(facturas.get('vista'),'facturas');assert.equal(facturas.get('tipo'),'ticket');
+ assert.equal(facturas.get('estado'),'pagada');assert.equal(facturas.get('vinculo'),null);
+});

@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {ALBARAN_VINCULADO_SQL} from '../../src/modules/facturas/fecha-listado.js';
 import {puedeLocal} from '../../src/modules/usuarios/locales.js';
 import {barras as barrasDelCentro,ambitoDeRuta} from '../../src/modules/locales/centros.js';
 const s=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
@@ -27,7 +28,7 @@ test('una factura marcada «somos nosotros» se puede abrir para corregir desde 
  const cuadre=s.slice(s.indexOf('async function actualizarCuadreVisibleTickets('),s.indexOf('app.get("/api/facturas",'));
  vm.runInNewContext(cuadre+s.slice(start,end),{
   app:{get:(ruta,auth,fn)=>{handler=fn;}},requireAuth:()=>()=>{},
-  dbGet:async()=>({...factura}),puedeAccederLocal:access,
+  ALBARAN_VINCULADO_SQL, dbGet:async()=>({...factura}),puedeAccederLocal:access,
   estadoPago:()=> 'pendiente',instanteMadrid:()=>({fecha:'2026-11-04'})
  });
  let status=200,body;

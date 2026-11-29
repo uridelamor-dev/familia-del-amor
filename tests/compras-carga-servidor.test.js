@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {listadoFacturasSQL} from '../src/modules/facturas/fecha-listado.js';
+import {ALBARAN_VINCULADO_SQL,listadoFacturasSQL} from '../src/modules/facturas/fecha-listado.js';
 const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
 const handler=source.slice(source.indexOf('async function actualizarCuadreVisibleTickets('),source.indexOf('// Editar los campos de una factura'));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
@@ -13,7 +13,7 @@ function preparar(){
  facturasQueryCategorias:async q=>{scope=q;return q;},facturasWhere:()=>({where:'WHERE local = ?',params:['Blanes']}),listadoFacturasSQL,criterioFechaCompras:()=>({orden:'fecha DESC'}),
  dbAll:(_s,p)=>{started.push('lista');assert.deepEqual(Array.from(p),['Blanes']);return rows.promise;},dbGet:(_s,p)=>{started.push('totales');assert.equal(p.at(-1),'Blanes');return totals.promise;},
  cargarDistintivos:async r=>{started.push('distintivos');await audits.promise;r[0].auditoria_completa={vigente:false};},
- instanteMadrid:()=>({fecha:'2026-11-17'}),hoyISO:()=> '2026-11-17',hoyMas:()=> '2026-11-24',SIN_ALBARANES:"tipo<>'albaran'",estadoPago:()=>({estado:'pendiente'}),
+ instanteMadrid:()=>({fecha:'2026-11-17'}),hoyISO:()=> '2026-11-17',hoyMas:()=> '2026-11-24',SIN_ALBARANES:"tipo<>'albaran'",ALBARAN_VINCULADO_SQL,estadoPago:()=>({estado:'pendiente'}),
  revisarFacturas:r=>{filtered=true;return r;}});
  vm.runInContext(handler,ctx);
  const request=()=>run({query:{local:'Girona'}},{status:s=>{status=s;return {json:r=>response=r};},json:r=>response=r});

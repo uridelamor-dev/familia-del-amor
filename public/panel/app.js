@@ -8399,7 +8399,7 @@ function ficMostrarEnlace(r) {
 }
 
 // ════════════════════════ VISTA: FACTURAS ════════════════════════
-let FACF = { fecha_tipo:"factura", categoria:"", subcategoria:"", local: "", empresa: "", estado: "", tipo: "", q: "", from: "", to: "" };
+let FACF = { fecha_tipo:"factura", categoria:"", subcategoria:"", local: "", empresa: "", estado: "", vinculo: "", tipo: "", q: "", from: "", to: "" };
 let FAC_LIST = [];
 let FAC_PEND = [];
 let FACTAB = "facturas";
@@ -8408,10 +8408,18 @@ let FAC303 = { empresa: "", trimestre: "", data: null, error: "" };
 // OJO al tocar esto: aquí va TODO lo que el panel de filtros deja elegir. Si una clave se
 // queda fuera, el chip aparece en pantalla y la lista vuelve sin filtrar — o sea, el filtro
 // miente. Le pasó a `proveedor`. Hay un test que compara esta lista con FAC_FILTROS.
-const FAC_FILTROS = ["categoria", "subcategoria", "local", "empresa", "proveedor", "estado", "tipo", "q", "from", "to"];
+const FAC_FILTROS = ["categoria", "subcategoria", "local", "empresa", "proveedor", "estado", "tipo", "vinculo", "q", "from", "to"];
 function facQS(localForzado) {
   const qs = new URLSearchParams();
   FAC_FILTROS.forEach((k) => { if (FACF[k]) qs.set(k, FACF[k]); });
+  const albaranes = FACTAB === "albaranes";
+  qs.set("vista", albaranes ? "albaranes" : "facturas");
+  if (albaranes) {
+    qs.delete("tipo");
+    qs.delete("estado");
+  } else {
+    qs.delete("vinculo");
+  }
   if(FACF.fecha_tipo==='recepcion')qs.set('fecha_tipo','recepcion');
   // Al ver varios locales juntos, cada petición lleva el suyo (ver pidePorLocales).
   if (localForzado !== undefined) { if (localForzado) qs.set("local", localForzado); else qs.delete("local"); }
@@ -8421,7 +8429,8 @@ function facQS(localForzado) {
 function facRevisionQS(extra={}) {
  const qs=new URLSearchParams(extra);
  if(FACF.empresa)qs.set('empresa',FACF.empresa);
- if(FACF.tipo)qs.set('tipo',FACF.tipo);
+ if(FACTAB==='albaranes')qs.set('tipo','albaran');
+ else if(FACF.tipo)qs.set('tipo',FACF.tipo);
  const locales=viendoVarios()?localesDelAmbito():[localActualFE()].filter(Boolean);
  if(locales.length)qs.set('locales',locales.join(','));
  return qs.toString();
@@ -8504,15 +8513,15 @@ function facHeader() {
   // así que el rótulo lo dice aparte: una pantalla que suma dos locales sin decirlo se lee
   // como si fuera la de uno.
   const donde = amb ? nombreCortoLocal(amb) : viendoVarios() ? etiquetaAmbito() : "";
-  const pestanas = [["facturas", "Facturas"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"]]
+  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"]]
     .map(([v, t]) => `<button class="btn ${FACTAB === v ? "primary" : ""}" data-act="fac-tab" data-tab="${v}">${t}</button>`).join("");
-  // En la pestaña de Facturas, la misma fila lleva las pestañas, el buscador y las acciones.
-  const acciones = FACTAB !== "facturas" ? "" : `
+  const listado = FACTAB === "facturas" || FACTAB === "albaranes";
+  const acciones = !listado ? "" : `
     <div class="field filter-search"><label for="facQ">Buscar</label><input type="search" id="facQ" placeholder="Buscar proveedor, concepto, nº…" value="${esc(FACF.q)}"></div>
     <button class="btn" data-act="fac-filtros">${ic("filtro", 16)} Filtros${facFiltrosActivos().length ? `<span class="filter-count">${facFiltrosActivos().length}</span>` : ""}</button>
     ${['direccion','contabilidad'].includes(USER?.rol) ? '<button class="btn" data-act="fac-repaso-unico">Repaso del histórico</button><button class="btn" data-act="fac-calidad-lectura">Calidad de lectura</button>' : ''}
     `;
-  return `<div class="ph"><div class="eyebrow">Contabilidad</div>${contabilidadTitulo("Compras","Compras")}<div class="sub">Facturas y albaranes${donde ? ` · <b>${esc(donde)}</b>` : ""}</div></div><div class="fac-nav-actions"><div class="toolbar tabstrip">${pestanas}</div>${FACTAB==="facturas"?'<div class="fac-file-actions"><button class="btn primary" data-act="fac-subir">+ Subir</button><button class="btn" data-act="fac-export">Exportar</button></div>':""}</div>${acciones?`<div class="toolbar filter-toolbar">${acciones}</div>`:""}`;
+  return `<div class="ph"><div class="eyebrow">Contabilidad</div>${contabilidadTitulo("Compras","Compras")}<div class="sub">Facturas y albaranes${donde ? ` · <b>${esc(donde)}</b>` : ""}</div></div><div class="fac-nav-actions"><div class="toolbar tabstrip">${pestanas}</div>${listado?'<div class="fac-file-actions"><button class="btn primary" data-act="fac-subir">+ Subir</button><button class="btn" data-act="fac-export">Exportar</button></div>':""}</div>${acciones?`<div class="toolbar filter-toolbar">${acciones}</div>`:""}`;
 }
 
 // La cabecera de Productos. Es su propia pantalla, no una pestaña de Compras: sale de los
@@ -9446,7 +9455,7 @@ async function facNormalizarLocales() {
 // ── Filtros de facturas ─────────────────────────────────────────────────────
 // Los filtros viven en un panel lateral y su resumen se queda a la vista en forma de
 // chips: se puede saber qué se está mirando —y quitarlo— sin abrir nada.
-const FAC_TIPOS = [["factura", "Facturas"], ["albaran", "Albaranes"], ["ticket", "Tickets"], ["otro", "Otros"]];
+const FAC_TIPOS = [["factura", "Facturas"], ["ticket", "Tickets"], ["otro", "Otros"]];
 
 function facFiltrosActivos() {
   const fuera = [];
@@ -9459,8 +9468,8 @@ function facFiltrosActivos() {
   if (FACF.subcategoria) et("subcategoria", "Subcategoría: " + FACF.subcategoria);
   if (FACF.proveedor) et("proveedor", FACF.proveedor);
   if (FACF.empresa) et("empresa", FACF.empresa);
-  if (FACF.tipo) et("tipo", FACF.tipo.split(",").map((t) => (FAC_TIPOS.find((x) => x[0] === t) || [, t])[1]).join(", "));
-  if (FACF.estado) et("estado", FACF.estado === "pagada" ? "Pagadas" : FACF.estado === "automatico" ? "Pago automático" : "Pendientes");
+  if (FACTAB === "facturas" && FACF.tipo) et("tipo", FACF.tipo.split(",").map((t) => (FAC_TIPOS.find((x) => x[0] === t) || [, t])[1]).join(", "));
+  if (FACTAB === "facturas" && FACF.estado) et("estado", FACF.estado === "pagada" ? "Pagadas" : FACF.estado === "automatico" ? "Pago automático" : "Pendientes");
   return fuera;
 }
 
@@ -9478,7 +9487,7 @@ function facQuitarFiltro(k) {
   loadFacturas();
 }
 function facLimpiarFiltros() {
-  FACF = { ...FACF, categoria:"", subcategoria:"", empresa: "", estado: "", tipo: "", proveedor: "", from: "", to: "" };
+  FACF = { ...FACF, categoria:"", subcategoria:"", empresa: "", estado: "", tipo: "", vinculo: "", proveedor: "", from: "", to: "" };
   loadFacturas();
 }
 
@@ -9492,6 +9501,7 @@ async function facAbrirFiltros() {
 
   let catalogue;
   try { catalogue=(await apiRaw("/api/facturas/categorias")).catalogo || []; } catch(e) { toast("No se pudieron cargar las categorías. Inténtalo de nuevo."); return; }
+  const albaranes = FACTAB === "albaranes";
   const tipos = String(FACF.tipo || "").split(",").filter(Boolean);
   const cuerpo = `${categoryFilterHtml(catalogue,FACF)}
     <div class="drw-g"><span class="drw-gt">${ic("box", 15)} Proveedor</span>
@@ -9506,7 +9516,7 @@ async function facAbrirFiltros() {
         ${empresas.map((e) => `<option value="${esc(e)}" ${FACF.empresa === e ? "selected" : ""}>${esc(e)}</option>`).join("")}
       </select></div>` : ""}
 
-    <div class="drw-g"><span class="drw-gt">${ic("receipt", 15)} Tipo de documento</span>
+    ${albaranes ? "" : `<div class="drw-g"><span class="drw-gt">${ic("receipt", 15)} Tipo de documento</span>
       <div class="drw-pills" id="fTipos">${FAC_TIPOS.map(([v, l]) =>
         `<button class="drw-pill ${tipos.includes(v) ? "on" : ""}" data-tipo="${v}">${l}</button>`).join("")}</div>
     </div>
@@ -9517,7 +9527,7 @@ async function facAbrirFiltros() {
         <button class="drw-pill ${FACF.estado === "pendiente" ? "on" : ""}" data-estado="pendiente">Pendientes</button>
         <button class="drw-pill ${FACF.estado === "automatico" ? "on" : ""}" data-estado="automatico">Pago automático</button>
       </div>
-    </div>`;
+    </div>`}`;
 
   const ov = drawer("Filtros · Compras", cuerpo, {
     onLimpiar: d => { resetFilterDraft(d); },
@@ -9525,9 +9535,10 @@ async function facAbrirFiltros() {
       Object.assign(FACF,readCategoryFilters(d));
       FACF.proveedor = d.querySelector("#fProv").value || "";
       FACF.empresa = d.querySelector("#fEmp")?.value || "";
-      FACF.tipo = [...d.querySelectorAll("#fTipos .drw-pill.on")].map((b) => b.dataset.tipo).join(",");
-      const est = d.querySelector("#fEstados .drw-pill.on");
-      FACF.estado = est ? est.dataset.estado : "";
+      if (!albaranes) {
+        FACF.tipo = [...d.querySelectorAll("#fTipos .drw-pill.on")].map(b => b.dataset.tipo).join(",");
+        FACF.estado = d.querySelector("#fEstados .drw-pill.on")?.dataset.estado || "";
+      }
       d.cerrar();
       loadFacturas();
     },
@@ -9535,7 +9546,7 @@ async function facAbrirFiltros() {
 
   bindCategoryFilters(ov);
   // Pagada y pendiente se excluyen: encender una apaga la otra.
-  ov.querySelector("#fEstados").addEventListener("click", (e) => {
+  ov.querySelector("#fEstados")?.addEventListener("click", (e) => {
     const b = e.target.closest(".drw-pill"); if (!b) return;
     ov.querySelectorAll("#fEstados .drw-pill").forEach((x) => { if (x !== b) x.classList.remove("on"); });
   });
@@ -9560,7 +9571,9 @@ function facSumaTotales(resp) {
     pendientes: suma("pendientes"), porPagar: suma("por_pagar"),
     vencidas: suma("vencidas"), vencidoImporte: suma("vencido_importe"),
     semana: suma("semana"), semanaImporte: suma("semana_importe"),
-    albaranes: suma("albaranes"), albaranesImporte: suma("albaranes_importe") };
+    albaranes: suma("albaranes"), albaranesVinculados: suma("albaranes_vinculados"),
+    albaranesPendientes: suma("albaranes_pendientes"), albaranesPendientesImporte: suma("albaranes_pendientes_importe"),
+    albaranesPendientesSinImporte: suma("albaranes_pendientes_sin_importe") };
 }
 
 /**
@@ -9571,13 +9584,20 @@ function facSumaTotales(resp) {
 function facKpisHtml() {
   const t = FAC_TOT;
   if (!t) return `<div id="facKpis"></div>`;
+  if (FACTAB === "albaranes") {
+    const filtros = [["", "Todos"], ["pendiente", "Pendientes de facturar"], ["vinculado", "Vinculados a factura"]];
+    return `<div id="facKpis">
+      <div class="toolbar" role="group" aria-label="Estado de facturación">${filtros.map(([v, texto]) =>
+        `<button class="btn ${(FACF.vinculo || "") === v ? "primary" : ""}" data-act="fac-albaran-vinculo" data-vinculo="${v}" aria-pressed="${(FACF.vinculo || "") === v}">${texto}</button>`).join("")}</div>
+      ${facResumenAlbaranes(t.albaranesPendientes, t.albaranesVinculados, t.albaranesPendientesImporte, t.albaranesPendientesSinImporte)}
+    </div>`;
+  }
   const f = facFiltrosActivos();
   const incompleto=t.desgloseIncompleto>0;
   const distinto=t.desgloseDiferente>0;
   const notas=[];
   const soloFacturas=FACF.tipo==='factura';
   const etiqueta=soloFacturas ? (t.docs===1?"factura":"facturas") : (t.docs===1?"documento de compra":"documentos de compra");
-  if(t.albaranes)notas.push(`${num(t.albaranes)} ${t.albaranes===1?"albarán aparte":"albaranes aparte"} · importe indicado ${eur2(t.albaranesImporte)}`);
   if(incompleto)notas.push(`${num(t.desgloseIncompleto)} documentos sin base o IVA completos`);
   if(t.totalAusente)notas.push(`${num(t.totalAusente)} documentos sin importe total`);
   if(distinto)notas.push(`${num(t.desgloseDiferente)} documentos con diferencias entre base + IVA y total; comprobar ajustes u original`);
@@ -9586,6 +9606,13 @@ function facKpisHtml() {
     <b>${num(t.docs)}</b> ${etiqueta}${f.length ? " con estos filtros" : ""} · total${t.totalAusente?" disponible":""} <b class="tnum">${esc(eur2(t.total))}</b>
     <span style="opacity:.75">(base${incompleto?" disponible":""} ${esc(eur2(t.base))} · IVA${incompleto?" disponible":""} ${esc(eur2(t.iva))})</span>${notas.length?`<small class="fac-fecha-secundaria">${esc(notas.join(" · "))}</small>`:""}</p>`;
   return `<div id="facKpis">${linea}</div>`;
+}
+
+function facResumenAlbaranes(pendientes, vinculados, importe, sinImporte) {
+  return `<p class="mut"><b>${num(pendientes)}</b> pendientes de facturar · <b>${num(vinculados)}</b> vinculados a factura
+    ${pendientes > sinImporte ? `<small class="fac-fecha-secundaria">Importe indicado de entregas pendientes: <b class="tnum">${esc(eur2(importe))}</b></small>` : ""}
+    ${sinImporte ? `<small class="fac-fecha-secundaria">${num(sinImporte)} ${sinImporte === 1 ? "pendiente" : "pendientes"} sin importe indicado</small>` : ""}
+  </p>`;
 }
 
 /** Los avisos de coherencia guardados con la factura (base+IVA≠total, NIF raro, importe fuera de escala). */
@@ -9933,7 +9960,10 @@ async function facConfirmarAuditoria(id) {
 
 // Un vínculo no acredita que los importes coincidan ni que la conciliación esté completa.
 function facPillVinculo(f, compacto = false) {
-  if (!f.conciliado_con) return "";
+  if (f.tipo === "albaran" && f.albaran_vinculado === false) {
+    return `<span class="pill warn">Pendiente de facturar</span>`;
+  }
+  if (!f.albaran_vinculado && !f.conciliado_con) return "";
   const texto = f.tipo === "albaran" ? "Vinculado a factura" : "Con albaranes vinculados";
   return `<span class="pill"${compacto ? ' style="font-size:10px"' : ""} title="Hay documentos vinculados. Consulta en Conciliaciones si queda alguna diferencia por comprobar.">${texto}</span>`;
 }
@@ -9951,7 +9981,7 @@ function facTablaHtml(list) {
     f.tipo && f.tipo !== "factura" ? `<span class="pill" style="font-size:10px">${esc(f.tipo)}</span>` : "",
     f.revisar ? `<span class="pill warn" style="font-size:10px" title="${esc(facRevisarTxt(f).join(" · "))}">revisar</span>` : "",
     f.lineas_estado === "descuadre" && !facResumenDocumental(f) ? `<span class="pill warn" style="font-size:10px" title="El detalle leído no cuadra con la referencia del documento">descuadre</span>` : "",
-    facPillVinculo(f, true),
+    f.tipo !== "albaran" ? facPillVinculo(f, true) : "",
     // Gasto de toda la sociedad: el papel está archivado aquí, pero el importe se reparte entre
     // los locales de esa empresa al sumar. Sin la marca parecería un gasto de este local.
     f.reparto === "empresa" ? `<span class="pill" style="font-size:10px" title="Gasto de toda la empresa: al sumar por local se reparte entre los suyos">empresa</span>` : "",
@@ -9961,6 +9991,11 @@ function facTablaHtml(list) {
   // pone la barra de arriba. Y la base imponible no se mira de un barrido —se mira en la ficha
   // y en el 303—: la columna que importa es el total.
   const conLocal = !localActualFE();
+  const albaranes = FACTAB === "albaranes";
+  const fechaDocumento = albaranes ? "albarán" : "factura";
+  const estadoAlbaran = (f) => facPillVinculo(f) + (f.albaran_vinculado
+    ? ` <button class="linkbtn" data-act="fac-factura-vinculada" data-id="${esc(f.conciliado_con)}">Ver factura</button>`
+    : "");
   const fila = (f) => `<tr class="${FAC_SEL.has(f.id) ? "sel" : ""} facrow" data-act="fac-ficha" data-id="${f.id}">
     <td class="facsel"><input type="checkbox" data-facsel="${f.id}" ${FAC_SEL.has(f.id) ? "checked" : ""} aria-label="Seleccionar"></td>
     <td class="facthumb">${f.drive_url ? `<span class="thumb ph" data-thumb="${f.id}"></span>` : ""}</td>
@@ -9970,13 +10005,13 @@ function facTablaHtml(list) {
     <td><div class="t1">${esc(f.proveedor || "Sin proveedor")}</div>
       <div class="t2" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${esc(f.numero_factura || "sin número")}${marcas(f)}</div></td>
     ${conLocal ? `<td class="mut">${esc(nombreCortoLocal(f.local) || "")}</td>` : ""}
-    <td class="r tnum" style="white-space:nowrap"><b>${eur(f.total)}</b></td>
-    <td>${facPillPago(f)}</td>
+    ${f.tipo === "albaran" ? `<td class="r tnum" style="white-space:nowrap"><b>${f.total == null ? "—" : esc(eur2(f.total))}</b></td>` : `<td class="r tnum" style="white-space:nowrap"><b>${eur(f.total)}</b></td>`}
+    <td>${albaranes ? estadoAlbaran(f) : facPillPago(f)}</td>
     <td class="r mut" aria-hidden="true">${ic("chev", 15)}</td></tr>`;
   return `<div class="card p0"><div class="tw${list.length > 25 ? " alta" : ""}"><table class="tbl">
     <thead><tr><th class="facsel"><input type="checkbox" id="facSelAll" ${todasMarcadas ? "checked" : ""} aria-label="Seleccionar todas"></th>
     <th class="facthumb"></th>
-    <th><button class="fac-fecha-toggle" data-act="fac-fecha-tipo" title="Cambiar la fecha que ordena y filtra el periodo" aria-label="Ver por fecha de ${FACF.fecha_tipo==='recepcion'?'factura':'recepción'}">Fecha de ${FACF.fecha_tipo==='recepcion'?'recepción':'factura'} <span aria-hidden="true">⇄</span></button></th><th>Documento</th>${conLocal ? "<th>Local</th>" : ""}<th class="r">Total</th><th>Estado</th><th></th></tr></thead>
+    <th><button class="fac-fecha-toggle" data-act="fac-fecha-tipo" title="Cambiar la fecha que ordena y filtra el periodo" aria-label="Ver por fecha de ${FACF.fecha_tipo==='recepcion'?fechaDocumento:'recepción'}">Fecha de ${FACF.fecha_tipo==='recepcion'?'recepción':fechaDocumento} <span aria-hidden="true">⇄</span></button></th><th>Documento</th>${conLocal ? "<th>Local</th>" : ""}<th class="r">${albaranes ? "Importe del albarán" : "Total"}</th><th>${albaranes ? "Facturación" : "Estado"}</th><th></th></tr></thead>
     <tbody>${list.length?bandasDeMes(list, fila, conLocal ? 8 : 7, 30, facFechaPrincipal):`<tr><td colspan="${conLocal?8:7}" class="mut">Sin documentos con esos filtros y esta fecha.</td></tr>`}</tbody></table></div>${FAC_HAY_MAS?`<p class="fac-list-limit" role="status">Se muestran ${num(list.length)} de ${num((Number(FAC_TOT?.docs)||0)+(Number(FAC_TOT?.albaranes)||0))} documentos registrados. Acota el periodo o exporta para consultar el conjunto completo.</p>`:''}</div>${facBarraSeleccion()}`;
 }
 
@@ -9991,8 +10026,8 @@ function facBarraSeleccion() {
     <div style="flex:1"></div>
     ${/* Marcar el pago es LA acción de esta pantalla: llega el recibo del banco con diez
           facturas de un proveedor y hasta ahora había que abrir las diez fichas una a una. */""}
-    <button class="btn sm" data-act="fac-sel-pagar" data-pagado="1">Marcar pagadas</button>
-    <button class="btn sm" data-act="fac-sel-pagar" data-pagado="0">Marcar sin pagar</button>
+    ${FACTAB === "albaranes" ? "" : `<button class="btn sm" data-act="fac-sel-pagar" data-pagado="1">Marcar pagadas</button>
+    <button class="btn sm" data-act="fac-sel-pagar" data-pagado="0">Marcar sin pagar</button>`}
     <button class="btn sm" data-act="fac-sel-resumen">Ver totales</button>
     ${/* «Exportar» daba una hoja de cálculo. Lo que se manda al gestor —o lo que se guarda—
           son los papeles, así que eso es lo que hace ahora; los datos siguen a un botón. */""}
@@ -10056,6 +10091,13 @@ function facPintarSeleccion() {
 function facSelResumen() {
   const sel = FAC_LIST.filter((f) => FAC_SEL.has(f.id));
   if (!sel.length) return;
+  if (FACTAB === "albaranes") {
+    const pendientes = sel.filter(f => !f.albaran_vinculado);
+    modal("Albaranes seleccionados", facResumenAlbaranes(pendientes.length, sel.length - pendientes.length,
+      pendientes.reduce((n, f) => n + Math.round(Number(f.total || 0) * 100), 0) / 100,
+      pendientes.filter(f => f.total == null).length));
+    return;
+  }
   const suma = (k) => sel.reduce((s, f) => s + (Number(f[k]) || 0), 0);
   const porProveedor = {};
   for (const f of sel) { const k = f.proveedor || "—"; porProveedor[k] = (porProveedor[k] || 0) + (Number(f.total) || 0); }
@@ -10270,8 +10312,14 @@ function facEditorIva(ov,f) {
 function facAjustesFiscales(f) {
   return Number(f.recargo_equivalencia || 0) + Number(f.otros_cargos || 0) - Number(f.retencion || 0);
 }
-function facFicha(id) {
-  const f = (FAC_LIST || []).find((x) => String(x.id) === String(id)); if (!f) { toast("Factura no encontrada"); return; }
+async function facAbrirFacturaVinculada(id) {
+  try {
+    const f = await api("/api/facturas/documento/" + encodeURIComponent(id));
+    if (CURRENT === "facturas" && FACTAB === "albaranes") facFicha(id, f);
+  } catch (e) { toast(e.message); }
+}
+function facFicha(id, documento = null) {
+  const f = documento || (FAC_LIST || []).find((x) => String(x.id) === String(id)); if (!f) { toast("Factura no encontrada"); return; }
   const fld = (lab, key, type = "text", extra = "") => `<div class="field"><label>${lab}</label><input data-fic="${key}" type="${type}" value="${esc(f[key] == null ? "" : f[key])}" ${extra}></div>`;
   const fechaFld = `<div class="field"><label>Fecha</label>${dpField("ficFecha", f.fecha, "Sin fecha", { attr: 'data-fic="fecha"' })}</div>`;
   const tipoSel = `<div class="field"><label>Tipo</label><select data-fic="tipo">${["factura", "albaran", "ticket", "otro"].map((t) => `<option value="${t}" ${f.tipo === t ? "selected" : ""}>${cap(t)}</option>`).join("")}</select></div>`;
@@ -10281,7 +10329,7 @@ function facFicha(id) {
   // Lo que ya se sabía de esta factura y no se enseñaba: si está pagada o cuándo vence, si su
   // detalle no cuadra y si tiene documentos vinculados.
   const pills = [
-    facPillPago(f),
+    f.tipo !== "albaran" ? facPillPago(f) : "",
     facDistintivoAuditoria(f),
     f.tipo && f.tipo !== "factura" ? `<span class="pill">${esc(f.tipo)}</span>` : "",
     f.lineas_estado === "descuadre" && !facResumenDocumental(f) ? `<span class="pill warn" title="${esc(f.lineas_aviso || "El detalle leído no suma la base imponible")}">descuadre</span>` : "",
@@ -10581,23 +10629,25 @@ function facExport(seleccion = false) {
   const ids=[...FAC_SEL];
   const filtros=new URLSearchParams(facQS());
   const locales=visiblesFE(null,LOCALES);
-  const ov=modal('Exportar facturas','<div id="fxFlujo"></div>');
+  const albaranes=filtros.get('vista')==='albaranes';
+  const ov=modal(albaranes?'Exportar albaranes':'Exportar facturas','<div id="fxFlujo"></div>');
   ov.querySelector('.modal').classList.add('campaign-modal');
   const flujo=marketingPasos(ov.querySelector('#fxFlujo'),['Qué quieres exportar','Formato de descarga','Revisar y descargar']);
-  flujo.cuerpos[0].innerHTML=`<div class="field"><label for="fxAlcance">Documentos</label><select id="fxAlcance"><option value="filtro">Los que coinciden con los filtros</option>${ids.length?`<option value="seleccion" ${seleccion?'selected':''}>Solo las ${ids.length} facturas seleccionadas</option>`:''}</select></div><div id="fxFiltros"><div class="field"><label for="fxLocal">Local</label><select id="fxLocal"><option value="">Todos los locales permitidos</option>${[...new Set([...locales,...(filtros.get('local')?[filtros.get('local')]:[])])].map(l=>`<option value="${esc(l)}" ${filtros.get('local')===l?'selected':''}>${esc(l)}</option>`).join('')}</select></div><div class="promo-pair"><div class="field"><label for="fxDesde">Desde</label><input id="fxDesde" type="date" value="${esc(filtros.get('from')||'')}"></div><div class="field"><label for="fxHasta">Hasta</label><input id="fxHasta" type="date" value="${esc(filtros.get('to')||'')}"></div></div><p class="mut">Se mantienen los demás filtros de la lista. Estas fechas y local solo afectan a la descarga.</p></div>`;
+  flujo.cuerpos[0].innerHTML=`<div class="field"><label for="fxAlcance">Documentos</label><select id="fxAlcance"><option value="filtro">Los que coinciden con los filtros</option>${ids.length?`<option value="seleccion" ${seleccion?'selected':''}>Solo los ${ids.length} documentos seleccionados</option>`:''}</select></div><div id="fxFiltros"><div class="field"><label for="fxLocal">Local</label><select id="fxLocal"><option value="">Todos los locales permitidos</option>${[...new Set([...locales,...(filtros.get('local')?[filtros.get('local')]:[])])].map(l=>`<option value="${esc(l)}" ${filtros.get('local')===l?'selected':''}>${esc(l)}</option>`).join('')}</select></div><div class="promo-pair"><div class="field"><label for="fxDesde">Desde</label><input id="fxDesde" type="date" value="${esc(filtros.get('from')||'')}"></div><div class="field"><label for="fxHasta">Hasta</label><input id="fxHasta" type="date" value="${esc(filtros.get('to')||'')}"></div></div><p class="mut">Se mantienen los demás filtros de la lista. Estas fechas y local solo afectan a la descarga.</p></div>`;
   flujo.cuerpos[1].innerHTML='<div class="field"><label for="fxFormato">Formato</label><select id="fxFormato"><option value="csv">Hoja de cálculo (CSV)</option><option value="zip">Documentos originales (ZIP)</option></select></div><p id="fxAyuda" class="promo-note"></p>';
   flujo.cuerpos[2].innerHTML='<div id="fxResumen" class="promo-note" aria-live="polite"></div><p id="fxError" role="alert"></p><div class="promo-actions"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="fxDescargar">Descargar CSV</button></div>';
   const valor=id=>ov.querySelector(id).value;
   const query=()=>{const q=new URLSearchParams(filtros);for(const [id,k] of [['#fxLocal','local'],['#fxDesde','from'],['#fxHasta','to']]){const v=valor(id);if(v)q.set(k,v);else q.delete(k);}return q.toString();};
-  const etiquetas={local:'Local',from:'Desde',to:'Hasta',categoria:'Categoría',subcategoria:'Subcategoría',empresa:'Empresa',proveedor:'Proveedor',estado:'Estado',tipo:'Tipo',q:'Búsqueda'};
+  const etiquetas={local:'Local',from:'Desde',to:'Hasta',categoria:'Categoría',subcategoria:'Subcategoría',empresa:'Empresa',proveedor:'Proveedor',estado:'Estado',tipo:'Tipo',vinculo:'Facturación',q:'Búsqueda'};
   const pintar=()=>{
     const sel=valor('#fxAlcance')==='seleccion';
     ov.querySelector('#fxFiltros').hidden=sel;
     const formato=ov.querySelector('#fxFormato');formato.querySelector('[value="zip"]').disabled=!sel;
     if(!sel && formato.value==='zip')formato.value='csv';
-    ov.querySelector('#fxAyuda').textContent=formato.value==='zip'?'Descarga los originales disponibles de las facturas seleccionadas. Se avisará si falta algún archivo.':'Exporta los datos para abrirlos en una hoja de cálculo. Para descargar originales, selecciona las facturas en la lista y elige ZIP.';
-    const datos=[...new URLSearchParams(query())];
-    ov.querySelector('#fxResumen').innerHTML=sel?`<p><b>${ids.length} facturas seleccionadas</b>. Se exportarán esas mismas, sin aplicar los filtros de fecha o local de este modal.</p>`:`<p><b>Todas las facturas que coincidan con estos filtros</b>, incluidas las que no estén visibles en la página actual.</p>${datos.length?`<dl class="promo-review">${datos.map(([k,v])=>`<div><dt>${esc(etiquetas[k]||k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`:'<p>Sin filtros adicionales: todos los documentos a los que tienes acceso.</p>'}`;
+    ov.querySelector('#fxAyuda').textContent=formato.value==='zip'?'Descarga los originales disponibles de los documentos seleccionados. Se avisará si falta algún archivo.':'Exporta los datos para abrirlos en una hoja de cálculo. Para descargar originales, selecciona los documentos en la lista y elige ZIP.';
+    const datos=[...new URLSearchParams(query())].filter(([k])=>k!=='vista').map(([k,v])=>[k,
+      k==='vinculo'?(v==='vinculado'?'Vinculados a factura':'Pendientes de facturar'):v]);
+    ov.querySelector('#fxResumen').innerHTML=sel?`<p><b>${ids.length} documentos seleccionados</b>. Se exportarán esos mismos, sin aplicar los filtros de fecha o local de este modal.</p>`:`<p><b>Todos los documentos que coincidan con estos filtros</b>, incluidas las que no estén visibles en la página actual.</p>${datos.length?`<dl class="promo-review">${datos.map(([k,v])=>`<div><dt>${esc(etiquetas[k]||k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`:'<p>Sin filtros adicionales: todos los documentos a los que tienes acceso.</p>'}`;
     ov.querySelector('#fxDescargar').textContent=formato.value==='zip'?'Descargar ZIP':'Descargar CSV';
   };
   ov.addEventListener('change',pintar);pintar();
@@ -11356,7 +11406,7 @@ async function loadFacturas() {
     // La tabla no espera a los informes anuales ni a los documentos sin asignar.
     // Capturamos las consultas antes de esperar: otro filtro puede cambiar el ámbito.
     const pendientesCarga = apiOptional("/api/facturas/pendientes?"+facRevisionQS());
-    const estadisticasCarga = (viendoVarios() || facFiltrosActivos().length || FACF.q)
+    const estadisticasCarga = (tab === "albaranes" || viendoVarios() || facFiltrosActivos().length || FACF.q)
       ? Promise.resolve(null)
       : apiOptional("/api/facturas/stats" + (FACF.local ? "?local=" + encodeURIComponent(FACF.local) : ""));
     const [lst, empresas] = await Promise.all([
@@ -11395,6 +11445,7 @@ async function loadFacturas() {
 // `ir` = true cuando se llama desde OTRA pantalla (Productos): hay que cambiar de vista, no
 // solo de pestaña, o se pintaría Compras dejando el menú marcando donde no se está.
 function facTab(tab, ir = false) {
+  if (FACTAB !== tab) FAC_SEL.clear();
   FACTAB = tab;
   if (ir && CURRENT !== "facturas") return go("facturas");
   escribirUrl("facturas", tab);
@@ -19435,6 +19486,7 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-recepcion-revision") facRevisionRecepcion(t.getAttribute("data-id"));
   else if (act === "fac-recepcion-reintentar") facReintentarRecepcion(t.getAttribute("data-id"));
   else if (act === "fac-tab") facTab(t.getAttribute("data-tab"));
+  else if (act === "fac-albaran-vinculo") { FACF.vinculo = t.dataset.vinculo; loadFacturas(); }
   else if (act === "fac-loc-add") facLocAdd();
   else if (act === "fac-loc-del") facLocDel(t.getAttribute("data-local"));
   else if (act === "fac-mail-add") facMailAdd();
@@ -19442,6 +19494,7 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-grp-add") facGrpAdd();
   else if (act === "fac-grp-del") facGrpDel(t.getAttribute("data-id"));
   else if (act === "fac-303") fac303();
+  else if (act === "fac-factura-vinculada") facAbrirFacturaVinculada(t.dataset.id);
   else if (act === "fac-ficha") facFicha(t.getAttribute("data-id"));
   else if (act === "fac-export") facExport();
   else if (act === "fac-filtros") facAbrirFiltros();
@@ -19740,7 +19793,10 @@ requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh"]).the
     const d = vistaDeUrl();
     if (!d.vista || !puedeVer(d.vista)) return;
     marketingRestaurarRuta(d.vista, d.sub);
-    if (d.vista === "facturas" && d.sub) FACTAB = d.sub;
+    if (d.vista === "facturas" && d.sub && FACTAB !== d.sub) {
+      FAC_SEL.clear();
+      FACTAB = d.sub;
+    }
     if (d.vista !== CURRENT || ["facturas","campanas","promos","fidelizacion","conversaciones"].includes(d.vista)) go(d.vista, { desdeUrl: true });
   });
 }).catch(() => { /* requireRole ya redirige a /login.html */ });
