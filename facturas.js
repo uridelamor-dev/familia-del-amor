@@ -14,7 +14,7 @@ import { completarNifConocido } from './src/modules/facturas/nif-conocido.js';
 import {guardarIvaLeido} from './src/modules/facturas/iva.js';
 import {sincronizarArchivo,reintentarArchivos} from './src/modules/facturas/drive-sync.js';
 import {esAdjuntoDecorativo,tipoInformativo} from './src/modules/facturas/clasificacion.js';
-import {pagoPorEmpresa} from './src/modules/facturas/pago-empresa.js';
+import {condicionPagoProveedor, periodoPago} from './src/modules/facturas/pago-empresa.js';
 import { carpetaDocumento, carpetaDrive, claveCarpetaDrive, empresaDrive, nombreArchivo, moverVerificado, ALIAS_NOMBRE_DRIVE, extensionArchivoDrive, renombrarArchivoDrive, idArchivoDrive } from "./src/modules/facturas/archivo-drive.js";
 import { sincronizarAnuales as sincronizarAnualesBase, archivarHistoricos } from "./src/modules/facturas/sheets-anuales.js";
 import { fetchFactura as fetch } from "./src/modules/facturas/red.js";
@@ -346,7 +346,7 @@ export async function condicionesDePago(dbGet, proveedor, empresa = "") {
         ORDER BY (empresa <> '') DESC LIMIT 1`, [clave, String(empresa || "")]);
     return r ? { dias: r.dias, dia_pago: r.dia_pago, modo: r.modo || "dias",
       meses_despues: r.meses_despues, domiciliado: !!Number(r.domiciliado),
-      empresa: r.empresa || "", general: !r.empresa } : pagoPorEmpresa(empresa);
+      empresa: r.empresa || "", general: !r.empresa } : condicionPagoProveedor(proveedor,empresa);
   } catch { return null; }
 }
 
@@ -867,16 +867,21 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const enDuda = sospecha && sospecha.veredicto === "duda" ? sospecha : null;
   // Cuándo hay que pagarla: manda lo que ponga el papel y, si no dice nada, lo pactado con el
   // proveedor. Si no hay ninguna de las dos, se queda sin fecha — y eso se ve en «Pagos».
+  const condicion = await condicionesDePago(dbGet, datos.proveedor, empresa);
+  const periodo = periodoPago({...datos,empresa,creado_en:new Date().toISOString()});
+  const mes = periodo.mes;
+  const pagoRevision = datos.tipo==='factura' && condicion?.modo==='mensual' &&
+    /^\d{4}-\d{2}-0[1-5]$/.test(datos.fecha||'') && !datos.periodo_facturado
+    ? 'Factura del día 1 al 5 sin periodo acreditado' : null;
   const venc = calcularVencimiento({
-    fecha: datos.fecha, vencimientoLeido: datos.vencimiento,
-    // Con la EMPRESA: el mismo proveedor puede tener condiciones distintas en cada una.
-    condiciones: await condicionesDePago(dbGet, datos.proveedor, empresa),
+    fecha: datos.tipo==='factura' && condicion?.modo==='mensual' && mes ? mes+'-15' : datos.fecha,
+    vencimientoLeido: datos.vencimiento, condiciones: datos.tipo==='ticket' ? null : condicion,
   });
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal,
-      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, sheet_synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
+      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, sheet_synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
     [local, empresa, datos.tipo, datos.fecha, datos.numero_factura, datos.proveedor,
      datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, sheetId, fileHash, canal,
@@ -885,7 +890,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
      coher.avisos.length ? JSON.stringify(textosDe(coher.avisos)) : null,
      venc.vencimiento, venc.origen,
      datos._pistasFecha ? JSON.stringify(datos._pistasFecha) : null,
-     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento"]
+     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision]
   );
   if (enDuda) console.warn(`[Facturas] posible duplicado de #${enDuda.contra.id}: ${resumenMotivos(enDuda.motivos)}`);
   const facturaId = ins?.id;

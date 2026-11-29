@@ -93,9 +93,10 @@ export function registrarBancos(app,{pool,auth}) {
   if(!m||!f)throw error('Movimiento o factura no encontrados.',404);
   if(!propuestas(m,[f]).length)throw error('Debe coincidir la empresa y el importe completo de una factura válida.');
   if((await c.query('SELECT id FROM banco_conciliaciones WHERE movimiento_id=$1 OR factura_id=$2',[m.id,f.id])).rows.length)throw error('Ya hay una conciliación. Actualiza antes de continuar.',409);
-  const anterior={pagado:f.pagado,fecha_pago:f.fecha_pago,pago_origen:f.pago_origen,pago_automatico:f.pago_automatico};
+  const anterior={pagado:f.pagado,fecha_pago:f.fecha_pago,pago_origen:f.pago_origen,pago_automatico:f.pago_automatico,pago_medio:f.pago_medio,pago_justificante:f.pago_justificante,pago_registrado_por:f.pago_registrado_por,pago_revision:f.pago_revision};
   await c.query('INSERT INTO banco_conciliaciones(movimiento_id,factura_id,pago_anterior,autor) VALUES($1,$2,$3,$4)',[m.id,f.id,JSON.stringify(anterior),req.user.username]);
-  await c.query("UPDATE facturas SET pagado=1,fecha_pago=$2,pago_origen='banco',pago_automatico=0 WHERE id=$1",[f.id,m.fecha]);
+  await c.query(`UPDATE facturas SET pagado=1,fecha_pago=$2,pago_origen='banco',pago_medio='banco',
+    pago_justificante=$3,pago_registrado_por=$4,pago_revision=NULL WHERE id=$1`,[f.id,m.fecha,'Movimiento bancario #'+m.id,req.user.username]);
   await c.query("UPDATE banco_movimientos SET categoria='Pago a proveedor',revisado=true WHERE id=$1",[m.id]);
   await auditar(c,'conciliar',m.id,req.user.username,{factura_id:f.id});return {};
  })));
@@ -106,7 +107,9 @@ export function registrarBancos(app,{pool,auth}) {
   const m=(await c.query('SELECT fecha::text FROM banco_movimientos WHERE id=$1',[id])).rows[0];
   const restaurar=f&&f.pago_origen==='banco'&&Number(f.pagado)===1&&f.fecha_pago===m.fecha;
   const p=x.pago_anterior;
-  if(restaurar)await c.query('UPDATE facturas SET pagado=$2,fecha_pago=$3,pago_origen=$4,pago_automatico=$5 WHERE id=$1',[f.id,p.pagado,p.fecha_pago,p.pago_origen,p.pago_automatico]);
+  if(restaurar)await c.query(`UPDATE facturas SET pagado=$2,fecha_pago=$3,pago_origen=$4,pago_automatico=$5,
+    pago_medio=$6,pago_justificante=$7,pago_registrado_por=$8,pago_revision=$9 WHERE id=$1`,
+    [f.id,p.pagado,p.fecha_pago,p.pago_origen,p.pago_automatico,p.pago_medio??null,p.pago_justificante??null,p.pago_registrado_por??null,p.pago_revision??null]);
   await c.query('DELETE FROM banco_conciliaciones WHERE id=$1',[x.id]);
   await c.query("UPDATE banco_movimientos SET categoria='Por revisar',revisado=false WHERE id=$1",[id]);
   await auditar(c,'desconciliar',id,req.user.username,{factura_id:x.factura_id,restaurado:!!restaurar});return {advertencia:restaurar?null:'La factura había cambiado después; se ha conservado su estado actual.'};

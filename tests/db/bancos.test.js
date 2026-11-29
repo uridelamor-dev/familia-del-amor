@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
+import {PAGOS_FASE1_SCHEMA} from '../../src/modules/facturas/pagos-fase1.js';
 import {BANCOS_SCHEMA,registrarBancos,crearRecordatorioBancos} from '../../src/modules/bancos/servicio.js';
 test('bancos SQL: importación idempotente, conciliación confirmada, reversión y recordatorio persistente',async t=>{
  if(!await disponible())return t.skip(motivoSalto());const db=await conEsquema();
@@ -9,6 +10,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  await db.raw('CREATE TABLE facturas_locales(local TEXT,empresa TEXT)');
  await db.raw("INSERT INTO facturas_locales VALUES('Girona','Empresa A'),('Lloret','Empresa B')");
  await db.raw('CREATE TABLE facturas(id SERIAL PRIMARY KEY,empresa TEXT,proveedor TEXT,nif TEXT,numero_factura TEXT,total NUMERIC,fecha TEXT,tipo TEXT,dup_estado TEXT,dup_de INTEGER,pagado INTEGER DEFAULT 0,fecha_pago TEXT,pago_origen TEXT,pago_automatico INTEGER DEFAULT 0)');
+ await db.raw(PAGOS_FASE1_SCHEMA);
  await db.raw("INSERT INTO facturas(empresa,proveedor,numero_factura,total,fecha) VALUES('Empresa A','Proveedor','FAC1001',15,'2026-10-01'),('Empresa B','Proveedor','FAC1002',15,'2026-10-01')");
  const pool={query:db.raw,connect:async()=>({query:db.raw,release(){}})},rutas={};let roles;
  registrarBancos({get:(p,a,h)=>rutas['GET '+p]=h,post:(p,a,h)=>rutas['POST '+p]=h},{pool,auth:r=>(roles=r,()=>{})});
@@ -20,7 +22,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const texto='Fecha;Concepto;Importe;Saldo\n02/10/2026;Pago FAC1001;-15,00;200,00\n03/10/2026;Ingreso;50,00;250,00',mapa={separador:';',fecha:0,concepto:1,importe:2,saldo:3,decimal:',',formatoFecha:'dmy'};
  const body={texto,mapa,cuenta_id:a.id,mes:'2026-10',archivo:'extracto.csv'};
  const p=await call('POST','/previsualizar',body);assert.equal(p.nuevos,2);
- assert.equal((await db.raw('SELECT count(*) AS n FROM banco_movimientos')).rows[0].n,'0');
+ assert.equal(Number((await db.raw('SELECT count(*) AS n FROM banco_movimientos')).rows[0].n),0);
  assert.equal((await call('POST','/confirmar',{id:p.id,completo:true})).nuevos,2);
  assert.equal((await call('POST','/confirmar',{id:p.id})).nuevos,2);
  const p2=await call('POST','/previsualizar',{...body,archivo:'otro-nombre.csv'});assert.equal(p2.duplicados,2);
@@ -32,6 +34,8 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/conciliar',{movimiento_id:m.id,factura_id:2})).code,400);
  assert.equal((await call('POST','/conciliar',{movimiento_id:m.id,factura_id:1})).code,200);
  assert.equal((await db.raw('SELECT pagado FROM facturas WHERE id=1')).rows[0].pagado,1);
+ const registrado=(await db.raw('SELECT pago_medio,pago_justificante,pago_registrado_por FROM facturas WHERE id=1')).rows[0];
+ assert.equal(registrado.pago_medio,'banco');assert.equal(registrado.pago_justificante,'Movimiento bancario #'+m.id);assert.equal(registrado.pago_registrado_por,'Silvia');
  assert.equal((await call('POST','/conciliar',{movimiento_id:m.id,factura_id:1})).code,409);
  assert.equal((await call('POST','/desconciliar',{id:m.id})).code,200);
  assert.equal((await db.raw('SELECT pagado FROM facturas WHERE id=1')).rows[0].pagado,0);

@@ -64,7 +64,8 @@ import {normalizarCentroBlanes} from "./src/modules/facturas/centro-blanes.js";
 import {ajustesFiscales} from './src/modules/facturas/ajustes-fiscales.js';
 import {IVA_SCHEMA,validarIva,repasarIva,porcentajeDeIvaValidado} from './src/modules/facturas/iva.js';
 import {DRIVE_SYNC_SCHEMA,configurarBloqueoDrive,marcarNombreDriveProveedor} from './src/modules/facturas/drive-sync.js';
-import {periodoPago, aplicarPagosEmpresa, pagoPorEmpresa} from './src/modules/facturas/pago-empresa.js';
+import {periodoPago, condicionPagoProveedor, reglaPagoEnLista, planPagoEmpresa} from './src/modules/facturas/pago-empresa.js';
+import {PAGOS_FASE1_SCHEMA, cargoPrevisible, datosPagoManual, documentoDePago} from './src/modules/facturas/pagos-fase1.js';
 import { configurarBloqueoSheets, planAnuales, avisoAnualesUnaVez } from "./src/modules/facturas/sheets-anuales.js";
 import { conocimientoCartas } from "./src/modules/messaging/sara-cartas-conocimiento.js";
 import { condicionesPromociones, ADJUNTOS_SCHEMA } from "./src/modules/messaging/sara-promociones.js";
@@ -1138,6 +1139,7 @@ async function initDB() {
     `);
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_automatico INTEGER NOT NULL DEFAULT 0");
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_origen TEXT");
+    await client.query(PAGOS_FASE1_SCHEMA);
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS periodo_facturado TEXT");
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS periodo_origen TEXT");
     // El RECIBO MENSUAL, que es como paga la mayoría: «todo lo que me facture en julio me lo
@@ -3229,11 +3231,6 @@ async function facturasQueryCategorias(query) {
   return {...query,proveedores_categoria:await proveedoresDeCategorias(cats,subs)};
 }
 
-let actualizacionPagosEmpresa = null;
-function actualizarPagosEmpresa() {
-  if(!actualizacionPagosEmpresa) actualizacionPagosEmpresa=aplicarPagosEmpresa({dbAll,dbRun},instanteMadrid(new Date()).fecha).finally(()=>{actualizacionPagosEmpresa=null;});
-  return actualizacionPagosEmpresa;
-}
 async function actualizarCuadreVisibleTickets(filas) {
   const tickets=filas.filter(f=>f.tipo==='ticket' && f.lineas_estado==='descuadre' && !leerCargosBase(f.cargos_base).length);
   if (!tickets.length) return;
@@ -3256,7 +3253,6 @@ app.get("/api/facturas", requireAuth(["direccion", "contabilidad"]), async (req,
     const { where, params } = facturasWhere(await facturasQueryCategorias(query));
     const LIMITE = 500;
     const hoyMad = instanteMadrid(new Date()).fecha;
-    if (query.vista !== "albaranes") await actualizarPagosEmpresa();
     // Totales y lista son lecturas independientes, después de actualizar pagos.
     // La lista no se entrega hasta comprobar también la vigencia de sus distintivos.
     const filasCarga = dbAll(listadoFacturasSQL({where,orden:criterioFechaCompras(query).orden,limite:LIMITE}), params).then(async rows => {
@@ -3313,7 +3309,7 @@ registrarMemoria(app,{auth:requireAuth(['direccion','contabilidad']),dbAll,dbGet
 app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const antes = await dbGet("SELECT * FROM facturas WHERE id = ?", [req.params.id]);
-    const allowed = ["proveedor", "nif", "concepto", "fecha", "numero_factura", "tipo", "base_imponible", "porcentaje_iva", "cuota_iva", "total", "recargo_equivalencia", "retencion", "otros_cargos", "local", "empresa", "pagado", "periodo_facturado", "vencimiento", "lineas_iva_incluido", "cargos_base"];
+    const allowed = ["proveedor", "nif", "concepto", "fecha", "numero_factura", "tipo", "base_imponible", "porcentaje_iva", "cuota_iva", "total", "recargo_equivalencia", "retencion", "otros_cargos", "local", "empresa", "periodo_facturado", "vencimiento", "lineas_iva_incluido", "cargos_base"];
     if(req.body.lineas_iva_incluido !== undefined && (typeof req.body.lineas_iva_incluido !== 'boolean' || req.body.confirmar_iva_lineas !== true))
       return res.status(400).json({ok:false,error:'Confirma en el original si los precios incluyen IVA.'});
     if(!vencimientoManualValido(req.body.vencimiento))return res.status(400).json({ok:false,error:'Introduce una fecha de vencimiento válida.'});
@@ -3363,9 +3359,22 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
     }
     if(!sets.length&&(reglaLocal||req.body.confirmar_avisos===true))sets.push('id=id');
     if (!sets.length) return res.json({ ok: true });
-    if(req.body.pagado !== undefined) sets.push("pago_origen='manual'", "pago_automatico=0");
-    if(req.body.periodo_facturado !== undefined) sets.push("periodo_origen='manual'");
-    if(req.body.vencimiento !== undefined) { sets.push('vencimiento_origen=?'); vals.push(origenVencimientoEditado(antes,req.body.vencimiento)); }
+
+    if(req.body.periodo_facturado !== undefined) {
+      sets.push("periodo_origen='manual'");
+      if(antes.pago_revision?.startsWith('Factura del día 1 al 5') && req.body.periodo_facturado) sets.push('pago_revision=NULL');
+      if(!antes.pagado && req.body.vencimiento===undefined && !vencimientoFijado(antes) && antes.tipo==='factura') {
+        const c=await condicionesDePago(dbGet,req.body.proveedor||antes.proveedor,req.body.empresa||antes.empresa);
+        const mes=periodoPago({...antes,...req.body,periodo_origen:'manual'}).mes;
+        const v=calcularVencimiento({fecha:c?.modo==='mensual'&&mes?mes+'-15':req.body.fecha||antes.fecha,condiciones:c});
+        sets.push('vencimiento=?','vencimiento_origen=?'); vals.push(v.vencimiento,v.origen);
+      }
+    }
+    if(req.body.vencimiento !== undefined) {
+      const origen=origenVencimientoEditado(antes,req.body.vencimiento);
+      sets.push('vencimiento_origen=?'); vals.push(origen);
+      if(origen==='manual' && antes.pago_revision && !(req.body.periodo_facturado && antes.pago_revision.startsWith('Factura del día 1 al 5'))) sets.push('pago_revision=NULL');
+    }
     vals.push(req.params.id);
     const client=await pool.connect();
     try{
@@ -3540,7 +3549,6 @@ async function facturasCsv(req, res) {
 
 app.get("/api/facturas/export.csv", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    if (req.query.vista !== "albaranes") await actualizarPagosEmpresa();
     await facturasCsv(req, res); } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 app.post("/api/facturas/export.csv", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
@@ -3652,15 +3660,35 @@ app.post("/api/facturas/reconstruir-maestro", requireAuth(["direccion", "contabi
 });
 
 app.patch("/api/facturas/:id/pago", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id) || id<=0) return res.status(400).json({ok:false,error:"Compra no válida"});
   try {
-    const { id } = req.params;
-    const row = await dbGet("SELECT id, pagado FROM facturas WHERE id = ?", [id]);
-    if (!row) return res.status(404).json({ ok: false, error: "Factura no encontrada" });
-    const nuevoPagado = row.pagado ? 0 : 1;
-    const fechaPago   = nuevoPagado ? hoyISO() : null;
-    await dbRun("UPDATE facturas SET pagado = ?, fecha_pago = ?, pago_origen='manual', pago_automatico=0 WHERE id = ?", [nuevoPagado, fechaPago, id]);
-    res.json({ ok: true, pagado: nuevoPagado, fecha_pago: fechaPago });
-  } catch (e) { res.json({ ok: false, error: e.message }); }
+    const row=await dbGet(`SELECT id,local,pagado,pago_origen,xmin::text AS version
+      FROM facturas WHERE id=? AND NOT EXISTS (
+        SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025) AND
+        (r.resultado->>'facturaId'=facturas.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=facturas.file_hash)))`,[id]);
+    if(!row) return res.status(404).json({ok:false,error:"Compra no encontrada"});
+    if(!puedeAccederLocal(req,row.local)) return res.status(403).json({ok:false,error:"Sin acceso a este local"});
+    if(row.pago_origen==='banco') return res.status(409).json({ok:false,error:"El pago conciliado se modifica desde Bancos."});
+    const hoy=instanteMadrid(new Date()).fecha;
+    const pagado=req.body?.pagado ?? !row.pagado;
+    if(typeof pagado!=='boolean') return res.status(400).json({ok:false,error:"Estado de pago no válido"});
+    let detalle;
+    if(pagado){
+      try { detalle=datosPagoManual(req.body||{},hoy); }
+      catch(e){ return res.status(400).json({ok:false,error:e.message}); }
+    }
+    const quien=req.user.username||req.user.nombre;
+    const guardada=await dbGet(`UPDATE facturas SET pagado=?,fecha_pago=?,pago_origen='manual',
+      pago_medio=?,pago_justificante=?,pago_registrado_por=?,pago_revision=NULL
+      WHERE id=? AND xmin::text=? RETURNING pagado,fecha_pago`,
+      [Number(pagado),detalle?.fecha??null,detalle?.medio??null,detalle?.justificante??null,quien,id,row.version]);
+    if(!guardada) return res.status(409).json({ok:false,error:"El pago cambió. Abre la ficha de nuevo."});
+    res.json({ok:true,...guardada});
+  } catch(e) {
+    console.error('[facturas] pago individual:',e.message);
+    res.status(500).json({ok:false,error:"No se pudo actualizar el pago"});
+  }
 });
 
 /**
@@ -3679,12 +3707,22 @@ app.post("/api/facturas/pago-lote", requireAuth(["direccion", "contabilidad"]), 
     const pagado = req.body?.pagado ? 1 : 0;
     // La fecha de pago se pone al marcar y se borra al desmarcar: dejarla puesta en una que
     // vuelve a estar pendiente diría que se pagó un día que no se pagó.
-    const fechaPago = pagado ? hoyISO() : null;
+    let detalle;
+    if(pagado) {
+      try { detalle=datosPagoManual(req.body||{},instanteMadrid(new Date()).fecha); }
+      catch(e){ return res.status(400).json({ok:false,error:e.message}); }
+    }
     // Solo las que pueda tocar: un encargado no marca las de otro establecimiento.
-    const suyas = await dbAll(`SELECT id, local FROM facturas WHERE id = ANY(?)`, [ids]);
+    const suyas = await dbAll(`SELECT id, local FROM facturas WHERE id = ANY(?)
+      AND COALESCE(pago_origen,'')<>'banco' AND NOT EXISTS (
+        SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025) AND
+        (r.resultado->>'facturaId'=facturas.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=facturas.file_hash)))`, [ids]);
     const permitidas = suyas.filter((f) => puedeAccederLocal(req, f.local)).map((f) => f.id);
     if (!permitidas.length) return res.status(403).json({ ok: false, error: "No puedes tocar esos documentos" });
-    await dbRun(`UPDATE facturas SET pagado = ?, fecha_pago = ?, pago_origen='manual', pago_automatico=0 WHERE id = ANY(?)`, [pagado, fechaPago, permitidas]);
+    await dbRun(`UPDATE facturas SET pagado=?,fecha_pago=?,pago_origen='manual',pago_medio=?,
+      pago_justificante=?,pago_registrado_por=?,pago_revision=NULL
+      WHERE id=ANY(?) AND COALESCE(pago_origen,'')<>'banco' AND pagado IS DISTINCT FROM ?`,
+      [pagado,detalle?.fecha??null,detalle?.medio??null,detalle?.justificante??null,req.user.username||req.user.nombre,permitidas,pagado]);
     res.json({ ok: true, tocadas: permitidas.length, pagado });
   } catch (e) {
     console.error("[facturas] pago en lote:", e.message);
@@ -4494,7 +4532,6 @@ app.get("/api/facturas/empresas", requireAuth(["direccion", "contabilidad"]), as
 
 app.get("/api/facturas/stats", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    await actualizarPagosEmpresa();
     const año = req.query.año || new Date().getFullYear();
     // Ámbito de establecimiento: el del selector del panel (?local=), salvo que el usuario
     // tenga uno fijado (encargado), que manda siempre. Sin ámbito = todo el grupo.
@@ -6696,34 +6733,30 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
 // se decida si están repetidas, ni cuentan en los totales ni se pagan.
 app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    await actualizarPagosEmpresa();
     const locales = localesScope(req);
-    const prevision = await dbAll(`SELECT id, local, empresa, proveedor, fecha, creado_en, periodo_facturado, periodo_origen,
-      numero_factura, total::float AS total, vencimiento, pagado, pago_automatico, pago_origen, fecha_pago
-      FROM facturas WHERE ${SIN_DUDAS} AND ${SIN_ALBARANES} ${locales.length ? "AND local = ANY(?)" : ""}
-      ORDER BY vencimiento DESC NULLS LAST, id DESC`, locales.length ? [locales] : []);
-    for (const f of prevision) f.periodo = periodoPago(f);
-    const cond = [SIN_DUDAS, SIN_ALBARANES, "COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0"];
-    const par = [];
-    if (locales.length) { cond.push(`local = ANY(?)`); par.push(locales); }
-    const filas = await dbAll(
-      `SELECT id, local, empresa, proveedor, nif, fecha, numero_factura, total::float AS total,
-              vencimiento, vencimiento_origen, drive_url, revisar
-         FROM facturas WHERE ${cond.join(" AND ")}
-        ORDER BY vencimiento NULLS LAST, fecha LIMIT 2000`, par);
-
-    // Quién paga por recibo mensual: hace falta para juntar sus facturas en un solo cargo, que
-    // es como llega al banco. Una consulta para todos, no una por factura.
-    const reglas = await dbAll(
-      `SELECT prov_clave, empresa, modo, domiciliado FROM facturas_pago_reglas`, []).catch(() => []);
-    // Clave doble: la regla de la empresa manda sobre la general (`empresa = ''`).
-    const porClaveEmpresa = new Map(reglas.map((r) => [`${r.prov_clave}|${r.empresa || ""}`, r]));
-    for (const f of filas) {
-      const clave = claveProveedor(f.proveedor);
-      const c = porClaveEmpresa.get(`${clave}|${f.empresa || ""}`) || porClaveEmpresa.get(`${clave}|`);
-      f.prov_clave = clave;
-      f.recibo = c?.modo === "mensual";
-      f.domiciliado = !!Number(c?.domiciliado);
+    const [documentos, reglas] = await Promise.all([
+      dbAll(`SELECT id,local,empresa,proveedor,tipo,nif,fecha,creado_en,periodo_facturado,periodo_origen,
+        numero_factura,total::float AS total,vencimiento,vencimiento_origen,pagado,pago_automatico,pago_origen,
+        fecha_pago,pago_medio,pago_justificante,pago_registrado_por,pago_revision,albaran_pago_directo,conciliado_con,
+        drive_url,revisar,EXISTS (
+          SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025) AND
+          (r.resultado->>'facturaId'=facturas.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=facturas.file_hash))
+        ) AS reservada FROM facturas WHERE ${SIN_DUDAS} ${locales.length ? "AND local = ANY(?)" : ""}
+        ORDER BY vencimiento NULLS LAST,id`, locales.length ? [locales] : []),
+      dbAll("SELECT prov_clave,empresa,modo,dias,domiciliado FROM facturas_pago_reglas", []),
+    ]);
+    const prevision=[];
+    const filas=[];
+    for(const f of documentos) {
+      if(f.reservada) continue;
+      const c=reglaPagoEnLista(reglas,f.proveedor,f.empresa);
+      f.periodo=periodoPago(f);
+      f.prov_clave=claveProveedor(f.proveedor);
+      f.recibo=c?.modo==="mensual";
+      f.domiciliado=Boolean(Number(c?.domiciliado))||Boolean(Number(f.pago_automatico));
+      f.en_prevision=cargoPrevisible(f,c);
+      if(documentoDePago(f)||f.pago_revision||Number(f.pagado)) prevision.push(f);
+      if(f.en_prevision) filas.push(f);
     }
 
     // Hora de MADRID y no UTC: `hoyISO()` es UTC y entre medianoche y las dos de la mañana en
@@ -6744,6 +6777,25 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
     console.error("[facturas] pagos:", e.message);
     res.status(500).json({ ok: false, error: "No se pudieron cargar los pagos" });
   }
+});
+
+app.patch("/api/facturas/:id/albaran-pago-directo", requireAuth(["direccion","contabilidad"]), async (req,res) => {
+  try {
+    const id=Number(req.params.id), directo=req.body?.directo;
+    if(!Number.isSafeInteger(id)||id<=0||typeof directo!=='boolean') return res.status(400).json({ok:false,error:"Indica si el albarán se paga directamente."});
+    const f=await dbGet(`SELECT id,local FROM facturas WHERE id=? AND tipo='albaran'`,[id]);
+    if(!f) return res.status(404).json({ok:false,error:"Albarán no encontrado"});
+    if(!puedeAccederLocal(req,f.local)) return res.status(403).json({ok:false,error:"Sin acceso a este local"});
+    const guardada=await dbGet(`UPDATE facturas SET albaran_pago_directo=?
+      WHERE id=? AND tipo='albaran' AND (NOT ? OR NULLIF(conciliado_con,'') IS NULL)
+        AND COALESCE(dup_estado,'')<>'duda' AND NOT EXISTS (
+          SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025) AND
+          (r.resultado->>'facturaId'=facturas.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=facturas.file_hash)))
+      RETURNING id`,[directo,id,directo]);
+    if(!guardada) return res.status(409).json({ok:false,error:"El albarán tiene una factura vinculada o no se puede editar."});
+    await ficAuditar('facturas',id,'albaran_pago_directo',req.user.username||req.user.nombre,{local:f.local,detalle:{directo}});
+    res.json({ok:true});
+  } catch(e){ console.error('[facturas] pago directo:',e.message); res.status(500).json({ok:false,error:"No se pudo actualizar el albarán"}); }
 });
 
 // Las condiciones de pago de un proveedor. Al guardarlas se RECALCULAN sus facturas sin pagar,
@@ -6803,8 +6855,9 @@ app.put("/api/facturas/proveedor-pago", requireAuth(["direccion", "contabilidad"
     // «Grau Distribucions»), así que se traen las candidatas y se criban aquí. Una consulta,
     // no una por factura.
     const candidatas = await dbAll(
-      `SELECT id, fecha, proveedor, empresa FROM facturas
-        WHERE COALESCE(pagado,0) = 0 AND COALESCE(vencimiento_origen,'') NOT IN ('factura','manual')
+      `SELECT id, fecha, proveedor, empresa, creado_en, periodo_facturado, periodo_origen FROM facturas
+        WHERE COALESCE(pagado,0) = 0 AND pago_revision IS NULL AND COALESCE(tipo,'')='factura'
+          AND COALESCE(vencimiento_origen,'') NOT IN ('factura','manual','documento')
           AND proveedor IS NOT NULL AND proveedor <> ''`, []);
 
     // Cada factura coge la regla de SU empresa (o la general si esa empresa no tiene la suya),
@@ -6819,9 +6872,14 @@ app.put("/api/facturas/proveedor-pago", requireAuth(["direccion", "contabilidad"
     let tocadas = 0;
     for (const f of candidatas) {
       if (claveProveedor(f.proveedor) !== clave) continue;
-      const v = calcularVencimiento({ fecha: f.fecha, condiciones: await condDe(f.empresa) });
-      await dbRun(`UPDATE facturas SET vencimiento = ?, vencimiento_origen = ?, pago_automatico=0, pago_origen=NULL WHERE id = ?`,
-        [v.vencimiento, v.origen, f.id]);
+      const c=await condDe(f.empresa);
+      const v=planPagoEmpresa({...f,tipo:'factura'},c?[{...c,prov_clave:clave,empresa:f.empresa}]:[]);
+      await dbRun(`UPDATE facturas SET vencimiento=?,vencimiento_origen=?,pago_automatico=?
+        WHERE id=? AND COALESCE(pagado,0)=0 AND pago_revision IS NULL
+          AND empresa IS NOT DISTINCT FROM ? AND fecha IS NOT DISTINCT FROM ? AND proveedor IS NOT DISTINCT FROM ?
+          AND periodo_facturado IS NOT DISTINCT FROM ? AND COALESCE(vencimiento_origen,'') NOT IN ('factura','manual','documento')`,
+        [v?.vencimiento??null,v?.vencimiento?'proveedor':null,v?.automatico??0,f.id,
+         f.empresa,f.fecha,f.proveedor,f.periodo_facturado]);
       tocadas++;
     }
     const cond = await condicionesDePago(dbGet, nombre, empresa);
@@ -6943,7 +7001,7 @@ app.get("/api/facturas/proveedor", requireAuth(["direccion", "contabilidad"]), a
       .catch(() => [])).map((r) => r.empresa);
     const pagosEmpresa=empresas.map(empresa=>{
       const regla=reglas.find(r=>r.empresa===empresa)||reglas.find(r=>!r.empresa);
-      const defecto=regla?null:pagoPorEmpresa(empresa);
+      const defecto=regla?null:condicionPagoProveedor(nombre,empresa);
       return defecto ? {...defecto,texto:textoCondiciones(defecto)} : null;
     }).filter(Boolean);
     res.json({ ok: true, proveedor: nombre, clave, nombres: suyos, ...datos,
@@ -26944,8 +27002,6 @@ const server = app.listen(PORT, async () => {
       console.log(`[Facturas] Reintento de volcado: ${r.sincronizados} sincronizadas, ${r.fallidos} grupos con error`);
     } catch (e) { console.error("[Facturas] reintento volcado:", e.message); }
   };
-  setTimeout(()=>actualizarPagosEmpresa().catch(e=>console.error('[Facturas] pagos por empresa:',e.message)),5000);
-  setInterval(()=>actualizarPagosEmpresa().catch(e=>console.error('[Facturas] pagos por empresa:',e.message)),60*1000);
   setTimeout(reintentarSheets, 90 * 1000);
   setInterval(reintentarSheets, 10 * 60 * 1000);
   setInterval(()=>procesarAccesosRRHH().catch(()=>console.error('[RRHH] Envío de accesos pendiente')),30_000).unref();

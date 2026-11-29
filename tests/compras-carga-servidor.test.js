@@ -9,7 +9,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const tick=()=>new Promise(r=>setImmediate(r));
 function preparar(){
  let run,response,status,scope,filtered;const rows=deferred(),totals=deferred(),audits=deferred(),started=[];
- const ctx=vm.createContext({app:{get(_p,_a,f){run=f;}},requireAuth:()=>()=>{},actualizarPagosEmpresa:async()=>started.push('pagos'),localScope:()=> 'Blanes',
+ const ctx=vm.createContext({app:{get(_p,_a,f){run=f;}},requireAuth:()=>()=>{},localScope:()=> 'Blanes',
  facturasQueryCategorias:async q=>{scope=q;return q;},facturasWhere:()=>({where:'WHERE local = ?',params:['Blanes']}),listadoFacturasSQL,criterioFechaCompras:()=>({orden:'fecha DESC'}),
  dbAll:(_s,p)=>{started.push('lista');assert.deepEqual(Array.from(p),['Blanes']);return rows.promise;},dbGet:(_s,p)=>{started.push('totales');assert.equal(p.at(-1),'Blanes');return totals.promise;},
  cargarDistintivos:async r=>{started.push('distintivos');await audits.promise;r[0].auditoria_completa={vigente:false};},
@@ -20,7 +20,7 @@ function preparar(){
  return {request,rows,totals,audits,started,get response(){return response;},get status(){return status;},get scope(){return scope;},get filtered(){return filtered;}};
 }
 test('lista y totales empiezan juntos; no responde hasta verificar distintivos, ámbito y avisos',async()=>{
- const t=preparar(),done=t.request();await tick();assert.deepEqual(t.started,['pagos','lista','totales']);assert.equal(t.scope.local,'Blanes');
+ const t=preparar(),done=t.request();await tick();assert.deepEqual(t.started,['lista','totales']);assert.equal(t.scope.local,'Blanes');
  t.rows.resolve([{id:1,drive_thumb:'imagen'}]);t.totals.resolve({docs:1,albaranes:0});await tick();assert.equal(t.response,undefined);assert.equal(t.started.at(-1),'distintivos');
  t.audits.resolve();await done;assert.equal(t.response.ok,true);assert.equal(t.filtered,true);assert.equal(t.response.data[0].drive_thumb,undefined);assert.equal(t.response.data[0].auditoria_completa.vigente,false);
 });

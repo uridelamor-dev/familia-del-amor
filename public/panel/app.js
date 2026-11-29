@@ -9698,7 +9698,7 @@ async function facPintarMiniatura(caja, signal) {
  * es si YA venció y cuánto hace. La lógica —y los umbrales— viven en el módulo puro; aquí solo
  * se elige el color.
  */
-const PILL_PAGO = { vencida: "bad", hoy: "warn", semana: "warn", proxima: "", sin_fecha: "", pagada: "ok" };
+const PILL_PAGO = { vencida: "bad", hoy: "warn", semana: "warn", proxima: "", sin_fecha: "", revision_pago: "warn", pagada: "ok" };
 function facPillPago(f) {
   // El estado lo calcula el servidor (`estado_pago`), que es quien tiene el módulo con los
   // umbrales y sus tests. Aquí solo se elige el color.
@@ -10055,16 +10055,31 @@ function facSelLimpiar() { FAC_SEL = new Set(); facRefresh(); }
  * y molesto de deshacer —hay que acordarse de cuáles eran—, y el importe es lo que hace parar
  * a tiempo si la selección no era la que se creía.
  */
+function facDatosPago(titulo) {
+  return new Promise(resolve=>{
+    const ov=modal(titulo,`<form id="regPagoForm">
+      <div class="field"><label for="regPagoFecha">Fecha de pago</label><input id="regPagoFecha" name="fecha" type="date" value="${esc(todayStr())}" max="${esc(todayStr())}" required></div>
+      <div class="field"><label for="regPagoMedio">Medio</label><select id="regPagoMedio" name="medio" required><option value="">Elige el medio</option><option value="banco">Banco</option><option value="tarjeta">Tarjeta</option><option value="efectivo">Efectivo</option></select></div>
+      <div class="field"><label for="regPagoJust">Referencia del justificante</label><input id="regPagoJust" name="justificante" maxlength="300" required></div>
+      <div class="toolbar"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">Registrar pago</button></div>
+    </form>`);
+    ov.addEventListener('click',e=>{if(e.target===ov||e.target.closest('[data-close]'))resolve(null);});
+    ov.querySelector('#regPagoForm').onsubmit=e=>{
+      e.preventDefault();
+      resolve(Object.fromEntries(new FormData(e.currentTarget)));ov.remove();
+    };
+  });
+}
+
 async function facSelPagar(pagado) {
   const sel = FAC_LIST.filter((f) => FAC_SEL.has(f.id));
   if (!sel.length) return;
   const suma = sel.reduce((s2, f) => s2 + (Number(f.total) || 0), 0);
-  const ok = await confirmModal(
-    `Se marcan ${sel.length} ${sel.length === 1 ? "documento" : "documentos"} como ${pagado ? "PAGADOS" : "SIN PAGAR"} (${eur(suma)}).`,
-    { ok: pagado ? "Marcar pagadas" : "Marcar sin pagar" });
-  if (!ok) return;
+  const aviso=`${sel.length} ${sel.length===1?"documento":"documentos"} · ${eur(suma)}`;
+  const datos=pagado?await facDatosPago('Registrar pago común · '+aviso):{};
+  if(datos===null || (!pagado && !(await confirmModal('Marcar como pendientes · '+aviso,{ok:"Marcar sin pagar"})))) return;
   try {
-    const r = await apiSend("POST", "/api/facturas/pago-lote", { ids: sel.map((f) => f.id), pagado: !!pagado });
+    const r = await apiSend("POST", "/api/facturas/pago-lote", { ids: sel.map((f) => f.id), pagado: !!pagado,...datos });
     toast(`${r.tocadas} ${r.tocadas === 1 ? "documento" : "documentos"} ${pagado ? "marcados como pagados" : "marcados como pendientes"} ✅`);
     FAC_SEL = new Set();
     facRefresh({mantenerRevision:true});
@@ -10385,12 +10400,15 @@ function facFicha(id, documento = null) {
     </details>
     ${f.revisar&&f.revisar!=='[]'?'<p><label><input type="checkbox" id="ficConfirmarAvisos"> Aceptar como correcto: he comprobado estos avisos con el original</label></p><p class="mut">Estos avisos quedarán resueltos para esta factura. Si cambian sus datos, se comprobarán de nuevo. El IVA y las líneas pendientes se revisan por separado.</p>':''}
     <details class="fac-review-options"><summary>Opciones para próximas compras</summary><p><label><input type="checkbox" id="ficRecordarLocal"> Recordar este local para próximas facturas de este CIF y esta empresa</label></p><p class="mut">Solo si todas las compras de este proveedor para esa empresa deben ir al mismo local. Puedes cambiar la regla en «Reglas aprendidas».</p></details><p id="ficGuardarEstado" class="fac-save-state" role="status" aria-live="polite">Los datos generales se guardan con «Guardar cambios». Las líneas se guardan al salir de cada campo.</p>
+    ${f.pago_revision?`<p class="fic-nota">${esc(f.pago_revision)}</p>`:""}
+    ${f.pago_justificante?`<p class="fic-nota">Pago ${esc(f.pago_medio||"")} · ${esc(f.fecha_pago||"")} · ${esc(f.pago_justificante)}${f.pago_registrado_por?` · ${esc(f.pago_registrado_por)}`:""}</p>`:""}
+    ${f.tipo==='albaran'&&!f.conciliado_con?`<button class="btn sm" id="ficPagoDirecto">${f.albaran_pago_directo?'Retirar pago directo de la previsión':'Incluir en previsión como albarán de pago directo'}</button>`:""}
     <div class="fic-pie">
       <button class="linkbtn danger" id="ficDel">Eliminar factura</button>
       <button class="btn" id="ficAuditoria">Confirmar revisión completa</button>
       <div style="flex:1"></div>
       <button class="btn" data-close>Cerrar</button>
-      <button class="btn" id="ficPago">${f.pagado ? "Marcar impagada" : "Marcar pagada"}</button>
+      <button class="btn" id="ficPago" ${f.pago_origen==='banco'?'disabled title="Pago conciliado en Bancos"':''}>${f.pagado ? "Marcar pendiente" : "Registrar pago"}</button>
       <button class="btn primary" id="ficSave">Guardar cambios</button>
     </div>`);
   ov.querySelector(".modal").classList.add("wide");
@@ -10621,9 +10639,13 @@ function facFicha(id, documento = null) {
     const iva=leerIvaEditado();if(iva!==undefined)body.iva_desglose=iva;
     try { await apiSend("PATCH", "/api/facturas/" + id, body); toast("Factura actualizada ✅"); await facTerminarRevision(ov); } catch (e) { estado.classList.add("mal");estado.textContent="No se han guardado los cambios: "+(e.message==="noauth"?"la sesión ha caducado. Vuelve a iniciar sesión.":e.message);toast("Error: " + e.message); } finally {boton.disabled=false;boton.textContent="Guardar cambios";}
   });
-  ov.querySelector("#ficPago").addEventListener("click", async () => {
-    try { await apiSend("PATCH", "/api/facturas/" + id + "/pago"); ov.remove(); toast("Estado de pago actualizado"); facRefresh({mantenerRevision:true}); } catch (e) { toast("Error: " + e.message); }
+  ov.querySelector('#ficPagoDirecto')?.addEventListener('click',async()=>{
+    const directo=!f.albaran_pago_directo;
+    if(directo && !await confirmModal('Confirma que este albarán se paga directamente y que el proveedor no lo incluirá en una factura.',{ok:'Incluir'})) return;
+    try { await apiSend('PATCH',`/api/facturas/${id}/albaran-pago-directo`,{directo});ov.remove();facRefresh({mantenerRevision:true}); }
+    catch(e){toast(e.message);}
   });
+  ov.querySelector("#ficPago").addEventListener("click",()=>facPago(id,f,()=>ov.remove()));
 }
 function facExport(seleccion = false) {
   const ids=[...FAC_SEL];
@@ -11524,20 +11546,28 @@ function pintarPrevisionPagos(j) {
 
  const empresas=[...new Set(todas.map(f=>f.empresa).filter(Boolean))].sort();
  const base=todas.filter(f=>!PREVP.empresa||f.empresa===PREVP.empresa);
- const filas=base.filter(f=>PREVP.modo==="historico"?Number(f.pagado):PREVP.modo==="sinfecha"?!Number(f.pagado)&&!f.vencimiento:PREVP.modo==="anteriores"?!Number(f.pagado)&&f.vencimiento&&f.vencimiento<hoy:f.vencimiento>=hoy&&(!Number(f.pagado)||(f.pago_origen==='empresa'&&f.vencimiento===hoy)));
+ const filas=base.filter(f=>{
+   if(PREVP.modo==="revision") return !!f.pago_revision;
+   if(PREVP.modo==="historico") return Number(f.pagado)&&!f.pago_revision;
+   if(!f.en_prevision) return false;
+   if(PREVP.modo==="sinfecha") return !f.vencimiento;
+   return f.vencimiento&&(PREVP.modo==="anteriores"?f.vencimiento<hoy:f.vencimiento>=hoy);
+ });
+ const fechaDePago=f=>PREVP.modo==='historico'?(f.fecha_pago||''):(f.vencimiento||'');
+
  const grupos=new Map();
- filas.forEach(f=>{const k=JSON.stringify([f.empresa,f.proveedor,f.vencimiento]);if(!grupos.has(k))grupos.set(k,{proveedor:f.proveedor,empresa:f.empresa,fecha:f.vencimiento,fs:[],centimos:0});const g=grupos.get(k);g.fs.push(f);g.centimos+=Math.round(Number(f.total||0)*100);});
+ filas.forEach(f=>{const fecha=fechaDePago(f);const k=JSON.stringify([f.empresa,f.proveedor,fecha]);if(!grupos.has(k))grupos.set(k,{proveedor:f.proveedor,empresa:f.empresa,fecha,fs:[],centimos:0});const g=grupos.get(k);g.fs.push(f);g.centimos+=Math.round(Number(f.total||0)*100);});
  const total=filas.reduce((n,f)=>n+Math.round(Number(f.total||0)*100),0)/100;
  const origen={estimado:"Estimado por regla de inicio de mes",documento:"Indicado en la factura",manual:"Corregido manualmente",fecha_factura:"Según fecha de factura"};
- const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"factura":"facturas"} · ${esc(g.fecha||'Sin fecha prevista')}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${Number(f.pagado)?f.pago_origen==='empresa'?'Pagado según condición automática':'Pago registrado':Number(f.pago_automatico)?'Pago automático previsto':'Condición particular del proveedor'}</div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
+ const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"documento":"documentos"} · ${esc(g.fecha||(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'))}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${esc(f.pago_revision||(Number(f.pagado)?f.pago_medio?'Pago registrado · '+f.pago_medio:'Pago registrado':f.domiciliado?'Domiciliación prevista':'Pago pendiente'))}</div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
  const dias=new Map();
  for(const g of grupos.values()){const fecha=g.fecha||'sin_fecha';if(!dias.has(fecha))dias.set(fecha,[]);dias.get(fecha).push(g);}
  const fechaPagoTitulo=fecha=>{const d=new Date(fecha+'T12:00:00');return Number.isNaN(d.getTime())?fecha:new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'long',year:'numeric'}).format(d);};
  caja.innerHTML=`<h2>Previsión de pagos</h2><p class="mut">Tus próximos cargos, ordenados por día. Abre una fecha para ver los proveedores y las facturas.</p>
- <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
- <p class="mut prev-resumen">${filas.length} facturas · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':'previstos'} · Según las facturas recibidas</p>
+ <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"],["revision","Por verificar"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
+ <p class="mut prev-resumen">${filas.length} documentos · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':PREVP.modo==='revision'?'por verificar':'previstos'} · Según las facturas recibidas</p>
 
- ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?'Sin fecha prevista':fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${PREVP.modo==='historico'?'Registrado':'Cargo previsto'}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
+ ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'):fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${PREVP.modo==='historico'?'Registrado':PREVP.modo==='revision'?'Importe por verificar':'Cargo previsto'}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
  caja.querySelector('#prevModo').onchange=e=>{PREVP.modo=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelector('#prevEmpresa').onchange=e=>{PREVP.empresa=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelectorAll('[data-periodo-id]').forEach(b=>b.onclick=()=>{
@@ -13453,7 +13483,19 @@ async function fac303() {
   catch (e) { FAC303.error = e.message; }
   const v = document.getElementById("view"); if (v) v.innerHTML = renderFacturasConfig();
 }
-async function facPago(id) { try { await apiSend("PATCH", "/api/facturas/" + encodeURIComponent(id) + "/pago"); toast("Estado de pago actualizado"); facRefresh({mantenerRevision:true}); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
+async function facPago(id, documento, cerrar) {
+  const f=documento||FAC_LIST.find(x=>String(x.id)===String(id));
+  if(!f){toast('Documento no encontrado');return;}
+  const pagado=!Number(f.pagado);
+  const datos=pagado?await facDatosPago('Registrar pago'):{};
+  if(datos===null || (!pagado && !await confirmModal('¿Marcar este documento como pendiente?',{ok:'Marcar pendiente'}))) return;
+  try {
+    await apiSend('PATCH','/api/facturas/'+encodeURIComponent(id)+'/pago',{pagado,...datos});
+    cerrar?.();
+    toast('Estado de pago actualizado');
+    facRefresh({mantenerRevision:true});
+  } catch(e){if(e.message!=='noauth')toast('Error: '+e.message);}
+}
 
 // Señales de revisión: cero es un importe válido; una sugerencia aún debe confirmarse.
 function facCamposRevision(p, localConfirmado = false) {
