@@ -24,6 +24,7 @@
       if (foto.getAttribute('src') !== (origen.currentSrc || origen.src)) {
         foto.src = origen.currentSrc || origen.src;
       }
+      if (!foto.complete || !foto.naturalWidth) { ocultar(); return; }
       visor.hidden = false;
       const limite = (acciones?.getBoundingClientRect().left ?? innerWidth) - visor.offsetWidth - 14;
       if (limite < 8) { ocultar(); return; }

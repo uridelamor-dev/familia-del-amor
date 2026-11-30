@@ -99,7 +99,13 @@ const locals = {
     ],
     instagram: "",
     menuPdf: "",
-    gallery: ["uploads/gallery/Tribeca_01.jpg"]
+    gallery: [
+      "assets/galeria-tribeca/entrada.jpg",
+      "assets/galeria-tribeca/sala.jpg",
+      "assets/galeria-tribeca/nachos.jpg",
+      "assets/galeria-tribeca/fachada.jpg",
+      "assets/galeria-tribeca/terraza.jpg"
+    ]
   },
   "viva-la-pepa": {
     name: "Viva la Pepa",
@@ -349,7 +355,7 @@ function renderLocal() {
     .map(
       (src) => `
       <div class=\"card\">
-        <img src=\"${src}\" alt=\"${data.name}\" loading=\"lazy\" style=\"width:100%;border-radius:10px;display:block;\" />
+        <img src=\"${src}\" alt=\"${data.name}\" loading=\"lazy\" />
       </div>
     `
     )

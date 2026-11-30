@@ -62,7 +62,7 @@ const companies = [
     desc: "La vida són quatre tapes.",
     logo: "assets/logos/tribeca.png",
     slug: "tribeca",
-    photo: "uploads/gallery/Tribeca_01.jpg",
+    photo: "assets/galeria-tribeca/entrada.jpg",
     locations: ["Palafolls · Plaça de les Valls d'Ax 3, local 2"]
   },
   {
@@ -659,7 +659,7 @@ const teaserCards = [
   { name: "La Cooperativa", loc: "Blanes",      slug: "cooperativa",    photo: "uploads/gallery/Cooperativa_208.jpg",     logo: "assets/logos/7.svg" },
   { name: "Can Mateu",   loc: "Tordera",     slug: "can-mateu",      photo: "uploads/gallery/CanMateu_STR04757.jpg",   logo: "assets/logos/3.svg" },
   { name: "La Tapa Ibérica", loc: "Tordera", slug: "la-tapa-iberica",photo: "uploads/gallery/TapaIberica_STR05479.jpg",logo: "assets/logos/4.svg" },
-  { name: "Tribeca",     loc: "Palafolls",   slug: "tribeca",        photo: "uploads/gallery/Tribeca_01.jpg",          logo: "assets/logos/tribeca.png" },
+  { name: "Tribeca",     loc: "Palafolls",   slug: "tribeca",        photo: "assets/galeria-tribeca/entrada.jpg",     logo: "assets/logos/tribeca.png" },
 ];
 
 renderCompanies();
@@ -686,9 +686,11 @@ function renderLocalesTeaser() {
 const DEFAULT_GALLERY = [
   "assets/galeria-laura/Cooperativa_152.jpg",
   "assets/galeria-laura/Cooperativa_211.jpg",
+  "assets/galeria-tribeca/nachos.jpg",
   "assets/galeria-laura/SR_00242.jpg",
   "assets/galeria-laura/SR_00985.jpg",
   "assets/galeria-laura/STR04572.jpg",
+  "assets/galeria-tribeca/sala.jpg",
   "assets/galeria-laura/STR04845.jpg",
   "assets/galeria-laura/STR06127.jpg",
   "assets/galeria-laura/STR06175.jpg",

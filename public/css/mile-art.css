@@ -49,11 +49,11 @@ body[data-mile-art]{background:var(--ma-cream);color:var(--ma-ink);font-family:v
 [data-mile-art] .mile-home-cover .hero-cta{position:static;justify-content:flex-start;margin:24px 0 0}
 [data-mile-art] .mile-home-cover .hero-cta .btn{background:var(--ma-paper);color:var(--ma-ink);box-shadow:5px 5px 0 var(--ma-ink)}
 .mile-collage{position:relative;isolation:isolate;min-width:0;aspect-ratio:1/1;max-width:545px;width:100%;margin:auto}
-.mile-collage figure{position:absolute;margin:0;border:3px solid var(--ma-cream);background:#32221a;box-shadow:6px 7px 0 var(--ma-ink)}
-.mile-collage img{display:block;width:100%;height:100%;object-fit:contain}
-.mile-collage .mile-family{inset:3% 13% 18% 9%;transform:rotate(-3deg)}
-.mile-collage .mile-food{inset:57% 66% 4% 3%;transform:rotate(-8deg)}
-.mile-collage .mile-venue{inset:49% 3% 6% 58%;transform:rotate(7deg)}
+.mile-collage figure{position:absolute;margin:0;border:3px solid var(--ma-cream);box-shadow:6px 7px 0 var(--ma-ink)}
+.mile-collage img{display:block;width:100%;height:auto}
+.mile-collage .mile-family{top:4%;left:9%;width:78%;transform:rotate(-3deg)}
+.mile-collage .mile-food{bottom:4%;left:3%;width:27%;transform:rotate(-8deg)}
+.mile-collage .mile-venue{bottom:6%;right:3%;width:36%;transform:rotate(7deg)}
 .mile-year{position:absolute;top:1%;right:1%;display:grid;place-content:center;aspect-ratio:1;width:22%;border:2px solid var(--ma-ink);border-radius:50%;background:var(--ma-gold);color:var(--ma-ink);font:900 clamp(15px,4vw,42px)/1 var(--ma-serif);transform:rotate(10deg)}
 
 [data-mile-art] .mile-cover{
@@ -66,7 +66,8 @@ body[data-mile-art]{background:var(--ma-cream);color:var(--ma-ink);font-family:v
 [data-mile-art] .mile-cover :is(h1,p){color:var(--ma-paper);margin:0 0 10px}
 [data-mile-art] .mile-cover h1{font-size:clamp(34px,5vw,66px);letter-spacing:-.035em;font-weight:900}
 [data-mile-art] .mile-cover .hero-cta{justify-content:flex-start}
-.mile-cover-photo{display:block;width:100%;max-height:430px;object-fit:contain}
+.mile-cover-photo{display:block;width:auto;height:auto;max-width:100%;max-height:430px;justify-self:center;border:3px solid var(--ma-paper)}
+.mile-cover-photo[hidden]{display:none}
 [data-mile-art] main>.block:not(#galeria){padding-block:clamp(24px,4vw,50px)}
 [data-mile-art] :is(.section-head h2,.places-heading h2){font-family:var(--ma-serif);font-size:clamp(30px,6vw,63px);letter-spacing:-.035em}
 [data-mile-art] :is(.card,.local-info-card,.form){border-radius:0;border:1px solid var(--ma-ink);background:var(--ma-paper);box-shadow:4px 4px 0 #bd9a8066;min-width:0;overflow-wrap:anywhere}
@@ -90,16 +91,28 @@ body[data-mile-art]{background:var(--ma-cream);color:var(--ma-ink);font-family:v
 [data-mile-art] .place-actions a{border-radius:0;border:1px solid var(--ma-ink);white-space:normal}
 [data-mile-art] .place-actions .place-book{background:var(--ma-ink)}
 [data-mile-art] .place-actions .place-more{color:var(--ma-ink)}
-.mile-peek{position:fixed;top:0;left:0;width:min(285px,27vw);height:min(340px,50vh);z-index:34;pointer-events:none;border:3px solid var(--ma-paper);background:var(--ma-ink);box-shadow:6px 6px 0 var(--ma-ink);overflow:hidden}
-.mile-peek img{width:100%;height:100%;object-fit:contain}
+.mile-peek{position:fixed;top:0;left:0;z-index:34;pointer-events:none;border:3px solid var(--ma-paper);box-shadow:6px 6px 0 var(--ma-ink)}
+.mile-peek img{display:block;width:auto;height:auto;max-width:min(285px,27vw);max-height:min(340px,50vh)}
 
 [data-mile-art] #galeria,[data-mile-art] .review-invite{max-width:none;background:var(--ma-green);color:var(--ma-paper);margin:0;padding-inline:var(--ma-gutter)}
-[data-mile-art] #galeria .section-head h2{color:var(--ma-paper);font-size:clamp(48px,13vw,135px)}
-[data-mile-art] #galeria .section-head p{color:var(--ma-gold);font-family:var(--ma-serif)}
-[data-mile-art] #galeria .galeria-grid{overflow-x:auto;scroll-snap-type:x proximity}
-[data-mile-art] #galeria .carousel-track{width:max-content;animation:none}
-[data-mile-art] #galeria .carousel-slide{scroll-snap-align:start;background:var(--ma-ink);border:3px solid var(--ma-paper);border-radius:0;box-shadow:5px 5px 0 var(--ma-ink)}
-[data-mile-art] #galeria .carousel-slide img{object-fit:contain}
+[data-mile-art] #galeria{display:grid;grid-template-columns:clamp(100px,12vw,185px) minmax(0,1fr);align-items:center;gap:clamp(20px,3vw,48px)}
+[data-mile-art] #galeria .section-head{display:grid;justify-items:center;gap:16px;margin:0;text-align:center}
+[data-mile-art] #galeria .section-head h2{position:static;writing-mode:vertical-rl;transform:rotate(180deg);color:var(--ma-paper);font-size:clamp(54px,7vw,108px)}
+[data-mile-art] #galeria .section-head p{margin:0;color:var(--ma-gold);font-family:var(--ma-serif)}
+[data-mile-art] #galeria .galeria-grid{min-width:0;overflow-x:auto;scroll-snap-type:x proximity;cursor:auto}
+[data-mile-art] #galeria .galeria-grid:focus-visible{outline:2px solid var(--ma-gold);outline-offset:3px}
+[data-mile-art] #galeria .carousel-track{width:max-content;align-items:center;gap:clamp(14px,2.25vw,30px);padding:8px;animation:none;will-change:auto}
+[data-mile-art] #galeria .carousel-slide{--gallery-photo-height:clamp(175px,25vw,330px);width:auto;scroll-snap-align:start;border:3px solid var(--ma-paper);box-shadow:5px 5px 0 #173228}
+[data-mile-art] #galeria .carousel-slide:nth-child(4n+1){--gallery-photo-height:clamp(240px,32vw,410px)}
+[data-mile-art] #galeria .carousel-slide:nth-child(4n+2){--gallery-photo-height:clamp(180px,25vw,280px)}
+[data-mile-art] #galeria .carousel-slide:nth-child(4n+4){--gallery-photo-height:clamp(160px,21vw,250px)}
+[data-mile-art] #galeria .carousel-slide img{width:auto;height:auto;max-width:min(72vw,480px);max-height:var(--gallery-photo-height);border-radius:0}
+
+@media(max-width:740px){
+  [data-mile-art] #galeria{grid-template-columns:minmax(0,1fr)}
+  [data-mile-art] #galeria .section-head{justify-items:start;gap:8px;text-align:left}
+  [data-mile-art] #galeria .section-head h2{writing-mode:horizontal-tb;transform:none;font-size:clamp(42px,10vw,68px);white-space:normal}
+}
 
 [data-mile-art] :is(dialog,.reserva-popup .popup-card,#reservaPopup .popup-card,#checkout){
   border:2px solid var(--ma-ink);border-radius:0;box-shadow:8px 8px 0 var(--ma-ink);background:var(--ma-paper);color:var(--ma-ink);
@@ -132,8 +145,8 @@ body[data-mile-art]{background:var(--ma-cream);color:var(--ma-ink);font-family:v
 @media(max-width:900px){
   [data-mile-art] .place-card{grid-template-columns:minmax(85px,25%) minmax(0,1fr);align-items:stretch}
   [data-mile-art] .place-card--reverse{grid-template-columns:minmax(0,1fr) minmax(85px,25%)}
-  [data-mile-art] .place-photo{display:block;grid-column:1;grid-row:1;position:relative;aspect-ratio:auto;background:#e7dac8;border-radius:0}
-  [data-mile-art] .place-photo img{position:absolute;inset:0;object-fit:contain}
+  [data-mile-art] .place-photo{display:block;grid-column:1;grid-row:1;align-self:center;aspect-ratio:auto;background:none;border-radius:0}
+  [data-mile-art] .place-photo img{position:static;display:block;width:100%;height:auto}
   [data-mile-art] .place-card--reverse .place-photo{grid-column:2}
   [data-mile-art] .place-body{grid-column:2;grid-template-columns:minmax(0,1fr);align-content:center;gap:5px}
   [data-mile-art] .place-card--reverse .place-body{grid-column:1}
@@ -162,13 +175,6 @@ body[data-mile-art]{background:var(--ma-cream);color:var(--ma-ink);font-family:v
   display:inline-block;margin-right:.55rem;vertical-align:middle;color:var(--ma-muted);
   font:700 .72rem/1 var(--ma-sans);letter-spacing:.08em
 }
-[data-mile-art] #galeria .carousel-track{align-items:center;gap:clamp(14px,3vw,25px);padding:10px 8px}
-[data-mile-art] #galeria .carousel-slide img{border-radius:0}
-[data-mile-art] #galeria .carousel-slide:nth-child(4n+1){width:clamp(160px,26vw,310px)}
-[data-mile-art] #galeria .carousel-slide:nth-child(4n+1) img{height:clamp(210px,31vw,410px)}
-[data-mile-art] #galeria .carousel-slide:nth-child(4n+2) img{height:clamp(145px,22vw,280px)}
-[data-mile-art] #galeria .carousel-slide:nth-child(4n+3) img{height:clamp(190px,26vw,330px)}
-[data-mile-art] #galeria .galeria-grid{cursor:auto}
 [data-mile-art] .legal>.club-banner{width:100vw;margin-inline:calc(50% - 50vw)}
 [data-mile-art] .club-story{border-radius:0}
 [data-mile-art] .place-actions{position:relative;z-index:35}
