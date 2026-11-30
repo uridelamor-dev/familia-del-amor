@@ -14,7 +14,8 @@ test("IVA mixto, retención, tickets aparte y originales pendientes",()=>{
  assert.equal(r.totales.tickets_centimos,500);
  assert.equal(r.iva.length,2);assert.deepEqual(r.iva.map(p=>p.cuota),[500,1050]);
  assert.equal(r.retenciones[0].centimos,400);
- assert.ok(r.avisos.some(a=>a.id===15&&a.motivo.includes("Albarán")));
+ assert.ok(r.avisos.some(a=>a.id===11&&a.motivo.includes("Desglose de IVA")));
+ assert.ok(r.avisos.every(a=>a.id!==15));
  assert.equal(rangoTrimestre(2026,4).hasta,"2026-12-31");
  assert.equal(rangoTrimestre("2026\n",4),null);
 });

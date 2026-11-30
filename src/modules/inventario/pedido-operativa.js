@@ -41,6 +41,7 @@ export function prepararPedido(pedido, lineas, ficha, fecha) {
 
   const partidas = lineas.filter(l=>Number(l.cantidad_final)>0).map(l=>{
     const precio = num(l.precio_neto), cantidad = Number(l.cantidad_final), multiplo = num(l.multiplo_pedido);
+    if (!(precio>0)) problemas.push(l.nombre+" necesita un precio neto comparable.");
     if (multiplo && Math.abs(cantidad/multiplo-Math.round(cantidad/multiplo))>1e-7)
       problemas.push(l.nombre+" debe pedirse en múltiplos de "+multiplo+".");
     return {...l, precio_neto:precio>0?precio:null, estimado_centimos:precio>0?Math.round(precio*cantidad*100):null};

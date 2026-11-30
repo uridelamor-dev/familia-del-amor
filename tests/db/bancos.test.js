@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
 import {PAGOS_FASE1_SCHEMA} from '../../src/modules/facturas/pagos-fase1.js';
 import {BANCOS_SCHEMA,BANCOS_RECIBOS_SCHEMA,registrarBancos,crearRecordatorioBancos} from '../../src/modules/bancos/servicio.js';
+import {alertasCoberturaBancaria} from '../../src/modules/bancos/cobertura.js';
 test('bancos SQL: importación idempotente, conciliación confirmada, reversión y recordatorio persistente',async t=>{
  if(!await disponible())return t.skip(motivoSalto());const db=await conEsquema();
  try{
@@ -23,12 +24,14 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/cuentas',{nombre:'Falsa',empresa:'Desconocida',banco:'Sabadell',ultimos4:'1234'})).code,400);
  for(const banco of ['CaixaBank','BBVA','Santander','Otro banco']){assert.equal((await call('POST','/cuentas',{nombre:banco,empresa:'Empresa B',banco,ultimos4:'1234'})).code,200);}
  const texto='Fecha;Concepto;Importe;Saldo\n02/10/2026;Pago FAC1001;-15,00;200,00\n03/10/2026;Ingreso;50,00;250,00',mapa={separador:';',fecha:0,concepto:1,importe:2,saldo:3,decimal:',',formatoFecha:'dmy'};
- const body={texto,mapa,cuenta_id:a.id,mes:'2026-10',archivo:'extracto.csv'};
+ const body={texto,mapa,cuenta_id:a.id,desde:'2026-10-01',hasta:'2026-10-31',archivo:'extracto.csv'};
+ assert.equal((await call('POST','/previsualizar',{...body,desde:null})).code,400);
  const p=await call('POST','/previsualizar',body);assert.equal(p.nuevos,2);
  assert.equal(Number((await db.raw('SELECT count(*) AS n FROM banco_movimientos')).rows[0].n),0);
  assert.equal((await call('POST','/confirmar',{id:p.id,completo:true})).nuevos,2);
  assert.equal((await call('POST','/confirmar',{id:p.id})).nuevos,2);
  const p2=await call('POST','/previsualizar',{...body,archivo:'otro-nombre.csv'});assert.equal(p2.duplicados,2);
+ assert.deepEqual(p2.solapados,[{desde:'2026-10-01',hasta:'2026-10-31'}]);
  assert.equal((await call('POST','/confirmar',{id:p2.id})).nuevos,0);
  const lista=await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-10'});assert.equal(lista.data.length,2);
  const m=lista.data.find(m=>Number(m.importe)<0);
@@ -55,9 +58,11 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const p3=await call('POST','/previsualizar',body);assert.equal(p3.nuevos,2);
  assert.equal((await call('POST','/confirmar',{id:p3.id})).nuevos,2);
  await db.raw("INSERT INTO facturas(empresa,proveedor,numero_factura,total,fecha,tipo,vencimiento) VALUES ('Empresa A','Transgourmet Iberica','Grupo 5',5,'2026-10-31','factura','2026-11-15'),('Empresa A','Transgourmet Iberica','Grupo 10',10,'2026-10-31','factura','2026-11-15')");
- const g=await call('POST','/previsualizar',{...body,mes:'2026-11',texto:'Fecha;Concepto;Importe\n15/11/2026;RECIBO TRANSGOURMET IBERICA;-15,00'});
+ const g=await call('POST','/previsualizar',{...body,desde:'2026-11-01',hasta:'2026-11-15',texto:'Fecha;Concepto;Importe\n15/11/2026;RECIBO TRANSGOURMET IBERICA;-15,00'});
  assert.ok(g.id);
  assert.equal((await call('POST','/confirmar',{id:g.id})).nuevos,1);
+ const alertas=await alertasCoberturaBancaria(db.all,'2026-11','2026-11-30',['Empresa A']);
+ assert.deepEqual(alertas,[{cuenta:'Principal',ultimos4:'1234',desde:'2026-11-16',hasta:'2026-11-30'}]);
  const mg=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-11'})).data[0];
  const candidatos=await call('GET','/propuestas/:id',{}, {},{id:mg.id});
  assert.deepEqual(candidatos.grupos[0].ids.sort(),[3,4]);
@@ -65,6 +70,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const resumen=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-11'})).data;
  assert.equal(resumen.length,1);assert.deepEqual(resumen[0].facturas_ids,[3,4]);
  assert.equal((await call('POST','/desconciliar',{id:mg.id})).code,200);
+ assert.equal((await call('POST','/anular-importacion',{id:g.id})).code,200);
  assert.equal((await db.get('SELECT count(*)::int AS n FROM facturas WHERE id IN(3,4) AND pagado=0')).n,2);
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});

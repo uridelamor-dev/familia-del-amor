@@ -59,8 +59,6 @@ export function prepararLibroFiscal(documentos) {
       base:euros(f.base_imponible),iva:euros(f.cuota_iva),recargo:euros(f.recargo_equivalencia),retencion:euros(f.retencion),
       otros:euros(f.otros_cargos),total:euros(f.total),original:orig,estadoIva:iva.length?"Desglosado":"Por cotejar"};
   });
-  for (const a of validos.filter(f=>f.tipo==="albaran"&&!f.facturado))
-    avisos.push({id:a.id,proveedor:a.proveedor,numero:a.numero_factura,motivo:"Albarán sin factura vinculada"});
   const totales = {
     facturas:facturas.length,tickets:tickets.length,
     facturado_centimos:facturas.reduce((s,f)=>s+cents(f.total),0),

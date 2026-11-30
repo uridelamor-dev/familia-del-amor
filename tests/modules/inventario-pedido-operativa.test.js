@@ -13,6 +13,7 @@ test("estima por múltiplos, verifica fecha y exige un contacto explícito",()=>
  assert.ok(pedidoPrueba(ped));
  assert.ok(prepararPedido({...ped,entrega_deseada:"2026-12-02"},[{...lineas[0],cantidad_final:12}],ficha).problemas.length>=3);
  assert.ok(prepararPedido(ped,lineas,{},null).problemas.length>=2);
+ assert.match(prepararPedido(ped,[{...lineas[0],precio_neto:null}],ficha).problemas.join(" "),/precio neto comparable/);
 });
 test("genera PDF y un mensaje con adjunto sin enviar",async()=>{
  const p=prepararPedido(ped,lineas,ficha);

@@ -10,7 +10,7 @@ const fecha43 = s => {
   return fechaBanco("20"+s.slice(0,2)+"-"+s.slice(2,4)+"-"+s.slice(4,6),"ymd");
 };
 
-export function leerNorma43(texto, ultimos4) {
+export function leerNorma43(texto, ultimos4, { conPeriodo=false }={}) {
   const rows = String(texto||"").replace(/^\ufeff/,"").split(/\r?\n/).filter(s=>s.trim());
   if (rows.length<4 || rows.length>16000 || rows.some(r=>r.length!==80)
       || !rows[0].startsWith("11") || !rows.at(-2).startsWith("33") || !rows.at(-1).startsWith("88"))
@@ -41,10 +41,21 @@ export function leerNorma43(texto, ultimos4) {
       || haber.reduce((s,p)=>s+p.importe,0)!==entero(pie.slice(44,58))
       || saldo!==(pie[58]==="1"?-1:1)*entero(pie.slice(59,73)))
     throw Error("Los movimientos de Norma 43 no cuadran con el cierre.");
-  return csv(pagos.map(p=>[p.fecha,p.concepto.filter(Boolean).join(" ")||"Clave bancaria "+p.codigo,eur(p.importe),eur(p.saldo),p.ref]));
+  const convertido=csv(pagos.map(p=>[p.fecha,p.concepto.filter(Boolean).join(" ")||"Clave bancaria "+p.codigo,eur(p.importe),eur(p.saldo),p.ref]));
+  return conPeriodo?{texto:convertido,periodo:{desde:inicio,hasta:fin}}:convertido;
 }
 
-export async function leerExtractoPdf(buffer) {
+export function detectarPeriodoExtracto(texto) {
+  const fecha="(\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{4})";
+  const match=new RegExp("periodo[ \\t;:]+(?:del?[ \\t]+)?"+fecha+"[ \\t;]+(?:al?[ \\t;]+)?"+fecha,"i").exec(texto);
+  if(!match)return null;
+  try {
+    const [desde,hasta]=match.slice(1).map(f=>fechaBanco(f,/^\d{4}/.test(f)?"ymd":"dmy"));
+    return desde<=hasta?{desde,hasta}:null;
+  } catch { return null; }
+}
+
+export async function leerExtractoPdf(buffer, { conPeriodo=false }={}) {
   if (buffer.length>2000000 || !buffer.subarray(0,5).equals(Buffer.from("%PDF-"))) throw Error("El archivo debe ser un PDF de hasta 2 MB.");
   if ((await PDFDocument.load(buffer)).getPageCount()>80) throw Error("El PDF supera 80 páginas. Exporta CSV o Norma 43.");
   const r = extraerTextoPdf(buffer,{maxPaginas:80,maxChars:400000});
@@ -65,7 +76,8 @@ export async function leerExtractoPdf(buffer) {
     inverso &&= centimos(filas[i][3])+centimos(filas[i-1][2])===centimos(filas[i-1][3]);
   }
   if (!normal && !inverso) throw Error("La secuencia de importes y saldos del PDF no cuadra.");
-  return csv(filas);
+  const convertido=csv(filas);
+  return conPeriodo?{texto:convertido,periodo:detectarPeriodoExtracto(r.texto)}:convertido;
 }
 
 export const mapaFormatos = {fecha:0,concepto:1,importe:2,saldo:3,referencia:4,separador:";",decimal:",",formatoFecha:"ymd"};

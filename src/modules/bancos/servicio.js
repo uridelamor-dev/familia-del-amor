@@ -1,12 +1,15 @@
-import {leerNorma43,leerExtractoPdf,mapaFormatos} from "./formatos.js";
+import {leerNorma43,leerExtractoPdf,mapaFormatos,detectarPeriodoExtracto} from "./formatos.js";
 import {localesDe} from '../usuarios/locales.js';
 import {randomUUID} from 'node:crypto';
 import {leerCSV,normalizarExtracto,hash,propuestas,gruposRecibo,categorias} from './importacion.js';
 import {instanteMadrid} from '../horarios/tiempo.js';
+import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto,INICIO_HISTORIAL} from './cobertura.js';
 export const BANCOS_SCHEMA=`
 CREATE TABLE IF NOT EXISTS banco_cuentas(id SERIAL PRIMARY KEY,nombre TEXT NOT NULL,empresa TEXT NOT NULL,banco TEXT NOT NULL,ultimos4 TEXT NOT NULL,moneda TEXT NOT NULL DEFAULT 'EUR',mapa JSONB,creado_por TEXT,creado_en TIMESTAMPTZ DEFAULT now(),UNIQUE(empresa,banco,ultimos4));
 CREATE TABLE IF NOT EXISTS banco_importaciones(id UUID PRIMARY KEY,cuenta_id INTEGER NOT NULL REFERENCES banco_cuentas(id),mes TEXT NOT NULL,archivo TEXT NOT NULL,contenido TEXT NOT NULL,hash TEXT NOT NULL,mapa JSONB NOT NULL,estado TEXT NOT NULL DEFAULT 'borrador',nuevos INTEGER DEFAULT 0,duplicados INTEGER DEFAULT 0,completo BOOLEAN NOT NULL DEFAULT false,autor TEXT,creado_en TIMESTAMPTZ DEFAULT now(),confirmado_en TIMESTAMPTZ);
 CREATE INDEX IF NOT EXISTS banco_importaciones_mes ON banco_importaciones(cuenta_id,mes,estado);
+ALTER TABLE banco_importaciones ADD COLUMN IF NOT EXISTS periodo_inicio DATE;
+ALTER TABLE banco_importaciones ADD COLUMN IF NOT EXISTS periodo_fin DATE;
 CREATE TABLE IF NOT EXISTS banco_movimientos(id BIGSERIAL PRIMARY KEY,cuenta_id INTEGER NOT NULL REFERENCES banco_cuentas(id),importacion_id UUID NOT NULL REFERENCES banco_importaciones(id),fecha DATE NOT NULL,concepto TEXT NOT NULL,importe BIGINT NOT NULL CHECK(importe<>0),saldo BIGINT,referencia TEXT,huella TEXT NOT NULL,categoria TEXT NOT NULL DEFAULT 'Por revisar',revisado BOOLEAN NOT NULL DEFAULT false,anulado BOOLEAN NOT NULL DEFAULT false);
 CREATE UNIQUE INDEX IF NOT EXISTS banco_movimientos_activos ON banco_movimientos(cuenta_id,huella) WHERE NOT anulado;
 CREATE INDEX IF NOT EXISTS banco_movimientos_fecha ON banco_movimientos(cuenta_id,fecha);
@@ -43,7 +46,7 @@ export function registrarBancos(app,{pool,auth}) {
   if(!r.rows.length)throw error('Esa cuenta ya está registrada.',409);return {id:r.rows[0].id};
  }));
  app.post(ruta+'/columnas',permiso,wrap(async req=>{
-  try {const filas=leerCSV(req.body?.texto,req.body?.separador);return {filas:filas.slice(0,35),total:filas.length};}catch(e){throw error(e.message);}
+  try {const filas=leerCSV(req.body?.texto,req.body?.separador);return {filas:filas.slice(0,35),total:filas.length,periodo:detectarPeriodoExtracto(filas.slice(0,20).map(f=>f.join(';')).join('\n'))};}catch(e){throw error(e.message);}
  }));
  app.post(ruta+'/formato',permiso,wrap(async req=>{
   const id=entero(req.body?.cuenta_id), formato=req.body?.formato, datos=req.body?.datos;
@@ -51,21 +54,27 @@ export function registrarBancos(app,{pool,auth}) {
   const cuenta=(await pool.query("SELECT ultimos4 FROM banco_cuentas WHERE id=$1",[id])).rows[0];
   if (!cuenta) throw error("Selecciona una cuenta.");
   try {
-   if(formato==="norma43")return {texto:leerNorma43(datos,cuenta.ultimos4),mapa:mapaFormatos};
-   if(formato==="pdf")return {texto:await leerExtractoPdf(Buffer.from(datos,"base64")),mapa:mapaFormatos};
+   if(formato==="norma43")return {...leerNorma43(datos,cuenta.ultimos4,{conPeriodo:true}),mapa:mapaFormatos};
+   if(formato==="pdf")return {...await leerExtractoPdf(Buffer.from(datos,"base64"),{conPeriodo:true}),mapa:mapaFormatos};
   } catch(e) {throw error(e.message);}
   throw error("Formato desconocido.");
  }));
  app.post(ruta+'/previsualizar',permiso,wrap(async req=>{
-  const {texto,mapa,cuenta_id,mes,archivo}=req.body||{};
-  if(!mesValido(mes)||!(await pool.query('SELECT id FROM banco_cuentas WHERE id=$1',[entero(cuenta_id)])).rows.length)throw error('Selecciona cuenta y mes.');
+  const {texto,mapa,cuenta_id,archivo}=req.body||{};
+  if(!(await pool.query('SELECT id FROM banco_cuentas WHERE id=$1',[entero(cuenta_id)])).rows.length)throw error('Selecciona cuenta.');
+  let periodo;
+  try { periodo=validarPeriodoExtracto(req.body?.desde,req.body?.hasta); } catch(e){throw error(e.message);}
+  const {desde,hasta}=periodo, mes=desde.slice(0,7);
   let n;try{n=normalizarExtracto(texto,mapa||{});}catch(e){throw error(e.message);}
-  for(const m of n.movimientos)if(m.fecha.slice(0,7)!==mes)n.errores.push({fila:m.fila,error:'La fecha no pertenece al mes elegido.'});
+  for(const m of n.movimientos)if(m.fecha<desde||m.fecha>hasta)n.errores.push({fila:m.fila,error:'La fecha no pertenece al periodo del extracto.'});
   if(n.errores.length)return {errores:n.errores.slice(0,50),totalErrores:n.errores.length};
   const existentes=new Set((await pool.query('SELECT huella FROM banco_movimientos WHERE cuenta_id=$1 AND NOT anulado AND huella=ANY($2::text[])',[cuenta_id,n.movimientos.map(m=>m.huella)])).rows.map(r=>r.huella));
   const nuevos=n.movimientos.filter(m=>!existentes.has(m.huella)),id=randomUUID();
-  await pool.query('INSERT INTO banco_importaciones(id,cuenta_id,mes,archivo,contenido,hash,mapa,autor) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,cuenta_id,mes,String(archivo||'extracto.csv').split(/[\\/]/).pop().slice(0,150),texto,hash(texto),JSON.stringify(mapa),req.user.username]);
-  return {id,total:n.movimientos.length,nuevos:nuevos.length,duplicados:n.movimientos.length-nuevos.length,repetidos:n.repetidos,entradas:nuevos.filter(m=>m.importe>0).reduce((a,b)=>a+b.importe,0),salidas:-nuevos.filter(m=>m.importe<0).reduce((a,b)=>a+b.importe,0),muestra:n.movimientos.slice(0,10)};
+  await pool.query('INSERT INTO banco_importaciones(id,cuenta_id,mes,archivo,contenido,hash,mapa,autor,periodo_inicio,periodo_fin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[id,cuenta_id,mes,String(archivo||'extracto.csv').split(/[\\/]/).pop().slice(0,150),texto,hash(texto),JSON.stringify(mapa),req.user.username,desde,hasta]);
+  const solapados=(await pool.query(`SELECT periodo_inicio::text AS desde,periodo_fin::text AS hasta
+    FROM banco_importaciones WHERE cuenta_id=$1 AND estado='confirmada'
+    AND periodo_inicio<=$3::date AND periodo_fin>=$2::date ORDER BY periodo_inicio`,[cuenta_id,desde,hasta])).rows;
+  return {id,desde,hasta,solapados,total:n.movimientos.length,nuevos:nuevos.length,duplicados:n.movimientos.length-nuevos.length,repetidos:n.repetidos,entradas:nuevos.filter(m=>m.importe>0).reduce((a,b)=>a+b.importe,0),salidas:-nuevos.filter(m=>m.importe<0).reduce((a,b)=>a+b.importe,0),muestra:n.movimientos.slice(0,10)};
  }));
  app.post(ruta+'/confirmar',permiso,wrap(async req=>transaccion(pool,async c=>{
   if(!/^[0-9a-f-]{36}$/.test(String(req.body?.id||'')))throw error('Importación no válida.');
@@ -73,13 +82,16 @@ export function registrarBancos(app,{pool,auth}) {
   if(!imp)throw error('Importación no encontrada.',404);
   if(imp.estado==='confirmada')return {nuevos:imp.nuevos,duplicados:imp.duplicados};
   if(imp.estado!=='borrador')throw error('La importación está anulada. Prepara una nueva.',409);
+  if(!imp.periodo_inicio||!imp.periodo_fin)throw error('Indica el periodo en una nueva vista previa.',409);
   // Serializa dos extractos solapados de una misma cuenta.
   await c.query('SELECT id FROM banco_cuentas WHERE id=$1 FOR UPDATE',[imp.cuenta_id]);
   const n=normalizarExtracto(imp.contenido,imp.mapa);if(n.errores.length)throw error('El archivo contiene errores.');
   let nuevos=0;
   for(const m of n.movimientos){const r=await c.query('INSERT INTO banco_movimientos(cuenta_id,importacion_id,fecha,concepto,importe,saldo,referencia,huella) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(cuenta_id,huella) WHERE NOT anulado DO NOTHING RETURNING id',[imp.cuenta_id,imp.id,m.fecha,m.concepto,m.importe,m.saldo,m.referencia,m.huella]);nuevos+=r.rows.length;}
   const duplicados=n.movimientos.length-nuevos;
-  await c.query("UPDATE banco_importaciones SET estado='confirmada',nuevos=$2,duplicados=$3,completo=$4,confirmado_en=now() WHERE id=$1",[imp.id,nuevos,duplicados,req.body.completo===true]);
+  const periodo=(await c.query('SELECT periodo_inicio::text AS desde,periodo_fin::text AS hasta FROM banco_importaciones WHERE id=$1',[imp.id])).rows[0];
+  const completo=periodo.desde===imp.mes+'-01'&&periodo.hasta===finMesExtracto(imp.mes);
+  await c.query("UPDATE banco_importaciones SET estado='confirmada',nuevos=$2,duplicados=$3,completo=$4,confirmado_en=now() WHERE id=$1",[imp.id,nuevos,duplicados,completo]);
   await c.query('UPDATE banco_cuentas SET mapa=$2 WHERE id=$1',[imp.cuenta_id,JSON.stringify(imp.mapa)]);
   await auditar(c,'importar',imp.id,req.user.username,{nuevos,duplicados});return {nuevos,duplicados};
  })));
@@ -97,8 +109,14 @@ export function registrarBancos(app,{pool,auth}) {
   const cuenta=entero(req.query.cuenta),mes=req.query.mes;if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
   const desde=mes+'-01',params=[cuenta,desde];
   const data=(await pool.query(`SELECT m.*,m.fecha::text AS fecha,c.empresa,x.factura_id,x.facturas_ids FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id LEFT JOIN LATERAL (SELECT MIN(b.factura_id) AS factura_id, array_agg(b.factura_id ORDER BY b.factura_id) AS facturas_ids FROM banco_conciliaciones b WHERE b.movimiento_id=m.id) x ON TRUE WHERE NOT m.anulado AND m.cuenta_id=$1 AND m.fecha >= $2::date AND m.fecha < $2::date+interval '1 month' ORDER BY m.fecha DESC,m.id DESC LIMIT 10000`,params)).rows;
-  const importaciones=(await pool.query("SELECT id,archivo,estado,nuevos,duplicados,completo,confirmado_en FROM banco_importaciones WHERE cuenta_id=$1 AND mes=$2 AND estado IN ('confirmada','anulada') ORDER BY confirmado_en DESC LIMIT 20",[cuenta,mes])).rows;
-  return {data,importaciones};
+  const importaciones=(await pool.query(`SELECT id,archivo,estado,nuevos,duplicados,completo,confirmado_en,
+    periodo_inicio::text AS desde,periodo_fin::text AS hasta FROM banco_importaciones
+    WHERE cuenta_id=$1 AND estado IN ('confirmada','anulada') AND
+      (mes=$2 OR periodo_inicio<=$3::date AND periodo_fin>=$4::date) ORDER BY confirmado_en DESC`,[cuenta,mes,finMesExtracto(mes),desde])).rows;
+  const periodos=(await pool.query(`SELECT periodo_inicio::text AS desde,periodo_fin::text AS hasta
+    FROM banco_importaciones WHERE cuenta_id=$1 AND estado='confirmada' AND periodo_fin>=$2::date`,
+  [cuenta,INICIO_HISTORIAL])).rows;
+  return {data,importaciones,cobertura:coberturaExtractos(periodos,INICIO_HISTORIAL,instanteMadrid(new Date()).fecha)};
  }));
  app.get(ruta+'/propuestas/:id',permiso,wrap(async req=>{
   const m=(await pool.query('SELECT m.*,m.fecha::text AS fecha,c.empresa,c.nombre AS cuenta FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id WHERE NOT m.anulado AND m.id=$1',[entero(req.params.id)])).rows[0];

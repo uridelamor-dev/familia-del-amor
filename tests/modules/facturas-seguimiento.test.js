@@ -1,11 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  alertasEntrega, cantidadesRepercutidas, datosIncidencia, documentoAjusteCompatible, estadoIncidencia, fechaCargo, nifProveedor, previsionesRecurrentes,
+  alertasEntrega, cantidadesRepercutidas, datosIncidencia, documentoAjusteCompatible, estadoIncidencia, fechaCargo, nifProveedor, previsionesRecurrentes, preverAlbaranesSinFactura,
 } from "../../src/modules/facturas/seguimiento-compras.js";
 
 const plantilla = {local:"Girona",empresa:"Del Amor Uriel SLU",proveedor:"Grenke Alquiler",nif:"B62652805",desde:"2026-07",dia:31,centimos:37034};
 const doc = {id:15,tipo:"factura",...plantilla,fecha:"2026-07-31",total:370.34};
+
+test("la previsión de noviembre usa entregas valoradas y espera el cotejo si ya existe factura",()=>{
+  const entrega={...doc,id:383,tipo:"albaran",fecha:"2026-11-09",total:400.29};
+  const factura={...doc,fecha:"2026-12-02",periodo_facturado:"2026-11"};
+  const r=preverAlbaranesSinFactura([entrega,{...entrega,id:2,conciliado_con:"15"},{...entrega,id:3,pagado:1}],"2026-11");
+  assert.deepEqual(r.entregas.map(a=>[a.fecha,a.centimos]),[["2026-12-15",40029]]);
+  assert.deepEqual(preverAlbaranesSinFactura([entrega,factura],"2026-11"),{entregas:[],porComprobar:1});
+  assert.deepEqual(preverAlbaranesSinFactura([entrega,{...factura,local:"Lloret"}],"2026-11"),r);
+});
 
 test("recurrentes: vencimiento al último día del mes y alerta de cierre",()=>{
   assert.equal(fechaCargo("2028-02",31),"2028-02-29");

@@ -2712,15 +2712,15 @@ function renderInvPedido(j) {
     </div>
   </div>`).join("") : `<div class="card"><div class="mut" style="padding:8px">Pedido sin líneas.</div></div>`;
   const obs = `<div class="card" style="padding:12px;margin-bottom:10px"><label class="mut" style="font-size:12px;display:block;margin-bottom:6px">Observaciones del pedido</label><textarea id="invPedObs" rows="2" ${editable ? "" : "disabled"} style="width:100%">${esc(ped.observaciones || "")}</textarea></div>`;
-  let acciones = "";
-  if (editable) acciones = `<div class="toolbar"><button class="btn" data-act="inv-guardar-pedido">Guardar borrador</button><div style="flex:1"></div><button class="btn" data-act="inv-cancelar-pedido">Cancelar pedido</button><button class="btn primary" data-act="inv-aprobar-pedido">Aprobar pedido</button></div>`;
-  else if (ped.estado === "APPROVED") acciones = `<div class="toolbar"><div class="mut" style="flex:1">Pedido aprobado (no editable).</div><button class="btn" data-act="inv-cancelar-pedido">Cancelar</button></div>`;
   const previo = (j.pieza?.problemas||[]).filter(p=>editable||!p.includes("fecha de entrega"));
+  let acciones = "";
+  if (editable) acciones = `<div class="toolbar"><button class="btn" data-act="inv-guardar-pedido">Guardar borrador</button><div style="flex:1"></div><button class="btn" data-act="inv-cancelar-pedido">Cancelar pedido</button><button class="btn primary" data-act="inv-aprobar-pedido" ${!j.pieza||previo.length?'disabled aria-describedby="invPedidoBloqueos"':''}>Aprobar pedido</button></div>`;
+  else if (ped.estado === "APPROVED") acciones = `<div class="toolbar"><div class="mut" style="flex:1">Pedido aprobado (no editable).</div><button class="btn" data-act="inv-cancelar-pedido">Cancelar</button></div>`;
   const estadoEnvio = {simulado:"Envío simulado",en_curso:"Procesando envío",enviado:"Enviado al proveedor",por_verificar:"Comprueba si se entregó antes de reenviar"}[ped.expedicion?.estado];
   return `${head}<section class="card"><label>Entrega deseada <input type="date" id="invPedEntrega" value="${esc(ped.entrega_deseada||"")}" ${editable?"":"disabled"}></label>
     <p>${esc(j.pieza?.reparto ? "Reparto · "+j.pieza.reparto : "")}</p>
     <p><b>Total neto estimado ${j.pieza?.total==null?"por determinar":eur2(j.pieza.total/100)}</b>${estadoEnvio?" · "+esc(estadoEnvio):j.modoPrueba?" · Modo prueba":""}</p>
-    ${editable&&previo.length?`<ul>${previo.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>`:""}
+    ${editable&&previo.length?`<div id="invPedidoBloqueos"><ul>${previo.map(m=>`<li>${esc(m)}</li>`).join("")}</ul><p class="mut">Completa los datos y guarda el borrador para volver a comprobarlo.</p></div>`:""}
     <button class="btn sm" data-act="inv-pdf-pedido" data-id="${ped.id}">Descargar PDF</button>
     ${ped.estado==="APPROVED"?`<button class="btn sm" data-act="inv-recibir-pedido" data-id="${ped.id}">Comprobar albarán</button>`:""}
     ${ped.albaran_id?`<p>Albarán vinculado #${num(ped.albaran_id)}${ped.recepcion?.nota?" · "+esc(ped.recepcion.nota):""}</p>`:""}
@@ -11775,14 +11775,23 @@ async function cargarRecurrentesPagos(caja) {
     const mes = todayStr().slice(0,7);
     const d = new Date(mes + "-15T12:00:00Z");
     d.setUTCMonth(d.getUTCMonth()+1);
-    const [actual,siguiente] = await Promise.all([
+    const anterior=new Date(mes+"-01T12:00:00Z");anterior.setUTCDate(0);
+    const [actual,siguiente,estimadoAnterior,estimadoActual] = await Promise.all([
       apiRaw(seguimientoUrl("/recurrentes",{mes})),
       apiRaw(seguimientoUrl("/recurrentes",{mes:d.toISOString().slice(0,7)})),
+      apiRaw(seguimientoUrl("/estimaciones-albaranes",{mes:anterior.toISOString().slice(0,7)})),
+      apiRaw(seguimientoUrl("/estimaciones-albaranes",{mes})),
     ]);
     if (!caja.isConnected) return;
     const pendientes = [...actual.recurrentes,...siguiente.recurrentes].filter(f=>f.estado==="estimado").sort((a,b)=>a.fecha.localeCompare(b.fecha));
-    caja.innerHTML = `<details class="card fold" ${pendientes.length?"open":""}><summary>Gastos estimados sin factura · ${num(pendientes.length)}</summary>
-      <div style="padding:0 16px 12px"><p class="mut">Cargos recurrentes previstos hasta el fin del próximo mes. Se muestran aparte de las facturas registradas.</p>
+    const estimados=[...estimadoAnterior.entregas,...estimadoActual.entregas].sort((a,b)=>a.fecha.localeCompare(b.fecha));
+    const porComprobar=estimadoAnterior.porComprobar+estimadoActual.porComprobar;
+    caja.innerHTML = `<details class="card fold" ${estimados.length?"open":""}><summary>Gastos estimados sin factura · ${num(estimados.length)}</summary>
+      <div style="padding:0 16px 12px"><p class="mut">Entregas valoradas pendientes de facturar. La fecha de cargo es estimada.</p>
+      ${estimados.map(g=>`<div class="row"><div class="grow"><b>${esc(g.proveedor)}</b><div class="t2">${esc(nombreCortoLocal(g.local))} · ${esc(fechaCorta(g.fecha))} · ${num(g.albaranes.length)} albaranes</div>
+      ${g.albaranes.map(a=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${a.id}">${esc(a.numero||"#"+a.id)}</button>`).join(" ")}</div><b>${eur2(g.centimos/100)}</b></div>`).join("")||'<p class="mut">Sin entregas valoradas pendientes de facturar en este periodo.</p>'}
+      ${porComprobar?`<p class="mut">${num(porComprobar)} albaranes por cotejar con facturas del mismo mes. Sus importes quedan pendientes de comprobación.</p>`:""}</div></details>
+      <details class="card fold"><summary>Cargos recurrentes estimados · ${num(pendientes.length)}</summary><div style="padding:0 16px 12px">
       ${recurrentesHtml(pendientes)}<button class="btn sm" data-act="fac-tab" data-tab="seguimiento">Gestionar seguimiento</button></div></details>`;
   } catch (e) {
     if (caja.isConnected) caja.innerHTML = `<p class="mut">${esc(e.message)}</p>`;
@@ -11825,6 +11834,7 @@ async function loadSeguimientoCompras() {
       <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
       ${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">Sin incidencias de entrega.</p>'}</section>
       <section class="card"><h3>Alertas</h3><button class="btn sm" data-abrir-cierre>Cierre de mes</button>
+        ${j.alertas.bancos?.length?`<details open><summary>Faltan extractos · ${num(j.alertas.bancos.length)}</summary>${j.alertas.bancos.map(b=>`<p style="color:var(--danger)">Faltan extractos: ${esc(b.cuenta)} · •••• ${esc(b.ultimos4)}, del ${esc(fechaCorta(b.desde))} al ${esc(fechaCorta(b.hasta))}</p>`).join("")}</details>`:""}
         <details><summary>Gastos recurrentes sin factura del mes anterior · ${num(j.alertas.recurrentes.length)}</summary>${recurrentesHtml(j.alertas.recurrentes,false)}</details>
         <details><summary>Albaranes sin factura pasados 30 días del cierre · ${num(j.alertas.albaranes.length)}</summary>${j.alertas.albaranes.map(alertaFila).join("")}</details>
         <details><summary>Abonos esperados sin resolver a 30 días · ${num(j.incidencias.filter(i=>i.retrasada).length)}</summary>${j.incidencias.filter(i=>i.retrasada).map(i=>filaIncidencia(i)).join("")}</details>

@@ -1,15 +1,16 @@
 import {
   documentoAjusteCompatible, alertasEntrega, cantidadesRepercutidas, datosIncidencia, diasDespues,
-  esOficina, estadoIncidencia, mesSiguiente, mesValido, nifProveedor, previsionesRecurrentes,
+  esOficina, estadoIncidencia, mesSiguiente, mesValido, nifProveedor, previsionesRecurrentes, preverAlbaranesSinFactura,
 } from "./seguimiento-compras.js";
 import { claveProveedor } from "./categorias.js";
+import { alertasCoberturaBancaria } from "../bancos/cobertura.js";
 
 const reservado = `EXISTS (SELECT FROM facturas_recepciones r WHERE r.id IN (3147,3025)
   AND (r.resultado->>'facturaId'=f.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=f.file_hash)))`;
 const idValido = id => Number.isSafeInteger(id) && id>0;
 const falla = (status,message) => { throw Object.assign(new Error(message),{status}); };
 
-export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transaccion,localesScope,puedeAccederLocal,hoy}) {
+export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transaccion,localesScope,puedeAccederLocal,puedeVerBancos=()=>false,hoy}) {
   const permiso = requireAuth(["direccion","contabilidad"]);
   const autor = req => req.user.nombre || req.user.username;
   const condicion = req => {
@@ -64,12 +65,16 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
     docs.filter(f=>!String(f.nif||"").trim()).forEach(f=>registrarSinNif(f,"documentos"));
     provisionales.forEach(f=>registrarSinNif(f,"recepciones"));
     const facturasPorId = new Map(docs.map(f=>[f.id,f]));
+    const localesVisibles = configs.filter(c=>puedeAccederLocal(req,c.local) && (!args.length || args[0].includes(c.local)));
+    const empresas = [...new Set(localesVisibles.map(c=>c.empresa).filter(Boolean))];
+    const bancos = puedeVerBancos(req) && (!args.length || empresas.length)
+      ? await alertasCoberturaBancaria(dbAll,mes,fecha,args.length?empresas:[]) : [];
     return {mes,hoy:fecha,recurrentes:previsionesRecurrentes(plantillas.filter(p=>accesible(req,p)),docs.filter(d=>accesible(req,d)),mes,fecha),
-      locales:configs.filter(c=>puedeAccederLocal(req,c.local) && (!args.length || args[0].includes(c.local))),
+      locales:localesVisibles,
       destinos:configs.some(c=>esOficina(c)&&puedeAccederLocal(req,c.local))?destinos(configs):[],
       incidencias:incs.map(i=>estadoIncidencia(i,facturasPorId,fecha)),
       alertas:{albaranes:alertasEntrega(docs,fecha).sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(({id,fecha,proveedor,local,numero_factura})=>({id,fecha,proveedor,local,numero_factura})),
-        sinNif:[...porCompra.values()],recurrentes:previsionesRecurrentes(plantillas.filter(p=>accesible(req,p)),docs,anterior,fecha).filter(f=>f.estado==="sin_factura")},
+        bancos,sinNif:[...porCompra.values()],recurrentes:previsionesRecurrentes(plantillas.filter(p=>accesible(req,p)),docs,anterior,fecha).filter(f=>f.estado==="sin_factura")},
       repercusiones:repartos.filter(r=>accesible(req,r)&&esOficina(r)).filter(r=>String(r.fecha||"").startsWith(mes)).map(r=>({...r,...cantidadesRepercutidas(r.total,r.reparto)})),
     };
   });
@@ -86,6 +91,17 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
       (LEFT(fecha,7)>=? AND LEFT(fecha,7)<=? OR periodo_facturado=?)${sql}`,
       [mes,mesSiguiente(mes),mes,...args]);
     return {mes,recurrentes:previsionesRecurrentes(plantillas.filter(p=>accesible(req,p)),docs.filter(d=>accesible(req,d)),mes,fecha)};
+  });
+
+  ruta("get","/estimaciones-albaranes",async req=>{
+    const mes=req.query.mes, {sql,args}=condicion(req);
+    if (!mesValido(mes)) falla(400,"Selecciona un mes válido.");
+    const [docs,reglas]=await Promise.all([dbAll(`SELECT id,empresa,local,proveedor,nif,fecha,creado_en,periodo_facturado,
+      periodo_origen,tipo,total,numero_factura,conciliado_con,pagado,albaran_pago_directo FROM facturas f
+      WHERE NOT ${reservado} AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND
+      (LEFT(fecha,7) BETWEEN ? AND ? OR periodo_facturado=?)${sql}`,[mes,mesSiguiente(mes),mes,...args]),
+      dbAll("SELECT prov_clave,empresa,modo,dias,dia_pago,meses_despues FROM facturas_pago_reglas",[])]);
+    return preverAlbaranesSinFactura(docs.filter(d=>accesible(req,d)),mes,reglas);
   });
 
   ruta("post","/recurrentes",async req=>{

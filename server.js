@@ -6808,6 +6808,7 @@ registrarCierreMes(app,{
 
 registrarSeguimientoCompras(app,{
   requireAuth,dbGet,dbAll,transaccion:transaccionPaginas,localesScope,puedeAccederLocal,
+  puedeVerBancos:req=>localesDe(req.user).length===0 && modulosEfectivos(req.user.rol,req.user.modulos).includes("bancos"),
   hoy:()=>instanteMadrid(new Date()).fecha,
 });
 
