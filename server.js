@@ -1,3 +1,4 @@
+import { CIERRE_MES_SCHEMA, registrarCierreMes } from "./src/modules/facturas/cierre-mes.js";
 import { CATALOGO_PRECIOS_SCHEMA, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import { INVENTARIO_MENSUAL_SCHEMA, resumenInventario, conteoValido } from "./src/modules/inventario/mensual.js";
 import { unidadComparable } from "./src/modules/facturas/precio-referencia.js";
@@ -55,7 +56,7 @@ import { BANDEJA_SCHEMA, crearArchivoBandeja } from './src/modules/messaging/ban
 import { setArchivoBandeja, setClienteEscribioReciente } from './whatsapp.js';
 import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modules/messaging/horario-silencio.js";
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
-import { BANCOS_SCHEMA, registrarBancos, crearRecordatorioBancos } from './src/modules/bancos/servicio.js';
+import { BANCOS_SCHEMA, BANCOS_RECIBOS_SCHEMA, registrarBancos, crearRecordatorioBancos } from './src/modules/bancos/servicio.js';
 import { ATENCION_SCHEMA, crearAtencion } from './src/modules/messaging/atencion.js';
 import { registrarConversaciones } from './src/modules/messaging/conversaciones.js';
 import { conTurno } from './src/modules/messaging/turno.js';
@@ -1034,6 +1035,7 @@ async function initDB() {
     await client.query(BANDEJA_SCHEMA);
     await client.query(ATENCION_SCHEMA);
     await client.query(BANCOS_SCHEMA);
+    await client.query(BANCOS_RECIBOS_SCHEMA);
     await client.query("ALTER TABLE whatsapp_messages ALTER COLUMN respuesta DROP NOT NULL");
 
     // ── POR QUÉ SALIÓ MAL UNA CONVERSACIÓN, Y QUÉ COLUMNAS LO ARREGLAN ───────────────────────
@@ -2325,6 +2327,7 @@ async function initDB() {
 
     await client.query(RECEPCION_SCHEMA);
     await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
+    await client.query(CIERRE_MES_SCHEMA);
     await client.query(CALIDAD_LECTURA_SCHEMA);
     await client.query(PAGINAS_SCHEMA);
     await client.query(TANDAS_SCHEMA);
@@ -3444,9 +3447,11 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
         if(despues)await reubicarEnDrive({factura:despues,getToken:getDriveAccessToken,dbGet,dbRun,dbAll});
         if (antes && antes.local && antes.fecha) await resincronizarSheetsFactura(deps, antes.local, antes.fecha);
         if (despues && despues.local && despues.fecha && (despues.local !== antes?.local || despues.fecha !== antes?.fecha)) await resincronizarSheetsFactura(deps, despues.local, despues.fecha);
-      } catch (e) { console.error("[PATCH factura] resync:", e.message); }
+      } catch (e) {
+    if(e.code==="P3001")return res.status(409).json({ok:false,error:e.message}); console.error("[PATCH factura] resync:", e.message); }
     })();
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) {
+    if(e.code==="P3001")return res.status(409).json({ok:false,error:e.message}); res.status(500).json({ ok: false, error: e.message }); }
 });
 
 /**
@@ -6762,6 +6767,12 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
 // Los albaranes quedan fuera: son la entrega, no el pago —su importe ya va en la factura que
 // los agrupa— y meterlos aquí sería pagar dos veces lo mismo. Las dudosas también: mientras no
 // se decida si están repetidas, ni cuentan en los totales ni se pagan.
+registrarCierreMes(app,{
+  auth:requireAuth(["direccion","contabilidad"]),dbGet,dbAll,transaccion:transaccionPaginas,
+  puedeAccederLocal,puedeVerBancos:req=>localesDe(req.user).length===0,
+  hoy:()=>instanteMadrid(new Date()).fecha,
+});
+
 registrarSeguimientoCompras(app,{
   requireAuth,dbGet,dbAll,transaccion:transaccionPaginas,localesScope,puedeAccederLocal,
   hoy:()=>instanteMadrid(new Date()).fecha,
@@ -20880,7 +20891,7 @@ app.put("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
     });
     if (!respuesta) return res.status(409).json({error:"Completa todas las filas del catálogo actual, incluidos los ceros contados."});
     res.json({ok:true});
-  } catch(e) { next(e); }
+  } catch(e) { if(e.code==="P3001")return res.status(409).json({ok:false,error:e.message});next(e); }
 });
 app.put("/api/inventario/mensual/config",requireAuth(["direccion","contabilidad"]),async(req,res,next)=>{
   const {local,dia} = req.body||{};

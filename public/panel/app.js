@@ -11764,7 +11764,7 @@ async function loadSeguimientoCompras() {
       ${recurrentesHtml(j.recurrentes)}</section>
       <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
       ${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">Sin incidencias de entrega.</p>'}</section>
-      <section class="card"><h3>Alertas</h3>
+      <section class="card"><h3>Alertas</h3><button class="btn sm" data-abrir-cierre>Cierre de mes</button>
         <details><summary>Gastos recurrentes sin factura del mes anterior · ${num(j.alertas.recurrentes.length)}</summary>${recurrentesHtml(j.alertas.recurrentes,false)}</details>
         <details><summary>Albaranes sin factura pasados 30 días del cierre · ${num(j.alertas.albaranes.length)}</summary>${j.alertas.albaranes.map(alertaFila).join("")}</details>
         <details><summary>Abonos esperados sin resolver a 30 días · ${num(j.incidencias.filter(i=>i.retrasada).length)}</summary>${j.incidencias.filter(i=>i.retrasada).map(i=>filaIncidencia(i)).join("")}</details>
@@ -11775,6 +11775,7 @@ async function loadSeguimientoCompras() {
           const partidas = repercusiones.filter(r=>r.empresa===empresa);
           return partidas.length?`<h4>${esc(empresa)} · ${eur2(partidas.reduce((n,r)=>n+r.centimos,0)/100)}</h4>${partidas.map(r=>`<div class="row"><div class="grow">${esc(r.proveedor)} · ${esc(r.numero||"#"+r.compra_id)} · ${num(r.puntos/100)} %</div><b>${eur2(r.centimos/100)}</b><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${r.compra_id}">Ver compra</button></div>`).join("")}`:"";
         }).join("") || '<p class="mut">Sin compras a repercutir este mes.</p>'}</section>`:""}`;
+    caja.querySelector("[data-abrir-cierre]").onclick=()=>abrirCierreCompras(j);
     caja.querySelector("[data-nuevo-recurrente]").onclick=()=>editarRecurrente(j);
     caja.querySelectorAll("[data-fin-recurrente]").forEach(b=>{
       b.onclick=()=>editorSeguimiento("Dar de baja recurrente",`<label>Primer mes sin cargo <input name="hasta" type="month" required value="${esc(j.mes)}"></label>`,
@@ -11785,6 +11786,45 @@ async function loadSeguimientoCompras() {
   }
 }
 
+async function abrirCierreCompras(config) {
+  if (!config.locales.length) return toast("Configura los titulares y locales en Compras.");
+  const ov=modal("Cierre de mes",`<div class="toolbar"><label>Titular y local <select data-cierre-local>
+    ${config.locales.map((c,i)=>`<option value="${i}">${esc(c.empresa)} · ${esc(nombreCortoLocal(c.local))}</option>`).join("")}
+    </select></label><label>Mes <input data-cierre-mes type="month" value="${esc(config.mes)}"></label></div><div data-cierre-cuerpo></div>`);
+  const local=ov.querySelector("[data-cierre-local]"), mes=ov.querySelector("[data-cierre-mes]"), cuerpo=ov.querySelector("[data-cierre-cuerpo]");
+  const url="/api/facturas/cierre-mes";
+  let turno=0;
+  async function cargar() {
+    if (!mes.value) return;
+    const id=++turno, parametros={...config.locales[Number(local.value)],mes:mes.value};
+    cuerpo.innerHTML='<p class="mut">Cargando mes…</p>';
+    try {
+      const j=await apiRaw(url+"?"+new URLSearchParams(parametros));
+      if (id!==turno || !ov.isConnected) return;
+      const vista=(titulo,filas,fn)=>`<details><summary>${titulo} · ${num(filas.length)}</summary>${filas.map(fn).join("")}</details>`;
+      const compra=f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura||"#"+f.id)} · ${esc(fechaCorta(f.fecha_pago||f.fecha)||"")}</div><b>${f.total==null?"—":eur2(f.total)}</b><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${f.id}">Ficha</button></div>`;
+      cuerpo.innerHTML=`<p><b>${j.estado?.cerrado?"Mes cerrado":"Mes abierto"}</b>${j.estado?.autor?" · "+esc(j.estado.autor):""}</p>
+        ${vista("Facturas pendientes",j.pendientes,compra)}
+        ${vista("Albaranes sin facturar",j.albaranes,compra)}
+        ${vista("Compras con diferencias",j.diferencias,compra)}
+        ${vista("Caja · pagos en efectivo documentados",j.caja,compra)}
+        ${j.banco_disponible?vista("Pagos bancarios sin factura · todo el titular",j.banco,m=>`<p>${esc(m.fecha)} · ${esc(m.cuenta)} · ${esc(m.concepto)} · ${eur2(m.importe/100)}</p>`):""}
+        ${vista("Abonos esperados",j.incidencias,i=>`<p>${esc(i.proveedor)} · ${esc(i.nota)}</p>`)}
+        <p>Inventario final · ${j.final?"Recuento guardado por "+esc(j.final.autor):"Sin recuento de cierre"}</p>
+        <p class="mut">Cerrar bloquea los cambios contables y el recuento del mes. Las incidencias quedan visibles para que puedas resolverlas.</p>
+        <button class="btn primary" data-cierre-guardar>${j.estado?.cerrado?"Reabrir mes":"Cerrar mes"}</button><p role="alert"></p>`;
+      const boton=cuerpo.querySelector("[data-cierre-guardar]");
+      boton.onclick=async()=>{
+        const cerrado=!j.estado?.cerrado;
+        if(!await confirmModal(cerrado?"¿Cerrar el mes seleccionado?":"¿Reabrir el mes seleccionado?"))return;
+        boton.disabled=true;
+        try {await apiSend("PUT",url,{...parametros,cerrado});await cargar();}
+        catch(e){cuerpo.querySelector('[role="alert"]').textContent=e.message;boton.disabled=false;}
+      };
+    }catch(e){if(id===turno && ov.isConnected)cuerpo.innerHTML=errorCard(e.message);}
+  }
+  local.onchange=cargar;mes.onchange=cargar;await cargar();
+}
 function editorSeguimiento(titulo, campos, guardar, despues) {
   const ov = modal(titulo,`<form><div class="form-grid">${campos}</div><p class="mut" role="alert"></p>
     <button class="btn primary" type="submit">Guardar</button></form>`);

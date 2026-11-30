@@ -2,11 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
 import {PAGOS_FASE1_SCHEMA} from '../../src/modules/facturas/pagos-fase1.js';
-import {BANCOS_SCHEMA,registrarBancos,crearRecordatorioBancos} from '../../src/modules/bancos/servicio.js';
+import {BANCOS_SCHEMA,BANCOS_RECIBOS_SCHEMA,registrarBancos,crearRecordatorioBancos} from '../../src/modules/bancos/servicio.js';
 test('bancos SQL: importación idempotente, conciliación confirmada, reversión y recordatorio persistente',async t=>{
  if(!await disponible())return t.skip(motivoSalto());const db=await conEsquema();
  try{
  await db.raw(BANCOS_SCHEMA);
+ await db.raw(BANCOS_RECIBOS_SCHEMA);
+ await db.raw("CREATE TABLE facturas_recepciones (id int,resultado jsonb,hash text)");
+ await db.raw("CREATE TABLE facturas_recurrentes (proveedor text,nif text,dia int,cuenta text,centimos bigint,empresa text,desde text,hasta text)");
  await db.raw('CREATE TABLE facturas_locales(local TEXT,empresa TEXT)');
  await db.raw("INSERT INTO facturas_locales VALUES('Girona','Empresa A'),('Lloret','Empresa B')");
  await db.raw('CREATE TABLE facturas(id SERIAL PRIMARY KEY,empresa TEXT,proveedor TEXT,nif TEXT,numero_factura TEXT,total NUMERIC,fecha TEXT,tipo TEXT,dup_estado TEXT,dup_de INTEGER,pagado INTEGER DEFAULT 0,fecha_pago TEXT,pago_origen TEXT,pago_automatico INTEGER DEFAULT 0)');
@@ -29,6 +32,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/confirmar',{id:p2.id})).nuevos,0);
  const lista=await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-10'});assert.equal(lista.data.length,2);
  const m=lista.data.find(m=>Number(m.importe)<0);
+ await db.raw("ALTER TABLE facturas ADD COLUMN file_hash TEXT, ADD COLUMN vencimiento TEXT");
  const propuestas=await call('GET','/propuestas/:id',{}, {},{id:m.id});assert.equal(propuestas.data.length,1);
  assert.equal((await db.raw('SELECT pagado FROM facturas WHERE id=1')).rows[0].pagado,0);
  assert.equal((await call('POST','/conciliar',{movimiento_id:m.id,factura_id:2})).code,400);
@@ -50,6 +54,18 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/confirmar',{id:p.id})).code,409);
  const p3=await call('POST','/previsualizar',body);assert.equal(p3.nuevos,2);
  assert.equal((await call('POST','/confirmar',{id:p3.id})).nuevos,2);
+ await db.raw("INSERT INTO facturas(empresa,proveedor,numero_factura,total,fecha,tipo,vencimiento) VALUES ('Empresa A','Transgourmet Iberica','Grupo 5',5,'2026-10-31','factura','2026-11-15'),('Empresa A','Transgourmet Iberica','Grupo 10',10,'2026-10-31','factura','2026-11-15')");
+ const g=await call('POST','/previsualizar',{...body,mes:'2026-11',texto:'Fecha;Concepto;Importe\n15/11/2026;RECIBO TRANSGOURMET IBERICA;-15,00'});
+ assert.ok(g.id);
+ assert.equal((await call('POST','/confirmar',{id:g.id})).nuevos,1);
+ const mg=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-11'})).data[0];
+ const candidatos=await call('GET','/propuestas/:id',{}, {},{id:mg.id});
+ assert.deepEqual(candidatos.grupos[0].ids.sort(),[3,4]);
+ assert.equal((await call('POST','/conciliar',{movimiento_id:mg.id,factura_ids:[3,4]})).code,200);
+ const resumen=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-11'})).data;
+ assert.equal(resumen.length,1);assert.deepEqual(resumen[0].facturas_ids,[3,4]);
+ assert.equal((await call('POST','/desconciliar',{id:mg.id})).code,200);
+ assert.equal((await db.get('SELECT count(*)::int AS n FROM facturas WHERE id IN(3,4) AND pagado=0')).n,2);
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);

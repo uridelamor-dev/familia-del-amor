@@ -16,11 +16,20 @@ async function loadBancos(){
   if(!c.empresas.includes(BANCO.empresa))BANCO.empresa='';
   const cuentas=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   if(!cuentas.some(x=>String(x.id)===String(BANCO.cuenta)))BANCO.cuenta=cuentas[0]?.id||'';
+  const enlace=/^#bancos\/subir\?(.*)$/.exec(location.hash);
+  if (enlace) {
+   const datos=new URLSearchParams(enlace[1]), seleccion=c.cuentas.find(x=>String(x.id)===datos.get("cuenta"));
+   if (seleccion && c.empresas.includes(seleccion.empresa)) {
+    BANCO.empresa=seleccion.empresa;BANCO.cuenta=seleccion.id;
+   }
+   if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(datos.get("mes")||"")) BANCO.mes=datos.get("mes");
+  }
+  const cuentasVisibles=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   BANCO.datos=[];
   view.innerHTML=`<div class="ph"><div class="eyebrow">Contabilidad</div><h1>Bancos</h1><p class="sub">Sube el extracto del mes y revisa qué cobros y pagos están justificados.</p></div>
    <div class="toolbar"><button class="btn primary" id="banSubir">Subir extracto</button><button class="btn" id="banCuentaNueva">Añadir cuenta</button></div>
-   <div class="card ban-card"><div class="toolbar"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentas.length?'disabled':''}>${!cuentas.length?'<option>Sin cuentas para este titular</option>':''}${cuentas.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label><input type="checkbox" id="banPend" ${BANCO.pendientes?'checked':''}> Mostrar solo movimientos pendientes</label></div><p class="mut">Importes en euros. Las entradas y salidas de banco no equivalen al beneficio. La cuenta bancaria distingue las cuentas del mismo titular (por ejemplo, Sabadell y CaixaBank). El filtro de pendientes oculta los movimientos ya clasificados o conciliados.</p><div id="banResumen"></div></div>
-   <div id="banMovimientos"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div id="banHistorial"></div><p>Descarga Excel (.xlsx o .xls) o CSV de tu banco con los movimientos de un mes. No se admite PDF ni Norma 43.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
+   <div class="card ban-card"><div class="toolbar"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label><input type="checkbox" id="banPend" ${BANCO.pendientes?'checked':''}> Mostrar solo movimientos pendientes</label></div><p class="mut">Importes en euros. Las entradas y salidas de banco no equivalen al beneficio. La cuenta bancaria distingue las cuentas del mismo titular (por ejemplo, Sabadell y CaixaBank). El filtro de pendientes oculta los movimientos ya clasificados o conciliados.</p><div id="banResumen"></div></div>
+   <div id="banMovimientos"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
   document.getElementById('banEmpresa').onchange=async e=>{BANCO.empresa=e.target.value;BANCO.cuenta='';await loadBancos();};
   document.getElementById('banCuentaNueva').onclick=()=>banCrearCuenta();
   document.getElementById('banSubir').onclick=banImportar;
@@ -28,6 +37,7 @@ async function loadBancos(){
   for(const id of ['banFiltroMes','banFiltroAno'])document.getElementById(id).onchange=()=>{BANCO.mes=banLeerPeriodo(document,'banFiltro');banCargar();};
   document.getElementById('banPend').onchange=banPintar;
   await banCargar();
+  if (enlace && CURRENT==="bancos" && version===BANCO.version) {escribirUrl("bancos");banImportar(true);}
  }catch(e){if(CURRENT==='bancos')view.innerHTML=`<p role="alert">${esc(e.message)}</p>`;}
 }
 async function banCargar(){
@@ -55,8 +65,8 @@ function banCrearCuenta(continuar=false){
  const c=BANCO.config,ov=modal('Añadir cuenta bancaria',`${continuar?'<p>Primero registra la cuenta de la que procede el extracto. Solo tendrás que hacerlo una vez; después podrás subir el archivo.</p>':''}<form id="banNueva" class="ban-form"><label>Nombre para reconocerla<input name="nombre" maxlength="100" placeholder="Sabadell · cuenta principal" required></label><label>Banco<select name="banco"><option>Sabadell</option><option>CaixaBank</option><option>BBVA</option><option>Santander</option><option>Otro banco</option></select></label><label>Empresa o titular fiscal<select name="empresa" required><option value="">Elige empresa</option>${c.empresas.map(e=>`<option ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Últimos cuatro dígitos<input name="ultimos4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label><p class="mut">Solo cuentas en euros. No introduzcas contraseñas ni el IBAN completo. La empresa no se podrá cambiar después de importar.</p><p role="alert" id="banErr"></p><button class="btn primary">Guardar cuenta</button></form>`);
  ov.querySelector('form').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const r=await apiSend('POST','/api/bancos/cuentas',Object.fromEntries(new FormData(e.target)));BANCO.empresa=e.target.elements.empresa.value;BANCO.cuenta=r.id;ov.remove();await loadBancos();if(continuar)banImportar();}catch(err){ov.querySelector('#banErr').textContent=err.message;}finally{b.disabled=false;}};
 }
-function banImportar(){
- let empresa=BANCO.empresa,cuenta=null,fichero=null;
+function banImportar(desdeEnlace=false){
+ let empresa=BANCO.empresa,cuenta=desdeEnlace===true?BANCO.config.cuentas.find(c=>String(c.id)===String(BANCO.cuenta))||null:null,fichero=null;
  let mesCarga=BANCO.mes||banMesAnterior(),texto='',archivo='',mapa={separador:';',cabecera:0,decimal:',',formatoFecha:'dmy'},filas=[];
  const ov=modal('Subir extracto','<div id="banPaso"></div>');ov.classList.add('ban-modal');const box=ov.querySelector('#banPaso');
  const fallo=e=>{box.querySelector('[role="alert"]').textContent=e.message;};
@@ -88,12 +98,23 @@ function banImportar(){
   box.querySelector('#banAnterior').onclick=()=>{mesCarga=banLeerPeriodo(box,'banCarga');elegirCuenta();};
   box.querySelector('#banSiguiente').onclick=()=>{mesCarga=banLeerPeriodo(box,'banCarga');inicio();};
  }
- function inicio(){box.innerHTML=`<p class="mut">4 de 6 · Archivo</p><p>${esc(cuenta.empresa)} · •••• ${esc(cuenta.ultimos4)}</p><div class="ban-form"><p>Periodo: ${esc(mesCarga)}</p><label>Archivo Excel o CSV<input id="banArchivo" type="file" accept=".xlsx,.xls,.csv,.txt"></label><p>Descarga los movimientos completos de ese mes. Admite Excel (.xlsx y .xls) y CSV. No se admite PDF ni Norma 43.</p><label>Separador<select id="banSep"><option value=";">Punto y coma (;)</option><option value=",">Coma (,)</option><option value="tab">Tabulador</option></select></label>${fichero?`<p>Archivo seleccionado: ${esc(fichero.name)}</p>`:''}<p role="alert"></p><button class="btn" id="banArchivoAtras">Atrás</button><button class="btn primary" id="banLeer">Continuar</button></div>`;
+ function inicio(){box.innerHTML=`<p class="mut">4 de 6 · Archivo</p><p>${esc(cuenta.empresa)} · •••• ${esc(cuenta.ultimos4)}</p><div class="ban-form"><p>Periodo: ${esc(mesCarga)}</p><label>Archivo Excel, CSV, Norma 43 o PDF<input id="banArchivo" type="file" accept=".xlsx,.xls,.csv,.txt,.n43,.c43,.q43,.pdf"></label><p>Descarga los movimientos completos de ese mes. Admite Excel (.xlsx y .xls) y CSV. No se admite PDF ni Norma 43.</p><label>Separador<select id="banSep"><option value=";">Punto y coma (;)</option><option value=",">Coma (,)</option><option value="tab">Tabulador</option></select></label>${fichero?`<p>Archivo seleccionado: ${esc(fichero.name)}</p>`:''}<p role="alert"></p><button class="btn" id="banArchivoAtras">Atrás</button><button class="btn primary" id="banLeer">Continuar</button></div>`;
  box.querySelector('#banArchivoAtras').onclick=()=>{fichero=box.querySelector('#banArchivo').files[0]||fichero;periodo();};
  box.querySelector('#banSep').value=mapa.separador==='\t'?'tab':mapa.separador;
  box.querySelector('#banLeer').onclick=async e=>{e.target.disabled=true;try{
-  const f=box.querySelector('#banArchivo').files[0]||fichero;fichero=f;if(!f||!f.name.match(/\.(xlsx|xls|csv|txt)$/i))throw Error('Selecciona un Excel (.xlsx o .xls) o CSV.');if(f.size>2000000)throw Error('Máximo 2 MB. Exporta un mes cada vez.');
+  const f=box.querySelector('#banArchivo').files[0]||fichero;fichero=f;if(!f||!f.name.match(/\.(xlsx|xls|csv|txt|n43|c43|q43|pdf)$/i))throw Error('Selecciona Excel, CSV, Norma 43 o PDF.');if(f.size>2000000)throw Error('Máximo 2 MB. Exporta un mes cada vez.');
   const bytes=new Uint8Array(await f.arrayBuffer());
+  const norma = /\.[ncq]43$/i.test(f.name) || (/\.txt$/i.test(f.name) && /^11\d{18}/.test(new TextDecoder().decode(bytes.subarray(0,64))));
+  if (norma || /\.pdf$/i.test(f.name)) {
+   let datos = new TextDecoder("windows-1252").decode(bytes);
+   if (!norma) {
+    let binario = "";for(let i=0;i<bytes.length;i+=8192)binario+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    datos=btoa(binario);
+   }
+   const convertido=await apiSend("POST","/api/bancos/formato",{formato:norma?"norma43":"pdf",datos,cuenta_id:cuenta.id});
+   archivo=f.name;texto=convertido.texto;mapa={...convertido.mapa,cabecera:0};
+   filas=(await apiSend("POST","/api/bancos/columnas",{texto,separador:";"})).filas;columnas();return;
+  }
   if(/\.xlsx?$/i.test(f.name)){
    archivo=f.name;if(!mesCarga)throw Error('Elige el mes.');
    const hojas=await banLeerExcel(bytes);mapa={...mapa,separador:';',decimal:',',formatoFecha:'dmy'};
@@ -122,14 +143,20 @@ function banImportar(){
  function resumen(r){box.innerHTML=`<p class="mut">6 de 6 · Confirmar</p><h3>${esc(empresa)}</h3><p>${esc(cuenta.nombre)} · ${esc(cuenta.banco)} · •••• ${esc(cuenta.ultimos4)} · ${esc(mesCarga)}</p><p><b>${r.nuevos} nuevos</b> · ${r.duplicados} coincidencias ya importadas · ${r.total} filas leídas</p><p>Entradas nuevas: <b>${banEuro(r.entradas)}</b><br>Salidas nuevas: <b>${banEuro(r.salidas)}</b></p>${r.repetidos?`<p role="status">Hay ${r.repetidos} filas idénticas dentro del archivo. Se conservan como operaciones distintas. Comprueba que el banco no las haya repetido.</p>`:''}<p class="mut">Las coincidencias se omiten por sus datos, no por el nombre del archivo. En extractos solapados con movimientos idénticos, comprueba las operaciones y el saldo.</p><div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(m.fecha)}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td></tr>`).join('')}</tbody></table></div><p class="mut">Muestra de las primeras diez filas. Las facturas solo cambiarán a pagadas al confirmar una conciliación.</p><label><input id="banCompleto" type="checkbox"> He comprobado que es el extracto completo de este mes.</label><p role="alert"></p><div class="toolbar"><button class="btn" id="banVolver">Revisar columnas</button><button class="btn primary" id="banConfirmar">Confirmar importación</button></div>`;
   box.querySelector('#banVolver').onclick=columnas;box.querySelector('#banConfirmar').onclick=async e=>{e.target.disabled=true;try{const x=await apiSend('POST','/api/bancos/confirmar',{id:r.id,completo:box.querySelector('#banCompleto').checked});BANCO.empresa=empresa;BANCO.cuenta=cuenta.id;BANCO.mes=mesCarga;ov.remove();toast(`${x.nuevos} movimientos guardados; ${x.duplicados} coincidencias omitidas.`);await loadBancos();}catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};
  }
- titular();
+ if (cuenta) {mapa=cuenta.mapa||mapa;inicio();} else titular();
 }
 async function banRevisar(m){
  const ov=modal('Revisar movimiento',`<p>${esc(m.fecha)} · <b>${banEuro(m.importe)}</b></p><p>${esc(m.concepto)}</p><div id="banPropuestas">Buscando facturas…</div><p role="alert" id="banRevErr"></p>`);ov.classList.add('ban-modal');const box=ov.querySelector('#banPropuestas');
  async function accion(path,body){const buttons=ov.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);try{const resultado=await apiSend('POST','/api/bancos/'+path,body);if(resultado.advertencia)toast(resultado.advertencia);ov.remove();await banCargar();}catch(e){ov.querySelector('#banRevErr').textContent=e.message;}finally{buttons.forEach(b=>b.disabled=false);}}
- if(m.factura_id){box.innerHTML=`<p>Conciliado con la factura #${Number(m.factura_id)}. Se marcó pagada con fecha ${esc(m.fecha)}.</p><button class="btn" id="banDeshacer">Deshacer conciliación</button>`;box.querySelector('button').onclick=async()=>{if(await confirmModal('¿Deshacer el vínculo? Se restaurará el pago anterior salvo que alguien lo haya modificado después.'))accion('desconciliar',{id:m.id});};return;}
+ if(m.factura_id){box.innerHTML=`<p>Conciliado con ${(m.facturas_ids||[m.factura_id]).map(id=>"#"+Number(id)).join(", ")}. Fecha de pago registrada con fecha ${esc(m.fecha)}.</p><button class="btn" id="banDeshacer">Deshacer conciliación</button>`;box.querySelector('button').onclick=async()=>{if(await confirmModal('¿Deshacer el vínculo? Se restaurará el pago anterior salvo que alguien lo haya modificado después.'))accion('desconciliar',{id:m.id});};return;}
  try{const r=await apiRaw('/api/bancos/propuestas/'+m.id);if(!ov.isConnected)return;
  box.innerHTML=`<h3>Facturas del mismo importe y empresa</h3><p class="mut">Son propuestas. Comprueba el proveedor y la referencia antes de confirmar; un importe igual no demuestra un pago.</p>${r.data.length?r.data.map(f=>`<div class="card ban-card"><strong>${esc(f.proveedor)} · ${esc(f.numero_factura||'#'+f.id)}</strong><p>${esc(f.fecha||'Sin fecha')} · ${banEuro(Math.round(Number(f.total)*100))}</p><p>${esc(f.motivo)}${f.pagado?' · Ya marcada pagada':''}</p><button class="btn" data-factura="${f.id}">Vincular y confirmar pago</button></div>`).join(''):'<p>No hay una coincidencia exacta disponible. Puede faltar la factura o tratarse de un pago agrupado, parcial o de otro tipo. Déjalo por revisar si no lo puedes justificar.</p>'}<h3>Clasificación</h3><p class="mut">Clasificar organiza el movimiento; no confirma que exista una factura ni concilia ventas del TPV.</p><div class="ban-form"><label>Tipo de movimiento<select id="banCategoria">${BANCO.config.categorias.map(c=>`<option ${c===m.categoria?'selected':''}>${esc(c)}</option>`).join('')}</select></label><button class="btn" id="banGuardarCat">Guardar clasificación</button></div>`;
+ if (r.grupos?.length) box.insertAdjacentHTML("beforeend",`<h3>Recibos agrupados</h3>${r.grupos.map((g,i)=>`<div class="row"><span class="grow">${esc(g.proveedor)} · ${g.ids.map(id=>"#"+Number(id)).join(", ")}</span><button class="btn" data-recibo="${i}">Conciliar ${g.ids.length} facturas</button></div>`).join("")}`);
+ if (r.recurrentes?.length) box.insertAdjacentHTML("beforeend",`<p>Coincide con un recurrente · ${esc(r.recurrentes.join(", "))}. Comprueba si ha llegado la factura.</p>`);
+ box.querySelectorAll("[data-recibo]").forEach(b=>b.onclick=async()=>{
+   if(await confirmModal("¿Has cotejado el recibo y todas las facturas incluidas?"))
+     accion("conciliar",{movimiento_id:m.id,factura_ids:r.grupos[Number(b.dataset.recibo)].ids});
+ });
  box.querySelectorAll('[data-factura]').forEach(b=>b.onclick=async()=>{if(await confirmModal('¿Has comprobado que este cargo corresponde a esta factura? Se marcará como pagada.'))accion('conciliar',{movimiento_id:m.id,factura_id:Number(b.dataset.factura)});});box.querySelector('#banGuardarCat').onclick=()=>accion('clasificar',{id:m.id,categoria:box.querySelector('#banCategoria').value});
  }catch(e){box.textContent=e.message;}
 }
