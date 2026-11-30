@@ -21,5 +21,6 @@ test('el vínculo parcial no se presenta como conciliación completa', () => {
 
 test('el albarán indica el vínculo a factura y los documentos sin vínculo no muestran marca', () => {
   assert.match(ctx.facPillVinculo({ tipo: 'albaran', conciliado_con: '428' }), /Vinculado a factura/);
+  assert.match(ctx.facPillVinculo({ tipo: 'albaran', albaran_vinculado: true, conciliado_con: '428' }), /Facturado/);
   assert.equal(ctx.facPillVinculo({ tipo: 'factura', conciliado_con: null }), '');
 });

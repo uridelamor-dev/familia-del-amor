@@ -9964,7 +9964,7 @@ function facPillVinculo(f, compacto = false) {
     return `<span class="pill warn">Pendiente de facturar</span>`;
   }
   if (!f.albaran_vinculado && !f.conciliado_con) return "";
-  const texto = f.tipo === "albaran" ? "Vinculado a factura" : "Con albaranes vinculados";
+  const texto = f.tipo !== "albaran" ? "Con albaranes vinculados" : f.albaran_vinculado === true ? "Facturado" : "Vinculado a factura";
   return `<span class="pill"${compacto ? ' style="font-size:10px"' : ""} title="Hay documentos vinculados. Consulta en Conciliaciones si queda alguna diferencia por comprobar.">${texto}</span>`;
 }
 
@@ -11771,6 +11771,22 @@ async function loadConciliacion() {
     if (w === "reabrir") return concSinAlbaran(b.getAttribute("data-id"), true);
     if (w === "recuperar") { e.preventDefault(); return concRecuperar(b.getAttribute("data-f"), b.getAttribute("data-id")); }
   });
+  cont?.addEventListener("submit", async (e) => {
+    const form = e.target.closest("[data-conc-referencias]");
+    if (!form) return;
+    e.preventDefault();
+    const boton = form.querySelector("button");
+    const referencias = form.elements.referencias.value.split(/\r?\n/).map(linea => linea.trim()).filter(Boolean);
+    boton.disabled = true;
+    try {
+      await apiSend("PUT", `/api/facturas/${form.dataset.concReferencias}/referencias-albaranes`, { referencias });
+      await refrescarConciliacion();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      boton.disabled = false;
+    }
+  });
   cont?.addEventListener("change", (e) => {
     if (e.target.classList?.contains("concChk")) concPintarSuma(e.target.getAttribute("data-f"));
   });
@@ -11829,8 +11845,9 @@ async function refrescarConciliacion() {
 
   const ficha = (p) => {
     const f = p.factura;
-    const est = p.estado === "cuadra" ? ["", "Importe coincidente · sin confirmar"] : p.estado === "conciliada" ? ["brand", "Conciliada"]
-      : p.estado === "conciliada-parcial" ? ["warn", `Vinculación parcial · diferencia ${eur2(Math.abs(p.falta || 0))}`]
+    const est = p.estado === "cuadra" ? ["", p.preseleccion?.length ? "Referencias e importe coinciden" : "Importe coincidente · sin confirmar"] : p.estado === "conciliada" ? ["brand", "Conciliada"]
+       : p.estado === "conciliada-parcial" ? ["warn", p.referenciasPorRevisar && !p.falta
+        ? "Vinculación por comprobar · referencias" : `Vinculación parcial · diferencia ${eur2(Math.abs(p.falta || 0))}`]
       : p.estado === "cerrada" ? ["", "Cerrada · sin albarán"]
       : p.estado === "parcial" ? ["warn", "Por revisar"] : ["", "Sin coincidencias"];
     // «LIGADO» SOLO SI YA ESTÁ CONCILIADA. En una factura sin conciliar, `p.albaranes` no son
@@ -11838,6 +11855,12 @@ async function refrescarConciliacion() {
     // Tratándolos como ligados, el botón de descartar no salía nunca donde más falta hace.
     const yaConciliada = p.estado === "conciliada" || p.estado === "conciliada-parcial";
     const ligados = yaConciliada ? (p.albaranes || []).map((a) => a.id) : [];
+    const preseleccion = new Set(p.preseleccion || []);
+    const avisos = [
+      ...(p.faltantes || []).map(ref => `Falta el albarán ${ref}`),
+      ...(p.ambiguas || []).map(ref => `Hay varias fichas para el albarán ${ref}`),
+      ...(p.noDisponibles || []).map(ref => `Albarán ${ref} descartado o vinculado a otra factura`),
+    ];
     const todos = [...(p.albaranes || []), ...(p.candidatos || [])];
     const faltanImportes = concImporte(f.total) == null || (p.albaranes || []).some(a => concImporte(a.total) == null);
     if (faltanImportes && ["conciliada", "conciliada-parcial", "cuadra"].includes(p.estado)) {
@@ -11853,13 +11876,25 @@ async function refrescarConciliacion() {
         <b class="tnum" style="font-size:16px">${esc(concImporteTexto(f.total))}</b>
         <span class="pill ${est[0]}" style="flex:none">${est[1]}</span>
       </div>
-      <p class="dupmot">${yaConciliada ? "Albaranes vinculados a esta factura." : todos.length ? "Posibles albaranes por proveedor y fecha. Comprueba los documentos antes de vincularlos." : "No hay albaranes coincidentes disponibles. Puedes subirlos o indicar que esta factura no lleva albarán."}</p>
-      ${todos.length ? `<details class="conc-docs" ><summary>Revisar ${todos.length} albarán(es)${yaConciliada ? " · incluye los ya vinculados" : " propuestos"}</summary>` : ""}
-      ${todos.length ? `<div class="rows" style="background:var(--surface2);border-radius:10px;padding:4px 12px">${todos.map((a) => albRow(a, f.id, ligados.includes(a.id), !ligados.includes(a.id))).join("")}</div>
+      <p class="dupmot">${p.referencias?.length ? `Referencias de albarán · ${p.referencias.map(esc).join(" · ")}` : yaConciliada ? "Albaranes vinculados a esta factura." : todos.length ? "Posibles albaranes por proveedor y fecha. Comprueba los documentos antes de vincularlos." : "No hay albaranes coincidentes disponibles. Puedes subirlos o indicar que esta factura no lleva albarán."}</p>
+      ${avisos.length ? `<ul class="dupmot">${avisos.map(aviso => `<li>${esc(aviso)}</li>`).join("")}</ul>` : ""}
+      ${!yaConciliada && p.referencias?.length && p.diferencia
+        ? `<p class="dupmot">Diferencia entre la factura y los albaranes encontrados · ${esc(eur2(Math.abs(p.diferencia)))}</p>` : ""}
+      ${todos.length ? `<details class="conc-docs" ${preseleccion.size || avisos.length ? "open" : ""}><summary>Revisar ${todos.length} albarán(es)${yaConciliada ? " · incluye los ya vinculados" : " propuestos"}</summary>` : ""}
+      ${todos.length ? `<div class="rows" style="background:var(--surface2);border-radius:10px;padding:4px 12px">${todos.map((a) => albRow(a, f.id, ligados.includes(a.id) || preseleccion.has(a.id), !ligados.includes(a.id))).join("")}</div>
         <div class="mut" data-concsuma="${f.id}" style="font-size:12.5px;margin-top:6px"></div>` : ""}
       ${(p.descartadosIds || []).length ? `<div class="mut" style="font-size:12px;margin-top:6px">
         ${num(p.descartadosIds.length)} descartado(s) a mano · ${p.descartadosIds.map((d) => `<button class="linkbtn" data-conc="recuperar" data-f="${f.id}" data-id="${d.id}" style="font-size:12px">recuperar ${esc(d.numero_factura || "s/n")}</button>`).join(" · ")}</div>` : ""}
       ${todos.length ? "</details>" : ""}
+      ${(f.tipo || "factura") === "factura" ? `<details class="conc-docs">
+        <summary>${p.referencias?.length ? "Corregir referencias de albarán" : "Añadir referencias del original"}</summary>
+        <form data-conc-referencias="${f.id}">
+          <label>Un número de albarán por línea
+            <textarea name="referencias" rows="3" maxlength="8200">${esc((p.referencias || []).join("\n"))}</textarea>
+          </label>
+          <button type="submit" class="btn sm">Guardar referencias</button>
+        </form>
+      </details>` : ""}
       <div class="dupacts">
         ${f.drive_url ? `<a class="btn sm" href="${esc(f.drive_url)}" target="_blank" rel="noopener">Ver factura ↗</a>` : ""}
         ${p.estado === "conciliada" || p.estado === "conciliada-parcial"
@@ -11869,7 +11904,7 @@ async function refrescarConciliacion() {
               Con veinte así, lo que hay que revisar se pierde entre lo que no. */""}
         ${p.estado === "cerrada"
           ? `<button class="btn sm" data-conc="reabrir" data-id="${f.id}">Reabrir</button>`
-          : (p.estado === "sin-albaranes" || p.estado === "parcial")
+          : (!p.referencias?.length && (p.estado === "sin-albaranes" || p.estado === "parcial"))
             ? `<button class="btn sm" data-conc="sinalbaran" data-id="${f.id}">No tiene albarán</button>` : ""}
         ${todos.length ? `<button class="btn sm primary" data-conc="marcados" data-id="${f.id}" data-total="${f.total}">Vincular seleccionados</button>` : ""}
       </div></div>`;

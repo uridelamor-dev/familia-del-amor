@@ -360,7 +360,8 @@ import { TANDA as REL_TANDA, CADA_HORAS as REL_HORAS, tocaRepasar, estadoTrasFal
 // Aquí arriba y no junto a su función: las usa `/api/facturas/status`, que está mucho antes.
 const REL = { ultimo: "lineas_ultimo_repaso", leidas: "lineas_ultimo_leidas",
   quedan: "lineas_ultimo_quedan", rendidas: "lineas_ultimo_rendidas" };
-import { albaranCompatible, proponerConciliacion, resumenConciliacion, estadoConciliada } from "./src/modules/facturas/conciliacion.js";
+import { leerReferenciasAlbaran, referenciasAlbaranValidas } from "./src/modules/facturas/referencias-albaran.js";
+import { proponerConciliacion, resumenConciliacion, estadoConciliada } from "./src/modules/facturas/conciliacion.js";
 import { MISMO_PROVEEDOR as MISMO_PROV } from "./src/modules/facturas/duplicados.js";
 import { paginasAusentes } from './src/modules/facturas/contraste-detalle.js';
 import { esNifPropio, normNif, nifValido } from "./src/modules/facturas/emisor.js";
@@ -1141,6 +1142,7 @@ async function initDB() {
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_origen TEXT");
     await client.query(PAGOS_FASE1_SCHEMA);
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS periodo_facturado TEXT");
+    await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS referencias_albaranes JSONB");
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS periodo_origen TEXT");
     // El RECIBO MENSUAL, que es como paga la mayoría: «todo lo que me facture en julio me lo
     // pasa en un recibo el 15 de agosto». No se puede simular con «a X días»: una factura del
@@ -1826,6 +1828,7 @@ async function initDB() {
     await client.query(DRIVE_SYNC_SCHEMA);
     await client.query(IVA_SCHEMA);
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS periodo_facturado TEXT");
+    await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS referencias_albaranes JSONB");
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS descartado_en TEXT");
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS descartado_por TEXT");
 
@@ -7224,21 +7227,25 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
     const docs = await dbAll(
       `SELECT id, local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
               base_imponible::float AS base_imponible, total::float AS total, drive_url,
-              conciliado_con, conciliado_por, conciliado_en, sin_albaran_por, sin_albaran_en
+              conciliado_con, conciliado_por, conciliado_en, sin_albaran_por, sin_albaran_en, periodo_facturado, referencias_albaranes
          FROM facturas ${where} ORDER BY fecha DESC NULLS LAST LIMIT 1500`, par);
 
+    const facturas = docs.filter(d => (d.tipo || "factura") !== "albaran");
+    const refs = [...new Set(facturas.flatMap(f => referenciasAlbaranValidas(f.referencias_albaranes ?? leerReferenciasAlbaran(f.concepto))))];
+    const padres = facturas.filter(f => f.conciliado_con).map(f => String(f.id));
     // Los albaranes se comparan contra un margen MÁS ANCHO que el periodo pedido: la factura
     // de agosto recoge entregas de julio, y si solo se miraran las de agosto no cuadraría nunca.
     const albDesde = desde ? new Date(Date.parse(desde) - 60 * 86400000).toISOString().slice(0, 10) : null;
+    const albHasta = hasta ? new Date(Date.parse(hasta) + 3 * 86400000).toISOString().slice(0, 10) : null;
     const albaranes = await dbAll(
       `SELECT id, local, empresa, tipo, fecha, numero_factura, proveedor, nif, total::float AS total, drive_url, conciliado_con
          FROM facturas WHERE ${SIN_DUDAS} AND tipo = 'albaran' ${scopes.length ? "AND local = ANY(?)" : ""}
-         ${albDesde ? "AND fecha >= ?" : ""} ${hasta ? "AND fecha <= ?" : ""}
-         ORDER BY fecha LIMIT 3000`,
-      [...(scopes.length?[scopes]:[]),...([albDesde,hasta].filter(x=>x!=null))]);
+         AND ((COALESCE(fecha >= ?, TRUE) AND COALESCE(fecha <= ?, TRUE)) OR conciliado_con = ANY(?)
+           OR upper(regexp_replace(translate(trim(numero_factura), '‐‑‒–—', '-----'), '\\s*([./-])\\s*', '\\1', 'g')) = ANY(?))
+         ORDER BY fecha`,
+      [...(scopes.length ? [scopes] : []), albDesde, albHasta, padres, refs]);
 
-    const sueltos = albaranes.filter((a) => !a.conciliado_con);
-    const facturas = docs.filter((d) => (d.tipo || "factura") !== "albaran");
+    const sueltos = albaranes.filter(a => !a.conciliado_con);
     // Lo que ya se dijo que NO va junto. Una sola consulta para todas las facturas del listado.
     const descartesIdx = indiceDescartes(facturas.length
       ? await dbAll(`SELECT factura_id, albaran_id FROM facturas_conciliacion_descartes WHERE factura_id = ANY(?)`,
@@ -7259,9 +7266,13 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
         // que falta, se añade sin deshacer lo que ya estaba comprobado.
         // También en las de a medias: si no, un descartado seguiría ofreciéndose ahí.
         const desc = descartadosDe(descartesIdx, f.id);
-        const candidatos = est.estado === "conciliada-parcial"
-          ? sueltos.filter((a) => albaranCompatible(f, a) && !ids.includes(a.id) && !desc.has(String(a.id))) : [];
-        return { factura: f, estado: est.estado, albaranes: ligados, candidatos,
+        const propuesta = proponerConciliacion(f, albaranes, { descartados: desc });
+        const candidatos = est.estado !== "conciliada" || propuesta.referencias
+          ? propuesta.albaranes.filter(a => !ids.includes(a.id)) : [];
+        const referenciasPorRevisar = Boolean(propuesta.referencias &&
+          (propuesta.preseleccion.length !== ids.length || propuesta.preseleccion.some(id => !ids.includes(id))));
+        return { factura: f, ...propuesta, estado: referenciasPorRevisar ? "conciliada-parcial" : est.estado,
+          albaranes: ligados, candidatos, referenciasPorRevisar, preseleccion: [],
           ligado: est.ligado, falta: est.falta,
           motivos: est.estado === "conciliada"
             ? [`Conciliada por ${f.conciliado_por || "alguien"}`]
@@ -7274,7 +7285,7 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
       // recuperar. Se resuelven contra los albaranes ya cargados, sin otra consulta.
       const descartadosIds = albaranes.filter((a) => desc.has(String(a.id)))
         .map((a) => ({ id: a.id, numero_factura: a.numero_factura, fecha: a.fecha, total: a.total }));
-      return { factura: f, ...proponerConciliacion(f, sueltos, { descartados: desc }), descartadosIds };
+      return { factura: f, ...proponerConciliacion(f, albaranes, { descartados: desc }), descartadosIds };
     });
 
     res.json({ ok: true, propuestas, resumen: resumenConciliacion(propuestas),
@@ -7282,6 +7293,31 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
   } catch (e) {
     console.error("[facturas] conciliación:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo calcular la conciliación" });
+  }
+});
+
+app.put("/api/facturas/:id/referencias-albaranes", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const entrada = req.body?.referencias;
+  const referencias = referenciasAlbaranValidas(entrada);
+  if (!Array.isArray(entrada) || entrada.length > 200 ||
+      entrada.some(value => referenciasAlbaranValidas([value]).length !== 1))
+    return res.status(400).json({ ok: false, error: "Escribe un número de albarán válido por línea." });
+  try {
+    const resultado = await transaccionPaginas(async db => {
+      const f = await db.get("SELECT id, local, tipo, referencias_albaranes FROM facturas WHERE id = ? FOR UPDATE", [req.params.id]);
+      if (!f || (f.tipo || "factura") !== "factura") return { status: 404, error: "Factura no encontrada" };
+      if (!puedeAccederLocal(req, f.local)) return { status: 403, error: "Sin acceso" };
+      await db.run("UPDATE facturas SET referencias_albaranes = ? WHERE id = ?", [JSON.stringify(referencias), f.id]);
+      await db.run(`INSERT INTO fic_auditoria (entidad, entidad_id, accion, local, autor, detalle, creado_en)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`, ["facturas", f.id, "referencias_albaranes", f.local,
+        req.user.nombre || req.user.username, JSON.stringify({ antes: f.referencias_albaranes, referencias }), isoConOffset(Date.now())]);
+      return { status: 200, ok: true };
+    });
+    const { status, ...body } = resultado;
+    res.status(status).json(body);
+  } catch (e) {
+    console.error("[facturas] referencias de albarán:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudieron guardar las referencias." });
   }
 });
 

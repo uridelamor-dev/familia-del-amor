@@ -27,6 +27,7 @@ import { claveProveedor, seLeenLineas, nombreCanonico } from "./src/modules/fact
 import { buscarParecida, resumenMotivos } from "./src/modules/facturas/duplicados.js";
 import { corregirEmisorReceptor, nombresPropios, esNuestra, normNif } from "./src/modules/facturas/emisor.js";
 import { revisarCoherencia, textosDe } from "./src/modules/facturas/coherencia.js";
+import { leerReferenciasAlbaran, referenciasAlbaranValidas } from "./src/modules/facturas/referencias-albaran.js";
 import { extraerTextoPdf, bloqueTextoParaClaude } from "./src/modules/facturas/pdf-texto.js";
 import { pistasDeFecha, revisarFecha, contrastarFechaEmision } from "./src/modules/facturas/fecha-documento.js";
 import { VERSION_LINEAS } from "./src/modules/facturas/repaso.js";
@@ -84,6 +85,7 @@ markdown, con esta estructura exacta
   "periodo_facturado": "YYYY-MM o null",
   "vencimiento": "YYYY-MM-DD",
   "numero_factura": "string",
+  "referencias_albaran_literales": ["texto literal que identifica un albarán incluido en la factura"],
   "proveedor": "string",
   "nif_proveedor": "string",
   "evidencia_emisor": {"nombre_literal": "nombre del emisor copiado del original", "nif_literal": "NIF copiado o null", "ubicacion_nif": "ubicación concreta del NIF del emisor o null"},
@@ -113,6 +115,7 @@ UNIDADES Y FORMATOS: distingue la cantidad de envases del contenido de cada enva
 TIPO DE DOCUMENTO: manda el título principal literal, no las etiquetas de referencias. Un documento titulado «Factura» con un campo «Albarán» sigue siendo factura. Ejemplo DDI: título Factura, Número 7822113451 y Albarán 829464418: tipo="factura", numero_factura="7822113451"; 829464418 es sólo la entrega referenciada. Un albarán que menciona una factura mensual sigue siendo albarán. Un único título principal «ALBARÁN / FACTURA» es una factura; copia el título combinado literalmente. Si hay varias facturas independientes, identifica sus cabeceras por separado. Factura proforma y presupuesto son "otro", no factura fiscal. No clasifiques por tener IVA ni por el nombre del archivo. Si falta un título legible y no puedes distinguir el tipo, o hay títulos contradictorios/varios documentos, marca "tipo" en campos_dudosos; no resuelvas por intuición.
 NÚMERO DEL DOCUMENTO: numero_factura es también el número del albarán cuando tipo="albaran". Busca «Nº albarán», «Núm. albarán» o «Número de documento» y copia la referencia completa con sus barras, guiones y ceros. Ejemplo: Nº albarán 2026/47159 → numero_factura="2026/47159". No lo confundas con número de cliente, pedido o trazabilidad. Si no se ve, devuelve null y marca numero_factura en campos_dudosos; no inventes «s/n».
 ABONOS: copia el título literal de la cabecera en titulo_documento. Un documento titulado Abono o Nota de crédito reduce la compra: representa sus bases, cuotas, totales e importes de devolución con signo negativo aunque el papel imprima magnitudes positivas. No deduzcas un abono de una mención en concepto, forma de pago o referencia. Una factura rectificativa puede aumentar o reducir: si no es explícito, marca total como dudoso. Si el archivo contiene factura y abono con números distintos, no los mezcles: marca numero_factura y total como dudosos para separarlos.
+REFERENCIAS DE ENTREGA: solo para factura, copia las menciones literales a albaranes que se facturan aquí, p. ej. «Albarà M26/048188». Incluye la etiqueta y el número completo, en todos los folios. Excluye pedidos, referencias de pago, números de factura y albaranes que no forman parte de la factura. Si no se ven, devuelve [].
 DESGLOSE FISCAL: copia en iva_desglose cada base, tipo porcentual y cuota del resumen fiscal del documento, incluidos tipos cero. Si hay varios tipos, porcentaje_iva es null; base_imponible y cuota_iva son las sumas. Nunca uses un tipo medio ni deduzcas el reparto a partir del total. No mezcles recargo de equivalencia, retenciones ni otros impuestos con IVA. Copia sus importes en retencion, recargo_equivalencia y otros_cargos solo si aparecen expresamente; si no, null. Si no puedes identificar todas las bases con seguridad, devuelve iva_desglose: [].
 TOTAL DEL DOCUMENTO: lee el cuadro final de Totales, incluso si está separado del producto. El importe neto de una línea no es el total de la compra. Ejemplo Peix Ros: línea 81,00; cuadro Base 81,00, IVA 10% 8,10, Total 89,10 → base_imponible=81, cuota_iva=8.10, porcentaje_iva=10, total=89.10. No pongas IVA cero porque no aparezca junto al producto. Copia en evidencia_total la etiqueta literal, el importe_texto impreso y su ubicación; no presentes una columna Importe o Neto como Total. Si no se ve el cuadro final, deja los campos ausentes a null y marca la duda; un albarán puede estar sin valorar, pero no se inventa un total con sus líneas.
 QUIÉN EMITE Y QUIÉN RECIBE. Es el error más fácil de cometer y el más caro:
@@ -492,6 +495,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   // deterministe que existe de qué año hay escrito en el papel: los dígitos exactos que puso el
   // emisor. Es lo que permite decir «ese año no está en el documento» sin volver a leer nada.
   let pistasFechaOriginal = null, evidenciaAbono = null, paginasOriginal = null;
+  let referenciasPdf = [];
   if(isPdf)try{paginasOriginal=(await PDFDocument.load(buffer)).getPageCount();}catch{}
   let ampliaciones=[];
   if(plan)try{ampliaciones=await ampliacionesDocumento(imagenLectura,mimeType,plan);}catch{}
@@ -505,6 +509,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
       contenido.push({ type: "text", text: bloqueTextoParaClaude(capa.texto) });
       pistasFechaOriginal = pistasDeFecha(capa.texto);
       evidenciaAbono = pistasAbono(capa.texto);
+      referenciasPdf = leerReferenciasAlbaran(capa.texto);
       console.log(`[Facturas] PDF con capa de texto: ${capa.texto.length} caracteres extraídos del archivo`);
     } else {
       console.log(`[Facturas] PDF sin capa de texto aprovechable (${capa.motivo}): se lee solo la imagen`);
@@ -543,6 +548,10 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   if (evidenciaAbono) r.valor._evidenciaAbono = evidenciaAbono;
   if (r.recortado || response.stop_reason === "max_tokens") r.valor._lecturaIncompleta = true;
   if (tituloFacturaCombinado(r.valor.titulo_documento)) r.valor.tipo = 'factura';
+  const menciones = Array.isArray(r.valor.referencias_albaran_literales) ? r.valor.referencias_albaran_literales : [];
+  r.valor.referencias_albaranes = r.valor.tipo === "factura"
+    ? referenciasAlbaranValidas([...referenciasPdf, ...menciones.filter(v => typeof v === "string").flatMap(leerReferenciasAlbaran)])
+    : [];
   return r.valor;
 }
 
@@ -880,8 +889,8 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal,
-      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, sheet_synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
+      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, sheet_synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
     [local, empresa, datos.tipo, datos.fecha, datos.numero_factura, datos.proveedor,
      datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, sheetId, fileHash, canal,
@@ -890,7 +899,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
      coher.avisos.length ? JSON.stringify(textosDe(coher.avisos)) : null,
      venc.vencimiento, venc.origen,
      datos._pistasFecha ? JSON.stringify(datos._pistasFecha) : null,
-     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision]
+     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision, JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes))]
   );
   if (enDuda) console.warn(`[Facturas] posible duplicado de #${enDuda.contra.id}: ${resumenMotivos(enDuda.motivos)}`);
   const facturaId = ins?.id;
@@ -1265,15 +1274,15 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
   await dbRun(
     `INSERT INTO facturas_pendientes
       (empresa_detectada, nif_receptor, nombre_receptor, local_receptor, tipo, fecha, numero_factura, proveedor, nif,
-       concepto, base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, drive_file_id, file_hash, origen, lineas_json, periodo_facturado, iva_desglose)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       concepto, base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, drive_file_id, file_hash, origen, lineas_json, periodo_facturado, iva_desglose, referencias_albaranes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [empresa, datos.nif_receptor, datos.nombre_receptor, datos.local_receptor || null, datos.tipo, datos.fecha, datos.numero_factura,
      datos.proveedor, datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, driveFile.id, fileHash, origen || "email",
      // El detalle se guarda aquí mientras la factura espera a que alguien le asigne local:
      // si no, al confirmarla habría que volver a leer el PDF y pagar la lectura dos veces.
      Array.isArray(datos.lineas) && datos.lineas.length ? JSON.stringify(datos.lineas) : null,
-     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, JSON.stringify(datos.iva_desglose??null)]
+     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, JSON.stringify(datos.iva_desglose??null), JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes))]
   );
 
   console.log(`[Facturas] Guardada como pendiente: ${datos.proveedor} → ${empresa}/_Por asignar`);
@@ -1329,11 +1338,11 @@ export async function asignarFacturaPendiente({ pendiente, local, reparto = null
   // BD PRIMERO (fuente de verdad) y quitar de pendientes: la asignación no se pierde aunque falle el Sheet.
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
-       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal, periodo_facturado, periodo_origen, creado_en, sheet_synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
+       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal, periodo_facturado, periodo_origen, creado_en, referencias_albaranes, sheet_synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
     [localContable, empresa, pendiente.tipo, pendiente.fecha, pendiente.numero_factura,
      pendiente.proveedor, pendiente.nif, pendiente.concepto, pendiente.base_imponible,
-     pendiente.porcentaje_iva, pendiente.cuota_iva, pendiente.total, pendiente.recargo_equivalencia??null, pendiente.retencion??null, pendiente.otros_cargos??null, driveUrl, sheetId, pendiente.file_hash, canal, pendiente.periodo_facturado || null, "documento", pendiente.creado_en || new Date().toISOString()]
+     pendiente.porcentaje_iva, pendiente.cuota_iva, pendiente.total, pendiente.recargo_equivalencia??null, pendiente.retencion??null, pendiente.otros_cargos??null, driveUrl, sheetId, pendiente.file_hash, canal, pendiente.periodo_facturado || null, "documento", pendiente.creado_en || new Date().toISOString(), JSON.stringify(referenciasAlbaranValidas(pendiente.referencias_albaranes))]
   );
   const facturaId = ins?.id;
   if(facturaId && pendiente.iva_desglose) {

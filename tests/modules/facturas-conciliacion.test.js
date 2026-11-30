@@ -202,3 +202,52 @@ test("no propone entregas de otro local o empresa aunque cuadren", () => {
   }
   assert.equal(proponerConciliacion(f,[{...alb(1240,"2026-07-20",4),local:"LLORET",empresa:"Empresa A"}]).estado,"cuadra");
 });
+
+test("referencias explícitas prevalecen sobre una coincidencia falsa de importe", () => {
+  const f = { ...FAC, total: 706.81, concepto: "Albarà 2026-AL-68934\nALBARÁN nº 2026-AL-66706" };
+  const r = proponerConciliacion(f, [
+    { ...alb(306.52, "2026-07-23", 1), numero_factura: "2026-AL-68934" },
+    alb(706.81, "2026-07-15", 2),
+  ]);
+  assert.equal(r.estado, "parcial");
+  assert.deepEqual(r.albaranes.map(a => a.id), [1]);
+  assert.deepEqual(r.faltantes, ["2026-AL-66706"]);
+  assert.deepEqual(r.preseleccion, []);
+  assert.equal(r.diferencia, -400.29);
+});
+
+test("solo se premarcan referencias únicas, completas y con suma exacta", () => {
+  const f = { ...FAC, total: 186.57, referencias_albaranes: ["M26/048188", "M26/048446", "M26/049283"] };
+  const filas = [44.12, 38.61, 103.84].map((total, i) => ({
+    ...alb(total, "2026-07-20", i + 1), numero_factura: f.referencias_albaranes[i],
+  }));
+  assert.deepEqual(proponerConciliacion(f, filas).preseleccion, [1, 2, 3]);
+  assert.deepEqual(proponerConciliacion({ ...f, total: 186.58 }, filas).preseleccion, []);
+  const conflicto = proponerConciliacion(f, [{...filas[0], id: 9}, ...filas]);
+  assert.deepEqual(conflicto.ambiguas, ["M26/048188"]);
+  assert.deepEqual(conflicto.preseleccion, []);
+  const ocupado = proponerConciliacion(f, [{...filas[0], conciliado_con: 99}, ...filas.slice(1)]);
+  assert.deepEqual(ocupado.noDisponibles, ["M26/048188"]);
+});
+
+test("el periodo acreditado filtra la búsqueda por importe y aparta repetidos y ceros", () => {
+  const f = { ...FAC, total: 100, fecha: "2026-08-02", periodo_facturado: "2026-07" };
+  const r = proponerConciliacion(f, [
+    alb(100, "2026-08-01", 1), alb(0, "2026-07-19", 2),
+    alb(50, "2026-07-19", 3), {...alb(50, "2026-07-19", 4), numero_factura: "ALB-3"},
+    alb(100, "2026-07-19", 9),
+  ]);
+  assert.deepEqual(r.albaranes.map(a => a.id), [9]);
+});
+
+test("las referencias conservan prefijo, separadores y ceros, incluso tras Nº", () => {
+  const f = { ...FAC, total: 42, concepto: "ALBARÁN nº 000550\nAlbarà: N001 / 07\nNº PEDIDO 07904" };
+  const filas = [
+    { ...alb(21, "2026-07-20", 1), numero_factura: "000550" },
+    { ...alb(21, "2026-07-20", 2), numero_factura: "N001/07" },
+    { ...alb(42, "2026-07-20", 3), numero_factura: "550" },
+  ];
+  const r = proponerConciliacion(f, filas);
+  assert.deepEqual(r.referencias, ["000550","N001/07"]);
+  assert.deepEqual(r.preseleccion, [1,2]);
+});

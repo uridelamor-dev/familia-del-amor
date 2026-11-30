@@ -16,6 +16,7 @@
 // ninguna: se paga una factura creyendo que está comprobada.
 
 import { MISMO_PROVEEDOR } from "./duplicados.js";
+import { claveReferenciaAlbaran, leerReferenciasAlbaran, referenciasAlbaranValidas } from "./referencias-albaran.js";
 import { sinDescartados } from "./descartes.js";
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -94,16 +95,55 @@ export function albaranCompatible(factura, a, ventanaDias = 45) {
     if (!MISMO_PROVEEDOR(factura, a)) return false;
     // Un proveedor compartido no convierte entregas de otro local en candidatas.
     const normalizar=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-    if(factura.local && a.local && normalizar(factura.local)!==normalizar(a.local)) return false;
-    if(factura.empresa && a.empresa && normalizar(factura.empresa)!==normalizar(a.empresa)) return false;
+    if (normalizar(factura.local) !== normalizar(a.local)) return false;
+    if (normalizar(factura.empresa) !== normalizar(a.empresa)) return false;
     const d = dias(factura.fecha, a.fecha);
     // El albarán es ANTERIOR a la factura (se entrega y luego se factura). Se admite algún
     // día después por si la factura se fecha antes de la última entrega del mes.
     return d == null || (d >= -3 && d <= ventanaDias);
 }
 
+export function cotejarReferencias(factura, albaranes, descartados = null) {
+  const referencias = referenciasAlbaranValidas(factura.referencias_albaranes ?? leerReferenciasAlbaran(factura.concepto));
+  if (!referencias.length) return null;
+
+  const coincidencias = [], faltantes = [], ambiguas = [], noDisponibles = [];
+  for (const referencia of referencias) {
+    const filas = albaranes.filter(a => claveReferenciaAlbaran(a.numero_factura) === referencia
+      && albaranCompatible(factura, a, Infinity));
+    if (!filas.length) faltantes.push(referencia);
+    else if (filas.length > 1) ambiguas.push(referencia);
+    else if ((filas[0].conciliado_con && String(filas[0].conciliado_con) !== String(factura.id))
+      || descartados?.has(String(filas[0].id))) noDisponibles.push(referencia);
+    else coincidencias.push(filas[0]);
+  }
+  return { referencias, coincidencias, faltantes, ambiguas, noDisponibles };
+}
+
 export function proponerConciliacion(factura, albaranes, { ventanaDias = 45, tolerancia = 2, descartados = null } = {}) {
-  const candidatos = (albaranes || []).filter(a => albaranCompatible(factura, a, ventanaDias));
+  const refs = cotejarReferencias(factura, albaranes || [], descartados);
+  if (refs) {
+    const { coincidencias, faltantes, ambiguas, noDisponibles } = refs;
+    const importes = cent(factura.total) > 0 && coincidencias.length > 0 && coincidencias.every(a => cent(a.total) > 0);
+    const diferenciaCent = coincidencias.reduce((s, a) => s + cent(a.total), 0) - cent(factura.total);
+    const cuadra = coincidencias.length === refs.referencias.length && importes && diferenciaCent === 0;
+    return {
+      estado: cuadra ? "cuadra" : "parcial", albaranes: coincidencias,
+      referencias: refs.referencias, faltantes, ambiguas, noDisponibles,
+      diferencia: importes ? diferenciaCent / 100 : null, preseleccion: cuadra ? coincidencias.map(a => a.id) : [],
+      motivos: [cuadra ? "Las referencias impresas y los importes coinciden" : "Revisa las referencias impresas y los importes"],
+    };
+  }
+
+  const delPeriodo = (albaranes || []).filter(a => albaranCompatible(factura, a, ventanaDias)
+    && (!factura.periodo_facturado || String(a.fecha || "").slice(0, 7) === factura.periodo_facturado));
+  const repeticiones = new Map();
+  for (const a of delPeriodo) {
+    const numero = claveReferenciaAlbaran(a.numero_factura);
+    if (numero) repeticiones.set(numero, (repeticiones.get(numero) || 0) + 1);
+  }
+  const candidatos = delPeriodo.filter(a => !a.conciliado_con && cent(a.total) !== 0
+    && (repeticiones.get(claveReferenciaAlbaran(a.numero_factura)) || 0) <= 1);
   // Los que alguien ya dijo que NO son de esta factura. Se quitan aquí y no antes para poder
   // contar cuántos eran: sin el número, una factura se quedaría sin candidatos y parecería que
   // nunca hubo ninguno.
@@ -126,10 +166,10 @@ export function proponerConciliacion(factura, albaranes, { ventanaDias = 45, tol
   const sumaTodos = suyos.reduce((s, a) => s + cent(a.total), 0);
 
   if (elegidos.length && Math.abs(sumaSel - objetivo) <= tolerancia) {
-    const motivos = [`${elegidos.length} ${elegidos.length === 1 ? "albarán suma" : "albaranes suman"} exactamente el total de la factura`];
+    const motivos = [`${elegidos.length} ${elegidos.length === 1 ? "albarán suma" : "albaranes suman"} ${sumaSel === objetivo ? "exactamente el total" : "un importe dentro del margen de redondeo"} de la factura`];
     if (suyos.length > elegidos.length) motivos.push(`quedan ${suyos.length - elegidos.length} sin usar en el periodo`);
     if (nDescartados) motivos.push(`${nDescartados} descartado(s) a mano`);
-    return { estado: "cuadra", albaranes: elegidos, motivos, diferencia: 0, acotado: !!r.acotado, descartados: nDescartados };
+    return { estado: "cuadra", albaranes: elegidos, motivos, diferencia: (sumaSel - objetivo) / 100, acotado: !!r.acotado, descartados: nDescartados };
   }
 
   const dif = (sumaTodos - objetivo) / 100;

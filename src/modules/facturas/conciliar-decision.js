@@ -20,6 +20,7 @@ export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora}
    const a=filas.find(row=>Number(row.id)===aid);
    if(!a)fallo(404,'Uno de los albaranes ya no existe. Actualiza la lista.');
    if(!puedeAcceder(a.local))fallo(403,'Sin acceso a uno de los albaranes.');
+   if(a.dup_estado==='duda' && String(a.conciliado_con)!==String(id))fallo(409,'Un albarán está pendiente de revisar como duplicado.');
    if(a.tipo!=='albaran')fallo(400,'Solo se pueden vincular documentos de tipo albarán.');
    if(!MISMO_PROVEEDOR(f,a)||normalizar(f.local)!==normalizar(a.local)||normalizar(f.empresa)!==normalizar(a.empresa))fallo(400,'Los albaranes deben corresponder al mismo proveedor, establecimiento y empresa.');
    if(a.conciliado_con!=null&&String(a.conciliado_con)!==String(id))fallo(409,'Un albarán ya está conciliado con otra factura. Actualiza la lista.');
