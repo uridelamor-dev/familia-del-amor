@@ -77,6 +77,19 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);
  await recordar(new Date('2026-11-01T08:00:00Z'));assert.equal(enviados.length,0);
  await recordar(new Date('2026-11-01T09:00:00Z'));await recordar(new Date('2026-11-01T10:00:00Z'));assert.equal(enviados.length,1);assert.match(enviados[0][1],/octubre/);
+ assert.match(enviados[0][1],/fechas desde y hasta/);
+ const intervalo={...body,desde:'2026-11-30',hasta:'2026-12-01',texto:'Fecha;Concepto;Importe\n30/11/2026;Entrada de noviembre;10,00\n01/12/2026;Entrada de diciembre;20,00'};
+ const fuera=await call('POST','/previsualizar',{...intervalo,hasta:'2026-11-30'});
+ assert.match(fuera.errores[0].error,/no pertenece al periodo/);
+ const alCambioDeMes=await call('POST','/previsualizar',intervalo);
+ assert.equal(alCambioDeMes.nuevos,2);
+ assert.equal((await call('POST','/confirmar',{id:alCambioDeMes.id})).nuevos,2);
+ for(const mes of ['2026-11','2026-12']){
+  const vista=await call('GET','/movimientos',{},{cuenta:a.id,mes});
+  assert.equal(vista.data.length,1);
+  assert.equal(vista.importaciones[0].desde,intervalo.desde);
+  assert.equal(vista.importaciones[0].hasta,intervalo.hasta);
+ }
  const fallo=crearRecordatorioBancos({pool,listo:()=>true,enviar:async()=>{throw Error('simulado');}});
  await assert.rejects(()=>fallo(new Date('2026-12-01T09:00:00Z')));await fallo(new Date('2026-12-01T10:00:00Z'));
  assert.equal((await db.raw("SELECT estado FROM banco_recordatorios WHERE mes='2026-12'")).rows[0].estado,'revisar');

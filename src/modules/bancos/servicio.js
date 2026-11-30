@@ -196,7 +196,7 @@ export function crearRecordatorioBancos({pool,enviar,listo}) {
   try{
    const cuentas=(await pool.query("SELECT id,nombre,empresa FROM banco_cuentas ORDER BY empresa,nombre")).rows;
    const enlaces=cuentas.length ? cuentas.map(c=>c.empresa+" · "+c.nombre+"\n"+base+"&cuenta="+c.id).join("\n\n") : base;
-   await enviar('645619572',`Hola, Silvia 👋\n\nYa puedes subir los movimientos bancarios de *${nombre}*.\n\n1. Descarga el extracto completo del mes en Excel o CSV, por cada cuenta y titular fiscal.\n2. Entra en *Contabilidad → Bancos* y elige el titular fiscal, su cuenta y el mes ${anterior}.\n3. Sube el archivo, revisa la vista previa y confirma.\n\nEl panel detectará coincidencias ya importadas. Revisa las propuestas antes de marcar facturas como pagadas.\n\n${enlaces}\n\nSi ya lo has subido, no hace falta repetirlo.`);await pool.query("UPDATE banco_recordatorios SET estado='enviado' WHERE mes=$1",[mes]);}
+   await enviar('645619572',`Hola, Silvia 👋\n\nYa puedes subir los movimientos bancarios de *${nombre}*.\n\n1. Descarga el extracto completo del mes en Excel o CSV, por cada cuenta y titular fiscal.\n2. Entra en *Contabilidad → Bancos* y elige el titular fiscal y su cuenta.\n3. Sube el archivo, indica las fechas desde y hasta, revisa la vista previa y confirma.\n\nEl panel detectará coincidencias ya importadas. Revisa las propuestas antes de marcar facturas como pagadas.\n\n${enlaces}\n\nSi ya lo has subido, no hace falta repetirlo.`);await pool.query("UPDATE banco_recordatorios SET estado='enviado' WHERE mes=$1",[mes]);}
   catch(e){await pool.query("UPDATE banco_recordatorios SET estado='revisar' WHERE mes=$1",[mes]);throw e;}
  };
 }

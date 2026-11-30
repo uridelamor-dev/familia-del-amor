@@ -23,3 +23,52 @@ test('asistente empieza por titular sin exigir filtros y conserva el mismo modal
  assert.match(box.innerHTML,/2 de 6/);assert.match(box.innerHTML,/Principal/);assert.equal(modales,1);
  const periodo=ctx.banPeriodo('prueba','2026-09');assert.match(periodo,/Septiembre/);assert.doesNotMatch(periodo,/<input/);
 });
+
+test('asistente pide el intervalo una vez y lo conserva al volver atrás',async()=>{
+ const nodos=new Map();
+ const nodo=id=>{
+  if(!nodos.has(id))nodos.set(id,{value:'',files:[],innerHTML:''});
+  return nodos.get(id);
+ };
+ const box={innerHTML:'',querySelector:nodo,querySelectorAll:()=>[]};
+ nodo('h3').insertAdjacentHTML=(_,html)=>{box.innerHTML+=html;};
+ const peticiones=[];
+ const ctx=vm.createContext({
+  Date,TextDecoder,esc:String,fechaLarga:String,
+  modal:()=>({classList:{add(){}},querySelector:()=>box}),
+  apiSend:async(_,ruta,datos)=>{
+   peticiones.push({ruta,datos});
+   if(ruta.endsWith('/columnas'))return {filas:[['Fecha','Concepto','Importe']],periodo:{desde:'2026-11-29',hasta:'2026-12-02'}};
+   return {id:'extracto',desde:datos.desde,hasta:datos.hasta,muestra:[]};
+  }
+ });
+ vm.runInContext(fs.readFileSync(new URL('../public/panel/bancos.js',import.meta.url),'utf8'),ctx);
+ vm.runInContext("BANCO.config={cuentas:[{id:1,empresa:'Empresa A',nombre:'Principal'}]};BANCO.cuenta=1;banImportar(true)",ctx);
+ const clic=selector=>nodo(selector).onclick({target:{}});
+ assert.match(box.innerHTML,/3 de 6 · Archivo/);
+ assert.doesNotMatch(box.innerHTML,/<select[^>]+(?:Mes|Ano)/);
+ nodo('#banArchivo').files=[{name:'extracto.csv',size:22,arrayBuffer:async()=>Buffer.from('Fecha;Concepto;Importe')}];
+ await clic('#banLeer');
+ assert.match(box.innerHTML,/Desde<input type="date"[^>]*value="2026-11-29"/);
+ assert.match(box.innerHTML,/Hasta<input type="date"[^>]*value="2026-12-02"/);
+ clic('#banSiguiente');
+ assert.match(nodo('[role="alert"]').textContent,/Indica la fecha/);
+ nodo('#banDesde').value='2026-12-02';
+ nodo('#banHasta').value='2026-11-29';
+ clic('#banSiguiente');
+ assert.match(nodo('[role="alert"]').textContent,/igual o posterior/);
+ nodo('#banDesde').value='2026-11-28';
+ nodo('#banHasta').value='2026-12-03';
+ clic('#banSiguiente');
+ clic('#banAtras');
+ assert.match(box.innerHTML,/value="2026-11-28"/);
+ assert.match(box.innerHTML,/value="2026-12-03"/);
+ clic('#banSiguiente');
+ await clic('#banVista');
+ const {ruta,datos}=peticiones.at(-1);
+ assert.equal(ruta,'/api/bancos/previsualizar');
+ assert.equal(datos.desde,'2026-11-28');
+ assert.equal(datos.hasta,'2026-12-03');
+ assert.equal(datos.mes,undefined);
+ assert.match(box.innerHTML,/2026-11-28 – 2026-12-03/);
+});

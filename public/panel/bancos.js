@@ -26,7 +26,7 @@ async function loadBancos(){
   }
   const cuentasVisibles=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   BANCO.datos=[];
-  view.innerHTML=`<div class="ph"><div class="eyebrow">Contabilidad</div><h1>Bancos</h1><p class="sub">Sube el extracto del mes y revisa qué cobros y pagos están justificados.</p></div>
+  view.innerHTML=`<div class="ph"><div class="eyebrow">Contabilidad</div><h1>Bancos</h1><p class="sub">Sube un extracto y revisa qué cobros y pagos están justificados.</p></div>
    <div class="toolbar"><button class="btn primary" id="banSubir">Subir extracto</button><button class="btn" id="banCuentaNueva">Añadir cuenta</button></div>
    <div class="card ban-card"><div class="toolbar"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label><input type="checkbox" id="banPend" ${BANCO.pendientes?'checked':''}> Mostrar solo movimientos pendientes</label></div><p class="mut">Importes en euros. Las entradas y salidas de banco no equivalen al beneficio. La cuenta bancaria distingue las cuentas del mismo titular (por ejemplo, Sabadell y CaixaBank). El filtro de pendientes oculta los movimientos ya clasificados o conciliados.</p><div id="banResumen"></div></div>
    <div id="banCobertura"></div><div id="banMovimientos"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
@@ -69,15 +69,16 @@ function banCrearCuenta(continuar=false){
 }
 function banImportar(desdeEnlace=false){
  let empresa=BANCO.empresa,cuenta=desdeEnlace===true?BANCO.config.cuentas.find(c=>String(c.id)===String(BANCO.cuenta))||null:null,fichero=null;
- let mesCarga=BANCO.mes||banMesAnterior(),texto='',archivo='',mapa={separador:';',cabecera:0,decimal:',',formatoFecha:'dmy'},filas=[],fechas={};
+ let texto='',archivo='',mapa={separador:';',cabecera:0,decimal:',',formatoFecha:'dmy'},filas=[],fechas={},archivoLeido=null,hojaLeida=null;
  const ov=modal('Subir extracto','<div id="banPaso"></div>');ov.classList.add('ban-modal');const box=ov.querySelector('#banPaso');
  const fallo=e=>{box.querySelector('[role="alert"]').textContent=e.message;};
- const leerColumnas=async(propuesta=null)=>{
+ const leerColumnas=async(propuesta=null,hoja=null)=>{
   const r=await apiSend("POST","/api/bancos/columnas",{texto,separador:mapa.separador});
   filas=r.filas;
   if(!filas.length)throw Error('El archivo está vacío.');
-  fechas=propuesta||r.periodo||{};
-  columnas();
+  if(fichero!==archivoLeido||hoja!==hojaLeida)fechas=propuesta||r.periodo||{};
+  archivoLeido=fichero;hojaLeida=hoja;
+  periodo();
  };
  function titular(){
   box.innerHTML=`<p class="mut">1 de 6 · Titular fiscal</p><h3>¿De quién es el extracto?</h3><label>Empresa o titular fiscal<select id="banTitular"><option value="">Selecciona un titular</option>${BANCO.config.empresas.map(e=>`<option ${e===empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><p role="alert"></p><button class="btn primary" id="banSiguiente">Continuar</button>`;
@@ -99,19 +100,26 @@ function banImportar(desdeEnlace=false){
    }else elegida=cuentas.find(c=>String(c.id)===sel.value);
    if(!elegida)throw Error('Selecciona una cuenta.');
    if(cuenta?.id!==elegida.id)mapa=elegida.mapa||{separador:';',cabecera:0,decimal:',',formatoFecha:'dmy'};
-   cuenta=elegida;periodo();
+   cuenta=elegida;inicio();
   }catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};
  }
  function periodo(){
-  box.innerHTML=`<p class="mut">3 de 6 · Periodo</p><h3>¿De qué mes son los movimientos?</h3>${banPeriodo('banCarga',mesCarga)}<p role="alert"></p><div class="toolbar"><button class="btn" id="banAnterior">Atrás</button><button class="btn primary" id="banSiguiente">Continuar</button></div>`;
-  box.querySelector('#banAnterior').onclick=()=>{mesCarga=banLeerPeriodo(box,'banCarga');elegirCuenta();};
-  box.querySelector('#banSiguiente').onclick=()=>{mesCarga=banLeerPeriodo(box,'banCarga');inicio();};
+  box.innerHTML=`<p class="mut">4 de 6 · Periodo</p><h3>¿Qué fechas cubre el extracto?</h3><div class="ban-periodo"><label>Desde<input type="date" id="banDesde" required value="${esc(fechas.desde||'')}"></label><label>Hasta<input type="date" id="banHasta" required value="${esc(fechas.hasta||'')}"></label></div><p role="alert"></p><div class="toolbar"><button class="btn" id="banAnterior">Atrás</button><button class="btn primary" id="banSiguiente">Continuar</button></div>`;
+  const desde=box.querySelector('#banDesde'),hasta=box.querySelector('#banHasta');
+  const guardarFechas=()=>{fechas={desde:desde.value,hasta:hasta.value};};
+  box.querySelector('#banAnterior').onclick=()=>{guardarFechas();inicio();};
+  box.querySelector('#banSiguiente').onclick=()=>{
+   guardarFechas();
+   if(!fechas.desde||!fechas.hasta)return fallo(Error('Indica la fecha de inicio y fin del extracto.'));
+   if(fechas.desde>fechas.hasta)return fallo(Error('La fecha final debe ser igual o posterior a la inicial.'));
+   columnas();
+  };
  }
- function inicio(){box.innerHTML=`<p class="mut">4 de 6 · Archivo</p><p>${esc(cuenta.empresa)} · •••• ${esc(cuenta.ultimos4)}</p><div class="ban-form"><p>Mes seleccionado: ${esc(mesCarga)}</p><label>Archivo Excel, CSV, Norma 43 o PDF<input id="banArchivo" type="file" accept=".xlsx,.xls,.csv,.txt,.n43,.c43,.q43,.pdf"></label><p>A continuación confirmarás las fechas que cubre el extracto.</p><label>Separador<select id="banSep"><option value=";">Punto y coma (;)</option><option value=",">Coma (,)</option><option value="tab">Tabulador</option></select></label>${fichero?`<p>Archivo seleccionado: ${esc(fichero.name)}</p>`:''}<p role="alert"></p><button class="btn" id="banArchivoAtras">Atrás</button><button class="btn primary" id="banLeer">Continuar</button></div>`;
- box.querySelector('#banArchivoAtras').onclick=()=>{fichero=box.querySelector('#banArchivo').files[0]||fichero;periodo();};
+ function inicio(){box.innerHTML=`<p class="mut">3 de 6 · Archivo</p><p>${esc(cuenta.empresa)} · •••• ${esc(cuenta.ultimos4)}</p><div class="ban-form"><label>Archivo Excel, CSV, Norma 43 o PDF<input id="banArchivo" type="file" accept=".xlsx,.xls,.csv,.txt,.n43,.c43,.q43,.pdf"></label><label>Separador<select id="banSep"><option value=";">Punto y coma (;)</option><option value=",">Coma (,)</option><option value="tab">Tabulador</option></select></label>${fichero?`<p>Archivo seleccionado: ${esc(fichero.name)}</p>`:''}<p role="alert"></p><button class="btn" id="banArchivoAtras">Atrás</button><button class="btn primary" id="banLeer">Continuar</button></div>`;
+ box.querySelector('#banArchivoAtras').onclick=()=>{fichero=box.querySelector('#banArchivo').files[0]||fichero;elegirCuenta();};
  box.querySelector('#banSep').value=mapa.separador==='\t'?'tab':mapa.separador;
  box.querySelector('#banLeer').onclick=async e=>{e.target.disabled=true;try{
-  const f=box.querySelector('#banArchivo').files[0]||fichero;fichero=f;if(!f||!f.name.match(/\.(xlsx|xls|csv|txt|n43|c43|q43|pdf)$/i))throw Error('Selecciona Excel, CSV, Norma 43 o PDF.');if(f.size>2000000)throw Error('Máximo 2 MB. Exporta un mes cada vez.');
+  const f=box.querySelector('#banArchivo').files[0]||fichero;fichero=f;if(!f||!f.name.match(/\.(xlsx|xls|csv|txt|n43|c43|q43|pdf)$/i))throw Error('Selecciona Excel, CSV, Norma 43 o PDF.');if(f.size>2000000)throw Error('Máximo 2 MB. Exporta un intervalo más corto.');
   const bytes=new Uint8Array(await f.arrayBuffer());
   const norma = /\.[ncq]43$/i.test(f.name) || (/\.txt$/i.test(f.name) && /^11\d{18}/.test(new TextDecoder().decode(bytes.subarray(0,64))));
   if (norma || /\.pdf$/i.test(f.name)) {
@@ -125,35 +133,36 @@ function banImportar(desdeEnlace=false){
    await leerColumnas(convertido.periodo);return;
   }
   if(/\.xlsx?$/i.test(f.name)){
-   archivo=f.name;if(!mesCarga)throw Error('Elige el mes.');
+   archivo=f.name;
    const hojas=await banLeerExcel(bytes);mapa={...mapa,separador:';',decimal:',',formatoFecha:'dmy'};
-   async function elegir(h){texto=h.texto;await leerColumnas();}
+   async function elegir(h){texto=h.texto;await leerColumnas(null,h.nombre);}
    if(hojas.length===1)await elegir(hojas[0]);
    else{box.innerHTML=`<p>Elige la hoja que contiene los movimientos.</p><label>Hoja<select id="banHoja">${hojas.map((h,i)=>`<option value="${i}">${esc(h.nombre)}</option>`).join('')}</select></label><p role="alert"></p><button class="btn primary" id="banElegirHoja">Continuar</button>`;box.querySelector('button').onclick=async()=>{try{await elegir(hojas[Number(box.querySelector('select').value)]);}catch(err){fallo(err);}};}
    return;
   }
   texto=new TextDecoder(bytes[0]===255&&bytes[1]===254?'utf-16le':bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8').decode(bytes);if(texto.includes('\uFFFD'))texto=new TextDecoder('windows-1252').decode(bytes);
-  archivo=f.name;const sep=box.querySelector('#banSep').value;mapa={...mapa,separador:sep==='tab'?'\t':sep};const mes=mesCarga;if(!mes)throw Error('Elige el mes.');mesCarga=mes;
+  archivo=f.name;const sep=box.querySelector('#banSep').value;mapa={...mapa,separador:sep==='tab'?'\t':sep};
   await leerColumnas();
  }catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};}
  function columnas(){
   let cab=Number(mapa.cabecera)||0;if(cab>=filas.length)cab=0;
   box.innerHTML=`<p class="mut">5 de 6 · Revisar columnas</p><div class="ban-form"><label>Fila que contiene los títulos<select id="banCab">${filas.slice(0,31).map((f,i)=>`<option value="${i}" ${i===cab?'selected':''}>${i+1}: ${esc(f.join(' · ').slice(0,100))}</option>`).join('')}</select></label><div id="banCols"></div><label>Decimales<select id="banDecimal"><option value=",">1.234,56</option><option value=".">1,234.56</option></select></label><label>Fecha<select id="banFechaFmt"><option value="dmy">Día/mes/año</option><option value="ymd">Año-mes-día</option></select></label><p class="mut">Importe único: negativo para salidas y positivo para entradas. O elige columnas separadas de cargo y abono. El saldo y la referencia ayudan a distinguir operaciones iguales.</p><p role="alert"></p><div class="toolbar"><button class="btn" id="banAtras">Atrás</button><button class="btn primary" id="banVista">Ver resumen</button></div></div>`;
-  box.querySelector('.ban-form').insertAdjacentHTML('afterbegin',`<label>Inicio del extracto<input type="date" id="banDesde" required value="${esc(fechas.desde||'')}"></label><label>Fin del extracto<input type="date" id="banHasta" required value="${esc(fechas.hasta||'')}"></label>`);
   box.querySelector('#banDecimal').value=mapa.decimal;box.querySelector('#banFechaFmt').value=mapa.formatoFecha;
   function pintarCols(){const headers=filas[Number(box.querySelector('#banCab').value)],campos={fecha:'Fecha de operación',concepto:'Concepto',importe:'Importe único',cargo:'Cargo / debe',abono:'Abono / haber',saldo:'Saldo (opcional)',referencia:'Referencia (opcional)'};
    box.querySelector('#banCols').innerHTML=Object.entries(campos).map(([k,label])=>`<label>${label}<select data-col="${k}"><option value="-1">Sin columna</option>${headers.map((h,i)=>`<option value="${i}" ${mapa[k]===i?'selected':''}>${i+1} · ${esc(h)}</option>`).join('')}</select></label>`).join('');}
-  pintarCols();box.querySelector('#banCab').onchange=pintarCols;box.querySelector('#banAtras').onclick=()=>{mapa={...mapa,cabecera:Number(box.querySelector('#banCab').value),decimal:box.querySelector('#banDecimal').value,formatoFecha:box.querySelector('#banFechaFmt').value};box.querySelectorAll('[data-col]').forEach(x=>mapa[x.dataset.col]=Number(x.value));inicio();};
+  function guardarMapa(){
+   mapa={...mapa,cabecera:Number(box.querySelector('#banCab').value),decimal:box.querySelector('#banDecimal').value,formatoFecha:box.querySelector('#banFechaFmt').value};
+   box.querySelectorAll('[data-col]').forEach(x=>mapa[x.dataset.col]=Number(x.value));
+  }
+  pintarCols();box.querySelector('#banCab').onchange=pintarCols;box.querySelector('#banAtras').onclick=()=>{guardarMapa();periodo();};
   box.querySelector('#banVista').onclick=async e=>{e.target.disabled=true;try{
-   mapa={...mapa,cabecera:Number(box.querySelector('#banCab').value),decimal:box.querySelector('#banDecimal').value,formatoFecha:box.querySelector('#banFechaFmt').value};box.querySelectorAll('[data-col]').forEach(x=>mapa[x.dataset.col]=Number(x.value));
-   fechas={desde:box.querySelector('#banDesde').value,hasta:box.querySelector('#banHasta').value};
-   if(!fechas.desde||!fechas.hasta)throw Error('Indica la fecha de inicio y fin del extracto.');
+   guardarMapa();
    const r=await apiSend('POST','/api/bancos/previsualizar',{cuenta_id:cuenta.id,...fechas,archivo,texto,mapa});
    if(r.errores?.length)throw Error(`${r.totalErrores} filas por corregir. `+r.errores.slice(0,5).map(e=>'Fila '+e.fila+': '+e.error).join(' · '));resumen(r);
   }catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};
  }
- function resumen(r){box.innerHTML=`<p class="mut">6 de 6 · Confirmar</p><h3>${esc(empresa)}</h3><p>${esc(cuenta.nombre)} · ${esc(cuenta.banco)} · •••• ${esc(cuenta.ultimos4)} · ${esc(mesCarga)}</p><p><b>${r.nuevos} nuevos</b> · ${r.duplicados} coincidencias ya importadas · ${r.total} filas leídas</p><p>Entradas nuevas: <b>${banEuro(r.entradas)}</b><br>Salidas nuevas: <b>${banEuro(r.salidas)}</b></p>${r.repetidos?`<p role="status">Hay ${r.repetidos} filas idénticas dentro del archivo. Se conservan como operaciones distintas. Comprueba que el banco no las haya repetido.</p>`:''}<p class="mut">Las coincidencias se omiten por sus datos, no por el nombre del archivo. En extractos solapados con movimientos idénticos, comprueba las operaciones y el saldo.</p><div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(m.fecha)}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td></tr>`).join('')}</tbody></table></div><p class="mut">Muestra de las primeras diez filas. Las facturas solo cambiarán a pagadas al confirmar una conciliación.</p><p role="alert"></p><div class="toolbar"><button class="btn" id="banVolver">Revisar columnas</button><button class="btn primary" id="banConfirmar">Confirmar importación</button></div>`;
-  const periodo=`<p>Periodo confirmado: ${esc(fechaCorta(r.desde))} – ${esc(fechaCorta(r.hasta))}</p>`;
+ function resumen(r){box.innerHTML=`<p class="mut">6 de 6 · Confirmar</p><h3>${esc(empresa)}</h3><p>${esc(cuenta.nombre)} · ${esc(cuenta.banco)} · •••• ${esc(cuenta.ultimos4)}</p><p><b>${r.nuevos} nuevos</b> · ${r.duplicados} coincidencias ya importadas · ${r.total} filas leídas</p><p>Entradas nuevas: <b>${banEuro(r.entradas)}</b><br>Salidas nuevas: <b>${banEuro(r.salidas)}</b></p>${r.repetidos?`<p role="status">Hay ${r.repetidos} filas idénticas dentro del archivo. Se conservan como operaciones distintas. Comprueba que el banco no las haya repetido.</p>`:''}<p class="mut">Las coincidencias se omiten por sus datos, no por el nombre del archivo. En extractos solapados con movimientos idénticos, comprueba las operaciones y el saldo.</p><div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(m.fecha)}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td></tr>`).join('')}</tbody></table></div><p class="mut">Muestra de las primeras diez filas. Las facturas solo cambiarán a pagadas al confirmar una conciliación.</p><p role="alert"></p><div class="toolbar"><button class="btn" id="banVolver">Revisar columnas</button><button class="btn primary" id="banConfirmar">Confirmar importación</button></div>`;
+  const periodo=`<p>Periodo del extracto: ${esc(fechaLarga(r.desde))} – ${esc(fechaLarga(r.hasta))}</p>`;
   const aviso=r.solapados?.length?`<p role="status">El periodo coincide con ${r.solapados.length} extracto(s) ya confirmado(s). Los movimientos coincidentes se omiten.</p>`:'';
   box.querySelector('h3').insertAdjacentHTML('afterend',periodo+aviso);
   box.querySelector('#banVolver').onclick=columnas;box.querySelector('#banConfirmar').onclick=async e=>{e.target.disabled=true;try{const x=await apiSend('POST','/api/bancos/confirmar',{id:r.id});BANCO.empresa=empresa;BANCO.cuenta=cuenta.id;BANCO.mes=r.desde.slice(0,7);ov.remove();toast(`${x.nuevos} movimientos guardados; ${x.duplicados} coincidencias omitidas.`);await loadBancos();}catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};
