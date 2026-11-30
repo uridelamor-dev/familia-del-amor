@@ -360,6 +360,7 @@ import { TANDA as REL_TANDA, CADA_HORAS as REL_HORAS, tocaRepasar, estadoTrasFal
 // Aquí arriba y no junto a su función: las usa `/api/facturas/status`, que está mucho antes.
 const REL = { ultimo: "lineas_ultimo_repaso", leidas: "lineas_ultimo_leidas",
   quedan: "lineas_ultimo_quedan", rendidas: "lineas_ultimo_rendidas" };
+import { compararPreciosConciliados, coberturaAlbaranesPagados, esCompraDirecta, mismoAmbitoCompra, sonAbonoYFactura } from "./src/modules/facturas/conciliacion-detalle.js";
 import { leerReferenciasAlbaran, referenciasAlbaranValidas } from "./src/modules/facturas/referencias-albaran.js";
 import { proponerConciliacion, resumenConciliacion, estadoConciliada } from "./src/modules/facturas/conciliacion.js";
 import { MISMO_PROVEEDOR as MISMO_PROV } from "./src/modules/facturas/duplicados.js";
@@ -1143,6 +1144,7 @@ async function initDB() {
     await client.query(PAGOS_FASE1_SCHEMA);
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS periodo_facturado TEXT");
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS referencias_albaranes JSONB");
+    await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS abono_factura_id INTEGER REFERENCES facturas(id) ON DELETE SET NULL");
     await client.query("ALTER TABLE facturas ADD COLUMN IF NOT EXISTS periodo_origen TEXT");
     // El RECIBO MENSUAL, que es como paga la mayoría: «todo lo que me facture en julio me lo
     // pasa en un recibo el 15 de agosto». No se puede simular con «a X días»: una factura del
@@ -6748,6 +6750,13 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
         ORDER BY vencimiento NULLS LAST,id`, locales.length ? [locales] : []),
       dbAll("SELECT prov_clave,empresa,modo,dias,domiciliado FROM facturas_pago_reglas", []),
     ]);
+    const hoy = instanteMadrid(new Date()).fecha;
+    const entregas = new Map();
+    for (const a of documentos) {
+      if (a.tipo !== "albaran" || !a.conciliado_con) continue;
+      if (!entregas.has(a.conciliado_con)) entregas.set(a.conciliado_con, []);
+      entregas.get(a.conciliado_con).push(a);
+    }
     const prevision=[];
     const filas=[];
     for(const f of documentos) {
@@ -6757,7 +6766,9 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
       f.prov_clave=claveProveedor(f.proveedor);
       f.recibo=c?.modo==="mensual";
       f.domiciliado=Boolean(Number(c?.domiciliado))||Boolean(Number(f.pago_automatico));
-      f.en_prevision=cargoPrevisible(f,c);
+      const cobertura = coberturaAlbaranesPagados(f, entregas.get(String(f.id)) || [], hoy);
+      if (cobertura) f.cobertura_albaranes = cobertura;
+      f.en_prevision = !cobertura && cargoPrevisible(f,c);
       if(documentoDePago(f)||f.pago_revision||Number(f.pagado)) prevision.push(f);
       if(f.en_prevision) filas.push(f);
     }
@@ -6766,7 +6777,6 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
     // verano devuelve el día de ayer. Aquí eso significaría enseñar como «vence hoy» algo que
     // venció ayer, justo a la hora en que se cierra caja. (Deuda conocida en el resto; en lo
     // nuevo se usa el módulo que ya sabe de husos.)
-    const hoy = instanteMadrid(new Date()).fecha;
     // Primero se juntan los recibos —doce facturas de Grau del 15 de agosto son UN cargo de
     // 3.450 €— y luego se reparten por urgencia. Al revés, el mismo recibo saldría partido
     // entre «esta semana» y «más adelante».
@@ -7218,7 +7228,7 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
     const scopes = localesScope(req);
     const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || "")) ? req.query.from : null;
     const hasta = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || "")) ? req.query.to : null;
-    const cond = [SIN_DUDAS], par = [];
+    const cond = [SIN_DUDAS, `NOT ${RESERVADA_CONCILIACION}`], par = [];
     if (scopes.length) { cond.push("local = ANY(?)"); par.push(scopes); }
     if (desde) { cond.push("fecha >= ?"); par.push(desde); }
     if (hasta) { cond.push("fecha <= ?"); par.push(hasta); }
@@ -7227,8 +7237,8 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
     const docs = await dbAll(
       `SELECT id, local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
               base_imponible::float AS base_imponible, total::float AS total, drive_url,
-              conciliado_con, conciliado_por, conciliado_en, sin_albaran_por, sin_albaran_en, periodo_facturado, referencias_albaranes
-         FROM facturas ${where} ORDER BY fecha DESC NULLS LAST LIMIT 1500`, par);
+              conciliado_con, conciliado_por, conciliado_en, sin_albaran_por, sin_albaran_en, periodo_facturado, referencias_albaranes, abono_factura_id
+         FROM facturas f ${where} ORDER BY fecha DESC NULLS LAST LIMIT 1500`, par);
 
     const facturas = docs.filter(d => (d.tipo || "factura") !== "albaran");
     const refs = [...new Set(facturas.flatMap(f => referenciasAlbaranValidas(f.referencias_albaranes ?? leerReferenciasAlbaran(f.concepto))))];
@@ -7239,7 +7249,7 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
     const albHasta = hasta ? new Date(Date.parse(hasta) + 3 * 86400000).toISOString().slice(0, 10) : null;
     const albaranes = await dbAll(
       `SELECT id, local, empresa, tipo, fecha, numero_factura, proveedor, nif, total::float AS total, drive_url, conciliado_con
-         FROM facturas WHERE ${SIN_DUDAS} AND tipo = 'albaran' ${scopes.length ? "AND local = ANY(?)" : ""}
+         FROM facturas f WHERE ${SIN_DUDAS} AND NOT ${RESERVADA_CONCILIACION} AND tipo = 'albaran' ${scopes.length ? "AND local = ANY(?)" : ""}
          AND ((COALESCE(fecha >= ?, TRUE) AND COALESCE(fecha <= ?, TRUE)) OR conciliado_con = ANY(?)
            OR upper(regexp_replace(translate(trim(numero_factura), '‐‑‒–—', '-----'), '\\s*([./-])\\s*', '\\1', 'g')) = ANY(?))
          ORDER BY fecha`,
@@ -7251,12 +7261,26 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
       ? await dbAll(`SELECT factura_id, albaran_id FROM facturas_conciliacion_descartes WHERE factura_id = ANY(?)`,
           [facturas.map((f) => f.id)]).catch(() => [])
       : []);
+    const categorias = indiceCategorias(await dbAll("SELECT prov_clave AS proveedor, categoria, subcategoria FROM facturas_proveedor_cats"));
+    const abonosPorFactura = new Map();
+    const abonos = facturas.length ? await dbAll(`SELECT f.* FROM facturas f
+      WHERE f.abono_factura_id=ANY(?) AND f.total<0 AND ${SIN_DUDAS} AND NOT ${RESERVADA_CONCILIACION}`,[facturas.map(f=>f.id)]) : [];
+    const facturasPorId = new Map(facturas.map(f=>[f.id,f]));
+    for (const a of abonos) {
+      if (!sonAbonoYFactura(a,facturasPorId.get(a.abono_factura_id))) continue;
+      if (!abonosPorFactura.has(a.abono_factura_id)) abonosPorFactura.set(a.abono_factura_id,[]);
+      abonosPorFactura.get(a.abono_factura_id).push({id:a.id,numero:a.numero_factura,total:Number(a.total)});
+    }
     const propuestas = facturas.map((f) => {
+      f.abonos_vinculados = abonosPorFactura.get(f.id) || [];
       // Cerrada a mano: no lleva albarán y alguien lo ha dicho. Sale de la cola de revisión
       // pero no se esconde —tiene su filtro—, y se puede reabrir si el albarán aparece tarde.
       if (f.sin_albaran_por) {
         return { factura: f, estado: "cerrada", albaranes: [], candidatos: [], diferencia: 0,
           motivos: [`Sin albarán · lo marcó ${f.sin_albaran_por}${f.sin_albaran_en ? " el " + String(f.sin_albaran_en).slice(0, 10) : ""}`] };
+      }
+      if ((f.tipo || "factura") === "factura" && f.total < 0 && !f.conciliado_con) {
+        return {factura:f, estado:"abono", albaranes:[], diferencia:null};
       }
       if (f.conciliado_con) {
         const ids = (() => { try { return JSON.parse(f.conciliado_con); } catch { return []; } })();
@@ -7285,7 +7309,11 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
       // recuperar. Se resuelven contra los albaranes ya cargados, sin otra consulta.
       const descartadosIds = albaranes.filter((a) => desc.has(String(a.id)))
         .map((a) => ({ id: a.id, numero_factura: a.numero_factura, fecha: a.fecha, total: a.total }));
-      return { factura: f, ...proponerConciliacion(f, albaranes, { descartados: desc }), descartadosIds };
+      const propuesta = proponerConciliacion(f, albaranes, { descartados: desc });
+      if (esCompraDirecta(f, propuesta, soloCategorias(categoriasDe(f.proveedor,categorias)))) {
+        return { factura:f, estado:"directa", albaranes:[], diferencia:null };
+      }
+      return { factura: f, ...propuesta, descartadosIds };
     });
 
     res.json({ ok: true, propuestas, resumen: resumenConciliacion(propuestas),
@@ -7297,15 +7325,16 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
 });
 
 app.put("/api/facturas/:id/referencias-albaranes", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const id = Number(req.params.id);
   const entrada = req.body?.referencias;
   const referencias = referenciasAlbaranValidas(entrada);
-  if (!Array.isArray(entrada) || entrada.length > 200 ||
+  if (!Number.isSafeInteger(id) || id <= 0 || !Array.isArray(entrada) || entrada.length > 200 ||
       entrada.some(value => referenciasAlbaranValidas([value]).length !== 1))
     return res.status(400).json({ ok: false, error: "Escribe un número de albarán válido por línea." });
   try {
     const resultado = await transaccionPaginas(async db => {
-      const f = await db.get("SELECT id, local, tipo, referencias_albaranes FROM facturas WHERE id = ? FOR UPDATE", [req.params.id]);
-      if (!f || (f.tipo || "factura") !== "factura") return { status: 404, error: "Factura no encontrada" };
+      const f = await compraParaConciliacion(db,id,true);
+      if (!f || f.reservada || (f.tipo || "factura") !== "factura") return { status: 404, error: "Factura no encontrada" };
       if (!puedeAccederLocal(req, f.local)) return { status: 403, error: "Sin acceso" };
       await db.run("UPDATE facturas SET referencias_albaranes = ? WHERE id = ?", [JSON.stringify(referencias), f.id]);
       await db.run(`INSERT INTO fic_auditoria (entidad, entidad_id, accion, local, autor, detalle, creado_en)
@@ -7318,6 +7347,95 @@ app.put("/api/facturas/:id/referencias-albaranes", requireAuth(["direccion", "co
   } catch (e) {
     console.error("[facturas] referencias de albarán:", e.message);
     res.status(500).json({ ok: false, error: "No se pudieron guardar las referencias." });
+  }
+});
+
+const RESERVADA_CONCILIACION = `EXISTS (SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025)
+  AND (r.resultado->>'facturaId'=f.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=f.file_hash)))`;
+
+async function compraParaConciliacion(db, id, bloquear = false) {
+  return db.get(`SELECT f.*, ${RESERVADA_CONCILIACION} AS reservada FROM facturas f WHERE f.id=?
+    ${bloquear ? "FOR UPDATE" : ""}`, [id]);
+}
+
+app.get("/api/facturas/:id/conciliacion-detalle", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const id = Number(req.params.id);
+  const ids = [...new Set(String(req.query.albaranes || "").split(",").filter(Boolean).map(Number))];
+  if (![id,...ids].every(n => Number.isSafeInteger(n) && n > 0) || !ids.length || ids.length > 200)
+    return res.status(400).json({ error: "Selecciona albaranes para comparar los precios." });
+  try {
+    const f = await compraParaConciliacion({get:dbGet},id);
+    if (!f || f.reservada || f.dup_estado === "duda" || (f.tipo || "factura") !== "factura")
+      return res.status(404).json({ error: "Factura no disponible" });
+    if (!puedeAccederLocal(req,f.local)) return res.status(403).json({ error:"Sin acceso" });
+    const albaranes = await dbAll(`SELECT f.*, ${RESERVADA_CONCILIACION} AS reservada
+      FROM facturas f WHERE f.id=ANY(?) AND f.tipo='albaran'`,[ids]);
+    if (albaranes.length !== ids.length || albaranes.some(a => a.reservada || a.dup_estado === "duda"
+      || !mismoAmbitoCompra(f,a) || (a.conciliado_con && String(a.conciliado_con) !== String(id))))
+      return res.status(409).json({ error:"Alguno de los albaranes ya no está disponible para esta factura." });
+    const lineas = await dbAll(`SELECT factura_id, descripcion, unidad, factor_unidad, cantidad, importe, dudosa
+      FROM factura_lineas WHERE factura_id=ANY(?) ORDER BY factura_id,orden,id`,[[id,...ids]]);
+    const porDocumento = new Map();
+    for (const l of lineas) {
+      if (!porDocumento.has(l.factura_id)) porDocumento.set(l.factura_id,[]);
+      porDocumento.get(l.factura_id).push(l);
+    }
+    for (const doc of [f,...albaranes]) doc.lineas = porDocumento.get(doc.id) || [];
+    res.json({ok:true,...compararPreciosConciliados(f,albaranes)});
+  } catch (error) {
+    console.error("[facturas] precios de conciliación:",error.message);
+    res.status(500).json({error:"No se pudieron comparar los precios."});
+  }
+});
+
+app.get("/api/facturas/:id/abono-factura", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({error:"Abono no válido"});
+  try {
+    const f = await compraParaConciliacion({get:dbGet},id);
+    if (!f || !(Number(f.total) < 0) || (f.tipo || "factura") !== "factura" || f.reservada || f.dup_estado === "duda")
+      return res.status(404).json({error:"Abono no disponible"});
+    if (!puedeAccederLocal(req,f.local)) return res.status(403).json({error:"Sin acceso"});
+    const candidatas = await dbAll(`SELECT f.id,f.fecha,f.numero_factura,f.total::float AS total,
+      f.nif,f.proveedor,f.local,f.empresa, ${RESERVADA_CONCILIACION} AS reservada
+      FROM facturas f WHERE f.local=? AND f.empresa=? AND COALESCE(f.tipo,'factura')='factura'
+        AND f.total>0 AND COALESCE(f.dup_estado,'')<>'duda' ORDER BY f.fecha DESC NULLS LAST,f.id DESC`,[f.local,f.empresa]);
+    const opciones = candidatas.filter(x=>sonAbonoYFactura(f,x));
+    res.json({ok:true,vinculada:f.abono_factura_id,candidatas:opciones.map(({id,fecha,numero_factura,total})=>({id,fecha,numero_factura,total}))});
+  } catch (error) {
+    console.error("[facturas] buscar factura de abono:",error.message);
+    res.status(500).json({error:"No se pudieron cargar las facturas del proveedor."});
+  }
+});
+
+app.put("/api/facturas/:id/abono-factura", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const id = Number(req.params.id), destino = req.body?.facturaId;
+  if (!Number.isSafeInteger(id) || id<=0 || (destino!==null && (!Number.isSafeInteger(destino) || destino<=0 || destino===id)))
+    return res.status(400).json({error:"Selecciona una factura válida."});
+  try {
+    const r = await transaccionPaginas(async db => {
+      const filas = await db.all(`SELECT f.*, ${RESERVADA_CONCILIACION} AS reservada FROM facturas f
+        WHERE f.id=ANY(?) ORDER BY f.id FOR UPDATE`,[destino===null ? [id] : [id,destino]]);
+      const f = filas.find(x=>x.id===id), factura = filas.find(x=>x.id===destino);
+      if (!f || f.reservada || f.dup_estado==="duda" || (f.tipo||"factura")!=="factura" || !(Number(f.total)<0))
+        return {status:404,error:"Abono no disponible"};
+      if (!puedeAccederLocal(req,f.local) || (factura && !puedeAccederLocal(req,factura.local)))
+        return {status:403,error:"Sin acceso"};
+      if (destino!==null && !sonAbonoYFactura(f,factura))
+        return {status:409,error:"El abono y la factura deben ser del mismo proveedor, local y titular."};
+      if ((f.abono_factura_id ?? null) !== destino) {
+        await db.run("UPDATE facturas SET abono_factura_id=? WHERE id=?",[destino,id]);
+        await db.run(`INSERT INTO fic_auditoria (entidad, entidad_id, accion, local, autor, detalle, creado_en)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,["facturas",id,"abono_factura",f.local,req.user.nombre||req.user.username,
+          JSON.stringify({antes:f.abono_factura_id,despues:destino}),isoConOffset(Date.now())]);
+      }
+      return {status:200,ok:true};
+    });
+    const {status,...body} = r;
+    res.status(status).json(body);
+  } catch (error) {
+    console.error("[facturas] guardar factura de abono:",error.message);
+    res.status(500).json({error:"No se pudo guardar el vínculo del abono."});
   }
 });
 
@@ -7416,6 +7534,8 @@ app.delete("/api/facturas/:id/descartar/:albaranId", requireAuth(["direccion", "
 app.post("/api/facturas/:id/conciliar", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const resultado=await conciliarDocumentos({transaccion:transaccionPaginas,
+      comprobarReservadas:async (db,ids)=>(await db.all(`SELECT f.id FROM facturas f
+        WHERE f.id=ANY(?) AND ${RESERVADA_CONCILIACION}`,[ids])).length>0,
       puedeAcceder:local=>puedeAccederLocal(req,local),autor:req.user.nombre||req.user.username,
       ahora:()=>isoConOffset(Date.now())},req.params.id,req.body?.albaranes);
     res.json(resultado);

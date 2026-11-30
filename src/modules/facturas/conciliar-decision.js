@@ -3,7 +3,7 @@ const normalizar=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,''
 const fallo=(status,mensaje)=>{throw Object.assign(new Error(mensaje),{status});};
 
 /** Relación bilateral y auditoría en una sola transacción; nunca vincula propuestas sola. */
-export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora},facturaId,albaranes) {
+export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora,comprobarReservadas},facturaId,albaranes) {
  const id=Number(facturaId);
  if(!Number.isSafeInteger(id)||id<=0)fallo(400,'Factura no válida.');
  if(!Array.isArray(albaranes)||albaranes.some(v=>!['number','string'].includes(typeof v)||!Number.isSafeInteger(Number(v))||Number(v)<=0))fallo(400,'Selecciona albaranes válidos.');
@@ -15,6 +15,7 @@ export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora}
   if((f.tipo||'factura')!=='factura')fallo(400,'Solo una factura puede agrupar albaranes.');
   // Bloquear también los antiguos: reemplazar o deshacer no debe dejar vínculos a medias.
   const filas=await db.all('SELECT * FROM facturas WHERE id=ANY(?) OR conciliado_con=? ORDER BY id FOR UPDATE',[ids,String(id)]);
+  if(await comprobarReservadas?.(db,[id,...filas.map(a=>a.id)]))fallo(404,'Alguno de los documentos no está disponible.');
   if(filas.some(a=>!puedeAcceder(a.local)))fallo(403,'Sin acceso a uno de los albaranes vinculados.');
   for(const aid of ids){
    const a=filas.find(row=>Number(row.id)===aid);

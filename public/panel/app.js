@@ -11547,27 +11547,36 @@ function pintarPrevisionPagos(j) {
  const empresas=[...new Set(todas.map(f=>f.empresa).filter(Boolean))].sort();
  const base=todas.filter(f=>!PREVP.empresa||f.empresa===PREVP.empresa);
  const filas=base.filter(f=>{
-   if(PREVP.modo==="revision") return !!f.pago_revision;
+   if(PREVP.modo==="cubiertas") return f.cobertura_albaranes?.completa && !f.pago_revision;
+   if(PREVP.modo==="revision") return !!f.pago_revision || Boolean(f.cobertura_albaranes && !f.cobertura_albaranes.completa);
    if(PREVP.modo==="historico") return Number(f.pagado)&&!f.pago_revision;
    if(!f.en_prevision) return false;
    if(PREVP.modo==="sinfecha") return !f.vencimiento;
    return f.vencimiento&&(PREVP.modo==="anteriores"?f.vencimiento<hoy:f.vencimiento>=hoy);
  });
- const fechaDePago=f=>PREVP.modo==='historico'?(f.fecha_pago||''):(f.vencimiento||'');
+ const fechaDePago=f=>PREVP.modo==='cubiertas'?f.cobertura_albaranes.fecha:PREVP.modo==='historico'?(f.fecha_pago||''):(f.vencimiento||'');
 
  const grupos=new Map();
  filas.forEach(f=>{const fecha=fechaDePago(f);const k=JSON.stringify([f.empresa,f.proveedor,fecha]);if(!grupos.has(k))grupos.set(k,{proveedor:f.proveedor,empresa:f.empresa,fecha,fs:[],centimos:0});const g=grupos.get(k);g.fs.push(f);g.centimos+=Math.round(Number(f.total||0)*100);});
  const total=filas.reduce((n,f)=>n+Math.round(Number(f.total||0)*100),0)/100;
  const origen={estimado:"Estimado por regla de inicio de mes",documento:"Indicado en la factura",manual:"Corregido manualmente",fecha_factura:"Según fecha de factura"};
- const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"documento":"documentos"} · ${esc(g.fecha||(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'))}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${esc(f.pago_revision||(Number(f.pagado)?f.pago_medio?'Pago registrado · '+f.pago_medio:'Pago registrado':f.domiciliado?'Domiciliación prevista':'Pago pendiente'))}</div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
+ const etiquetaPago=f=>{
+   if(f.pago_revision) return f.pago_revision;
+   if(f.cobertura_albaranes?.completa) return "Pagada por albaranes vinculados";
+   if(f.cobertura_albaranes) return eur2(f.cobertura_albaranes.importe)+" acreditados en albaranes · comprobar saldo antes de pagar";
+   if(Number(f.pagado)) return f.pago_medio?"Pago registrado · "+f.pago_medio:"Pago registrado";
+   return f.domiciliado?"Domiciliación prevista":"Pago pendiente";
+ };
+ const etiquetaImporte={historico:"Registrado",cubiertas:"Cubierto por albaranes",revision:"Importe por verificar"}[PREVP.modo]||"Cargo previsto";
+ const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"documento":"documentos"} · ${esc(g.fecha||(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'))}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${esc(etiquetaPago(f))}</div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
  const dias=new Map();
  for(const g of grupos.values()){const fecha=g.fecha||'sin_fecha';if(!dias.has(fecha))dias.set(fecha,[]);dias.get(fecha).push(g);}
  const fechaPagoTitulo=fecha=>{const d=new Date(fecha+'T12:00:00');return Number.isNaN(d.getTime())?fecha:new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'long',year:'numeric'}).format(d);};
  caja.innerHTML=`<h2>Previsión de pagos</h2><p class="mut">Tus próximos cargos, ordenados por día. Abre una fecha para ver los proveedores y las facturas.</p>
- <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"],["revision","Por verificar"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
- <p class="mut prev-resumen">${filas.length} documentos · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':PREVP.modo==='revision'?'por verificar':'previstos'} · Según las facturas recibidas</p>
+ <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["cubiertas","Pagadas por albaranes"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"],["revision","Por verificar"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
+ <p class="mut prev-resumen">${filas.length} documentos · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':PREVP.modo==='cubiertas'?'cubiertos por albaranes':PREVP.modo==='revision'?'por verificar':'previstos'} · Según las facturas recibidas</p>
 
- ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'):fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${PREVP.modo==='historico'?'Registrado':PREVP.modo==='revision'?'Importe por verificar':'Cargo previsto'}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
+ ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'):fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${etiquetaImporte}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
  caja.querySelector('#prevModo').onchange=e=>{PREVP.modo=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelector('#prevEmpresa').onchange=e=>{PREVP.empresa=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelectorAll('[data-periodo-id]').forEach(b=>b.onclick=()=>{
@@ -11735,7 +11744,7 @@ async function loadPagos() {
 // Antes esta pestaña se abría con «los dos últimos meses» puesto por su cuenta, así que lo de
 // antes no existía y nadie sabía por qué.
 let CONC = { filtro: "parcial" };
-const CONC_FILTROS = [["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["", "Todas"]];
+const CONC_FILTROS = [["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["directa", "Sin albarán · directas"], ["abono", "Abonos"], ["", "Todas"]];
 
 function concImporte(valor) {
   if (valor == null || String(valor).trim() === "") return null;
@@ -11764,6 +11773,8 @@ async function loadConciliacion() {
     if (!b) return;
     const w = b.getAttribute("data-conc");
     if (w === "filtro") { CONC.filtro = b.getAttribute("data-v"); return refrescarConciliacion(); }
+    if (w === "precios") return concCompararPrecios(b);
+    if (w === "abono") return concGestionarAbono(b.getAttribute("data-id"));
     if (w === "marcados") return concMarcados(b.getAttribute("data-id"));
     if (w === "deshacer") return concConfirmar(b.getAttribute("data-id"), "");
     if (w === "descartar") { e.preventDefault(); return concDescartar(b.getAttribute("data-f"), b.getAttribute("data-id")); }
@@ -11849,6 +11860,8 @@ async function refrescarConciliacion() {
        : p.estado === "conciliada-parcial" ? ["warn", p.referenciasPorRevisar && !p.falta
         ? "Vinculación por comprobar · referencias" : `Vinculación parcial · diferencia ${eur2(Math.abs(p.falta || 0))}`]
       : p.estado === "cerrada" ? ["", "Cerrada · sin albarán"]
+      : p.estado === "directa" ? ["", "Compra directa · sin albarán"]
+      : p.estado === "abono" ? ["", f.abono_factura_id ? "Abono vinculado" : "Abono por vincular"]
       : p.estado === "parcial" ? ["warn", "Por revisar"] : ["", "Sin coincidencias"];
     // «LIGADO» SOLO SI YA ESTÁ CONCILIADA. En una factura sin conciliar, `p.albaranes` no son
     // vínculos: son LA PROPUESTA, y una propuesta es justo lo que se quiere poder descartar.
@@ -11867,6 +11880,12 @@ async function refrescarConciliacion() {
       est[0] = "warn";
       est[1] = yaConciliada ? "Vinculación por comprobar · sin importe" : "Por comprobar · sin importe";
     }
+    const descripcion = p.referencias?.length ? `Referencias de albarán · ${p.referencias.map(esc).join(" · ")}`
+      : p.estado === "abono" ? (f.abono_factura_id ? `Aplica a la factura #${f.abono_factura_id}` : "Selecciona la factura a la que aplica el abono.")
+      : p.estado === "directa" ? "Clasificada como compra directa por el tipo de documento o la categoría del proveedor."
+      : yaConciliada ? "Albaranes vinculados a esta factura."
+      : todos.length ? "Posibles albaranes por proveedor y fecha. Comprueba los documentos antes de vincularlos."
+      : "No hay albaranes coincidentes disponibles. Puedes subirlos o indicar que esta factura no lleva albarán.";
     return `<div class="dupcard" data-fcard="${f.id}">
       <div class="row" style="padding:0 0 10px;border:0">
         <span class="grow" style="min-width:0">
@@ -11876,7 +11895,9 @@ async function refrescarConciliacion() {
         <b class="tnum" style="font-size:16px">${esc(concImporteTexto(f.total))}</b>
         <span class="pill ${est[0]}" style="flex:none">${est[1]}</span>
       </div>
-      <p class="dupmot">${p.referencias?.length ? `Referencias de albarán · ${p.referencias.map(esc).join(" · ")}` : yaConciliada ? "Albaranes vinculados a esta factura." : todos.length ? "Posibles albaranes por proveedor y fecha. Comprueba los documentos antes de vincularlos." : "No hay albaranes coincidentes disponibles. Puedes subirlos o indicar que esta factura no lleva albarán."}</p>
+      <p class="dupmot">${descripcion}</p>
+      ${f.abonos_vinculados?.length ? `<p class="dupmot">Abonos vinculados · ${f.abonos_vinculados.map(a=>
+        `${esc(a.numero || "#"+a.id)} (${esc(eur2(a.total))})`).join(" · ")}</p>` : ""}
       ${avisos.length ? `<ul class="dupmot">${avisos.map(aviso => `<li>${esc(aviso)}</li>`).join("")}</ul>` : ""}
       ${!yaConciliada && p.referencias?.length && p.diferencia
         ? `<p class="dupmot">Diferencia entre la factura y los albaranes encontrados · ${esc(eur2(Math.abs(p.diferencia)))}</p>` : ""}
@@ -11886,7 +11907,7 @@ async function refrescarConciliacion() {
       ${(p.descartadosIds || []).length ? `<div class="mut" style="font-size:12px;margin-top:6px">
         ${num(p.descartadosIds.length)} descartado(s) a mano · ${p.descartadosIds.map((d) => `<button class="linkbtn" data-conc="recuperar" data-f="${f.id}" data-id="${d.id}" style="font-size:12px">recuperar ${esc(d.numero_factura || "s/n")}</button>`).join(" · ")}</div>` : ""}
       ${todos.length ? "</details>" : ""}
-      ${(f.tipo || "factura") === "factura" ? `<details class="conc-docs">
+      ${(f.tipo || "factura") === "factura" && !["abono","cerrada"].includes(p.estado) ? `<details class="conc-docs">
         <summary>${p.referencias?.length ? "Corregir referencias de albarán" : "Añadir referencias del original"}</summary>
         <form data-conc-referencias="${f.id}">
           <label>Un número de albarán por línea
@@ -11896,6 +11917,8 @@ async function refrescarConciliacion() {
         </form>
       </details>` : ""}
       <div class="dupacts">
+        ${p.estado === "abono" ? `<button class="btn sm" data-conc="abono" data-id="${f.id}">Gestionar vínculo del abono</button>` : ""}
+        ${todos.length ? `<button class="btn sm" data-conc="precios" data-id="${f.id}">Comparar precios</button>` : ""}
         ${f.drive_url ? `<a class="btn sm" href="${esc(f.drive_url)}" target="_blank" rel="noopener">Ver factura ↗</a>` : ""}
         ${p.estado === "conciliada" || p.estado === "conciliada-parcial"
           ? `<button class="btn sm" data-conc="deshacer" data-id="${f.id}">Deshacer</button>` : ""}
@@ -11954,6 +11977,71 @@ async function concMarcados(fid) {
   if (!(await confirmModal(`${aviso} Quedará registrado quién y cuándo, y esos albaranes no podrán usarse en otra factura.`, { ok: "Vincular albaranes" }))) return;
   try { await apiSend("POST", `/api/facturas/${fid}/conciliar`, { albaranes: ids }); toast("Albaranes vinculados. Consulta las diferencias en Conciliaciones."); refrescarConciliacion(); }
   catch (e) { toast(e.message); }
+}
+
+async function concCompararPrecios(boton) {
+  const ids = [...boton.closest("[data-fcard]").querySelectorAll(".concChk:checked")].map(c=>c.dataset.id);
+  if (!ids.length) return toast("Selecciona al menos un albarán para comparar.");
+  boton.disabled = true;
+  try {
+    const j = await apiRaw(`/api/facturas/${boton.dataset.id}/conciliacion-detalle?albaranes=${ids.join(",")}`);
+    const importe = new Intl.NumberFormat("es-ES",{style:"currency",currency:"EUR",maximumFractionDigits:4});
+    const notas = [
+      j.faltanDetalles ? "Faltan líneas de alguno de los documentos." : "",
+      j.ivaDistinto ? "Los documentos usan precios con distinto tratamiento de IVA." : "",
+      j.sinComparar ? `${j.sinComparar} partidas sin comparación por producto, unidad o datos insuficientes.` : "",
+    ].filter(Boolean);
+    modal("Diferencias de precio por línea", `<p class="mut">${esc(j.comparadas
+      ? `${j.comparadas} productos comparados por importe de línea tras descuentos y unidad.`
+      : "No hay líneas comparables en la selección.")}</p>
+      ${notas.map(n=>`<p class="mut">${esc(n)}</p>`).join("")}
+      ${j.filas.length ? `<div style="overflow:auto"><table class="table">
+        <thead><tr><th>Producto</th><th>Precio en albaranes</th><th>Precio en factura</th><th>Diferencia por unidad</th></tr></thead>
+        <tbody>${j.filas.map(f=>`<tr><td>${esc(f.producto)} · ${esc(f.unidad)}</td>
+          <td>${importe.format(f.precioAlbaranes)} <small>× ${num(f.cantidadAlbaranes)}</small></td><td>${importe.format(f.precioFactura)} <small>× ${num(f.cantidadFactura)}</small></td>
+          <td>${importe.format(f.diferencia)}</td></tr>`).join("")}</tbody></table></div>`
+        : j.comparadas ? "<p>Las líneas comparadas tienen el mismo precio.</p>" : ""}`);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+async function concGestionarAbono(id) {
+  try {
+    const j = await apiRaw(`/api/facturas/${id}/abono-factura`);
+    const ov = modal("Factura a la que aplica el abono", `
+      <label>Factura del mismo proveedor, titular y local
+        <select class="input" data-factura-abono>
+          <option value="">Sin vincular</option>
+          ${j.vinculada && !j.candidatas.some(f=>f.id===j.vinculada)
+            ? `<option selected disabled>Vínculo actual #${j.vinculada} · factura no disponible</option>` : ""}
+          ${j.candidatas.map(f=>`<option value="${f.id}" ${f.id===j.vinculada ? "selected" : ""}>
+            ${esc(f.numero_factura || "#"+f.id)} · ${esc(fechaCorta(f.fecha) || "Sin fecha")} · ${esc(eur2(f.total))}
+          </option>`).join("")}
+        </select>
+      </label>
+      <div class="actions"><button class="btn primary" data-guardar-abono>Guardar vínculo</button></div>
+      <p class="mut" data-error-abono></p>`);
+    const select = ov.querySelector("[data-factura-abono]");
+    const guardar = ov.querySelector("[data-guardar-abono]");
+    guardar.disabled = select.selectedOptions[0]?.disabled === true;
+    select.onchange = () => { guardar.disabled = false; };
+    guardar.onclick = async () => {
+      guardar.disabled = true;
+      try {
+        await apiSend("PUT", `/api/facturas/${id}/abono-factura`, {facturaId:select.value ? Number(select.value) : null});
+        ov.remove();
+        await refrescarConciliacion();
+      } catch (error) {
+        ov.querySelector("[data-error-abono]").textContent = error.message;
+        guardar.disabled = false;
+      }
+    };
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 /**

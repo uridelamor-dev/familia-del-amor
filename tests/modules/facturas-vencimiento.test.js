@@ -198,7 +198,8 @@ describe("el servidor no cobra dos veces ni paga lo que no toca", () => {
   test("la previsión aplica la elegibilidad por documento", () => {
     // Son la entrega, no el pago: su importe ya va en la factura que los agrupa. Meterlos
     // aquí sería pagar dos veces lo mismo.
-    assert.match(pagos, /f.en_prevision=cargoPrevisible\(f,c\)/);
+    assert.match(pagos, /const cobertura = coberturaAlbaranesPagados\(f,/);
+    assert.match(pagos, /f.en_prevision = !cobertura && cargoPrevisible\(f,c\)/);
   });
 
   test("y las dudosas también, mientras no se decida si están repetidas", () => {

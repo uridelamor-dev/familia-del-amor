@@ -205,11 +205,14 @@ export function estadoConciliada(factura, ligados = [], { tolerancia = 2 } = {})
 export function resumenConciliacion(propuestas = []) {
   const c = { cuadran: 0, parciales: 0, sinAlbaranes: 0, importeParcial: 0, importeCuadra: 0 };
   c.aMedias = 0; c.importeAMedias = 0;
+  c.directas = 0; c.abonos = 0;
   for (const p of propuestas) {
     if (p.estado === "cuadra" || p.estado === "conciliada") { c.cuadran++; c.importeCuadra += num(p.factura && p.factura.total); }
     // Lo conciliado a medias cuenta aparte: está bien encaminado, pero sigue esperando papel.
     else if (p.estado === "conciliada-parcial") { c.aMedias++; c.importeAMedias += num(p.falta); }
     else if (p.estado === "parcial") { c.parciales++; c.importeParcial += num(p.factura && p.factura.total); }
+    else if (p.estado === "directa") c.directas++;
+    else if (p.estado === "abono") c.abonos++;
     else c.sinAlbaranes++;
   }
   c.importeAMedias = Math.round(c.importeAMedias * 100) / 100;
