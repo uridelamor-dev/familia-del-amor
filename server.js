@@ -81,6 +81,8 @@ import { registrarRecorrido } from "./src/modules/campaigns/recorrido-rutas.js";
 import { ENVIOS_SCHEMA, destinatariosCorreo, validarSeleccionCorreo, prepararCorreoResend, confirmarCorreoResend } from "./src/modules/campaigns/email-envios.js";
 import { FICHA_COMERCIAL_SCHEMA, validarFichaComercial } from "./src/modules/facturas/ficha-comercial.js";
 import { puedePropagarUnidad } from "./src/modules/facturas/correccion-unidades.js";
+import { SEGUIMIENTO_COMPRAS_SCHEMA } from "./src/modules/facturas/seguimiento-compras.js";
+import { registrarSeguimientoCompras } from "./src/modules/facturas/seguimiento-rutas.js";
 import { RECEPCION_SCHEMA, crearRecepcion, listarPaginas, nombreRecepcion } from "./src/modules/facturas/recepcion.js";
 import { MAX_DOCUMENTO, descargarLimitado } from "./src/modules/facturas/red.js";
 import { registrarRechazo, claveRechazo } from "./src/modules/facturas/rechazos.js";
@@ -2315,6 +2317,7 @@ async function initDB() {
     }
 
     await client.query(RECEPCION_SCHEMA);
+    await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
     await client.query(CALIDAD_LECTURA_SCHEMA);
     await client.query(PAGINAS_SCHEMA);
     await client.query(TANDAS_SCHEMA);
@@ -6736,6 +6739,11 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
 // Los albaranes quedan fuera: son la entrega, no el pago —su importe ya va en la factura que
 // los agrupa— y meterlos aquí sería pagar dos veces lo mismo. Las dudosas también: mientras no
 // se decida si están repetidas, ni cuentan en los totales ni se pagan.
+registrarSeguimientoCompras(app,{
+  requireAuth,dbGet,dbAll,transaccion:transaccionPaginas,localesScope,puedeAccederLocal,
+  hoy:()=>instanteMadrid(new Date()).fecha,
+});
+
 app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const locales = localesScope(req);

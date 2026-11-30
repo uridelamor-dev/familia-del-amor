@@ -8513,7 +8513,7 @@ function facHeader() {
   // así que el rótulo lo dice aparte: una pantalla que suma dos locales sin decirlo se lee
   // como si fuera la de uno.
   const donde = amb ? nombreCortoLocal(amb) : viendoVarios() ? etiquetaAmbito() : "";
-  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"]]
+  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"], ["seguimiento", "Seguimiento"]]
     .map(([v, t]) => `<button class="btn ${FACTAB === v ? "primary" : ""}" data-act="fac-tab" data-tab="${v}">${t}</button>`).join("");
   const listado = FACTAB === "facturas" || FACTAB === "albaranes";
   const acciones = !listado ? "" : `
@@ -9098,6 +9098,12 @@ async function proveedorDetalle(nombre) {
  ov.querySelector('#prAdd').onclick=()=>ov.querySelector('#prCond').insertAdjacentHTML('beforeend',condicion());
  ov.addEventListener('click',e=>{if(e.target.closest('[data-quitar-cond]'))e.target.closest('[data-condicion]').remove();});
  await facProveedorFicha(nombre, ov.querySelector('#prFiscalInline'));
+ const abonos = document.createElement("details");
+ abonos.className = "card fold";
+ abonos.dataset.proveedorSeguimiento = nombre;
+ abonos.innerHTML = "<summary>Abonos esperados</summary>";
+ ov.querySelector("#prFiscalInline").after(abonos);
+ cargarIncidenciasProveedor(abonos,nombre);
  ov.querySelector('#prUnir').onclick=()=>proveedorUnir(nombre,ov);
  ov.querySelector('#prDocs').onclick=()=>{ov.remove();FACF.q=nombre;facTab('facturas',true);};
  ov.querySelector('#prProductos').onclick=()=>{ov.remove();COMP.proveedor=nombre;go('productos');};
@@ -10351,6 +10357,7 @@ function facFicha(id, documento = null) {
     facPillVinculo(f),
   ].filter(Boolean).join(" ");
 
+  const oficina = String(f.empresa||"").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase()==="uriel del amor ayllon" && f.local==="Oficina";
   const ov = modal("Revisar documento", `
     <div class="ficha">
       <div class="fic-doc">
@@ -10402,6 +10409,8 @@ function facFicha(id, documento = null) {
     <details class="fac-review-options"><summary>Opciones para próximas compras</summary><p><label><input type="checkbox" id="ficRecordarLocal"> Recordar este local para próximas facturas de este CIF y esta empresa</label></p><p class="mut">Solo si todas las compras de este proveedor para esa empresa deben ir al mismo local. Puedes cambiar la regla en «Reglas aprendidas».</p></details><p id="ficGuardarEstado" class="fac-save-state" role="status" aria-live="polite">Los datos generales se guardan con «Guardar cambios». Las líneas se guardan al salir de cada campo.</p>
     ${f.pago_revision?`<p class="fic-nota">${esc(f.pago_revision)}</p>`:""}
     ${f.pago_justificante?`<p class="fic-nota">Pago ${esc(f.pago_medio||"")} · ${esc(f.fecha_pago||"")} · ${esc(f.pago_justificante)}${f.pago_registrado_por?` · ${esc(f.pago_registrado_por)}`:""}</p>`:""}
+    ${f.tipo==="albaran"?'<button class="btn sm" id="ficIncidencia">Registrar incidencia de entrega</button>':""}
+    ${oficina&&["factura","ticket",null].includes(f.tipo)?'<button class="btn sm" id="ficRepercutir">Repartir compra de Oficina</button>':""}
     ${f.tipo==='albaran'&&!f.conciliado_con?`<button class="btn sm" id="ficPagoDirecto">${f.albaran_pago_directo?'Retirar pago directo de la previsión':'Incluir en previsión como albarán de pago directo'}</button>`:""}
     <div class="fic-pie">
       <button class="linkbtn danger" id="ficDel">Eliminar factura</button>
@@ -10413,6 +10422,8 @@ function facFicha(id, documento = null) {
     </div>`);
   ov.querySelector(".modal").classList.add("wide");
 
+  ov.querySelector("#ficIncidencia")?.addEventListener("click",()=>facIncidenciaEntrega({compra_id:Number(f.id)},f));
+  ov.querySelector("#ficRepercutir")?.addEventListener("click",()=>facRepercutir(Number(f.id)));
   const auditBtn=ov.querySelector('#ficAuditoria');
   function invalidarConfirmacion(e){auditBtn.disabled=true;auditBtn.textContent='Guarda y vuelve a abrir para confirmar';
     if(e?.target?.closest('[data-fic], [data-iva-editor], #ficConfirmarAvisos, #ficRecordarLocal')){
@@ -11026,7 +11037,7 @@ async function facCargarRecepciones(antes = null, navegacion = "primera") {
   const totalRecepciones=Number(pagina.total)||0;
   const numeroPagina=FAC_RECEPCIONES_HIST.length+1;
   const estados = {pendiente:'Pendiente de lectura',leyendo:'Leyendo',error:'Error de lectura',revision:'Comprobar datos',paginas:'Comprobar páginas'};
-  caja.innerHTML = `<div class="fac-reception-summary" role="status"><b>${num(totalRecepciones)} documentos en recepción</b><span>${num(errores)} necesitan revisión · Página ${num(numeroPagina)} · ${num(filas.length)} entradas visibles</span><small>Todavía sin registrar. Las propuestas de unión pueden corresponder a páginas de un mismo documento.</small><button class="btn sm" data-act="fac-recepcion-ver-espera">${FAC_RECEPCIONES_ESPERA?"Volver a la cola activa":`En espera de confirmación · ${num(pagina.enEspera||0)}`}</button><button class="btn sm" data-act="fac-recepcion-ver-nif">${FAC_RECEPCIONES_NIF ? "Volver a la cola activa" : `Solicitar NIF · ${num(pagina.nifPendientes||0)}`}</button></div>${(pagina.propuestas||[]).map(p=>`<div class="row fac-review-row"><div class="grow"><div class="t1">${p.estado==='unidas'?'Páginas unidas':'Posibles páginas del mismo documento'}</div><div class="t2">${esc(p.motivo||'Comprueba los originales juntos')}</div></div><button class="btn sm" data-act="fac-paginas" data-id="${esc(p.id)}">${p.estado==='unidas'?'Ver unión':'Revisar páginas'}</button></div>`).join('')}<div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span> · ${Number(f.intentos || 0)} intentos</div>${f.error ? `<div class="t2">${esc(f.error)}</div>` : f.aprobada ? '<div class="t2">La revisión está guardada. Falta completar el registro.</div>' : '<div class="t2">Pendiente de validar · No contabilizado todavía</div>'}</div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">Revisar datos</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px"><button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button><button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
+  caja.innerHTML = `<div class="fac-reception-summary" role="status"><b>${num(totalRecepciones)} documentos en recepción</b><span>${num(errores)} necesitan revisión · Página ${num(numeroPagina)} · ${num(filas.length)} entradas visibles</span><small>Todavía sin registrar. Las propuestas de unión pueden corresponder a páginas de un mismo documento.</small><button class="btn sm" data-act="fac-recepcion-ver-espera">${FAC_RECEPCIONES_ESPERA?"Volver a la cola activa":`En espera de confirmación · ${num(pagina.enEspera||0)}`}</button><button class="btn sm" data-act="fac-recepcion-ver-nif">${FAC_RECEPCIONES_NIF ? "Volver a la cola activa" : `Solicitar NIF · ${num(pagina.nifPendientes||0)}`}</button></div>${(pagina.propuestas||[]).map(p=>`<div class="row fac-review-row"><div class="grow"><div class="t1">${p.estado==='unidas'?'Páginas unidas':'Posibles páginas del mismo documento'}</div><div class="t2">${esc(p.motivo||'Comprueba los originales juntos')}</div></div><button class="btn sm" data-act="fac-paginas" data-id="${esc(p.id)}">${p.estado==='unidas'?'Ver unión':'Revisar páginas'}</button></div>`).join('')}<div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span> · ${Number(f.intentos || 0)} intentos</div>${f.error ? `<div class="t2">${esc(f.error)}</div>` : f.aprobada ? '<div class="t2">La revisión está guardada. Falta completar el registro.</div>' : '<div class="t2">Pendiente de validar · No contabilizado todavía</div>'}</div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${/whatsapp/i.test(f.canal||"") && f.tiene_original!==false && !["3147","3025"].includes(String(f.id))?`<button class="btn sm" data-act="fac-incidencia-recepcion" data-id="${esc(f.id)}" data-proveedor="${esc(f.proveedor||"")}">Incidencia</button>`:""}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">Revisar datos</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px"><button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button><button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
   facSeguimientosRecepcion(caja, seguimientos);
   return pagina;
 }
@@ -11182,6 +11193,12 @@ async function facRevisionRecepcion(id) {
     ov.insertAdjacentHTML('beforeend','<style>.fac-revision-grid .field{width:100%;margin-bottom:12px}.fac-revision-grid .field input,.fac-revision-grid .field textarea,.fac-revision-grid .field select{width:100%}@media(max-width:700px){.fac-revision-grid{grid-template-columns:1fr!important}}</style>');
     ov.querySelector('#revForm').insertAdjacentHTML('beforeend',`<details class="fac-review-reasons"><summary>Mejorar futuras lecturas (opcional)</summary><p class="mut">Solo se recordará con NIF confirmado y sin avisos pendientes. Es una pista de formato, nunca un precio ni un tamaño de envase.</p><label>Columna importe <select id="revFormatoImportes"><option value="sin_indicacion">Sin indicación</option><option value="neto">Ya incluye el descuento</option><option value="bruto">Bruto y neto separados</option></select></label><label>Unidades <select id="revFormatoUnidades"><option value="sin_indicacion">Sin indicación</option><option value="peso_unidad">Distingue peso y unidades</option><option value="envases">Factura cajas o envases</option></select></label><p><label><input type="checkbox" id="revFalsoAviso"> Los datos leídos ya eran correctos; era un falso aviso (sin cambios).</label></p></details>`);
     ov.querySelector('#revDescargar').onclick=()=>facOriginalRecepcion(id,f.nombre,{descargar:true});
+    if (!["3147","3025"].includes(String(id)) && (d.tipo==="albaran" || (!d.tipo && /whatsapp/i.test(f.canal||"")))) {
+      const boton = document.createElement("button");
+      boton.className="btn sm"; boton.textContent="Registrar incidencia"; boton.type="button";
+      boton.onclick=()=>facIncidenciaEntrega({recepcion_id:Number(id)},d);
+      ov.querySelector("#revDescargar").after(boton);
+    }
     if (avisos.some(a => a.codigo === 'varias_facturas')) {
       ov.querySelector('#revForm [type="submit"]')?.setAttribute('disabled', '');
     }
@@ -11482,6 +11499,7 @@ async function loadFacturas() {
     }
     if (FACTAB === "pagos") return loadPagos();
     if (FACTAB === "conciliar") return loadConciliacion();
+    if (FACTAB === "seguimiento") return loadSeguimientoCompras();
     // Igual que en reservas: una petición por local y se juntan las filas.
     // La tabla no espera a los informes anuales ni a los documentos sin asignar.
     // Capturamos las consultas antes de esperar: otro filtro puede cambiar el ámbito.
@@ -11586,9 +11604,197 @@ function pintarPrevisionPagos(j) {
  });
 }
 
+let SEGUIMIENTO_MES = "";
+
+function seguimientoUrl(parte = "", params = {}) {
+  const q = contAmbitoQS();
+  for (const [key,value] of Object.entries(params)) if (value) q.set(key,value);
+  return "/api/facturas/seguimiento"+parte+"?"+q;
+}
+
+function recurrentesHtml(filas,gestionar = true) {
+  const estado = {estimado:"Estimado",factura_recibida:"Factura recibida",sin_factura:"Mes cerrado sin factura"};
+  return filas.length ? filas.map(f=>`<div class="row"><div class="grow"><b>${esc(f.proveedor)}</b>
+    <div class="t2">${esc(f.empresa)} · ${esc(nombreCortoLocal(f.local))} · ${esc(f.cuenta)}</div>
+    <div class="t2">${esc(fechaCorta(f.fecha))} · ${estado[f.estado]}${f.facturas.map(d=>` · <button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${d.id}">${esc(d.numero||"#"+d.id)}</button>`).join("")}</div></div>
+    <b>${eur2(f.centimos/100)}</b>${gestionar&&FACTAB==="seguimiento"&&!f.hasta?`<button class="btn sm" data-fin-recurrente="${f.id}">Dar de baja</button>`:""}</div>`).join("")
+    : '<p class="mut">Sin gastos recurrentes configurados para este mes.</p>';
+}
+
+async function cargarRecurrentesPagos(caja) {
+  try {
+    const mes = todayStr().slice(0,7);
+    const d = new Date(mes + "-15T12:00:00Z");
+    d.setUTCMonth(d.getUTCMonth()+1);
+    const [actual,siguiente] = await Promise.all([
+      apiRaw(seguimientoUrl("/recurrentes",{mes})),
+      apiRaw(seguimientoUrl("/recurrentes",{mes:d.toISOString().slice(0,7)})),
+    ]);
+    if (!caja.isConnected) return;
+    const pendientes = [...actual.recurrentes,...siguiente.recurrentes].filter(f=>f.estado==="estimado").sort((a,b)=>a.fecha.localeCompare(b.fecha));
+    caja.innerHTML = `<details class="card fold" ${pendientes.length?"open":""}><summary>Gastos estimados sin factura · ${num(pendientes.length)}</summary>
+      <div style="padding:0 16px 12px"><p class="mut">Cargos recurrentes previstos hasta el fin del próximo mes. Se muestran aparte de las facturas registradas.</p>
+      ${recurrentesHtml(pendientes)}<button class="btn sm" data-act="fac-tab" data-tab="seguimiento">Gestionar seguimiento</button></div></details>`;
+  } catch (e) {
+    if (caja.isConnected) caja.innerHTML = `<p class="mut">${esc(e.message)}</p>`;
+  }
+}
+
+function filaIncidencia(i, accion = true) {
+  const resumen = i.abono ? "Abono "+(i.abono.numero||"#"+i.abono.id)+" · "+eur2(i.abono.total)
+    : i.aplicada ? "Descuento en "+(i.aplicada.numero||"#"+i.aplicada.id)+" · "+eur2(i.aplicada.centimos/100)
+    : i.retrasada ? "Pendiente desde hace 30 días o más" : "Abono esperado";
+  const dinero = i.estimado_centimos==null ? "Importe por determinar" : "Estimación "+eur2(i.estimado_centimos/100);
+  const resto = !i.resuelta && i.pendiente_centimos>0 && (i.abono||i.aplicada)
+    ? " · Pendiente de abonar "+eur2(i.pendiente_centimos/100) : "";
+  return `<div class="row"><div class="grow"><b>${esc(i.proveedor)}</b>
+    <p style="margin:4px 0;overflow-wrap:anywhere">${esc(i.nota)}</p>
+    <div class="t2">${esc(nombreCortoLocal(i.local))} · ${esc(fechaCorta(i.fecha))} · ${esc(dinero)} · ${esc(resumen+resto)}</div>
+    ${i.recepcion_id?`<button class="linkbtn" data-act="fac-recepcion-original" data-id="${i.recepcion_id}">Ver foto de recepción</button>`:""}
+    ${i.compra_id?`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${i.compra_id}">Ver albarán</button>`:""}
+    </div>${accion?`<button class="btn sm" data-act="fac-gestionar-incidencia" data-id="${i.id}">Comprobar abono</button>`:""}</div>`;
+}
+
+async function loadSeguimientoCompras() {
+  const view = document.getElementById("view");
+  view.innerHTML = facHeader()+`<label>Mes <input id="seguimientoMes" type="month" value="${esc(SEGUIMIENTO_MES||todayStr().slice(0,7))}"></label><div id="seguimientoRes"><p class="mut">Cargando seguimiento…</p></div>`;
+  const caja = document.getElementById("seguimientoRes"), vigente = cargaContable("seguimiento",caja);
+  document.getElementById("seguimientoMes").onchange = e=>{
+    if (!e.target.value) return;
+    SEGUIMIENTO_MES=e.target.value;
+    loadSeguimientoCompras();
+  };
+  try {
+    const j = await apiRaw(seguimientoUrl("",{mes:SEGUIMIENTO_MES}));
+    if (!vigente()) return;
+    const alertaFila = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura||"#"+f.id)}<div class="t2">${esc(nombreCortoLocal(f.local))} · ${esc(fechaCorta(f.fecha))}</div></div><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${f.id}">Ver albarán</button></div>`;
+    const nip = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${num(f.cantidad)} documentos</div>${f.documentos.map(id=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${id}">#${id}</button>`).join("")}
+      ${(f.recepciones||[]).map(id=>`<button class="linkbtn" data-act="fac-recepcion-revision" data-id="${id}">Recepción #${id}</button>`).join("")}</div>`;
+    const repercusiones = j.repercusiones.flatMap(r=>(r.partes||[]).map(p=>({...p,compra_id:r.compra_id,proveedor:r.proveedor,numero:r.numero_factura})));
+    caja.innerHTML = `<section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
+      ${recurrentesHtml(j.recurrentes)}</section>
+      <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
+      ${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">Sin incidencias de entrega.</p>'}</section>
+      <section class="card"><h3>Alertas</h3>
+        <details><summary>Gastos recurrentes sin factura del mes anterior · ${num(j.alertas.recurrentes.length)}</summary>${recurrentesHtml(j.alertas.recurrentes,false)}</details>
+        <details><summary>Albaranes sin factura pasados 30 días del cierre · ${num(j.alertas.albaranes.length)}</summary>${j.alertas.albaranes.map(alertaFila).join("")}</details>
+        <details><summary>Abonos esperados sin resolver a 30 días · ${num(j.incidencias.filter(i=>i.retrasada).length)}</summary>${j.incidencias.filter(i=>i.retrasada).map(i=>filaIncidencia(i)).join("")}</details>
+        <details><summary>Proveedores con documentos sin NIF · ${num(j.alertas.sinNif.length)}</summary>${j.alertas.sinNif.map(nip).join("")}</details>
+      </section>
+      ${j.destinos.length?`<section class="card"><h3>Oficina · Lista para facturar</h3><p class="mut">Marca el reparto en la ficha de compra de Oficina. Los importes de la lista incluyen el IVA de la compra original.</p>
+        ${j.destinos.map(empresa=>{
+          const partidas = repercusiones.filter(r=>r.empresa===empresa);
+          return partidas.length?`<h4>${esc(empresa)} · ${eur2(partidas.reduce((n,r)=>n+r.centimos,0)/100)}</h4>${partidas.map(r=>`<div class="row"><div class="grow">${esc(r.proveedor)} · ${esc(r.numero||"#"+r.compra_id)} · ${num(r.puntos/100)} %</div><b>${eur2(r.centimos/100)}</b><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${r.compra_id}">Ver compra</button></div>`).join("")}`:"";
+        }).join("") || '<p class="mut">Sin compras a repercutir este mes.</p>'}</section>`:""}`;
+    caja.querySelector("[data-nuevo-recurrente]").onclick=()=>editarRecurrente(j);
+    caja.querySelectorAll("[data-fin-recurrente]").forEach(b=>{
+      b.onclick=()=>editorSeguimiento("Dar de baja recurrente",`<label>Primer mes sin cargo <input name="hasta" type="month" required value="${esc(j.mes)}"></label>`,
+        datos=>apiSend("PUT","/api/facturas/seguimiento/recurrentes/"+b.dataset.finRecurrente,datos));
+    });
+  } catch (e) {
+    if (vigente()) caja.innerHTML=errorCard(e.message);
+  }
+}
+
+function editorSeguimiento(titulo, campos, guardar, despues) {
+  const ov = modal(titulo,`<form><div class="form-grid">${campos}</div><p class="mut" role="alert"></p>
+    <button class="btn primary" type="submit">Guardar</button></form>`);
+  const form = ov.querySelector("form");
+  form.onsubmit = async e=>{
+    e.preventDefault();
+    const boton = form.querySelector('[type="submit"]');
+    boton.disabled = true;
+    try {
+      await guardar(Object.fromEntries(new FormData(form)),form);
+      ov.remove();
+      toast("Guardado");
+      if (despues) despues();
+      if (CURRENT==="facturas" && FACTAB==="seguimiento") loadSeguimientoCompras();
+    } catch(error) {
+      form.querySelector('[role="alert"]').textContent=error.message;
+      boton.disabled=false;
+    }
+  };
+  return ov;
+}
+
+function editarRecurrente(j) {
+  if (!j.locales.length) return toast("Configura el titular y el establecimiento en Compras.");
+  editorSeguimiento("Nuevo gasto recurrente",`
+    <label>Titular y establecimiento <select name="config" required>${j.locales.map((f,i)=>`<option value="${i}">${esc(f.empresa)} · ${esc(nombreCortoLocal(f.local))}</option>`).join("")}</select></label>
+    <label>Proveedor <input name="proveedor" maxlength="180" required></label>
+    <label>NIF del proveedor <input name="nif" required></label>
+    <label>Importe estimado (€) <input name="importe" type="number" step="0.01" min="0.01" required></label>
+    <label>Día del cargo <input name="dia" type="number" min="1" max="31" required></label>
+    <label>Cuenta o alias de cuenta <input name="cuenta" maxlength="120" required></label>
+    <label>Primer mes <input name="desde" type="month" value="${esc(j.mes)}" required></label>`,
+    ({config,importe,...d})=>apiSend("POST","/api/facturas/seguimiento/recurrentes",{...d,...j.locales[Number(config)],centimos:Math.round(Number(importe)*100)}));
+}
+
+function facIncidenciaEntrega(origen, datos = {}) {
+  if ([3147,3025].includes(origen.recepcion_id)) return;
+  editorSeguimiento("Incidencia de entrega",`
+    <label>Proveedor <input name="proveedor" value="${esc(datos.proveedor||"")}" maxlength="180" required></label>
+    <label>Tipo <select name="tipo">${[["falta","Falta producto"],["mal_estado","Producto en mal estado"],["devolucion","Devolución"],["abonar","Abono indicado en el albarán"]].map(([v,t])=>`<option value="${v}" ${v==="abonar"&&/abon/i.test(datos.nota_manuscrita||"")?"selected":""}>${t}</option>`).join("")}</select></label>
+    <label>Nota del original <textarea name="nota" rows="4" maxlength="800" required>${esc(datos.nota_manuscrita||"")}</textarea></label>
+    <label>Abono estimado (€) <input name="importe" type="number" step="0.01" min="0.01" placeholder="Por determinar"></label>`,
+    ({importe,...resto})=>apiSend("POST","/api/facturas/seguimiento/incidencias",{...origen,...resto,estimado_centimos:importe?Math.round(Number(importe)*100):null}));
+}
+
+async function gestionarIncidencia(id) {
+  try {
+    const j = await apiRaw(seguimientoUrl("/incidencias/"+id+"/abonos"));
+    const opciones = (filas,actual)=>'<option value="">Seleccionar…</option>'+filas.map(f=>`<option value="${f.id}" ${f.id===actual?"selected":""}>${esc(f.numero||"#"+f.id)} · ${esc(fechaCorta(f.fecha)||"Sin fecha")} · ${eur2(f.total)}</option>`).join("");
+    editorSeguimiento("Comprobar abono esperado",`
+      <label>Abono registrado <select name="abono">${opciones(j.candidatos,j.abono_id)}</select></label>
+      <label>Factura con descuento impreso <select name="factura">${opciones(j.facturas,j.factura_aplica_id)}</select></label>
+      <label>Importe del descuento (€) <input name="importe" type="number" step="0.01" min="0.01" value="${j.aplicado_centimos?Number(j.aplicado_centimos)/100:""}"></label>
+      <label>Referencia en la factura <input name="prueba" maxlength="400" value="${esc(j.prueba||"")}"></label>
+      <p class="mut">Elige un abono o indica dónde figura el descuento en la factura. Guarda ambos selectores vacíos para volver a dejarlo pendiente.</p>`,
+      ({abono,factura,importe,prueba})=>apiSend("PUT","/api/facturas/seguimiento/incidencias/"+id+"/abono",{
+        abono_id:abono?Number(abono):null,factura_id:factura?Number(factura):null,aplicado_centimos:importe?Math.round(Number(importe)*100):null,prueba,
+      }),()=>{
+        const boton=document.querySelector("[data-proveedor-seguimiento]");
+        if (boton) cargarIncidenciasProveedor(boton,boton.dataset.proveedorSeguimiento);
+      });
+  } catch (e) { toast(e.message); }
+}
+
+async function cargarIncidenciasProveedor(caja,nombre) {
+  try {
+    const j = await apiRaw(seguimientoUrl("/incidencias",{proveedor:nombre}));
+    if (!caja.isConnected) return;
+    const abiertas = j.incidencias.filter(i=>!i.resuelta);
+    caja.innerHTML = `<summary>Abonos esperados · ${num(abiertas.length)}</summary>${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">No hay abonos esperados para este proveedor en el ámbito seleccionado.</p>'}`;
+  } catch (error) {
+    if (caja.isConnected) caja.innerHTML=`<summary>Abonos esperados</summary><p class="mut">${esc(error.message)}</p>`;
+  }
+}
+
+async function facRepercutir(id) {
+  try {
+    const j = await apiRaw(seguimientoUrl("/repercusiones/"+id));
+    if (!j.destinos.length) return toast("Configura los titulares de destino primero.");
+    editorSeguimiento("Repartir compra de Oficina",`<p class="mut">Importe original ${eur2(j.total)}. Indica el porcentaje de cada titular. El resto queda en Oficina.</p>
+      ${j.destinos.map((empresa,i)=>`<label>${esc(empresa)} (%) <input name="destino${i}" type="number" min="0" max="100" step="0.01"
+      value="${(j.reparto.find(p=>p.empresa===empresa)?.puntos||0)/100}"></label>`).join("")}`,
+      datos=>apiSend("PUT","/api/facturas/seguimiento/repercusiones/"+id,{reparto:j.destinos.map((empresa,i)=>({
+        empresa,puntos:Math.round(Number(datos["destino"+i])*100),
+      })).filter(r=>r.puntos>0)}));
+  } catch (e) { toast(e.message); }
+}
+
+async function facCompraSeguimiento(id) {
+  try {
+    const f = await api("/api/facturas/documento/"+encodeURIComponent(id));
+    facFicha(id,f);
+  } catch(e) { toast(e.message); }
+}
+
 async function loadPagos() {
   const view = document.getElementById("view");
-  view.innerHTML = facHeader() + `<div id="pagosRes"><p class="mut">Mirando vencimientos…</p></div>`;
+  view.innerHTML = facHeader() + `<div id="recurrentesPagos"></div><div id="pagosRes"><p class="mut">Mirando vencimientos…</p></div>`;
+  cargarRecurrentesPagos(document.getElementById("recurrentesPagos"));
   let j;
   const caja=document.getElementById("pagosRes"),vigente=cargaContable("pagos",caja);
   try { j = await apiRaw("/api/facturas/pagos?"+contAmbitoQS()); }
@@ -19712,6 +19918,9 @@ document.addEventListener("click", (e) => {
     FAC_RECEPCIONES_ESPERA=false;
     facCargarRecepciones();
   }
+  else if (act === "fac-incidencia-recepcion") facIncidenciaEntrega({recepcion_id:Number(t.dataset.id)},{proveedor:t.dataset.proveedor});
+  else if (act === "fac-compra-seguimiento") facCompraSeguimiento(t.dataset.id);
+  else if (act === "fac-gestionar-incidencia") gestionarIncidencia(Number(t.dataset.id));
   else if (act === "fac-recepcion-revision") facRevisionRecepcion(t.getAttribute("data-id"));
   else if (act === "fac-recepcion-reintentar") facReintentarRecepcion(t.getAttribute("data-id"));
   else if (act === "fac-tab") facTab(t.getAttribute("data-tab"));
