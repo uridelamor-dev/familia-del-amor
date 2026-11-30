@@ -1,4 +1,4 @@
-// Las tres secciones de Inventarios, fijas en todas sus pantallas.
+// Las secciones de Inventarios, fijas en todas sus pantallas.
 //
 // Antes «Historial» y «Pedidos» eran dos botones sueltos en la barra de la pantalla de
 // proveedores: en cuanto entrabas a configurar o a contar desaparecían, y para ver un pedido
@@ -7,6 +7,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 
 const app = readFileSync(new URL("../public/panel/app.js", import.meta.url), "utf8");
 // El CSS del panel vive en `public/css/base.css` (tokens) y `public/css/panel.css`
@@ -19,12 +20,26 @@ const css = CSS_PANEL;
 // Las llamadas a invHeader de las pantallas, sin contar la declaración de la función.
 const llamadas = [...app.matchAll(/invHeader\((?!titulo)[^\n]*/g)].map((m) => m[0]);
 
+test("el recuento distingue un cero real de una valoración ausente o parcial", () => {
+  const inicio = app.indexOf("function resumenValorRecuento(");
+  const fin = app.indexOf("async function loadInvMensual(", inicio);
+  const resumen = runInNewContext(app.slice(inicio, fin) + "resumenValorRecuento", {
+    num: String,
+    eur2: importe => importe.toFixed(2).replace(".", ",") + " €",
+  });
+  assert.match(resumen({ final: false, lineas: [], valor: 0 }), /Sin recuento final guardado/);
+  assert.doesNotMatch(resumen({ final: true, lineas: [{ valor: null }], valor: 0, sinValorar: 1 }), /0,00/);
+  assert.match(resumen({ final: true, lineas: [{ valor: 0 }], valor: 0 }), /Valorado.*0,00 €/);
+  assert.match(resumen({ final: true, lineas: [{ valor: 500 }, { valor: null }], valor: 500, sinValorar: 1 }),
+    /Valoración parcial.*5,00 €.*1 artículo sin precio comparable/);
+});
+
 describe("las secciones de Inventarios están siempre", () => {
-  test("son tres, y cada una sabe a dónde va", () => {
+  test("son cuatro, y cada una sabe a dónde va", () => {
     const m = app.match(/const INV_SECCIONES = (\[[\s\S]*?\]);\n/);
     assert.ok(m, "sigue existiendo la lista de secciones");
-    assert.equal((m[1].match(/\["/g) || []).length, 3, "Proveedores, Pedidos e Historial");
-    for (const act of ["inv-volver-prov", "inv-pedidos", "inv-historial"]) {
+    assert.equal((m[1].match(/\["/g) || []).length, 4, "Proveedores, Pedidos, Historial y Recuento mensual");
+    for (const act of ["inv-volver-prov", "inv-pedidos", "inv-historial", "inv-mensual"]) {
       assert.ok(m[1].includes(act), `la sección ${act} tiene su acción`);
       assert.ok(app.includes(`act === "${act}"`), `y esa acción está enganchada`);
     }

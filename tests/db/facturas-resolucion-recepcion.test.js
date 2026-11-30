@@ -18,7 +18,7 @@ test('P0: borrador, descarte y enlace de duplicado preservan originales e import
   const foto=Buffer.from('original de prueba');
   const datos={tipo:'albaran',proveedor:'Bon Pa',nif_proveedor:'B63190037',fecha:'2026-11-27',
    numero_factura:'2020019549',base_imponible:77.70,porcentaje_iva:4,cuota_iva:3.11,total:80.81};
-  for(const id of [3364,1698,2319,2644])await db.run(
+  for(const id of [3364,1698,2319,2644,2514,3147,3025])await db.run(
    "INSERT INTO facturas_recepciones(id,clave,hash,local,canal,nombre,mime,original,estado,resultado) VALUES (?, ?, ?, 'Lloret','WhatsApp','original.jpg','image/jpeg',?,'revision',?::jsonb)",
    [id,'clave-'+id,'hash-'+id,foto,JSON.stringify({datos})]);
 
@@ -33,6 +33,18 @@ test('P0: borrador, descarte y enlace de duplicado preservan originales e import
    return res.code;
   };
   const fila=id=>db.get('SELECT * FROM facturas_recepciones WHERE id=?',[id]);
+  const provisional={confirmado:true,datos:{proveedor:'Francesc Morell',nif_proveedor:null}};
+  for(const id of [3147,3025])assert.equal(await post('nif-provisional',id,provisional),409);
+  assert.equal(await post('nif-provisional',2514,{...provisional,confirmado:false}),400);
+  assert.equal(await post('nif-provisional',2514,provisional),200);
+  const archivada=await fila(2514);
+  assert.equal(archivada.estado,'revision');
+  assert.equal(archivada.resultado.nifProvisional.texto,'Solicitar NIF al proveedor');
+  assert.equal(archivada.resultado.borrador.datos.nif_proveedor,null);
+  assert.deepEqual(archivada.original,foto);
+  assert.equal(await post('nif-provisional',2514,provisional),200);
+  assert.deepEqual((await fila(2514)).resultado.nifProvisional,archivada.resultado.nifProvisional);
+
   assert.equal(await post('borrador',3364,{datos:{numero_factura:'2026019549'}}),200);
   const borrador=await fila(3364);
   assert.equal(borrador.estado,'revision');

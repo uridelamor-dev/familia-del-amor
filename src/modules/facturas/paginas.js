@@ -19,6 +19,7 @@ export const paginaPendiente = f => abiertos.includes(f?.estado)
   && !f.resultado?.resolucion && !f.resultado?.esperaConfirmacion;
 
 export const PAGINAS_ELEGIBLES_SQL = `estado IN ('pendiente','revision','error','leyendo','paginas')
+ AND resultado->'nifProvisional' IS NULL
   AND original IS NOT NULL AND resultado->>'aprobacion' IS NULL
   AND resultado->>'facturaId' IS NULL AND resultado->>'pendienteId' IS NULL
   AND resultado->>'resolucion' IS NULL AND resultado->>'esperaConfirmacion' IS NULL`;

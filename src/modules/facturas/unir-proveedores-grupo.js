@@ -1,4 +1,4 @@
-import {TABLES,fingerprint,aplicarUnion} from './unir-proveedores.js';
+import {TABLES,fingerprint,aplicarUnion,claveInventario,dependenciasInventario,bloquearUnionProveedores} from './unir-proveedores.js';
 import {claveProveedor} from './categorias.js';
 const empty=v=>v==null||v===''||Array.isArray(v)&&!v.length;
 export async function prepararUnionGrupo(q,nombres,elecciones={}){
@@ -8,8 +8,9 @@ export async function prepararUnionGrupo(q,nombres,elecciones={}){
  if(nombres.length<2||new Set(claves).size!==nombres.length)throw Error('Hay nombres equivalentes en la selección. Selecciona una ficha por proveedor.');
  const snapshot={};
  for(const table of TABLES){
-  snapshot[table]=(await q(`SELECT * FROM ${table}`)).rows.filter(r=>table==='inv_proveedores'?claves.includes(claveProveedor(r.factura_proveedor)):table==='facturas_proveedor_alias'?claves.includes(r.clave)||claves.includes(claveProveedor(r.proveedor)):table==='facturas_proveedor_fichas'?claves.includes(r.clave):r.prov_clave?claves.includes(r.prov_clave):claves.includes(claveProveedor(r.proveedor))).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  snapshot[table]=(await q(`SELECT * FROM ${table}`)).rows.filter(r=>table==='inv_proveedores'?claves.includes(claveInventario(r)):table==='facturas_proveedor_alias'?claves.includes(r.clave)||claves.includes(claveProveedor(r.proveedor)):table==='facturas_proveedor_fichas'?claves.includes(r.clave):r.prov_clave?claves.includes(r.prov_clave):claves.includes(claveProveedor(r.proveedor))).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
  }
+ snapshot.inventarioDependencias=await dependenciasInventario(q,snapshot.inv_proveedores);
  if(nombres.some(n=>!snapshot.facturas.some(f=>claveProveedor(f.proveedor)===claveProveedor(n))))throw Error('Un proveedor ya no está disponible. Actualiza la lista.');
  const campos=[],faltan=[];
  const elegir=(id,etiqueta,values)=>{
@@ -45,7 +46,7 @@ export async function prepararUnionGrupo(q,nombres,elecciones={}){
 }
 export function resumenGrupo(p){return {nombres:p.nombres,revision:p.revision,campos:p.campos,nifs:p.nifs,facturas:p.facturas,pendientes:p.pendientes};}
 export async function ejecutarUnionGrupo(q,body,autor){
- await q(`LOCK TABLE ${TABLES.join(', ')} IN SHARE ROW EXCLUSIVE MODE`);
+ await bloquearUnionProveedores(q);
  const p=await prepararUnionGrupo(q,body.nombres,body.elecciones);
  if(body.revision!==p.revision)throw Error('Los datos han cambiado. Revisa de nuevo los proveedores.');
  if(p.faltan.length)throw Error('Elige qué datos conservar en todas las diferencias.');

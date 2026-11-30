@@ -3,6 +3,43 @@ import { claveProveedor } from './categorias.js';
 import { validarIdentidadUnion } from './union-identidad.js';
 
 export const TABLES = ['facturas', 'facturas_pendientes', 'facturas_proveedor_fichas', 'facturas_proveedor_cats', 'facturas_pago_reglas', 'facturas_proveedor_pago', 'facturas_proveedor_alias', 'inv_proveedores'];
+const INVENTARIO_DEPENDENCIAS = ['inv_productos','inv_sesiones','inv_pedidos'];
+
+export function claveInventario(row) {
+  return claveProveedor(row.factura_proveedor || row.nombre);
+}
+export async function dependenciasInventario(q, filas) {
+  const ids=filas.map(r=>r.id);
+  if (!ids.length) return {};
+  const resultado={};
+  for (const tabla of INVENTARIO_DEPENDENCIAS) {
+    resultado[tabla]=(await q(`SELECT id,proveedor_id FROM ${tabla} WHERE proveedor_id=ANY($1) ORDER BY id`,[ids])).rows;
+  }
+  return resultado;
+}
+export async function bloquearUnionProveedores(q) {
+  await q(`LOCK TABLE ${[...TABLES,...INVENTARIO_DEPENDENCIAS].join(', ')} IN SHARE ROW EXCLUSIVE MODE`);
+}
+async function unificarInventario(q,p) {
+  const porLocal=new Map();
+  for (const fila of p.snapshot.inv_proveedores) {
+    if (!porLocal.has(fila.local)) porLocal.set(fila.local,[]);
+    porLocal.get(fila.local).push(fila);
+  }
+  for (const filas of porLocal.values()) {
+    const principal=filas.find(r=>r.nombre===p.destino)
+      || filas.find(r=>claveInventario(r)===p.b) || filas[0];
+    const secundarios=filas.filter(r=>r.id!==principal.id).map(r=>r.id);
+    if (secundarios.length) {
+      for (const tabla of INVENTARIO_DEPENDENCIAS) {
+        await q(`UPDATE ${tabla} SET proveedor_id=$1 WHERE proveedor_id=ANY($2)`,[principal.id,secundarios]);
+      }
+      await q('DELETE FROM inv_proveedores WHERE id=ANY($1)',[secundarios]);
+    }
+    await q('UPDATE inv_proveedores SET nombre=$1,factura_proveedor=$1 WHERE id=$2',[p.destino,principal.id]);
+  }
+}
+
 export const fingerprint = x => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const nif = x => String(x || '').replace(/[\s.\-/]/g, '').toUpperCase();
 export async function proveedoresUnibles(q) {
@@ -17,12 +54,13 @@ export async function prepararUnion(q, origen, destino, elecciones = {}) {
   const snapshot = {};
   for (const table of TABLES) {
     const rows = (await q(`SELECT * FROM ${table}`)).rows;
-    snapshot[table] = rows.filter(r => table === 'inv_proveedores' ? pertenece(r.factura_proveedor) :
+    snapshot[table] = rows.filter(r => table === 'inv_proveedores' ? [a,b].includes(claveInventario(r)) :
       table === 'facturas_proveedor_alias' ? [a,b].includes(r.clave) || pertenece(r.proveedor) :
       table === 'facturas_proveedor_fichas' ? [a,b].includes(r.clave) :
       r.prov_clave ? [a,b].includes(r.prov_clave) : pertenece(r.proveedor))
       .sort((x,y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
   }
+  snapshot.inventarioDependencias=await dependenciasInventario(q,snapshot.inv_proveedores);
   const conflictos = [];
   const elegir = (id, etiqueta, source, target) => {
     const vacio = x => x == null || x === '' || Array.isArray(x) && !x.length;
@@ -55,11 +93,11 @@ export async function prepararUnion(q, origen, destino, elecciones = {}) {
     facturas:snapshot.facturas.length,pendientes:snapshot.facturas_pendientes.length};
 }
 export function resumenUnion(p) {
-  return {origen:p.origen,destino:p.destino,revision:p.revision,conflictos:p.conflictos,facturas:p.facturas,pendientes:p.pendientes};
+  return {origen:p.origen,destino:p.destino,revision:p.revision,conflictos:p.conflictos,facturas:p.facturas,pendientes:p.pendientes,inventarios:p.snapshot.inv_proveedores.length};
 }
 export async function ejecutarUnion(q, body, autor) {
   // Bloqueo corto: impide que una edición concurrente quede fuera de la revisión confirmada.
-  await q(`LOCK TABLE ${TABLES.join(', ')} IN SHARE ROW EXCLUSIVE MODE`);
+  await bloquearUnionProveedores(q);
   const p = await prepararUnion(q,body.origen,body.destino,body.elecciones);
   if (p.revision !== body.revision) throw new Error('Los datos han cambiado. Revisa de nuevo la unión antes de confirmar.');
   if (p.faltan.length) throw new Error('Resuelve todas las diferencias antes de unir.');
@@ -74,7 +112,7 @@ export async function aplicarUnion(q,p,autor) {
   const nombres = [...new Set([...p.snapshot.facturas,...p.snapshot.facturas_pendientes].map(r=>r.proveedor))];
   await q('UPDATE facturas SET proveedor=$1,sheet_synced=0 WHERE proveedor=ANY($2)',[p.destino,nombres]);
   await q('UPDATE facturas_pendientes SET proveedor=$1 WHERE proveedor=ANY($2)',[p.destino,nombres]);
-  await q('UPDATE inv_proveedores SET factura_proveedor=$1 WHERE factura_proveedor=ANY($2)',[p.destino,[...nombres,...p.snapshot.inv_proveedores.map(r=>r.factura_proveedor)]]);
+  await unificarInventario(q,p);
   await q(`INSERT INTO facturas_proveedor_fichas(clave,datos) VALUES ($1,$2::jsonb) ON CONFLICT(clave) DO UPDATE SET datos=excluded.datos,version=facturas_proveedor_fichas.version+1,actualizado=NOW()`,[p.b,JSON.stringify(p.datos)]);
   await q('DELETE FROM facturas_proveedor_fichas WHERE clave=ANY($1)',[origenes]);
   await q('DELETE FROM facturas_proveedor_cats WHERE prov_clave=ANY($1)',[todas]);

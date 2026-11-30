@@ -838,9 +838,9 @@ function confirmModal(message, { ok = "Confirmar", danger = false, html = false 
   });
 }
 // Entrada de texto in-app (sustituye prompt() nativo). Devuelve Promise<string|null>.
-function promptModal(title, { placeholder = "", type = "text", ok = "Guardar" } = {}) {
+function promptModal(title, { placeholder = "", valor = "", type = "text", ok = "Guardar" } = {}) {
   return new Promise((resolve) => {
-    const ov = modal(title, `<input id="__pm" type="${type}" placeholder="${esc(placeholder)}" style="width:100%;margin-bottom:16px" autocomplete="off"><div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>${esc(ok)}</button></div>`);
+    const ov = modal(title, `<input id="__pm" type="${type}" value="${esc(valor)}" placeholder="${esc(placeholder)}" style="width:100%;margin-bottom:16px" autocomplete="off"><div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>${esc(ok)}</button></div>`);
     const input = ov.querySelector("#__pm"); if (input) setTimeout(() => input.focus(), 30);
     const submit = () => { const v = input ? input.value.trim() : ""; ov.remove(); resolve(v || null); };
     ov.addEventListener("click", (e) => { if (e.target.closest("[data-ok]")) submit(); else if (e.target === ov || e.target.closest("[data-close]")) resolve(null); });
@@ -2301,7 +2301,7 @@ const _invTimers = {};
 // proveedores: en cuanto entrabas a configurar o a contar, desaparecían, y para ver un pedido
 // había que salir primero. Como pestañas fijas se ve dónde estás y se cambia de sección desde
 // cualquier sitio.
-const INV_SECCIONES = [["prov", "Proveedores", "inv-volver-prov"], ["pedidos", "Pedidos", "inv-pedidos"], ["historial", "Historial", "inv-historial"]];
+const INV_SECCIONES = [["prov", "Proveedores", "inv-volver-prov"], ["pedidos", "Pedidos", "inv-pedidos"], ["historial", "Historial", "inv-historial"], ["mensual","Recuento mensual","inv-mensual"]];
 function invTabs(activa) {
   return `<div class="seg invsecs">${INV_SECCIONES.map(([k, t, act]) =>
     `<button class="${activa === k ? "on" : ""}" data-act="${act}">${t}</button>`).join("")}</div>`;
@@ -2334,6 +2334,104 @@ async function loadInventario() {
   return loadInvProveedores();
 }
 
+let INV_MES = "";
+function resumenValorRecuento(j) {
+  if (!j.final) return '<p class="mut">Sin recuento final guardado.</p>';
+  let sinPrecio="";
+  if (j.sinValorar) {
+    const articulo=j.sinValorar===1?"artículo":"artículos";
+    sinPrecio=` · ${num(j.sinValorar)} ${articulo} sin precio comparable`;
+  }
+  if (!j.lineas.some(l=>l.valor!=null)) return `<p>Sin valoración disponible${sinPrecio}</p>`;
+  const etiqueta=j.sinValorar?"Valoración parcial":"Valorado";
+  return `<p>${etiqueta} · <b>${eur2(j.valor/100)}</b>${sinPrecio}</p>`;
+}
+async function loadInvMensual() {
+  const view=document.getElementById("view");
+  invScope();
+  if (!INV.local) return loadInventario();
+  const local=INV.local, mes=INV_MES||todayStr().slice(0,7);
+  const url="/api/inventario/mensual";
+  view.innerHTML=invHeader("Recuento mensual",esc(nombreCortoLocal(local)),null,"mensual")+
+    `<div class="toolbar"><label>Mes <input id="invMes" type="month" value="${esc(mes)}"></label></div>
+    <div id="invMensual"><p class="mut">Cargando recuento…</p></div>`;
+  const caja=document.getElementById("invMensual"), vigente=cargaContable("inv-mes",caja);
+  document.getElementById("invMes").onchange=e=>{if(e.target.value){INV_MES=e.target.value;loadInvMensual();}};
+  try {
+    const j=await apiRaw(url+"?"+new URLSearchParams({local,mes}));
+    if (!vigente()) return;
+    let zona;
+    caja.innerHTML=`<section class="card"><p>Fecha programada · <b>${esc(fechaCorta(j.fecha_programada))}</b></p>
+      ${resumenValorRecuento(j)}
+      ${["direccion","contabilidad"].includes(USER.rol)?`<form id="invMesConfig"><label>Día mensual <input name="dia" required type="number" min="1" max="31" value="${j.dia}"></label><label><input type="checkbox" name="avisos" ${j.aviso_whatsapp?"checked":""}> Permitir avisos por WhatsApp en este local</label><button class="btn sm">Guardar frecuencia</button></form>`:""}
+      <div id="invTareasMes"></div><button class="btn sm" type="button" id="invVentasMes">Consultar unidades vendidas en Ágora</button><p id="invVentasEstado" class="mut" role="status"></p>
+      <p class="mut">Consumo calculado con recuento inicial, compras comparables y recuento final.</p>
+      <form id="invMesForm">${j.lineas.map(l=>{
+        const encabezado=l.zona===zona?"":`<h3>${esc(l.zona)}</h3>`;zona=l.zona;
+        return encabezado+`<div class="row"><div class="grow"><b>${esc(l.nombre)}</b> · ${esc(l.unidad||"")}
+          <div class="t2" data-inv-ventas="${l.id}">Inicial ${l.apertura??"—"} · Compras ${l.cantidadComprada??"—"} · Consumo ${l.consumo??"—"} · Valor ${l.valor==null?"—":eur2(l.valor/100)}</div></div>
+          <label>Contado <input name="${l.id}" type="number" min="0" step="any" value="${l.cierre??""}" required></label></div>`;
+      }).join("")||"<p>Añade productos al catálogo de este establecimiento.</p>"}
+      ${j.lineas.length?'<button class="btn primary">Guardar recuento completo</button>':""}</form></section>`;
+    cargarTareasInventario(caja.querySelector("#invTareasMes"),local,mes);
+    caja.querySelector("#invVentasMes").onclick=async e=>{
+      const btn=e.currentTarget, estado=caja.querySelector("#invVentasEstado");
+      btn.disabled=true;estado.textContent="Consultando Ágora…";
+      try {
+        const ventas=await apiRaw(url+"/ventas?"+new URLSearchParams({local,mes}));
+        if(!vigente())return;
+        estado.textContent={listo:"Comparación de artículos enlazados por ID y contados en unidades.",sin_vinculos:"Aún no hay artículos enlazados por ID de Ágora.",
+          sin_cobertura:"Ágora no ha devuelto cobertura para este periodo.",sin_id_comparable:"El informe no devuelve IDs comparables para estos artículos."}[ventas.estado];
+        for(const partida of ventas.comparables) {
+          const f=j.lineas.find(l=>l.id===partida.id), el=caja.querySelector(`[data-inv-ventas="${partida.id}"]`);
+          if(!el)continue;
+          el.querySelector("span[data-ventas]")?.remove();
+          const s=document.createElement("span");
+          s.dataset.ventas="";s.textContent=" · Vendido "+num(partida.ventas)+(f?.consumo==null?"":" · Diferencia "+num(f.consumo-partida.ventas));el.append(s);
+        }
+      }catch(err){if(vigente())estado.textContent=err.message;}
+      finally{btn.disabled=false;}
+    };
+    caja.querySelector("#invMesForm").onsubmit=async e=>{
+      e.preventDefault();
+      const datos=Object.fromEntries([...new FormData(e.currentTarget)].map(([k,v])=>[k,Number(v)]));
+      try{await apiSend("PUT",url,{local,mes,conteo:datos});await loadInvMensual();}catch(err){toast(err.message);}
+    };
+    const config=caja.querySelector("#invMesConfig");
+    if(config)config.onsubmit=async e=>{
+      e.preventDefault();
+      try {await apiSend("PUT",url+"/config",{local,dia:Number(config.elements.dia.value),aviso_whatsapp:config.elements.avisos.checked});await loadInvMensual();}
+      catch(err){toast(err.message);}
+    };
+  } catch (e) { if(vigente())caja.innerHTML=errorCard(e.message); }
+}
+async function cargarTareasInventario(caja,local,mes) {
+  const url="/api/inventario/tareas", tipo={recuento:"Completar recuento",pedido:"Preparar pedido"};
+  try {
+    const j=await apiRaw(url+"?"+new URLSearchParams({local,mes}));
+    if(!caja.isConnected)return;
+    caja.innerHTML=`<details><summary>Tareas · ${num(j.tareas.filter(t=>!t.resuelta).length)} pendientes</summary>
+      ${j.tareas.map(t=>`<div class="row"><div class="grow">${tipo[t.tipo]} · ${esc(t.nombre||"")} · ${t.resuelta?"Terminada":"Pendiente"}${t.aviso==="enviado"?" · Avisada por WhatsApp":t.aviso==="por_verificar"?" · Envío por verificar":""}</div>
+        ${t.resuelta?"":`<button class="btn sm" data-inv-tarea="${t.id}">Completar</button>`}</div>`).join("")}
+      ${j.encargados.length?`<form data-inv-asignar><label>Encargado <select name="encargado">${j.encargados.map(u=>`<option value="${u.id}">${esc(u.nombre)}</option>`).join("")}</select></label>
+        <label>Tarea <select name="tipo"><option value="recuento">Completar recuento</option><option value="pedido">Preparar pedido</option></select></label>
+        ${j.aviso?'<label><input name="aviso" type="checkbox"> Avisar por WhatsApp</label>':""}<button class="btn sm">Asignar</button></form>`:""}
+      </details>`;
+    for(const b of caja.querySelectorAll("[data-inv-tarea]"))b.onclick=async()=>{
+      b.disabled=true;
+      try{await apiSend("PUT",url+"/"+b.dataset.invTarea,{});await cargarTareasInventario(caja,local,mes);}
+      catch(e){toast(e.message);b.disabled=false;}
+    };
+    const f=caja.querySelector("[data-inv-asignar]");
+    if(f)f.onsubmit=async e=>{
+      e.preventDefault();e.submitter.disabled=true;
+      try {
+        await apiSend("POST",url,{local,mes,encargado:Number(f.elements.encargado.value),tipo:f.elements.tipo.value,aviso:f.elements.aviso?.checked===true});
+        await cargarTareasInventario(caja,local,mes);
+      }catch(err){toast(err.message);e.submitter.disabled=false;}
+    };
+  }catch(e){if(caja.isConnected)caja.textContent=e.message;}
+}
 async function loadInvProveedores() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   const vigente=cargaContable("inventario-lista",view);
@@ -2599,7 +2697,7 @@ async function loadInvPedido(id) {
 function renderInvPedido(j) {
   const ped = j.pedido; const lineas = j.lineas || [];
   const editable = ped.estado === "DRAFT";
-  const estadoPill = ped.estado === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : ped.estado === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
+  const estadoPill = ped.estado.startsWith("RECEIVED") ? '<span class="pill ok">'+(ped.estado==="RECEIVED"?"Recibido":"Recibido con incidencias")+'</span>' : ped.estado === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : ped.estado === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
   const back = { act: "inv-pedidos", label: "Pedidos" };
   const head = invHeader("Pedido a " + esc(j.proveedor ? j.proveedor.nombre : ""), `${esc(ped.local)} · ${esc((ped.creado_en || "").slice(0, 10))} ${estadoPill}`, back, "pedidos");
   const bt = "width:44px;height:44px;font-size:22px;line-height:1;border-radius:12px;flex:0 0 auto";
@@ -2610,21 +2708,30 @@ function renderInvPedido(j) {
       ${editable ? `<button class="btn" data-act="inv-linea-minus" data-id="${l.id}" style="${bt}">−</button>` : ""}
       <input class="invpq" id="invpq-${l.id}" data-id="${l.id}" type="number" inputmode="decimal" min="0" step="any" value="${esc(num(l.cantidad_final))}" ${editable ? "" : "disabled"} style="width:90px;height:46px;text-align:center;font-size:20px;font-weight:600">
       ${editable ? `<button class="btn" data-act="inv-linea-plus" data-id="${l.id}" style="${bt}">+</button>` : ""}
-      <span class="mut" style="flex:1;text-align:right">${esc(l.unidad || "")}</span>
+      <span class="mut" style="flex:1;text-align:right">${esc(l.unidad || "")}${l.multiplo_pedido?" · múltiplos de "+num(l.multiplo_pedido):""}${l.precio_neto!=null?" · "+eur2(l.precio_neto)+" netos por unidad":" · precio pendiente"}</span>
     </div>
   </div>`).join("") : `<div class="card"><div class="mut" style="padding:8px">Pedido sin líneas.</div></div>`;
   const obs = `<div class="card" style="padding:12px;margin-bottom:10px"><label class="mut" style="font-size:12px;display:block;margin-bottom:6px">Observaciones del pedido</label><textarea id="invPedObs" rows="2" ${editable ? "" : "disabled"} style="width:100%">${esc(ped.observaciones || "")}</textarea></div>`;
+  const previo = (j.pieza?.problemas||[]).filter(p=>editable||!p.includes("fecha de entrega"));
   let acciones = "";
-  if (editable) acciones = `<div class="toolbar"><button class="btn" data-act="inv-guardar-pedido">Guardar borrador</button><div style="flex:1"></div><button class="btn" data-act="inv-cancelar-pedido">Cancelar pedido</button><button class="btn primary" data-act="inv-aprobar-pedido">Aprobar pedido</button></div>`;
+  if (editable) acciones = `<div class="toolbar"><button class="btn" data-act="inv-guardar-pedido">Guardar borrador</button><div style="flex:1"></div><button class="btn" data-act="inv-cancelar-pedido">Cancelar pedido</button><button class="btn primary" data-act="inv-aprobar-pedido" ${!j.pieza||previo.length?'disabled aria-describedby="invPedidoBloqueos"':''}>Aprobar pedido</button></div>`;
   else if (ped.estado === "APPROVED") acciones = `<div class="toolbar"><div class="mut" style="flex:1">Pedido aprobado (no editable).</div><button class="btn" data-act="inv-cancelar-pedido">Cancelar</button></div>`;
-  return `${head}${acciones}${obs}${filas}`;
+  const estadoEnvio = {simulado:"Envío simulado",en_curso:"Procesando envío",enviado:"Enviado al proveedor",por_verificar:"Comprueba si se entregó antes de reenviar"}[ped.expedicion?.estado];
+  return `${head}<section class="card"><label>Entrega deseada <input type="date" id="invPedEntrega" value="${esc(ped.entrega_deseada||"")}" ${editable?"":"disabled"}></label>
+    <p>${esc(j.pieza?.reparto ? "Reparto · "+j.pieza.reparto : "")}</p>
+    <p><b>Total neto estimado ${j.pieza?.total==null?"por determinar":eur2(j.pieza.total/100)}</b>${estadoEnvio?" · "+esc(estadoEnvio):j.modoPrueba?" · Modo prueba":""}</p>
+    ${editable&&previo.length?`<div id="invPedidoBloqueos"><ul>${previo.map(m=>`<li>${esc(m)}</li>`).join("")}</ul><p class="mut">Completa los datos y guarda el borrador para volver a comprobarlo.</p></div>`:""}
+    <button class="btn sm" data-act="inv-pdf-pedido" data-id="${ped.id}">Descargar PDF</button>
+    ${ped.estado==="APPROVED"?`<button class="btn sm" data-act="inv-recibir-pedido" data-id="${ped.id}">Comprobar albarán</button>`:""}
+    ${ped.albaran_id?`<p>Albarán vinculado #${num(ped.albaran_id)}${ped.recepcion?.nota?" · "+esc(ped.recepcion.nota):""}</p>`:""}
+    </section>${acciones}${obs}${filas}`;
 }
 function invPedLineaVal(id, v) { const inp = document.getElementById("invpq-" + id); if (inp) inp.value = v; }
 function invPedStep(id, delta) { const inp = document.getElementById("invpq-" + id); if (!inp) return; inp.value = Math.max(0, (Number(inp.value) || 0) + delta); }
 async function invGuardarPedido(silencioso) {
   const lineas = Array.from(document.querySelectorAll(".invpq")).map((inp) => ({ id: inp.getAttribute("data-id"), cantidad_final: Math.max(0, Number(inp.value) || 0) }));
   const obs = (document.getElementById("invPedObs") || {}).value || "";
-  try { await apiSend("PUT", "/api/inventario/pedido/" + encodeURIComponent(INV.pedidoId), { lineas, observaciones: obs }); if (!silencioso) toast("Borrador guardado ✅"); }
+  try { await apiSend("PUT", "/api/inventario/pedido/" + encodeURIComponent(INV.pedidoId), { lineas, observaciones: obs, entrega_deseada: document.getElementById("invPedEntrega")?.value || null }); if (!silencioso) { toast("Borrador guardado"); loadInvPedido(INV.pedidoId); } return true; }
   catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
 async function invDelLinea(id) {
@@ -2632,13 +2739,49 @@ async function invDelLinea(id) {
   catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
 async function invCambiarEstadoPedido(estado, msg) {
-  if (!(await confirmModal(estado === "APPROVED" ? "¿Aprobar este pedido? Después no se podrá editar." : "¿Cancelar este pedido?", { ok: msg, danger: estado === "CANCELLED" }))) return;
-  await invGuardarPedido(true); // conserva cantidades editadas antes de cambiar estado
+  if (!(await confirmModal(estado === "APPROVED" ? "¿Aprobar el pedido para el contacto configurado? Comprueba si el panel indica modo prueba." : "¿Cancelar este pedido?", { ok: msg, danger: estado === "CANCELLED" }))) return;
+  if (estado==="APPROVED" && !await invGuardarPedido(true)) return; // conserva cantidades editadas antes de cambiar estado
   try { await apiSend("PUT", "/api/inventario/pedido/" + encodeURIComponent(INV.pedidoId), { estado }); toast(msg + " ✅"); loadInvPedido(INV.pedidoId); }
   catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
 
 // ── Pedidos (historial) ──
+async function invPdfPedido(id) {
+  try {
+    const resp = await fetch("/api/inventario/pedido/"+id+"/pdf",{headers:{Authorization:"Bearer "+token()}});
+    if (!resp.ok) throw new Error("No se pudo cargar el PDF.");
+    const url=URL.createObjectURL(await resp.blob()), a=document.createElement("a");
+    a.href=url;a.download="pedido-"+id+".pdf";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  } catch(e) { toast(e.message); }
+}
+async function invRecibirPedido(id) {
+  try {
+    const url="/api/inventario/pedido/"+id+"/entrega";
+    const j=await apiRaw(url);
+    if (!j.data.length) return toast("Todavía no hay un albarán de ese proveedor y local para vincular.");
+    const ov=modal("Comprobar entrega",`<label>Albarán <select data-ped-alb>${j.data.map(a=>`<option value="${a.id}">${esc(a.numero_factura||"#"+a.id)} · ${esc(a.fecha)}</option>`).join("")}</select></label>
+      <button class="btn sm" data-ped-comparar>Comparar</button><div data-ped-res></div>
+      <label>Incidencias o sustituciones <textarea data-ped-nota maxlength="800"></textarea></label>
+      <button class="btn primary" data-ped-cerrar disabled>Confirmar recepción</button><p data-ped-error role="alert"></p>`);
+    const sel=ov.querySelector("[data-ped-alb]"), cerrar=ov.querySelector("[data-ped-cerrar]"), ver=ov.querySelector("[data-ped-comparar]");
+    sel.onchange=()=>{cerrar.disabled=true;ov.querySelector("[data-ped-res]").innerHTML="";};
+    const operar=async confirmado=>{
+      const seleccionado=Number(sel.value);
+      const btn=confirmado?cerrar:ver;btn.disabled=true;
+      try {
+        const r=await apiSend("PUT",url,{albaran_id:seleccionado,confirmado,nota:ov.querySelector("[data-ped-nota]").value});
+        if (confirmado) {ov.remove();return loadInvPedido(id);}
+        if (Number(sel.value)!==seleccionado) return;
+        ov.querySelector("[data-ped-res]").innerHTML=`<ul>${r.comparacion.filas.map(f=>`<li>${esc(f.nombre)} · pedido ${num(f.pedida)} · recibido ${num(f.recibida)}${f.precio_albaran==null?" · precio no comprobado":" · "+eur2(f.precio_albaran)+"/ud."}</li>`).join("")}
+          ${r.comparacion.extras.map(x=>`<li>Artículo adicional · ${esc(x)}</li>`).join("")}</ul>`;
+        cerrar.disabled=false;
+      } catch(e) {ov.querySelector("[data-ped-error]").textContent=e.message;}
+      finally {btn.disabled=false;}
+    };
+    ver.onclick=()=>operar(false);cerrar.onclick=()=>operar(true);
+  } catch(e) { toast(e.message); }
+}
+
 async function loadInvPedidos() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   const vigente=cargaContable("inventario-lista",view);
@@ -2646,7 +2789,7 @@ async function loadInvPedidos() {
   catch (e) { if (vigente() && e.message !== "noauth") view.innerHTML = errorCard(e.message); }
 }
 function renderInvPedidos(list) {
-  const pill = (e) => e === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : e === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
+  const pill = (e) => e === "RECEIVED" ? '<span class="pill ok">Recibido</span>' : e === "RECEIVED_ISSUES" ? '<span class="pill warn">Recibido con incidencias</span>' : e === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : e === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
   const rows = list.length ? `<div class="card p0"><div class="rows">${list.map((p) => `<div class="row" data-act="inv-ver-pedido" data-id="${p.id}" style="cursor:pointer"><div class="grow"><div class="t1">${esc(p.proveedor_nombre || "—")}</div><div class="t2">${esc((p.creado_en || "").slice(0, 10))} · ${num(p.n_lineas)} línea(s) · ${num(p.total_unidades)} uds</div></div>${pill(p.estado)}</div>`).join("")}</div></div>` : `<div class="card"><div class="mut" style="padding:8px">Aún no hay pedidos en este local.</div></div>`;
   return `${invHeader("Pedidos", esc(INV.local), null, "pedidos")}${rows}`;
 }
@@ -2677,6 +2820,9 @@ function invProductoForm(p) {
   return `<form id="fInvProd"><div class="form-grid">
     <div class="field full"><label>Nombre</label><input name="nombre" required value="${p ? esc(p.nombre) : ""}"></div>
     <div class="field"><label>Unidad de inventario</label><select name="unidad">${uniOpts}</select></div>
+    <div class="field"><label>ID de producto en Ágora</label><input name="agora_product_id" maxlength="60" value="${esc(p?.agora_product_id||"")}"></div>
+    <div class="field"><label>Zona o ubicación</label><input name="zona" maxlength="60" value="${esc(p?.zona||"")}"></div>
+    <div class="field"><label>Múltiplo para pedir</label><input name="multiplo_pedido" type="number" min="0.01" step="any" value="${esc(p?.multiplo_pedido??"")}"></div>
     <div class="field"><label>Stock necesario (normal)</label><input name="stock_objetivo" type="number" min="0" step="any" value="${p ? esc(p.stock_objetivo) : "0"}"></div>
     <div class="field"><label>Stock mínimo (opcional)</label><input name="stock_minimo" type="number" min="0" step="any" value="${p ? esc(p.stock_minimo) : "0"}"></div>
     <div class="field"><label>Orden</label><input name="orden" type="number" min="0" step="1" value="${p ? esc(p.orden) : "0"}"></div>
@@ -2686,11 +2832,13 @@ function invProductoForm(p) {
     <div class="field"><label>Hasta (MM-DD)</label><input name="temporada_fin" placeholder="09-15" value="${p ? esc(p.temporada_fin || "") : ""}"></div>
     <div class="field full"><label>Observaciones</label><input name="observaciones" value="${p ? esc(p.observaciones || "") : ""}"></div>
     <label class="field full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="activo" ${(!p || p.activo) ? "checked" : ""} style="width:auto"> Producto activo</label>
-  </div><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div></form>`;
+  </div><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div><details><summary>Stock necesario según día</summary><p class="mut">Deja en blanco los días que usan el stock normal. La temporada activa conserva prioridad.</p>
+    ${["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"].map((d,i)=>`<label>${d} <input name="semana${i}" type="number" min="0" step="any" value="${esc(p?.stock_semana?.[i]??"")}"></label>`).join("")}</details>
+    </form>`;
 }
 function invProductoData(form) {
   return {
-    nombre: form.nombre.value.trim(), unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
+    nombre: form.nombre.value.trim(),agora_product_id:form.elements.agora_product_id.value.trim(),zona:form.elements.zona?.value,stock_semana:Array.from({length:7},(_,i)=>form.elements["semana"+i]?.value??""),multiplo_pedido:form.multiplo_pedido.value, unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
     stock_minimo: form.stock_minimo.value, orden: form.orden.value, temporada_stock: form.temporada_stock.value,
     temporada_inicio: form.temporada_inicio.value.trim(), temporada_fin: form.temporada_fin.value.trim(),
     observaciones: form.observaciones.value.trim(), activo: form.activo.checked,
@@ -8513,7 +8661,7 @@ function facHeader() {
   // así que el rótulo lo dice aparte: una pantalla que suma dos locales sin decirlo se lee
   // como si fuera la de uno.
   const donde = amb ? nombreCortoLocal(amb) : viendoVarios() ? etiquetaAmbito() : "";
-  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"]]
+  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"], ["seguimiento", "Seguimiento"], ["fiscal","Fiscal"]]
     .map(([v, t]) => `<button class="btn ${FACTAB === v ? "primary" : ""}" data-act="fac-tab" data-tab="${v}">${t}</button>`).join("");
   const listado = FACTAB === "facturas" || FACTAB === "albaranes";
   const acciones = !listado ? "" : `
@@ -9092,12 +9240,18 @@ async function proveedorDetalle(nombre) {
  const d=j.datos||{};
  const field=(label,key,type="text")=>`<div class="field"><label>${label}<input type="${type}" data-pcampo="${key}" value="${esc(d[key]||"")}"></label></div>`;
  const condicion=(c={})=>`<div class="card" data-condicion style="padding:14px;margin-bottom:12px"><div class="form-grid"><div class="field"><label>Local<select data-ck="local"><option value="">Elegir local</option>${visiblesFE(null,LOCALES).map(l=>`<option ${c.local===l?'selected':''} value="${esc(l)}">${esc(l)}</option>`).join('')}</select></label></div>${[['Días para pedir','dias_pedido'],['Hora límite','hora_limite'],['Días de entrega','dias_entrega'],['Plazo de entrega','plazo'],['Pedido mínimo (€)','pedido_minimo']].map(([lab,k])=>`<div class="field"><label>${lab}<input data-ck="${k}" type="${k==='hora_limite'?'time':'text'}" value="${esc(c[k]||'')}"></label></div>`).join('')}</div><button class="btn sm" data-quitar-cond>Quitar local</button></div>`;
- const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('Dirección fiscal','direccion')}</div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div><details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><h3>Contactos</h3>${[['Comercial','comercial'],['Administración','administracion'],['Reparto','reparto']].map(([lab,k])=>`<details class="card fold"><summary><h3>${lab}</h3><span>${esc(d['contacto_'+k]||'Sin contacto')}</span></summary><div class="form-grid" style="padding:16px">${field('Nombre','contacto_'+k)}${field('Teléfono','telefono_'+k,'tel')}${field('Correo','email_'+k,'email')}</div></details>`).join('')}<h3>Pedidos y entregas por local</h3><div id="prCond">${(d.condiciones||[]).map(condicion).join('')}</div><button class="btn" id="prAdd">Añadir local</button><div class="field" style="margin-top:16px"><label>Notas<textarea data-pcampo="notas">${esc(d.notas||'')}</textarea></label></div></div></details><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="prSave">Guardar ficha</button></div>`);
+ const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('Dirección fiscal','direccion')}</div><h3>Contacto para pedidos</h3><div class="form-grid">${field('Nombre','contacto_pedidos')}${field('WhatsApp','telefono_pedidos','tel')}${field('Email','email_pedidos','email')}<label>Canal <select data-pcampo="canal_pedidos"><option value="">Según contacto</option><option value="whatsapp" ${d.canal_pedidos==="whatsapp"?"selected":""}>WhatsApp</option><option value="email" ${d.canal_pedidos==="email"?"selected":""}>Correo electrónico</option></select></label></div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div><details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><h3>Contactos</h3>${[['Comercial','comercial'],['Administración','administracion'],['Reparto','reparto']].map(([lab,k])=>`<details class="card fold"><summary><h3>${lab}</h3><span>${esc(d['contacto_'+k]||'Sin contacto')}</span></summary><div class="form-grid" style="padding:16px">${field('Nombre','contacto_'+k)}${field('Teléfono','telefono_'+k,'tel')}${field('Correo','email_'+k,'email')}</div></details>`).join('')}<h3>Pedidos y entregas por local</h3><div id="prCond">${(d.condiciones||[]).map(condicion).join('')}</div><button class="btn" id="prAdd">Añadir local</button><div class="field" style="margin-top:16px"><label>Notas<textarea data-pcampo="notas">${esc(d.notas||'')}</textarea></label></div></div></details><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="prSave">Guardar ficha</button></div>`);
  ov.querySelector('.modal').classList.add('proveedor-modal');
  ov.querySelector('.modal').style.width='min(760px,96vw)';
  ov.querySelector('#prAdd').onclick=()=>ov.querySelector('#prCond').insertAdjacentHTML('beforeend',condicion());
  ov.addEventListener('click',e=>{if(e.target.closest('[data-quitar-cond]'))e.target.closest('[data-condicion]').remove();});
  await facProveedorFicha(nombre, ov.querySelector('#prFiscalInline'));
+ const abonos = document.createElement("details");
+ abonos.className = "card fold";
+ abonos.dataset.proveedorSeguimiento = nombre;
+ abonos.innerHTML = "<summary>Abonos esperados</summary>";
+ ov.querySelector("#prFiscalInline").after(abonos);
+ cargarIncidenciasProveedor(abonos,nombre);
  ov.querySelector('#prUnir').onclick=()=>proveedorUnir(nombre,ov);
  ov.querySelector('#prDocs').onclick=()=>{ov.remove();FACF.q=nombre;facTab('facturas',true);};
  ov.querySelector('#prProductos').onclick=()=>{ov.remove();COMP.proveedor=nombre;go('productos');};
@@ -9698,7 +9852,7 @@ async function facPintarMiniatura(caja, signal) {
  * es si YA venció y cuánto hace. La lógica —y los umbrales— viven en el módulo puro; aquí solo
  * se elige el color.
  */
-const PILL_PAGO = { vencida: "bad", hoy: "warn", semana: "warn", proxima: "", sin_fecha: "", pagada: "ok" };
+const PILL_PAGO = { vencida: "bad", hoy: "warn", semana: "warn", proxima: "", sin_fecha: "", revision_pago: "warn", pagada: "ok" };
 function facPillPago(f) {
   // El estado lo calcula el servidor (`estado_pago`), que es quien tiene el módulo con los
   // umbrales y sus tests. Aquí solo se elige el color.
@@ -9813,7 +9967,7 @@ function facPrepararModalRevision(ov, motivo, accion, id, datos={}, avisos=[]) {
   ov._revisionCola=pos<0?[]:cola.slice(pos+1);
   if(esRecepcion && pos>=0) {
     ov._recepcionPagina=document.querySelector('#facRecepciones [data-act="fac-recepcion-siguiente"]')?.dataset.cursor;
-    ov._recepcionAmbito=facRevisionQS(FAC_RECEPCIONES_ESPERA?{espera:"1"}:{});
+    ov._recepcionAmbito=facRevisionQS(facFiltroColaRecepcion());
   }
   const guardar=ov.querySelector('#ficSave, #prAsignar, #revForm button[type="submit"]');
   if(guardar) {
@@ -9865,7 +10019,7 @@ async function facTerminarRevision(ov) {
   const recepcion=seguir && ov?._recepcionAmbito!==undefined;
   if(recepcion) {
     const mismoAmbito=()=>CURRENT==='facturas'
-      && ov._recepcionAmbito===facRevisionQS(FAC_RECEPCIONES_ESPERA?{espera:"1"}:{})
+      && ov._recepcionAmbito===facRevisionQS(facFiltroColaRecepcion())
       && !document.querySelector('.modal-ov');
     if(!mismoAmbito())return;
     const cargada=await facCargarRecepciones(FAC_RECEPCIONES_ANTES,"actualizar");
@@ -9964,7 +10118,7 @@ function facPillVinculo(f, compacto = false) {
     return `<span class="pill warn">Pendiente de facturar</span>`;
   }
   if (!f.albaran_vinculado && !f.conciliado_con) return "";
-  const texto = f.tipo === "albaran" ? "Vinculado a factura" : "Con albaranes vinculados";
+  const texto = f.tipo !== "albaran" ? "Con albaranes vinculados" : f.albaran_vinculado === true ? "Facturado" : "Vinculado a factura";
   return `<span class="pill"${compacto ? ' style="font-size:10px"' : ""} title="Hay documentos vinculados. Consulta en Conciliaciones si queda alguna diferencia por comprobar.">${texto}</span>`;
 }
 
@@ -10055,16 +10209,31 @@ function facSelLimpiar() { FAC_SEL = new Set(); facRefresh(); }
  * y molesto de deshacer —hay que acordarse de cuáles eran—, y el importe es lo que hace parar
  * a tiempo si la selección no era la que se creía.
  */
+function facDatosPago(titulo) {
+  return new Promise(resolve=>{
+    const ov=modal(titulo,`<form id="regPagoForm">
+      <div class="field"><label for="regPagoFecha">Fecha de pago</label><input id="regPagoFecha" name="fecha" type="date" value="${esc(todayStr())}" max="${esc(todayStr())}" required></div>
+      <div class="field"><label for="regPagoMedio">Medio</label><select id="regPagoMedio" name="medio" required><option value="">Elige el medio</option><option value="banco">Banco</option><option value="tarjeta">Tarjeta</option><option value="efectivo">Efectivo</option></select></div>
+      <div class="field"><label for="regPagoJust">Referencia del justificante</label><input id="regPagoJust" name="justificante" maxlength="300" required></div>
+      <div class="toolbar"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">Registrar pago</button></div>
+    </form>`);
+    ov.addEventListener('click',e=>{if(e.target===ov||e.target.closest('[data-close]'))resolve(null);});
+    ov.querySelector('#regPagoForm').onsubmit=e=>{
+      e.preventDefault();
+      resolve(Object.fromEntries(new FormData(e.currentTarget)));ov.remove();
+    };
+  });
+}
+
 async function facSelPagar(pagado) {
   const sel = FAC_LIST.filter((f) => FAC_SEL.has(f.id));
   if (!sel.length) return;
   const suma = sel.reduce((s2, f) => s2 + (Number(f.total) || 0), 0);
-  const ok = await confirmModal(
-    `Se marcan ${sel.length} ${sel.length === 1 ? "documento" : "documentos"} como ${pagado ? "PAGADOS" : "SIN PAGAR"} (${eur(suma)}).`,
-    { ok: pagado ? "Marcar pagadas" : "Marcar sin pagar" });
-  if (!ok) return;
+  const aviso=`${sel.length} ${sel.length===1?"documento":"documentos"} · ${eur(suma)}`;
+  const datos=pagado?await facDatosPago('Registrar pago común · '+aviso):{};
+  if(datos===null || (!pagado && !(await confirmModal('Marcar como pendientes · '+aviso,{ok:"Marcar sin pagar"})))) return;
   try {
-    const r = await apiSend("POST", "/api/facturas/pago-lote", { ids: sel.map((f) => f.id), pagado: !!pagado });
+    const r = await apiSend("POST", "/api/facturas/pago-lote", { ids: sel.map((f) => f.id), pagado: !!pagado,...datos });
     toast(`${r.tocadas} ${r.tocadas === 1 ? "documento" : "documentos"} ${pagado ? "marcados como pagados" : "marcados como pendientes"} ✅`);
     FAC_SEL = new Set();
     facRefresh({mantenerRevision:true});
@@ -10336,6 +10505,7 @@ function facFicha(id, documento = null) {
     facPillVinculo(f),
   ].filter(Boolean).join(" ");
 
+  const oficina = String(f.empresa||"").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase()==="uriel del amor ayllon" && f.local==="Oficina";
   const ov = modal("Revisar documento", `
     <div class="ficha">
       <div class="fic-doc">
@@ -10385,16 +10555,23 @@ function facFicha(id, documento = null) {
     </details>
     ${f.revisar&&f.revisar!=='[]'?'<p><label><input type="checkbox" id="ficConfirmarAvisos"> Aceptar como correcto: he comprobado estos avisos con el original</label></p><p class="mut">Estos avisos quedarán resueltos para esta factura. Si cambian sus datos, se comprobarán de nuevo. El IVA y las líneas pendientes se revisan por separado.</p>':''}
     <details class="fac-review-options"><summary>Opciones para próximas compras</summary><p><label><input type="checkbox" id="ficRecordarLocal"> Recordar este local para próximas facturas de este CIF y esta empresa</label></p><p class="mut">Solo si todas las compras de este proveedor para esa empresa deben ir al mismo local. Puedes cambiar la regla en «Reglas aprendidas».</p></details><p id="ficGuardarEstado" class="fac-save-state" role="status" aria-live="polite">Los datos generales se guardan con «Guardar cambios». Las líneas se guardan al salir de cada campo.</p>
+    ${f.pago_revision?`<p class="fic-nota">${esc(f.pago_revision)}</p>`:""}
+    ${f.pago_justificante?`<p class="fic-nota">Pago ${esc(f.pago_medio||"")} · ${esc(f.fecha_pago||"")} · ${esc(f.pago_justificante)}${f.pago_registrado_por?` · ${esc(f.pago_registrado_por)}`:""}</p>`:""}
+    ${f.tipo==="albaran"?'<button class="btn sm" id="ficIncidencia">Registrar incidencia de entrega</button>':""}
+    ${oficina&&["factura","ticket",null].includes(f.tipo)?'<button class="btn sm" id="ficRepercutir">Repartir compra de Oficina</button>':""}
+    ${f.tipo==='albaran'&&!f.conciliado_con?`<button class="btn sm" id="ficPagoDirecto">${f.albaran_pago_directo?'Retirar pago directo de la previsión':'Incluir en previsión como albarán de pago directo'}</button>`:""}
     <div class="fic-pie">
       <button class="linkbtn danger" id="ficDel">Eliminar factura</button>
       <button class="btn" id="ficAuditoria">Confirmar revisión completa</button>
       <div style="flex:1"></div>
       <button class="btn" data-close>Cerrar</button>
-      <button class="btn" id="ficPago">${f.pagado ? "Marcar impagada" : "Marcar pagada"}</button>
+      <button class="btn" id="ficPago" ${f.pago_origen==='banco'?'disabled title="Pago conciliado en Bancos"':''}>${f.pagado ? "Marcar pendiente" : "Registrar pago"}</button>
       <button class="btn primary" id="ficSave">Guardar cambios</button>
     </div>`);
   ov.querySelector(".modal").classList.add("wide");
 
+  ov.querySelector("#ficIncidencia")?.addEventListener("click",()=>facIncidenciaEntrega({compra_id:Number(f.id)},f));
+  ov.querySelector("#ficRepercutir")?.addEventListener("click",()=>facRepercutir(Number(f.id)));
   const auditBtn=ov.querySelector('#ficAuditoria');
   function invalidarConfirmacion(e){auditBtn.disabled=true;auditBtn.textContent='Guarda y vuelve a abrir para confirmar';
     if(e?.target?.closest('[data-fic], [data-iva-editor], #ficConfirmarAvisos, #ficRecordarLocal')){
@@ -10621,9 +10798,13 @@ function facFicha(id, documento = null) {
     const iva=leerIvaEditado();if(iva!==undefined)body.iva_desglose=iva;
     try { await apiSend("PATCH", "/api/facturas/" + id, body); toast("Factura actualizada ✅"); await facTerminarRevision(ov); } catch (e) { estado.classList.add("mal");estado.textContent="No se han guardado los cambios: "+(e.message==="noauth"?"la sesión ha caducado. Vuelve a iniciar sesión.":e.message);toast("Error: " + e.message); } finally {boton.disabled=false;boton.textContent="Guardar cambios";}
   });
-  ov.querySelector("#ficPago").addEventListener("click", async () => {
-    try { await apiSend("PATCH", "/api/facturas/" + id + "/pago"); ov.remove(); toast("Estado de pago actualizado"); facRefresh({mantenerRevision:true}); } catch (e) { toast("Error: " + e.message); }
+  ov.querySelector('#ficPagoDirecto')?.addEventListener('click',async()=>{
+    const directo=!f.albaran_pago_directo;
+    if(directo && !await confirmModal('Confirma que este albarán se paga directamente y que el proveedor no lo incluirá en una factura.',{ok:'Incluir'})) return;
+    try { await apiSend('PATCH',`/api/facturas/${id}/albaran-pago-directo`,{directo});ov.remove();facRefresh({mantenerRevision:true}); }
+    catch(e){toast(e.message);}
   });
+  ov.querySelector("#ficPago").addEventListener("click",()=>facPago(id,f,()=>ov.remove()));
 }
 function facExport(seleccion = false) {
   const ids=[...FAC_SEL];
@@ -10935,6 +11116,10 @@ let FAC_RECEPCIONES_ANTES = null;
 let FAC_RECEPCIONES_HIST = [];
 let FAC_RECEPCIONES_CARGA = 0;
 let FAC_RECEPCIONES_ESPERA = false;
+let FAC_RECEPCIONES_NIF = false;
+function facFiltroColaRecepcion() {
+  return FAC_RECEPCIONES_NIF ? {nif:"1"} : FAC_RECEPCIONES_ESPERA ? {espera:"1"} : {};
+}
 function facSeguimientosRecepcion(caja, tareas) {
   if (!tareas.length) return;
   const lista = document.createElement('details');
@@ -10983,7 +11168,7 @@ async function facCargarRecepciones(antes = null, navegacion = "primera") {
 
   const carga = ++FAC_RECEPCIONES_CARGA;
   let pagina;
-  const filtros={...(antes?{antes}:{}),...(FAC_RECEPCIONES_ESPERA?{espera:"1"}:{})};
+  const filtros={...(antes?{antes}:{}),...facFiltroColaRecepcion()};
   const consulta=facRevisionQS(filtros);
   try { pagina = await apiRaw("/api/facturas/recepciones?"+consulta); }
   catch { pagina = null; }
@@ -10995,12 +11180,12 @@ async function facCargarRecepciones(antes = null, navegacion = "primera") {
   if (navegacion === "prev") FAC_RECEPCIONES_HIST.pop();
   if (navegacion === "primera") FAC_RECEPCIONES_HIST = [];
   FAC_RECEPCIONES_ANTES = antes;
-  if (!filas.length && !antes && !pagina.propuestas?.length && !seguimientos.length && !pagina.enEspera && !FAC_RECEPCIONES_ESPERA) { caja.innerHTML = ""; return pagina; }
+  if (!filas.length && !antes && !pagina.propuestas?.length && !seguimientos.length && !pagina.enEspera && !pagina.nifPendientes && !FAC_RECEPCIONES_ESPERA && !FAC_RECEPCIONES_NIF) { caja.innerHTML = ""; return pagina; }
   const errores = Number(pagina.errores) || 0;
   const totalRecepciones=Number(pagina.total)||0;
   const numeroPagina=FAC_RECEPCIONES_HIST.length+1;
   const estados = {pendiente:'Pendiente de lectura',leyendo:'Leyendo',error:'Error de lectura',revision:'Comprobar datos',paginas:'Comprobar páginas'};
-  caja.innerHTML = `<div class="fac-reception-summary" role="status"><b>${num(totalRecepciones)} documentos en recepción</b><span>${num(errores)} necesitan revisión · Página ${num(numeroPagina)} · ${num(filas.length)} entradas visibles</span><small>Todavía sin registrar. Las propuestas de unión pueden corresponder a páginas de un mismo documento.</small><button class="btn sm" data-act="fac-recepcion-ver-espera">${FAC_RECEPCIONES_ESPERA?"Volver a la cola activa":`En espera de confirmación · ${num(pagina.enEspera||0)}`}</button></div>${(pagina.propuestas||[]).map(p=>`<div class="row fac-review-row"><div class="grow"><div class="t1">${p.estado==='unidas'?'Páginas unidas':'Posibles páginas del mismo documento'}</div><div class="t2">${esc(p.motivo||'Comprueba los originales juntos')}</div></div><button class="btn sm" data-act="fac-paginas" data-id="${esc(p.id)}">${p.estado==='unidas'?'Ver unión':'Revisar páginas'}</button></div>`).join('')}<div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span> · ${Number(f.intentos || 0)} intentos</div>${f.error ? `<div class="t2">${esc(f.error)}</div>` : f.aprobada ? '<div class="t2">La revisión está guardada. Falta completar el registro.</div>' : '<div class="t2">Pendiente de validar · No contabilizado todavía</div>'}</div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">Revisar datos</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px"><button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button><button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
+  caja.innerHTML = `<div class="fac-reception-summary" role="status"><b>${num(totalRecepciones)} documentos en recepción</b><span>${num(errores)} necesitan revisión · Página ${num(numeroPagina)} · ${num(filas.length)} entradas visibles</span><small>Todavía sin registrar. Las propuestas de unión pueden corresponder a páginas de un mismo documento.</small><button class="btn sm" data-act="fac-recepcion-ver-espera">${FAC_RECEPCIONES_ESPERA?"Volver a la cola activa":`En espera de confirmación · ${num(pagina.enEspera||0)}`}</button><button class="btn sm" data-act="fac-recepcion-ver-nif">${FAC_RECEPCIONES_NIF ? "Volver a la cola activa" : `Solicitar NIF · ${num(pagina.nifPendientes||0)}`}</button></div>${(pagina.propuestas||[]).map(p=>`<div class="row fac-review-row"><div class="grow"><div class="t1">${p.estado==='unidas'?'Páginas unidas':'Posibles páginas del mismo documento'}</div><div class="t2">${esc(p.motivo||'Comprueba los originales juntos')}</div></div><button class="btn sm" data-act="fac-paginas" data-id="${esc(p.id)}">${p.estado==='unidas'?'Ver unión':'Revisar páginas'}</button></div>`).join('')}<div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span> · ${Number(f.intentos || 0)} intentos</div>${f.error ? `<div class="t2">${esc(f.error)}</div>` : f.aprobada ? '<div class="t2">La revisión está guardada. Falta completar el registro.</div>' : '<div class="t2">Pendiente de validar · No contabilizado todavía</div>'}</div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${/whatsapp/i.test(f.canal||"") && f.tiene_original!==false && !["3147","3025"].includes(String(f.id))?`<button class="btn sm" data-act="fac-incidencia-recepcion" data-id="${esc(f.id)}" data-proveedor="${esc(f.proveedor||"")}">Incidencia</button>`:""}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">Revisar datos</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px"><button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button><button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
   facSeguimientosRecepcion(caja, seguimientos);
   return pagina;
 }
@@ -11156,18 +11341,24 @@ async function facRevisionRecepcion(id) {
     ov.insertAdjacentHTML('beforeend','<style>.fac-revision-grid .field{width:100%;margin-bottom:12px}.fac-revision-grid .field input,.fac-revision-grid .field textarea,.fac-revision-grid .field select{width:100%}@media(max-width:700px){.fac-revision-grid{grid-template-columns:1fr!important}}</style>');
     ov.querySelector('#revForm').insertAdjacentHTML('beforeend',`<details class="fac-review-reasons"><summary>Mejorar futuras lecturas (opcional)</summary><p class="mut">Solo se recordará con NIF confirmado y sin avisos pendientes. Es una pista de formato, nunca un precio ni un tamaño de envase.</p><label>Columna importe <select id="revFormatoImportes"><option value="sin_indicacion">Sin indicación</option><option value="neto">Ya incluye el descuento</option><option value="bruto">Bruto y neto separados</option></select></label><label>Unidades <select id="revFormatoUnidades"><option value="sin_indicacion">Sin indicación</option><option value="peso_unidad">Distingue peso y unidades</option><option value="envases">Factura cajas o envases</option></select></label><p><label><input type="checkbox" id="revFalsoAviso"> Los datos leídos ya eran correctos; era un falso aviso (sin cambios).</label></p></details>`);
     ov.querySelector('#revDescargar').onclick=()=>facOriginalRecepcion(id,f.nombre,{descargar:true});
+    if (!["3147","3025"].includes(String(id)) && (d.tipo==="albaran" || (!d.tipo && /whatsapp/i.test(f.canal||"")))) {
+      const boton = document.createElement("button");
+      boton.className="btn sm"; boton.textContent="Registrar incidencia"; boton.type="button";
+      boton.onclick=()=>facIncidenciaEntrega({recepcion_id:Number(id)},d);
+      ov.querySelector("#revDescargar").after(boton);
+    }
     if (avisos.some(a => a.codigo === 'varias_facturas')) {
       ov.querySelector('#revForm [type="submit"]')?.setAttribute('disabled', '');
-      if (f.mime === 'application/pdf') {
-        const separar = document.createElement('form');
-        separar.innerHTML = '<p>Elige las páginas de una factura, guarda una copia y súbela por separado a Compras.</p><label>Desde <input name="desde" type="number" min="1" step="1" required></label> <label>Hasta <input name="hasta" type="number" min="1" step="1" required></label> <button class="btn sm">Descargar páginas</button>';
-        ov.querySelector('#revDescargar').after(separar);
-        separar.onsubmit = e => {
-          e.preventDefault();
-          const paginas = Object.fromEntries(new FormData(separar));
-          facOriginalRecepcion(id,`recepcion-${id}-paginas-${paginas.desde}-${paginas.hasta}.pdf`,{descargar:true,paginas});
-        };
-      }
+    }
+    if (f.mime === 'application/pdf' && !['3147','3025'].includes(String(id))) {
+      const separar = document.createElement('details');
+      separar.innerHTML = '<summary>Descargar páginas del PDF</summary><form><p>Si el PDF contiene facturas distintas, guarda una copia con las páginas de cada factura y súbelas por separado.</p><label>Desde <input name="desde" type="number" min="1" step="1" required></label> <label>Hasta <input name="hasta" type="number" min="1" step="1" required></label> <button class="btn sm" type="submit">Descargar copia</button></form>';
+      ov.querySelector('#revDescargar').after(separar);
+      separar.querySelector('form').onsubmit = e => {
+        e.preventDefault();
+        const paginas = Object.fromEntries(new FormData(e.currentTarget));
+        facOriginalRecepcion(id,`recepcion-${id}-paginas-${paginas.desde}-${paginas.hasta}.pdf`,{descargar:true,paginas});
+      };
     }
     const espera=!!f.resultado?.esperaConfirmacion;
     const reservar=document.createElement('button');
@@ -11184,7 +11375,39 @@ async function facRevisionRecepcion(id) {
       } catch(err){ov.querySelector('#revError').textContent=err.message;reservar.disabled=false;}
     };
 
-    ov.querySelector('#revPedirFoto').onclick=async e=>{e.target.disabled=true;try{await apiSend('POST',`/api/facturas/recepciones/${encodeURIComponent(id)}/pedir-foto`,{});ov.querySelector('#revFotoEstado').textContent='Solicitud preparada. Se enviará al grupo citando el original.';}catch(err){ov.querySelector('#revFotoEstado').textContent=err.message;e.target.disabled=false;}};
+    const pedirFoto=ov.querySelector('#revPedirFoto');
+    const faltantes=avisos.find(a=>a.codigo==='paginas_ausentes')?.paginas;
+    if (faltantes?.length) pedirFoto.textContent=faltantes.length===1
+      ? 'Pedir página '+faltantes[0]+' al local' : 'Pedir páginas '+faltantes.join(', ')+' al local';
+    const pedirOriginal=async (boton,datos={})=>{
+      boton.disabled=true;
+      try {
+        await apiSend('POST',`/api/facturas/recepciones/${encodeURIComponent(id)}/pedir-foto`,datos);
+        ov.querySelector('#revFotoEstado').textContent='Solicitud preparada. Se enviará al grupo citando el original.';
+        pedirFoto.disabled=true;
+        ov.querySelector('#revPedirPagina')?.setAttribute('disabled','');
+      } catch(err) { ov.querySelector('#revFotoEstado').textContent=err.message;boton.disabled=false; }
+    };
+    pedirFoto.onclick=()=>pedirOriginal(pedirFoto);
+    if (!faltantes?.length && !d.cobertura?.numeracion_impresa && f.estado==='revision' && f.aviso_grupo
+        && !f.aviso_grupo.solicitud_estado && !['3147','3025'].includes(String(id))) {
+      const pedirPagina=document.createElement('button');
+      pedirPagina.type='button';
+      pedirPagina.id='revPedirPagina';
+      pedirPagina.className='btn sm';
+      pedirPagina.textContent='Pedir una página concreta';
+      pedirFoto.after(pedirPagina);
+      pedirPagina.onclick=async()=>{
+        const texto=await promptModal('¿Qué página falta en el original?',{type:'number',ok:'Preparar solicitud'});
+        if (texto===null) return;
+        const pagina=Number(texto);
+        if (!Number.isSafeInteger(pagina) || pagina<1 || pagina>2000) {
+          ov.querySelector('#revFotoEstado').textContent='Indica el número de página que falta.';
+          return;
+        }
+        await pedirOriginal(pedirPagina,{pagina});
+      };
+    }
     const leerLineas=facLineasRecepcion(ov,d.lineas||[]);
     facSelectorProveedor(ov,'#rev-proveedor');
     const fichaProveedor = document.createElement('details');
@@ -11326,6 +11549,28 @@ async function facRevisionRecepcion(id) {
     borrador.className='btn';
     borrador.textContent='Guardar borrador';
     pie?.append(borrador);
+    if (f.estado === 'revision' && !['3147','3025'].includes(String(id)) &&
+        !avisos.some(a=>['varias_facturas','paginas_ausentes'].includes(a.codigo))) {
+      const provisional = document.createElement('button');
+      provisional.type='button';
+      provisional.className='btn';
+      provisional.textContent=f.resultado?.nifProvisional ? 'Guardar provisional' : 'Dejar provisional y solicitar NIF';
+      provisional.onclick=async()=>{
+        if (!await confirmModal('Confirma que el NIF del proveedor no figura en el original. El documento quedará archivado como provisional y se creará una tarea interna para solicitarlo.',{ok:'Guardar provisional'})) return;
+        provisional.disabled=true;
+        clearTimeout(temporizadorBorrador);
+        try {
+          await guardadoEnCurso.catch(()=>{});
+          await apiSend('POST',`/api/facturas/recepciones/${encodeURIComponent(id)}/nif-provisional`,
+            {datos:leerDatos(),...seleccionLocal(),confirmado:true});
+          toast('Provisional guardado en Solicitar NIF');
+          await facTerminarRevision(ov);
+        } catch(err) { ov.querySelector('#revError').textContent=err.message; }
+        finally { provisional.disabled=false; }
+      };
+      pie?.append(provisional);
+    }
+
     borrador.onclick=async()=>{
       borrador.disabled=true;
       try {
@@ -11402,6 +11647,8 @@ async function loadFacturas() {
     }
     if (FACTAB === "pagos") return loadPagos();
     if (FACTAB === "conciliar") return loadConciliacion();
+    if (FACTAB === "seguimiento") return loadSeguimientoCompras();
+    if (FACTAB === "fiscal") return loadLibroFiscal();
     // Igual que en reservas: una petición por local y se juntan las filas.
     // La tabla no espera a los informes anuales ni a los documentos sin asignar.
     // Capturamos las consultas antes de esperar: otro filtro puede cambiar el ámbito.
@@ -11466,20 +11713,37 @@ function pintarPrevisionPagos(j) {
 
  const empresas=[...new Set(todas.map(f=>f.empresa).filter(Boolean))].sort();
  const base=todas.filter(f=>!PREVP.empresa||f.empresa===PREVP.empresa);
- const filas=base.filter(f=>PREVP.modo==="historico"?Number(f.pagado):PREVP.modo==="sinfecha"?!Number(f.pagado)&&!f.vencimiento:PREVP.modo==="anteriores"?!Number(f.pagado)&&f.vencimiento&&f.vencimiento<hoy:f.vencimiento>=hoy&&(!Number(f.pagado)||(f.pago_origen==='empresa'&&f.vencimiento===hoy)));
+ const filas=base.filter(f=>{
+   if(PREVP.modo==="cubiertas") return f.cobertura_albaranes?.completa && !f.pago_revision;
+   if(PREVP.modo==="revision") return !!f.pago_revision || Boolean(f.cobertura_albaranes && !f.cobertura_albaranes.completa);
+   if(PREVP.modo==="historico") return Number(f.pagado)&&!f.pago_revision;
+   if(!f.en_prevision) return false;
+   if(PREVP.modo==="sinfecha") return !f.vencimiento;
+   return f.vencimiento&&(PREVP.modo==="anteriores"?f.vencimiento<hoy:f.vencimiento>=hoy);
+ });
+ const fechaDePago=f=>PREVP.modo==='cubiertas'?f.cobertura_albaranes.fecha:PREVP.modo==='historico'?(f.fecha_pago||''):(f.vencimiento||'');
+
  const grupos=new Map();
- filas.forEach(f=>{const k=JSON.stringify([f.empresa,f.proveedor,f.vencimiento]);if(!grupos.has(k))grupos.set(k,{proveedor:f.proveedor,empresa:f.empresa,fecha:f.vencimiento,fs:[],centimos:0});const g=grupos.get(k);g.fs.push(f);g.centimos+=Math.round(Number(f.total||0)*100);});
+ filas.forEach(f=>{const fecha=fechaDePago(f);const k=JSON.stringify([f.empresa,f.proveedor,fecha]);if(!grupos.has(k))grupos.set(k,{proveedor:f.proveedor,empresa:f.empresa,fecha,fs:[],centimos:0});const g=grupos.get(k);g.fs.push(f);g.centimos+=Math.round(Number(f.total||0)*100);});
  const total=filas.reduce((n,f)=>n+Math.round(Number(f.total||0)*100),0)/100;
  const origen={estimado:"Estimado por regla de inicio de mes",documento:"Indicado en la factura",manual:"Corregido manualmente",fecha_factura:"Según fecha de factura"};
- const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"factura":"facturas"} · ${esc(g.fecha||'Sin fecha prevista')}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${Number(f.pagado)?f.pago_origen==='empresa'?'Pagado según condición automática':'Pago registrado':Number(f.pago_automatico)?'Pago automático previsto':'Condición particular del proveedor'}</div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
+ const etiquetaPago=f=>{
+   if(f.pago_revision) return f.pago_revision;
+   if(f.cobertura_albaranes?.completa) return "Pagada por albaranes vinculados";
+   if(f.cobertura_albaranes) return eur2(f.cobertura_albaranes.importe)+" acreditados en albaranes · comprobar saldo antes de pagar";
+   if(Number(f.pagado)) return f.pago_medio?"Pago registrado · "+f.pago_medio:"Pago registrado";
+   return f.domiciliado?"Domiciliación prevista":"Pago pendiente";
+ };
+ const etiquetaImporte={historico:"Registrado",cubiertas:"Cubierto por albaranes",revision:"Importe por verificar"}[PREVP.modo]||"Cargo previsto";
+ const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"documento":"documentos"} · ${esc(g.fecha||(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'))}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${esc(etiquetaPago(f))}</div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
  const dias=new Map();
  for(const g of grupos.values()){const fecha=g.fecha||'sin_fecha';if(!dias.has(fecha))dias.set(fecha,[]);dias.get(fecha).push(g);}
  const fechaPagoTitulo=fecha=>{const d=new Date(fecha+'T12:00:00');return Number.isNaN(d.getTime())?fecha:new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'long',year:'numeric'}).format(d);};
  caja.innerHTML=`<h2>Previsión de pagos</h2><p class="mut">Tus próximos cargos, ordenados por día. Abre una fecha para ver los proveedores y las facturas.</p>
- <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
- <p class="mut prev-resumen">${filas.length} facturas · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':'previstos'} · Según las facturas recibidas</p>
+ <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["cubiertas","Pagadas por albaranes"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"],["revision","Por verificar"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
+ <p class="mut prev-resumen">${filas.length} documentos · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':PREVP.modo==='cubiertas'?'cubiertos por albaranes':PREVP.modo==='revision'?'por verificar':'previstos'} · Según las facturas recibidas</p>
 
- ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?'Sin fecha prevista':fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${PREVP.modo==='historico'?'Registrado':'Cargo previsto'}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
+ ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'):fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${etiquetaImporte}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
  caja.querySelector('#prevModo').onchange=e=>{PREVP.modo=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelector('#prevEmpresa').onchange=e=>{PREVP.empresa=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelectorAll('[data-periodo-id]').forEach(b=>b.onclick=()=>{
@@ -11489,9 +11753,296 @@ function pintarPrevisionPagos(j) {
  });
 }
 
+let SEGUIMIENTO_MES = "";
+
+function seguimientoUrl(parte = "", params = {}) {
+  const q = contAmbitoQS();
+  for (const [key,value] of Object.entries(params)) if (value) q.set(key,value);
+  return "/api/facturas/seguimiento"+parte+"?"+q;
+}
+
+function recurrentesHtml(filas,gestionar = true) {
+  const estado = {estimado:"Estimado",factura_recibida:"Factura recibida",sin_factura:"Mes cerrado sin factura"};
+  return filas.length ? filas.map(f=>`<div class="row"><div class="grow"><b>${esc(f.proveedor)}</b>
+    <div class="t2">${esc(f.empresa)} · ${esc(nombreCortoLocal(f.local))} · ${esc(f.cuenta)}</div>
+    <div class="t2">${esc(fechaCorta(f.fecha))} · ${estado[f.estado]}${f.facturas.map(d=>` · <button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${d.id}">${esc(d.numero||"#"+d.id)}</button>`).join("")}</div></div>
+    <b>${eur2(f.centimos/100)}</b>${gestionar&&FACTAB==="seguimiento"&&!f.hasta?`<button class="btn sm" data-fin-recurrente="${f.id}">Dar de baja</button>`:""}</div>`).join("")
+    : '<p class="mut">Sin gastos recurrentes configurados para este mes.</p>';
+}
+
+async function cargarRecurrentesPagos(caja) {
+  try {
+    const mes = todayStr().slice(0,7);
+    const d = new Date(mes + "-15T12:00:00Z");
+    d.setUTCMonth(d.getUTCMonth()+1);
+    const anterior=new Date(mes+"-01T12:00:00Z");anterior.setUTCDate(0);
+    const [actual,siguiente,estimadoAnterior,estimadoActual] = await Promise.all([
+      apiRaw(seguimientoUrl("/recurrentes",{mes})),
+      apiRaw(seguimientoUrl("/recurrentes",{mes:d.toISOString().slice(0,7)})),
+      apiRaw(seguimientoUrl("/estimaciones-albaranes",{mes:anterior.toISOString().slice(0,7)})),
+      apiRaw(seguimientoUrl("/estimaciones-albaranes",{mes})),
+    ]);
+    if (!caja.isConnected) return;
+    const pendientes = [...actual.recurrentes,...siguiente.recurrentes].filter(f=>f.estado==="estimado").sort((a,b)=>a.fecha.localeCompare(b.fecha));
+    const estimados=[...estimadoAnterior.entregas,...estimadoActual.entregas].sort((a,b)=>a.fecha.localeCompare(b.fecha));
+    const porComprobar=estimadoAnterior.porComprobar+estimadoActual.porComprobar;
+    caja.innerHTML = `<details class="card fold" ${estimados.length?"open":""}><summary>Gastos estimados sin factura · ${num(estimados.length)}</summary>
+      <div style="padding:0 16px 12px"><p class="mut">Entregas valoradas pendientes de facturar. La fecha de cargo es estimada.</p>
+      ${estimados.map(g=>`<div class="row"><div class="grow"><b>${esc(g.proveedor)}</b><div class="t2">${esc(nombreCortoLocal(g.local))} · ${esc(fechaCorta(g.fecha))} · ${num(g.albaranes.length)} albaranes</div>
+      ${g.albaranes.map(a=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${a.id}">${esc(a.numero||"#"+a.id)}</button>`).join(" ")}</div><b>${eur2(g.centimos/100)}</b></div>`).join("")||'<p class="mut">Sin entregas valoradas pendientes de facturar en este periodo.</p>'}
+      ${porComprobar?`<p class="mut">${num(porComprobar)} albaranes por cotejar con facturas del mismo mes. Sus importes quedan pendientes de comprobación.</p>`:""}</div></details>
+      <details class="card fold"><summary>Cargos recurrentes estimados · ${num(pendientes.length)}</summary><div style="padding:0 16px 12px">
+      ${recurrentesHtml(pendientes)}<button class="btn sm" data-act="fac-tab" data-tab="seguimiento">Gestionar seguimiento</button></div></details>`;
+  } catch (e) {
+    if (caja.isConnected) caja.innerHTML = `<p class="mut">${esc(e.message)}</p>`;
+  }
+}
+
+function filaIncidencia(i, accion = true) {
+  const resumen = i.abono ? "Abono "+(i.abono.numero||"#"+i.abono.id)+" · "+eur2(i.abono.total)
+    : i.aplicada ? "Descuento en "+(i.aplicada.numero||"#"+i.aplicada.id)+" · "+eur2(i.aplicada.centimos/100)
+    : i.retrasada ? "Pendiente desde hace 30 días o más" : "Abono esperado";
+  const dinero = i.estimado_centimos==null ? "Importe por determinar" : "Estimación "+eur2(i.estimado_centimos/100);
+  const resto = !i.resuelta && i.pendiente_centimos>0 && (i.abono||i.aplicada)
+    ? " · Pendiente de abonar "+eur2(i.pendiente_centimos/100) : "";
+  return `<div class="row"><div class="grow"><b>${esc(i.proveedor)}</b>
+    <p style="margin:4px 0;overflow-wrap:anywhere">${esc(i.nota)}</p>
+    <div class="t2">${esc(nombreCortoLocal(i.local))} · ${esc(fechaCorta(i.fecha))} · ${esc(dinero)} · ${esc(resumen+resto)}</div>
+    ${i.recepcion_id?`<button class="linkbtn" data-act="fac-recepcion-original" data-id="${i.recepcion_id}">Ver foto de recepción</button>`:""}
+    ${i.compra_id?`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${i.compra_id}">Ver albarán</button>`:""}
+    </div>${accion?`<button class="btn sm" data-act="fac-gestionar-incidencia" data-id="${i.id}">Comprobar abono</button>`:""}</div>`;
+}
+
+async function loadSeguimientoCompras() {
+  const view = document.getElementById("view");
+  view.innerHTML = facHeader()+`<label>Mes <input id="seguimientoMes" type="month" value="${esc(SEGUIMIENTO_MES||todayStr().slice(0,7))}"></label><div id="seguimientoRes"><p class="mut">Cargando seguimiento…</p></div>`;
+  const caja = document.getElementById("seguimientoRes"), vigente = cargaContable("seguimiento",caja);
+  document.getElementById("seguimientoMes").onchange = e=>{
+    if (!e.target.value) return;
+    SEGUIMIENTO_MES=e.target.value;
+    loadSeguimientoCompras();
+  };
+  try {
+    const j = await apiRaw(seguimientoUrl("",{mes:SEGUIMIENTO_MES}));
+    if (!vigente()) return;
+    const alertaFila = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura||"#"+f.id)}<div class="t2">${esc(nombreCortoLocal(f.local))} · ${esc(fechaCorta(f.fecha))}</div></div><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${f.id}">Ver albarán</button></div>`;
+    const nip = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${num(f.cantidad)} documentos</div>${f.documentos.map(id=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${id}">#${id}</button>`).join("")}
+      ${(f.recepciones||[]).map(id=>`<button class="linkbtn" data-act="fac-recepcion-revision" data-id="${id}">Recepción #${id}</button>`).join("")}</div>`;
+    const repercusiones = j.repercusiones.flatMap(r=>(r.partes||[]).map(p=>({...p,compra_id:r.compra_id,proveedor:r.proveedor,numero:r.numero_factura})));
+    caja.innerHTML = `<section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
+      ${recurrentesHtml(j.recurrentes)}</section>
+      <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
+      ${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">Sin incidencias de entrega.</p>'}</section>
+      <section class="card"><h3>Alertas</h3><button class="btn sm" data-abrir-cierre>Cierre de mes</button>
+        ${j.alertas.bancos?.length?`<details open><summary>Faltan extractos · ${num(j.alertas.bancos.length)}</summary>${j.alertas.bancos.map(b=>`<p style="color:var(--danger)">Faltan extractos: ${esc(b.cuenta)} · •••• ${esc(b.ultimos4)}, del ${esc(fechaCorta(b.desde))} al ${esc(fechaCorta(b.hasta))}</p>`).join("")}</details>`:""}
+        <details><summary>Gastos recurrentes sin factura del mes anterior · ${num(j.alertas.recurrentes.length)}</summary>${recurrentesHtml(j.alertas.recurrentes,false)}</details>
+        <details><summary>Albaranes sin factura pasados 30 días del cierre · ${num(j.alertas.albaranes.length)}</summary>${j.alertas.albaranes.map(alertaFila).join("")}</details>
+        <details><summary>Abonos esperados sin resolver a 30 días · ${num(j.incidencias.filter(i=>i.retrasada).length)}</summary>${j.incidencias.filter(i=>i.retrasada).map(i=>filaIncidencia(i)).join("")}</details>
+        <details><summary>Proveedores con documentos sin NIF · ${num(j.alertas.sinNif.length)}</summary>${j.alertas.sinNif.map(nip).join("")}</details>
+      </section>
+      ${j.destinos.length?`<section class="card"><h3>Oficina · Lista para facturar</h3><p class="mut">Marca el reparto en la ficha de compra de Oficina. Los importes de la lista incluyen el IVA de la compra original.</p>
+        ${j.destinos.map(empresa=>{
+          const partidas = repercusiones.filter(r=>r.empresa===empresa);
+          return partidas.length?`<h4>${esc(empresa)} · ${eur2(partidas.reduce((n,r)=>n+r.centimos,0)/100)}</h4>${partidas.map(r=>`<div class="row"><div class="grow">${esc(r.proveedor)} · ${esc(r.numero||"#"+r.compra_id)} · ${num(r.puntos/100)} %</div><b>${eur2(r.centimos/100)}</b><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${r.compra_id}">Ver compra</button></div>`).join("")}`:"";
+        }).join("") || '<p class="mut">Sin compras a repercutir este mes.</p>'}</section>`:""}`;
+    caja.querySelector("[data-abrir-cierre]").onclick=()=>abrirCierreCompras(j);
+    caja.querySelector("[data-nuevo-recurrente]").onclick=()=>editarRecurrente(j);
+    caja.querySelectorAll("[data-fin-recurrente]").forEach(b=>{
+      b.onclick=()=>editorSeguimiento("Dar de baja recurrente",`<label>Primer mes sin cargo <input name="hasta" type="month" required value="${esc(j.mes)}"></label>`,
+        datos=>apiSend("PUT","/api/facturas/seguimiento/recurrentes/"+b.dataset.finRecurrente,datos));
+    });
+  } catch (e) {
+    if (vigente()) caja.innerHTML=errorCard(e.message);
+  }
+}
+
+async function loadLibroFiscal() {
+  const view=document.getElementById("view");
+  view.innerHTML=facHeader()+'<div id="fiscalLibro"><p class="mut">Cargando titulares…</p></div>';
+  const caja=document.getElementById("fiscalLibro"), vigente=cargaContable("libro-fiscal",caja);
+  const ahora=new Date(), anoActual=ahora.getFullYear(), tActual=Math.ceil((ahora.getMonth()+1)/3);
+  try {
+    const empresas=await api("/api/facturas/empresas");
+    if(!vigente())return;
+    caja.innerHTML=`<section class="card"><h3>Libro de facturas recibidas</h3><p class="mut">Preparación para cotejo contable. Las cuotas pendientes de identificar aparecen aparte.</p>
+      <form id="fiscalForm"><div class="toolbar">
+        <label>Titular <select name="empresa" required>${empresas.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join("")}</select></label>
+        <label>Año <input name="ano" type="number" min="2000" max="2099" required value="${anoActual}"></label>
+        <label>Trimestre <select name="trimestre">${[1,2,3,4].map(t=>`<option value="${t}" ${t===tActual?"selected":""}>T${t}</option>`).join("")}</select></label>
+        <button class="btn primary">Consultar</button><button class="btn" type="button" data-fiscal-xlsx>Descargar Excel</button>
+        <button class="btn" type="button" disabled>Enviar a la gestoría</button>
+      </div></form><div data-fiscal-contenido></div><p role="alert"></p></section>`;
+    const form=caja.querySelector("form"), error=caja.querySelector('[role="alert"]'), contenido=caja.querySelector("[data-fiscal-contenido]");
+    const url="/api/facturas/libro-fiscal";
+    const consulta=()=>new URLSearchParams(new FormData(form));
+    let consultaId=0;
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const id=++consultaId;error.textContent="";
+      try {
+        const r=await apiRaw(url+"?"+consulta()+"&"+contAmbitoQS());
+        if(!vigente()||id!==consultaId)return;
+        contenido.innerHTML=`<p><b>${num(r.totales.facturas)} facturas · ${eur2(r.totales.facturado_centimos/100)}</b>
+          · Tickets aparte ${num(r.totales.tickets)} por ${eur2(r.totales.tickets_centimos/100)}</p>
+          <details open><summary>IVA desglosado</summary>${r.iva.map(i=>`<p>${num(i.tipo)} % · Base ${eur2(i.base/100)} · IVA ${eur2(i.cuota/100)}</p>`).join("")||"<p>Sin cuotas desglosadas para este periodo.</p>"}</details>
+          <details><summary>Retenciones</summary>${r.retenciones.map(i=>`<p>${esc(i.proveedor)} · ${eur2(i.centimos/100)}</p>`).join("")||"<p>Sin retenciones registradas.</p>"}</details>
+          <details><summary>Pendientes de cotejo · ${num(r.avisos.length)}</summary>${r.avisos.map(i=>`<p>${esc(i.proveedor||"Sin proveedor")} · ${esc(i.numero||"#"+i.id)} · ${esc(i.motivo)}
+          <button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${i.id}">Ficha</button></p>`).join("")}</details>`;
+      }catch(e){if(vigente()&&id===consultaId)error.textContent=e.message;}
+    };
+    caja.querySelector("[data-fiscal-xlsx]").onclick=async e=>{
+      if(!form.reportValidity())return;
+      e.target.disabled=true;error.textContent="";
+      try {
+        const params=consulta();params.set("formato","xlsx");
+        const r=await fetch(url+"?"+params+"&"+contAmbitoQS(),{headers:{Authorization:"Bearer "+token()}});
+        if(!r.ok)throw new Error("No se pudo descargar el libro fiscal de ese ámbito.");
+        const object=URL.createObjectURL(await r.blob()), a=document.createElement("a");
+        a.href=object;a.download="libro-fiscal-"+params.get("ano")+"-T"+params.get("trimestre")+".xlsx";
+        a.click();setTimeout(()=>URL.revokeObjectURL(object),60000);
+      }catch(err){error.textContent=err.message;}
+      finally{e.target.disabled=false;}
+    };
+  }catch(e){if(vigente())caja.innerHTML=errorCard(e.message);}
+}
+async function abrirCierreCompras(config) {
+  if (!config.locales.length) return toast("Configura los titulares y locales en Compras.");
+  const ov=modal("Cierre de mes",`<div class="toolbar"><label>Titular y local <select data-cierre-local>
+    ${config.locales.map((c,i)=>`<option value="${i}">${esc(c.empresa)} · ${esc(nombreCortoLocal(c.local))}</option>`).join("")}
+    </select></label><label>Mes <input data-cierre-mes type="month" value="${esc(config.mes)}"></label></div><div data-cierre-cuerpo></div>`);
+  const local=ov.querySelector("[data-cierre-local]"), mes=ov.querySelector("[data-cierre-mes]"), cuerpo=ov.querySelector("[data-cierre-cuerpo]");
+  const url="/api/facturas/cierre-mes";
+  let turno=0;
+  async function cargar() {
+    if (!mes.value) return;
+    const id=++turno, parametros={...config.locales[Number(local.value)],mes:mes.value};
+    cuerpo.innerHTML='<p class="mut">Cargando mes…</p>';
+    try {
+      const j=await apiRaw(url+"?"+new URLSearchParams(parametros));
+      if (id!==turno || !ov.isConnected) return;
+      const vista=(titulo,filas,fn)=>`<details><summary>${titulo} · ${num(filas.length)}</summary>${filas.map(fn).join("")}</details>`;
+      const compra=f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura||"#"+f.id)} · ${esc(fechaCorta(f.fecha_pago||f.fecha)||"")}</div><b>${f.total==null?"—":eur2(f.total)}</b><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${f.id}">Ficha</button></div>`;
+      cuerpo.innerHTML=`<p><b>${j.estado?.cerrado?"Mes cerrado":"Mes abierto"}</b>${j.estado?.autor?" · "+esc(j.estado.autor):""}</p>
+        ${vista("Facturas pendientes",j.pendientes,compra)}
+        ${vista("Albaranes sin facturar",j.albaranes,compra)}
+        ${vista("Compras con diferencias",j.diferencias,compra)}
+        ${vista("Caja · pagos en efectivo documentados",j.caja,compra)}
+        ${j.banco_disponible?vista("Pagos bancarios sin factura · todo el titular",j.banco,m=>`<p>${esc(m.fecha)} · ${esc(m.cuenta)} · ${esc(m.concepto)} · ${eur2(m.importe/100)}</p>`):""}
+        ${vista("Abonos esperados",j.incidencias,i=>`<p>${esc(i.proveedor)} · ${esc(i.nota)}</p>`)}
+        <p>Inventario final · ${j.final?"Recuento guardado por "+esc(j.final.autor):"Sin recuento de cierre"}</p>
+        <p class="mut">Cerrar bloquea los cambios contables y el recuento del mes. Las incidencias quedan visibles para que puedas resolverlas.</p>
+        <button class="btn primary" data-cierre-guardar>${j.estado?.cerrado?"Reabrir mes":"Cerrar mes"}</button><p role="alert"></p>`;
+      const boton=cuerpo.querySelector("[data-cierre-guardar]");
+      boton.onclick=async()=>{
+        const cerrado=!j.estado?.cerrado;
+        if(!await confirmModal(cerrado?"¿Cerrar el mes seleccionado?":"¿Reabrir el mes seleccionado?"))return;
+        boton.disabled=true;
+        try {await apiSend("PUT",url,{...parametros,cerrado});await cargar();}
+        catch(e){cuerpo.querySelector('[role="alert"]').textContent=e.message;boton.disabled=false;}
+      };
+    }catch(e){if(id===turno && ov.isConnected)cuerpo.innerHTML=errorCard(e.message);}
+  }
+  local.onchange=cargar;mes.onchange=cargar;await cargar();
+}
+function editorSeguimiento(titulo, campos, guardar, despues) {
+  const ov = modal(titulo,`<form><div class="form-grid">${campos}</div><p class="mut" role="alert"></p>
+    <button class="btn primary" type="submit">Guardar</button></form>`);
+  const form = ov.querySelector("form");
+  form.onsubmit = async e=>{
+    e.preventDefault();
+    const boton = form.querySelector('[type="submit"]');
+    boton.disabled = true;
+    try {
+      await guardar(Object.fromEntries(new FormData(form)),form);
+      ov.remove();
+      toast("Guardado");
+      if (despues) despues();
+      if (CURRENT==="facturas" && FACTAB==="seguimiento") loadSeguimientoCompras();
+    } catch(error) {
+      form.querySelector('[role="alert"]').textContent=error.message;
+      boton.disabled=false;
+    }
+  };
+  return ov;
+}
+
+function editarRecurrente(j) {
+  if (!j.locales.length) return toast("Configura el titular y el establecimiento en Compras.");
+  editorSeguimiento("Nuevo gasto recurrente",`
+    <label>Titular y establecimiento <select name="config" required>${j.locales.map((f,i)=>`<option value="${i}">${esc(f.empresa)} · ${esc(nombreCortoLocal(f.local))}</option>`).join("")}</select></label>
+    <label>Proveedor <input name="proveedor" maxlength="180" required></label>
+    <label>NIF del proveedor <input name="nif" required></label>
+    <label>Importe estimado (€) <input name="importe" type="number" step="0.01" min="0.01" required></label>
+    <label>Día del cargo <input name="dia" type="number" min="1" max="31" required></label>
+    <label>Cuenta o alias de cuenta <input name="cuenta" maxlength="120" required></label>
+    <label>Primer mes <input name="desde" type="month" value="${esc(j.mes)}" required></label>`,
+    ({config,importe,...d})=>apiSend("POST","/api/facturas/seguimiento/recurrentes",{...d,...j.locales[Number(config)],centimos:Math.round(Number(importe)*100)}));
+}
+
+function facIncidenciaEntrega(origen, datos = {}) {
+  if ([3147,3025].includes(origen.recepcion_id)) return;
+  editorSeguimiento("Incidencia de entrega",`
+    <label>Proveedor <input name="proveedor" value="${esc(datos.proveedor||"")}" maxlength="180" required></label>
+    <label>Tipo <select name="tipo">${[["falta","Falta producto"],["mal_estado","Producto en mal estado"],["devolucion","Devolución"],["abonar","Abono indicado en el albarán"]].map(([v,t])=>`<option value="${v}" ${v==="abonar"&&/abon/i.test(datos.nota_manuscrita||"")?"selected":""}>${t}</option>`).join("")}</select></label>
+    <label>Nota del original <textarea name="nota" rows="4" maxlength="800" required>${esc(datos.nota_manuscrita||"")}</textarea></label>
+    <label>Abono estimado (€) <input name="importe" type="number" step="0.01" min="0.01" placeholder="Por determinar"></label>`,
+    ({importe,...resto})=>apiSend("POST","/api/facturas/seguimiento/incidencias",{...origen,...resto,estimado_centimos:importe?Math.round(Number(importe)*100):null}));
+}
+
+async function gestionarIncidencia(id) {
+  try {
+    const j = await apiRaw(seguimientoUrl("/incidencias/"+id+"/abonos"));
+    const opciones = (filas,actual)=>'<option value="">Seleccionar…</option>'+filas.map(f=>`<option value="${f.id}" ${f.id===actual?"selected":""}>${esc(f.numero||"#"+f.id)} · ${esc(fechaCorta(f.fecha)||"Sin fecha")} · ${eur2(f.total)}</option>`).join("");
+    editorSeguimiento("Comprobar abono esperado",`
+      <label>Abono registrado <select name="abono">${opciones(j.candidatos,j.abono_id)}</select></label>
+      <label>Factura con descuento impreso <select name="factura">${opciones(j.facturas,j.factura_aplica_id)}</select></label>
+      <label>Importe del descuento (€) <input name="importe" type="number" step="0.01" min="0.01" value="${j.aplicado_centimos?Number(j.aplicado_centimos)/100:""}"></label>
+      <label>Referencia en la factura <input name="prueba" maxlength="400" value="${esc(j.prueba||"")}"></label>
+      <p class="mut">Elige un abono o indica dónde figura el descuento en la factura. Guarda ambos selectores vacíos para volver a dejarlo pendiente.</p>`,
+      ({abono,factura,importe,prueba})=>apiSend("PUT","/api/facturas/seguimiento/incidencias/"+id+"/abono",{
+        abono_id:abono?Number(abono):null,factura_id:factura?Number(factura):null,aplicado_centimos:importe?Math.round(Number(importe)*100):null,prueba,
+      }),()=>{
+        const boton=document.querySelector("[data-proveedor-seguimiento]");
+        if (boton) cargarIncidenciasProveedor(boton,boton.dataset.proveedorSeguimiento);
+      });
+  } catch (e) { toast(e.message); }
+}
+
+async function cargarIncidenciasProveedor(caja,nombre) {
+  try {
+    const j = await apiRaw(seguimientoUrl("/incidencias",{proveedor:nombre}));
+    if (!caja.isConnected) return;
+    const abiertas = j.incidencias.filter(i=>!i.resuelta);
+    caja.innerHTML = `<summary>Abonos esperados · ${num(abiertas.length)}</summary>${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">No hay abonos esperados para este proveedor en el ámbito seleccionado.</p>'}`;
+  } catch (error) {
+    if (caja.isConnected) caja.innerHTML=`<summary>Abonos esperados</summary><p class="mut">${esc(error.message)}</p>`;
+  }
+}
+
+async function facRepercutir(id) {
+  try {
+    const j = await apiRaw(seguimientoUrl("/repercusiones/"+id));
+    if (!j.destinos.length) return toast("Configura los titulares de destino primero.");
+    editorSeguimiento("Repartir compra de Oficina",`<p class="mut">Importe original ${eur2(j.total)}. Indica el porcentaje de cada titular. El resto queda en Oficina.</p>
+      ${j.destinos.map((empresa,i)=>`<label>${esc(empresa)} (%) <input name="destino${i}" type="number" min="0" max="100" step="0.01"
+      value="${(j.reparto.find(p=>p.empresa===empresa)?.puntos||0)/100}"></label>`).join("")}`,
+      datos=>apiSend("PUT","/api/facturas/seguimiento/repercusiones/"+id,{reparto:j.destinos.map((empresa,i)=>({
+        empresa,puntos:Math.round(Number(datos["destino"+i])*100),
+      })).filter(r=>r.puntos>0)}));
+  } catch (e) { toast(e.message); }
+}
+
+async function facCompraSeguimiento(id) {
+  try {
+    const f = await api("/api/facturas/documento/"+encodeURIComponent(id));
+    facFicha(id,f);
+  } catch(e) { toast(e.message); }
+}
+
 async function loadPagos() {
   const view = document.getElementById("view");
-  view.innerHTML = facHeader() + `<div id="pagosRes"><p class="mut">Mirando vencimientos…</p></div>`;
+  view.innerHTML = facHeader() + `<div id="recurrentesPagos"></div><div id="pagosRes"><p class="mut">Mirando vencimientos…</p></div>`;
+  cargarRecurrentesPagos(document.getElementById("recurrentesPagos"));
   let j;
   const caja=document.getElementById("pagosRes"),vigente=cargaContable("pagos",caja);
   try { j = await apiRaw("/api/facturas/pagos?"+contAmbitoQS()); }
@@ -11647,7 +12198,7 @@ async function loadPagos() {
 // Antes esta pestaña se abría con «los dos últimos meses» puesto por su cuenta, así que lo de
 // antes no existía y nadie sabía por qué.
 let CONC = { filtro: "parcial" };
-const CONC_FILTROS = [["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["", "Todas"]];
+const CONC_FILTROS = [["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["directa", "Sin albarán · directas"], ["abono", "Abonos"], ["", "Todas"]];
 
 function concImporte(valor) {
   if (valor == null || String(valor).trim() === "") return null;
@@ -11676,12 +12227,30 @@ async function loadConciliacion() {
     if (!b) return;
     const w = b.getAttribute("data-conc");
     if (w === "filtro") { CONC.filtro = b.getAttribute("data-v"); return refrescarConciliacion(); }
+    if (w === "precios") return concCompararPrecios(b);
+    if (w === "abono") return concGestionarAbono(b.getAttribute("data-id"));
     if (w === "marcados") return concMarcados(b.getAttribute("data-id"));
     if (w === "deshacer") return concConfirmar(b.getAttribute("data-id"), "");
     if (w === "descartar") { e.preventDefault(); return concDescartar(b.getAttribute("data-f"), b.getAttribute("data-id")); }
     if (w === "sinalbaran") return concSinAlbaran(b.getAttribute("data-id"));
     if (w === "reabrir") return concSinAlbaran(b.getAttribute("data-id"), true);
     if (w === "recuperar") { e.preventDefault(); return concRecuperar(b.getAttribute("data-f"), b.getAttribute("data-id")); }
+  });
+  cont?.addEventListener("submit", async (e) => {
+    const form = e.target.closest("[data-conc-referencias]");
+    if (!form) return;
+    e.preventDefault();
+    const boton = form.querySelector("button");
+    const referencias = form.elements.referencias.value.split(/\r?\n/).map(linea => linea.trim()).filter(Boolean);
+    boton.disabled = true;
+    try {
+      await apiSend("PUT", `/api/facturas/${form.dataset.concReferencias}/referencias-albaranes`, { referencias });
+      await refrescarConciliacion();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      boton.disabled = false;
+    }
   });
   cont?.addEventListener("change", (e) => {
     if (e.target.classList?.contains("concChk")) concPintarSuma(e.target.getAttribute("data-f"));
@@ -11741,21 +12310,36 @@ async function refrescarConciliacion() {
 
   const ficha = (p) => {
     const f = p.factura;
-    const est = p.estado === "cuadra" ? ["", "Importe coincidente · sin confirmar"] : p.estado === "conciliada" ? ["brand", "Conciliada"]
-      : p.estado === "conciliada-parcial" ? ["warn", `Vinculación parcial · diferencia ${eur2(Math.abs(p.falta || 0))}`]
+    const est = p.estado === "cuadra" ? ["", p.preseleccion?.length ? "Referencias e importe coinciden" : "Importe coincidente · sin confirmar"] : p.estado === "conciliada" ? ["brand", "Conciliada"]
+       : p.estado === "conciliada-parcial" ? ["warn", p.referenciasPorRevisar && !p.falta
+        ? "Vinculación por comprobar · referencias" : `Vinculación parcial · diferencia ${eur2(Math.abs(p.falta || 0))}`]
       : p.estado === "cerrada" ? ["", "Cerrada · sin albarán"]
+      : p.estado === "directa" ? ["", "Compra directa · sin albarán"]
+      : p.estado === "abono" ? ["", f.abono_factura_id ? "Abono vinculado" : "Abono por vincular"]
       : p.estado === "parcial" ? ["warn", "Por revisar"] : ["", "Sin coincidencias"];
     // «LIGADO» SOLO SI YA ESTÁ CONCILIADA. En una factura sin conciliar, `p.albaranes` no son
     // vínculos: son LA PROPUESTA, y una propuesta es justo lo que se quiere poder descartar.
     // Tratándolos como ligados, el botón de descartar no salía nunca donde más falta hace.
     const yaConciliada = p.estado === "conciliada" || p.estado === "conciliada-parcial";
     const ligados = yaConciliada ? (p.albaranes || []).map((a) => a.id) : [];
+    const preseleccion = new Set(p.preseleccion || []);
+    const avisos = [
+      ...(p.faltantes || []).map(ref => `Falta el albarán ${ref}`),
+      ...(p.ambiguas || []).map(ref => `Hay varias fichas para el albarán ${ref}`),
+      ...(p.noDisponibles || []).map(ref => `Albarán ${ref} descartado o vinculado a otra factura`),
+    ];
     const todos = [...(p.albaranes || []), ...(p.candidatos || [])];
     const faltanImportes = concImporte(f.total) == null || (p.albaranes || []).some(a => concImporte(a.total) == null);
     if (faltanImportes && ["conciliada", "conciliada-parcial", "cuadra"].includes(p.estado)) {
       est[0] = "warn";
       est[1] = yaConciliada ? "Vinculación por comprobar · sin importe" : "Por comprobar · sin importe";
     }
+    const descripcion = p.referencias?.length ? `Referencias de albarán · ${p.referencias.map(esc).join(" · ")}`
+      : p.estado === "abono" ? (f.abono_factura_id ? `Aplica a la factura #${f.abono_factura_id}` : "Selecciona la factura a la que aplica el abono.")
+      : p.estado === "directa" ? "Clasificada como compra directa por el tipo de documento o la categoría del proveedor."
+      : yaConciliada ? "Albaranes vinculados a esta factura."
+      : todos.length ? "Posibles albaranes por proveedor y fecha. Comprueba los documentos antes de vincularlos."
+      : "No hay albaranes coincidentes disponibles. Puedes subirlos o indicar que esta factura no lleva albarán.";
     return `<div class="dupcard" data-fcard="${f.id}">
       <div class="row" style="padding:0 0 10px;border:0">
         <span class="grow" style="min-width:0">
@@ -11765,14 +12349,30 @@ async function refrescarConciliacion() {
         <b class="tnum" style="font-size:16px">${esc(concImporteTexto(f.total))}</b>
         <span class="pill ${est[0]}" style="flex:none">${est[1]}</span>
       </div>
-      <p class="dupmot">${yaConciliada ? "Albaranes vinculados a esta factura." : todos.length ? "Posibles albaranes por proveedor y fecha. Comprueba los documentos antes de vincularlos." : "No hay albaranes coincidentes disponibles. Puedes subirlos o indicar que esta factura no lleva albarán."}</p>
-      ${todos.length ? `<details class="conc-docs" ><summary>Revisar ${todos.length} albarán(es)${yaConciliada ? " · incluye los ya vinculados" : " propuestos"}</summary>` : ""}
-      ${todos.length ? `<div class="rows" style="background:var(--surface2);border-radius:10px;padding:4px 12px">${todos.map((a) => albRow(a, f.id, ligados.includes(a.id), !ligados.includes(a.id))).join("")}</div>
+      <p class="dupmot">${descripcion}</p>
+      ${f.abonos_vinculados?.length ? `<p class="dupmot">Abonos vinculados · ${f.abonos_vinculados.map(a=>
+        `${esc(a.numero || "#"+a.id)} (${esc(eur2(a.total))})`).join(" · ")}</p>` : ""}
+      ${avisos.length ? `<ul class="dupmot">${avisos.map(aviso => `<li>${esc(aviso)}</li>`).join("")}</ul>` : ""}
+      ${!yaConciliada && p.referencias?.length && p.diferencia
+        ? `<p class="dupmot">Diferencia entre la factura y los albaranes encontrados · ${esc(eur2(Math.abs(p.diferencia)))}</p>` : ""}
+      ${todos.length ? `<details class="conc-docs" ${preseleccion.size || avisos.length ? "open" : ""}><summary>Revisar ${todos.length} albarán(es)${yaConciliada ? " · incluye los ya vinculados" : " propuestos"}</summary>` : ""}
+      ${todos.length ? `<div class="rows" style="background:var(--surface2);border-radius:10px;padding:4px 12px">${todos.map((a) => albRow(a, f.id, ligados.includes(a.id) || preseleccion.has(a.id), !ligados.includes(a.id))).join("")}</div>
         <div class="mut" data-concsuma="${f.id}" style="font-size:12.5px;margin-top:6px"></div>` : ""}
       ${(p.descartadosIds || []).length ? `<div class="mut" style="font-size:12px;margin-top:6px">
         ${num(p.descartadosIds.length)} descartado(s) a mano · ${p.descartadosIds.map((d) => `<button class="linkbtn" data-conc="recuperar" data-f="${f.id}" data-id="${d.id}" style="font-size:12px">recuperar ${esc(d.numero_factura || "s/n")}</button>`).join(" · ")}</div>` : ""}
       ${todos.length ? "</details>" : ""}
+      ${(f.tipo || "factura") === "factura" && !["abono","cerrada"].includes(p.estado) ? `<details class="conc-docs">
+        <summary>${p.referencias?.length ? "Corregir referencias de albarán" : "Añadir referencias del original"}</summary>
+        <form data-conc-referencias="${f.id}">
+          <label>Un número de albarán por línea
+            <textarea name="referencias" rows="3" maxlength="8200">${esc((p.referencias || []).join("\n"))}</textarea>
+          </label>
+          <button type="submit" class="btn sm">Guardar referencias</button>
+        </form>
+      </details>` : ""}
       <div class="dupacts">
+        ${p.estado === "abono" ? `<button class="btn sm" data-conc="abono" data-id="${f.id}">Gestionar vínculo del abono</button>` : ""}
+        ${todos.length ? `<button class="btn sm" data-conc="precios" data-id="${f.id}">Comparar precios</button>` : ""}
         ${f.drive_url ? `<a class="btn sm" href="${esc(f.drive_url)}" target="_blank" rel="noopener">Ver factura ↗</a>` : ""}
         ${p.estado === "conciliada" || p.estado === "conciliada-parcial"
           ? `<button class="btn sm" data-conc="deshacer" data-id="${f.id}">Deshacer</button>` : ""}
@@ -11781,7 +12381,7 @@ async function refrescarConciliacion() {
               Con veinte así, lo que hay que revisar se pierde entre lo que no. */""}
         ${p.estado === "cerrada"
           ? `<button class="btn sm" data-conc="reabrir" data-id="${f.id}">Reabrir</button>`
-          : (p.estado === "sin-albaranes" || p.estado === "parcial")
+          : (!p.referencias?.length && (p.estado === "sin-albaranes" || p.estado === "parcial"))
             ? `<button class="btn sm" data-conc="sinalbaran" data-id="${f.id}">No tiene albarán</button>` : ""}
         ${todos.length ? `<button class="btn sm primary" data-conc="marcados" data-id="${f.id}" data-total="${f.total}">Vincular seleccionados</button>` : ""}
       </div></div>`;
@@ -11831,6 +12431,71 @@ async function concMarcados(fid) {
   if (!(await confirmModal(`${aviso} Quedará registrado quién y cuándo, y esos albaranes no podrán usarse en otra factura.`, { ok: "Vincular albaranes" }))) return;
   try { await apiSend("POST", `/api/facturas/${fid}/conciliar`, { albaranes: ids }); toast("Albaranes vinculados. Consulta las diferencias en Conciliaciones."); refrescarConciliacion(); }
   catch (e) { toast(e.message); }
+}
+
+async function concCompararPrecios(boton) {
+  const ids = [...boton.closest("[data-fcard]").querySelectorAll(".concChk:checked")].map(c=>c.dataset.id);
+  if (!ids.length) return toast("Selecciona al menos un albarán para comparar.");
+  boton.disabled = true;
+  try {
+    const j = await apiRaw(`/api/facturas/${boton.dataset.id}/conciliacion-detalle?albaranes=${ids.join(",")}`);
+    const importe = new Intl.NumberFormat("es-ES",{style:"currency",currency:"EUR",maximumFractionDigits:4});
+    const notas = [
+      j.faltanDetalles ? "Faltan líneas de alguno de los documentos." : "",
+      j.ivaDistinto ? "Los documentos usan precios con distinto tratamiento de IVA." : "",
+      j.sinComparar ? `${j.sinComparar} partidas sin comparación por producto, unidad o datos insuficientes.` : "",
+    ].filter(Boolean);
+    modal("Diferencias de precio por línea", `<p class="mut">${esc(j.comparadas
+      ? `${j.comparadas} productos comparados por importe de línea tras descuentos y unidad.`
+      : "No hay líneas comparables en la selección.")}</p>
+      ${notas.map(n=>`<p class="mut">${esc(n)}</p>`).join("")}
+      ${j.filas.length ? `<div style="overflow:auto"><table class="table">
+        <thead><tr><th>Producto</th><th>Precio en albaranes</th><th>Precio en factura</th><th>Diferencia por unidad</th></tr></thead>
+        <tbody>${j.filas.map(f=>`<tr><td>${esc(f.producto)} · ${esc(f.unidad)}</td>
+          <td>${importe.format(f.precioAlbaranes)} <small>× ${num(f.cantidadAlbaranes)}</small></td><td>${importe.format(f.precioFactura)} <small>× ${num(f.cantidadFactura)}</small></td>
+          <td>${importe.format(f.diferencia)}</td></tr>`).join("")}</tbody></table></div>`
+        : j.comparadas ? "<p>Las líneas comparadas tienen el mismo precio.</p>" : ""}`);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+async function concGestionarAbono(id) {
+  try {
+    const j = await apiRaw(`/api/facturas/${id}/abono-factura`);
+    const ov = modal("Factura a la que aplica el abono", `
+      <label>Factura del mismo proveedor, titular y local
+        <select class="input" data-factura-abono>
+          <option value="">Sin vincular</option>
+          ${j.vinculada && !j.candidatas.some(f=>f.id===j.vinculada)
+            ? `<option selected disabled>Vínculo actual #${j.vinculada} · factura no disponible</option>` : ""}
+          ${j.candidatas.map(f=>`<option value="${f.id}" ${f.id===j.vinculada ? "selected" : ""}>
+            ${esc(f.numero_factura || "#"+f.id)} · ${esc(fechaCorta(f.fecha) || "Sin fecha")} · ${esc(eur2(f.total))}
+          </option>`).join("")}
+        </select>
+      </label>
+      <div class="actions"><button class="btn primary" data-guardar-abono>Guardar vínculo</button></div>
+      <p class="mut" data-error-abono></p>`);
+    const select = ov.querySelector("[data-factura-abono]");
+    const guardar = ov.querySelector("[data-guardar-abono]");
+    guardar.disabled = select.selectedOptions[0]?.disabled === true;
+    select.onchange = () => { guardar.disabled = false; };
+    guardar.onclick = async () => {
+      guardar.disabled = true;
+      try {
+        await apiSend("PUT", `/api/facturas/${id}/abono-factura`, {facturaId:select.value ? Number(select.value) : null});
+        ov.remove();
+        await refrescarConciliacion();
+      } catch (error) {
+        ov.querySelector("[data-error-abono]").textContent = error.message;
+        guardar.disabled = false;
+      }
+    };
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 /**
@@ -12228,7 +12893,7 @@ async function loadProductos() {
     if (q === "noprod") return dicNoEsProducto(clave, desc, fila);
     if (q === "otro") return dicElegir(clave, desc, fila);
     if (q === "nuevo") {
-      const nombre = prompt("¿Cómo se llama este producto?", b.getAttribute("data-nombre") || desc);
+      const nombre = await promptModal("Nuevo producto", {valor:b.getAttribute("data-nombre") || desc,ok:"Crear producto"});
       if (nombre && nombre.trim()) dicGuardar({ clave, descripcion: desc, nombre_nuevo: nombre.trim() }, fila);
     }
   });
@@ -12510,12 +13175,21 @@ function compCantidadCelda(g) {
   return `${esc(num(l.cantidad))} ${esc(l.unidad || '')}<div class="t2">${g.veces > 1 ? 'Última compra · ' : ''}${l.dudosa ? 'Lectura por revisar' : !l.unidad ? 'Unidad sin indicar' : 'Sin sumar medidas distintas'}</div>`;
 }
 function compPrecioCelda(g) {
-  if (g.ultimoPrecio != null) return esc(compPrecioUnidad(g.ultimoPrecio, g.unidad)) + compChipPrecio(g);
+  if (g.ultimoPrecio != null) return esc(compPrecioUnidad(g.ultimoPrecio, g.unidad)) + compChipPrecio(g)+
+    (USER?.rol==="direccion" && g.clave && !g.clave.startsWith("p:") ? ` <button class="linkbtn" data-act="comp-umbral" data-clave="${esc(g.clave)}">Umbral</button>`:"");
   const l = g.ultimaLectura;
   if (l?.precio == null) return '<span class="mut">Sin precio fiable</span>';
   return `${esc(compPrecioUnidad(l.precio, l.unidad))}<div class="t2">Última compra${l.dudosa ? ' · revisar lectura' : ' · sin comparar'}</div>`;
 }
 
+async function compUmbral(clave) {
+  try {
+    const url="/api/facturas/umbral-producto";
+    const j=await apiRaw(url+"?"+new URLSearchParams({clave}));
+    editorSeguimiento("Alerta de subida de precio",`<label>Avisar si supera (%) <input name="margen" type="number" min="0" max="1000" step="0.1" value="${esc(j.margen??"")}"></label><p class="mut">Déjalo en blanco para usar el umbral general.</p>`,
+      ({margen})=>apiSend("PUT",url,{clave,margen:margen===""?null:Number(margen)}));
+  }catch(e){toast(e.message);}
+}
 function compChipPrecio(g) {
   if (Number(g.dudosas) > 0 || !g.unidad) return ' <span class="pill warn" style="font-size:10px">Revisar unidad y lectura</span>';
   if (g.precioNormal == null || g.ultimoPrecio == null || g.precioNormal <= 0) return "";
@@ -13395,7 +14069,19 @@ async function fac303() {
   catch (e) { FAC303.error = e.message; }
   const v = document.getElementById("view"); if (v) v.innerHTML = renderFacturasConfig();
 }
-async function facPago(id) { try { await apiSend("PATCH", "/api/facturas/" + encodeURIComponent(id) + "/pago"); toast("Estado de pago actualizado"); facRefresh({mantenerRevision:true}); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
+async function facPago(id, documento, cerrar) {
+  const f=documento||FAC_LIST.find(x=>String(x.id)===String(id));
+  if(!f){toast('Documento no encontrado');return;}
+  const pagado=!Number(f.pagado);
+  const datos=pagado?await facDatosPago('Registrar pago'):{};
+  if(datos===null || (!pagado && !await confirmModal('¿Marcar este documento como pendiente?',{ok:'Marcar pendiente'}))) return;
+  try {
+    await apiSend('PATCH','/api/facturas/'+encodeURIComponent(id)+'/pago',{pagado,...datos});
+    cerrar?.();
+    toast('Estado de pago actualizado');
+    facRefresh({mantenerRevision:true});
+  } catch(e){if(e.message!=='noauth')toast('Error: '+e.message);}
+}
 
 // Señales de revisión: cero es un importe válido; una sugerencia aún debe confirmarse.
 function facCamposRevision(p, localConfirmado = false) {
@@ -19368,6 +20054,9 @@ document.addEventListener("click", (e) => {
   else if (act === "inv-linea-plus") invPedStep(t.getAttribute("data-id"), 1);
   else if (act === "inv-linea-del") invDelLinea(t.getAttribute("data-id"));
   else if (act === "inv-guardar-pedido") invGuardarPedido();
+  else if (act === "inv-pdf-pedido") invPdfPedido(t.dataset.id);
+  else if (act === "inv-recibir-pedido") invRecibirPedido(t.dataset.id);
+  else if (act === "inv-mensual") loadInvMensual();
   else if (act === "inv-aprobar-pedido") invCambiarEstadoPedido("APPROVED", "Aprobar pedido");
   else if (act === "inv-cancelar-pedido") invCambiarEstadoPedido("CANCELLED", "Cancelar pedido");
   else if (act === "inv-nuevo-prod") invNuevoProducto();
@@ -19481,8 +20170,17 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-paginas-seleccion") facPaginasSeleccion();
   else if (act === "fac-recepcion-ver-espera") {
     FAC_RECEPCIONES_ESPERA=!FAC_RECEPCIONES_ESPERA;
+    FAC_RECEPCIONES_NIF=false;
     facCargarRecepciones();
   }
+  else if (act === "fac-recepcion-ver-nif") {
+    FAC_RECEPCIONES_NIF=!FAC_RECEPCIONES_NIF;
+    FAC_RECEPCIONES_ESPERA=false;
+    facCargarRecepciones();
+  }
+  else if (act === "fac-incidencia-recepcion") facIncidenciaEntrega({recepcion_id:Number(t.dataset.id)},{proveedor:t.dataset.proveedor});
+  else if (act === "fac-compra-seguimiento") facCompraSeguimiento(t.dataset.id);
+  else if (act === "fac-gestionar-incidencia") gestionarIncidencia(Number(t.dataset.id));
   else if (act === "fac-recepcion-revision") facRevisionRecepcion(t.getAttribute("data-id"));
   else if (act === "fac-recepcion-reintentar") facReintentarRecepcion(t.getAttribute("data-id"));
   else if (act === "fac-tab") facTab(t.getAttribute("data-tab"));
@@ -19525,6 +20223,7 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-dup-revisar") facDupRevisar(t.getAttribute("data-id"));
   else if (act === "fac-dup") facDupResolver(t.getAttribute("data-id"), t.getAttribute("data-accion"));
   else if (act === "fac-ir-cats") facTab("config", true);
+  else if (act === "comp-umbral") compUmbral(t.dataset.clave);
   else if (act === "comp-unidad") comprasHistorial(t.getAttribute("data-clave"), t.getAttribute("data-nombre"), true);
   else if (act === "comp-producto") comprasHistorial(t.getAttribute("data-clave"), t.getAttribute("data-nombre"));
   else if (act === "fac-sel-resumen") facSelResumen();

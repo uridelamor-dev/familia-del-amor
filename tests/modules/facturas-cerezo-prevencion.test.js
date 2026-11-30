@@ -32,7 +32,7 @@ test('vencimiento diciembre prevalece sobre condiciones de contado y regla de em
   const v=calcularVencimiento({fecha,vencimientoLeido:vto,condiciones:{dias:0}});
   assert.equal(v.vencimiento,vto);assert.equal(v.origen,'factura');
   const p=planPagoEmpresa({fecha,tipo:'factura',empresa:'Pilar Ayllón Torres',proveedor:'Cerezo',vencimiento:vto,vencimiento_origen:'factura'},[],'2026-11-17');
-  assert.equal(p.vencimiento,vto);assert.equal(p.pagado,0);
+  assert.equal(p.vencimiento,vto);assert.equal(p.automatico,0);
  }
 });
 test('segunda lectura detecta vencimiento distinto o fecha omitida sin adivinarla',()=>{

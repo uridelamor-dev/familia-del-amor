@@ -109,9 +109,9 @@ function diaLegible(iso) {
   return `${d} ${MES_CORTO[m - 1] || ""}`.trim();
 }
 
-export function estadoPago({ vencimiento, pagado, fecha, pago_automatico } = {}, hoy) {
-  if (pagado) return { estado: "pagada", orden: 5, dias: null, texto: Number(pago_automatico) ? "Pagada · automática" : "Pagada" };
-  if (Number(pago_automatico) && esISO(vencimiento)) return {estado:"automatico", orden:3, dias:diasHasta(hoy,vencimiento), texto:`Pago automático · ${diaLegible(vencimiento)}`, pista:"Se registra como pagada al llegar la fecha, según la regla de la empresa; no requiere confirmación."};
+export function estadoPago({ vencimiento, pagado, pago_automatico, pago_revision } = {}, hoy) {
+  if (pago_revision) return { estado: "revision_pago", orden: 4, dias: null, texto: "Pago por verificar", pista: pago_revision };
+  if (Number(pagado)) return { estado: "pagada", orden: 5, dias: null, texto: "Pagada" };
   if (!esISO(vencimiento)) {
     return { estado: "sin_fecha", orden: 4, dias: null,
       texto: "Sin fecha de pago", pista: "No sabemos cuándo vence: ponle condiciones al proveedor o míralo en el papel." };
@@ -119,7 +119,7 @@ export function estadoPago({ vencimiento, pagado, fecha, pago_automatico } = {},
   const d = diasHasta(hoy, vencimiento);
   if (d == null) return { estado: "sin_fecha", orden: 4, dias: null, texto: "Sin fecha de pago" };
   if (d < 0) return { estado: "vencida", orden: 0, dias: d, texto: `Vencida hace ${-d} ${-d === 1 ? "día" : "días"}` };
-  if (d === 0) return { estado: "hoy", orden: 1, dias: 0, texto: "Vence hoy" };
+  if (d === 0) return { estado: "hoy", orden: 1, dias: 0, texto: Number(pago_automatico) ? "Domiciliación prevista hoy" : "Vence hoy" };
   if (d <= 7) return { estado: "semana", orden: 2, dias: d, texto: `Vence en ${d} ${d === 1 ? "día" : "días"}` };
   return { estado: "proxima", orden: 3, dias: d, texto: `Vence el ${diaLegible(vencimiento)}` };
 }
@@ -245,7 +245,7 @@ export function vencimientoManualValido(valor) {
 
 /** Una fecha individual válida (leída o revisada manualmente) no se recalcula. */
 export function vencimientoFijado(f = {}) {
-  return ['factura', 'manual'].includes(f.vencimiento_origen)
+  return ['factura', 'manual', 'documento'].includes(f.vencimiento_origen)
     && !!f.vencimiento && vencimientoManualValido(f.vencimiento);
 }
 

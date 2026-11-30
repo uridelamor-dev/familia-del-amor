@@ -1,3 +1,4 @@
+import { ES_MERCANCIA_SQL } from '../../src/modules/facturas/catalogo-precios.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -10,7 +11,7 @@ const inicio=server.indexOf('app.get("/api/inventario/proveedores/:id/catalogo"'
 const bloque=server.slice(inicio,server.indexOf('app.post("/api/inventario/productos/lote"',inicio));
 const consulta=/const filas = await dbAll\(\s*(`[^`]+`)/.exec(bloque)?.[1];
 assert.ok(consulta,'consulta del catálogo disponible');
-const sql=vm.runInNewContext(consulta,{restringido:false,ALBARAN_YA_CONTADO:'FALSE'});
+const sql=vm.runInNewContext(consulta,{restringido:false,ALBARAN_YA_CONTADO:'FALSE',ES_MERCANCIA_SQL});
 
 test('catálogo excluye servicios descartados, conserva mercancía y no borra el detalle',async t=>{
  if(!await disponible())return t.skip(motivoSalto());
@@ -30,6 +31,7 @@ test('catálogo excluye servicios descartados, conserva mercancía y no borra el
    (4,1,'cafe','Café','kg'),
    (5,1,'agua','Agua','L'),
    (6,1,'pan','Pan','ud')`);
+  await db.raw("ALTER TABLE factura_lineas ADD COLUMN catalogo JSONB");
   await db.raw("INSERT INTO productos_canonicos VALUES(10,'Café canónico'),(11,'Servicio antiguo')");
   await db.raw(`INSERT INTO producto_alias VALUES
    ('agedi',NULL,TRUE),('aie',11,TRUE),('cafe',10,FALSE),('agua',NULL,FALSE),('pan',NULL,NULL)`);

@@ -123,7 +123,7 @@ describe("cableado", () => {
     // proveedor. Mezclarlos daría avisos que no se pueden accionar.
     const fn = facturas.slice(facturas.indexOf("async function referenciasDeProveedor"), facturas.indexOf("async function referenciasDeProveedor") + 1400);
     assert.match(fn, /LOWER\(f\.proveedor\) = LOWER\(\?\)|f\.proveedor/);
-    assert.match(fn, /precio_unitario/);
+    assert.match(fn, /PRECIO_NETO_SQL/);
   });
 
   test("el aviso se guarda con los demás de la factura, no en un sitio nuevo", () => {

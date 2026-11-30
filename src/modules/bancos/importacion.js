@@ -59,9 +59,28 @@ export function normalizarExtracto(texto,mapa) {
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 export function propuestas(m, facturas) {
  if(Number(m.importe)>=0)return [];
- return facturas.filter(f=>f.empresa===m.empresa&&f.tipo!=='albaran'&&f.dup_estado!=='duda'&&!f.dup_de&&Math.round(Number(f.total)*100)===-Number(m.importe))
+ return facturas.filter(f=>f.empresa===m.empresa&&f.tipo!=='albaran'&&!['duda','duplicado'].includes(f.dup_estado)&&!f.reservada&&!f.dup_de&&f.pago_origen!=='banco'&&f.pago_medio!=='efectivo'&&
+  (f.tipo!=='ticket'||Math.abs(Date.parse(m.fecha)-Date.parse(f.fecha))<=3*86400000)&&Math.round(Number(f.total)*100)===-Number(m.importe))
  .map(f=>{const texto=norm(m.concepto),numero=norm(f.numero_factura),nif=norm(f.nif),prov=norm(f.proveedor);
  const referencia=numero.length>=4&&texto.includes(numero),proveedor=(nif.length>=8&&texto.includes(nif))||(prov.length>=6&&texto.includes(prov));
  return {...f,motivo:referencia?'Coinciden importe y número de factura':proveedor?'Coinciden importe y proveedor':'Solo coincide el importe',puntuacion:referencia?3:proveedor?2:1};})
  .sort((a,b)=>b.puntuacion-a.puntuacion).slice(0,10);
+}
+
+export function gruposRecibo(m,facturas) {
+ const objetivo=-Number(m.importe), texto=norm(m.concepto), fecha=Date.parse(m.fecha);
+ if (!(objetivo>0) || !Number.isFinite(fecha)) return [];
+ const grupos=new Map();
+ for (const f of facturas) {
+  if (f.empresa!==m.empresa || f.tipo!=="factura" || f.dup_estado==="duda" || f.dup_estado==="duplicado" || f.reservada || f.dup_de
+      || !(Number(f.total)>0) || f.pago_origen==="banco" || f.pago_medio==="efectivo") continue;
+  const proveedor=norm(f.proveedor).replace(/(?:SLU|SAU|SL|SA)$/,""), nif=norm(f.nif), vence=Date.parse(f.vencimiento);
+  const coincide=nif.length>=8&&texto.includes(nif) || proveedor.length>=6&&texto.includes(proveedor);
+  if (!coincide || !Number.isFinite(vence) || Math.abs(fecha-vence)>3*86400000) continue;
+  const k=JSON.stringify([nif||proveedor,f.vencimiento]);
+  if(!grupos.has(k))grupos.set(k,[]);
+  grupos.get(k).push(f);
+ }
+ return [...grupos.values()].filter(fs=>fs.length>1&&fs.reduce((s,f)=>s+Math.round(Number(f.total)*100),0)===objetivo)
+  .map(fs=>({ids:fs.map(f=>f.id),proveedor:fs[0].proveedor,importe:objetivo/100,motivo:"Proveedor y total del recibo coinciden"}));
 }

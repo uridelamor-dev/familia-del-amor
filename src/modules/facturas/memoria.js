@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {normalizarTexto, normalizarNif} from './asignacion.js';
-import {nifValido} from './emisor.js';
+import {esNifPropio,nifValido,normNif} from './emisor.js';
 
 export const PREFIJO_MEMORIA='contabilidad_local_';
 export function prepararReglaLocal(f,locales,autor){
@@ -51,8 +51,14 @@ export function registrarMemoria(app,{auth,dbAll,dbGet,dbRun,global,locales}){
    if(!anterior||JSON.stringify(anterior)!==revision)return res.status(409).json({error:'La regla cambió. Actualiza la lista.'});
    const existe=await dbGet('SELECT proveedor FROM facturas WHERE proveedor=? LIMIT 1',[proveedor]);
    if(!existe)throw Error('Ese proveedor ya no existe. Actualiza la lista.');
-   const nif=normalizarNif(req.body.nif);
+   const nif=normNif(req.body.nif);
+   if(nif&&esNifPropio(nif,await locales()))throw Error('Ese NIF pertenece a un titular propio.');
    if(nif&&!nifValido(nif))throw Error('Revisa el CIF. Puedes dejarlo vacío si no está confirmado.');
+   if (nif) {
+    const candidatos=await dbAll('SELECT clave,nif,proveedor FROM facturas_proveedor_alias WHERE nif IS NOT NULL');
+    const otro=candidatos.find(f=>f.clave!==clave&&normNif(f.nif)===nif&&normalizarTexto(f.proveedor)!==normalizarTexto(proveedor));
+    if (otro) throw Error(`Ese NIF ya está asociado a «${otro.proveedor}». Revisa si las fichas deben unirse.`);
+   }
    const updated=await dbRun("UPDATE facturas_proveedor_alias SET proveedor=?,nif=?,autor=?,creado_en=? WHERE clave=? AND proveedor=? AND COALESCE(nif,'')=? AND autor IS NOT DISTINCT FROM ? AND creado_en IS NOT DISTINCT FROM ? RETURNING clave",[proveedor,nif||null,req.user.nombre||req.user.username,new Date().toISOString(),clave,anterior.proveedor,anterior.nif||'',anterior.autor,anterior.creado_en]);
    if(!updated)return res.status(409).json({error:'La regla cambió. Actualiza la lista.'});
    res.json({ok:true});

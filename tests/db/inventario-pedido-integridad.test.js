@@ -20,7 +20,7 @@ test('pedido real: incompleto bloqueado, fallo intermedio revierte y repetición
  await db.raw('INSERT INTO inv_lineas(sesion_id,producto_id,cantidad) VALUES(1,1,0)');
  let handler,fallar=false,n=0;
  const fuente=readFileSync('server.js','utf8');const a=fuente.indexOf('app.post("/api/inventario/pedido",');const b=fuente.indexOf('// 8) Pedidos',a);
- const context={app:{post:(_p,_auth,fn)=>handler=fn},requireAuth:()=>{},INV_ROLES:[],pool:{connect:async()=>({release(){},query:async(s,p)=>{if(fallar&&s.startsWith('INSERT INTO inv_pedido_lineas')&&++n===2)throw new Error('corte simulado');return db.raw(s,p);}})},toPositional:s=>{let i=0;return s.replace(/\?/g,()=>`$${++i}`);},puedeAccederLocal:(req,l)=>l==='A',invConstruirRevision:construirRevision,invLineasPedido:lineasPropuestaPedido,hoyMMDD:()=> '09-30'};
+ const context={app:{post:(_p,_auth,fn)=>handler=fn},requireAuth:()=>{},INV_ROLES:[],pool:{connect:async()=>({release(){},query:async(s,p)=>{if(fallar&&s.startsWith('INSERT INTO inv_pedido_lineas')&&++n===2)throw new Error('corte simulado');return db.raw(s,p);}})},toPositional:s=>{let i=0;return s.replace(/\?/g,()=>`$${++i}`);},puedeAccederLocal:(req,l)=>l==='A',invConstruirRevision:construirRevision,invLineasPedido:lineasPropuestaPedido,hoyMMDD:()=> '09-30',instanteMadrid:()=>({fecha:'2026-09-30'})};
  vm.runInNewContext(fuente.slice(a,b),context);
  const llamar=async()=>{let status=200,data;await handler({body:{sesion_id:1},user:{username:'prueba'}},{status(s){status=s;return this;},json(j){data=j;return this;}});return {status,data};};
  assert.equal((await llamar()).status,409);assert.equal((await db.get('SELECT COUNT(*)::int n FROM inv_pedidos')).n,0);

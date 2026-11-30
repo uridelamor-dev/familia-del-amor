@@ -4,10 +4,11 @@ export const FICHA_COMERCIAL_SCHEMA = `CREATE TABLE IF NOT EXISTS facturas_prove
  actualizado TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`;
 export function validarFichaComercial(body) {
- const campos = ['razon_social','direccion','contacto_comercial','telefono_comercial','email_comercial','contacto_administracion','telefono_administracion','email_administracion','contacto_reparto','telefono_reparto','email_reparto','notas'];
+ const campos = ['razon_social','direccion','contacto_comercial','telefono_comercial','email_comercial','contacto_administracion','telefono_administracion','email_administracion','contacto_reparto','telefono_reparto','email_reparto','contacto_pedidos','telefono_pedidos','email_pedidos','canal_pedidos','notas'];
  const datos = {};
  for(const campo of campos) { const v=body[campo]??''; if(typeof v!=='string'||v.length>2000) throw new Error('Revisa el campo '+campo); datos[campo]=v.trim(); }
  for(const campo of campos.filter(c=>c.startsWith('email_'))) if(datos[campo]&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(datos[campo])) throw new Error('Revisa el correo de contacto');
+ if(datos.canal_pedidos&&!['email','whatsapp'].includes(datos.canal_pedidos))throw new Error('Canal de pedidos no válido');
  if(!Array.isArray(body.condiciones)||body.condiciones.length>30) throw new Error('Revisa los locales del proveedor');
  const vistos=new Set();
  datos.condiciones=body.condiciones.map(c=>{

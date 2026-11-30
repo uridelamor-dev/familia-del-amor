@@ -11,7 +11,7 @@ async function continuar(paginas,cola=[],cursor='50') {
  let botones=[];
  const ctx=vm.createContext({
   CURRENT:'facturas',FAC_RECEPCIONES_ANTES:null,FAC_RECEPCIONES_ESPERA:false,
-  facRevisionQS:()=>'',toast:mensaje=>acciones.push(mensaje),
+  facFiltroColaRecepcion:()=>({}),facRevisionQS:()=>'',toast:mensaje=>acciones.push(mensaje),
   document:{querySelector:()=>null,querySelectorAll:()=>botones},
   facCargarRecepciones:async (antes,modo)=>{
    acciones.push([antes,modo]);

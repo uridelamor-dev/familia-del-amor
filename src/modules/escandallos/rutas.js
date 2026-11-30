@@ -1,3 +1,4 @@
+import { PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "../facturas/catalogo-precios.js";
 import {validarReceta,calcularReceta} from './coste.js';
 
 // Dependencias explícitas: consultas, autenticación y ámbito conservan las reglas del panel.
@@ -15,13 +16,14 @@ export function registrarEscandallos(app, {auth,scope,dbAll,dbGet,pool,albaranCo
     // La última compra válida del MISMO proveedor y formato. No sustituir kg por cajas.
     return dbAll(`SELECT DISTINCT ON (l.clave,f.proveedor,l.unidad)
       l.clave,f.proveedor,l.unidad AS unidad_compra,l.descripcion AS nombre,
-      (l.importe/l.cantidad)::float AS precio,f.fecha,f.id AS factura_id
+      COALESCE((${PRECIO_NETO_SQL}),CASE WHEN NOT COALESCE(f.lineas_iva_incluido,FALSE) THEN l.importe/l.cantidad END)::float AS precio,f.fecha,f.id AS factura_id
       FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
       WHERE f.local = ANY(?) AND f.fecha <= ? AND f.fecha ~ '^\\d{4}-\\d{2}-\\d{2}$'
         AND COALESCE(f.dup_estado,'') <> 'duda' AND NOT l.dudosa
         AND COALESCE(f.tipo,'factura') IN ('factura','albaran','ticket')
         AND COALESCE(l.clave,'') <> '' AND COALESCE(f.proveedor,'') <> '' AND COALESCE(l.unidad,'') <> ''
-        AND l.cantidad > 0 AND l.importe > 0
+        AND l.cantidad > 0 AND l.importe > 0 AND ${ES_MERCANCIA_SQL}
+        AND (NOT COALESCE(f.lineas_iva_incluido,FALSE) OR (${PRECIO_NETO_SQL}) IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM producto_alias a WHERE a.clave=l.clave AND a.descartado)
         AND NOT ${albaranContado}
         ${claves?'AND l.clave = ANY(?)':'AND l.descripcion ILIKE ?'}

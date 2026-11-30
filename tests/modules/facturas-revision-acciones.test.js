@@ -35,7 +35,7 @@ test('sincronización de Sheets no invalida deshacer',async()=>{
  await deshacerRevision(a.q,{token,autor:'Ana',puedeAcceder:()=>true});assert.equal(a.updates,1);
 });
 test('aprendizaje requiere NIF válido y no reemplaza identidades en conflicto',async()=>{
- for(const [nif,existentes,esperado] of [['B12345678',[],false],['B12345674',[{proveedor:'Otro'}],false],['B12345674',[],true]]) {
+ for(const [nif,existentes,esperado] of [['B12345678',[],false],['B12345674',[{proveedor:'Otro',nif:'ES-B12345674'}],false],['B12345674',[],true]]) {
   let escrituras=0;
   const q=async(sql)=>{if(sql.startsWith('INSERT'))escrituras++;return {rows:sql.startsWith('SELECT proveedor')?existentes:[]};};
   assert.equal(await recordarProveedorRevision(q,{proveedor:'Mera',nif,total:121,fecha:'2026-11-04'},'Ana'),esperado);

@@ -195,10 +195,11 @@ describe("el servidor no cobra dos veces ni paga lo que no toca", () => {
   const server = readFileSync(new URL("../../server.js", import.meta.url), "utf8");
   const pagos = server.slice(server.indexOf('app.get("/api/facturas/pagos"'), server.indexOf('app.put("/api/facturas/proveedor-pago"'));
 
-  test("los albaranes quedan fuera de los pagos", () => {
+  test("la previsión aplica la elegibilidad por documento", () => {
     // Son la entrega, no el pago: su importe ya va en la factura que los agrupa. Meterlos
     // aquí sería pagar dos veces lo mismo.
-    assert.match(pagos, /SIN_ALBARANES/);
+    assert.match(pagos, /const cobertura = coberturaAlbaranesPagados\(f,/);
+    assert.match(pagos, /f.en_prevision = !cobertura && cargoPrevisible\(f,c\)/);
   });
 
   test("y las dudosas también, mientras no se decida si están repetidas", () => {
@@ -206,7 +207,7 @@ describe("el servidor no cobra dos veces ni paga lo que no toca", () => {
   });
 
   test("solo lo que está sin pagar", () => {
-    assert.match(pagos, /COALESCE\(pagado,0\) = 0/);
+    assert.match(pagos, /if\(f.en_prevision\) filas.push\(f\)/);
   });
 
   test("la fecha de hoy es la de MADRID, no la de UTC", () => {
@@ -217,7 +218,7 @@ describe("el servidor no cobra dos veces ni paga lo que no toca", () => {
 
   test("al cambiar las condiciones NO se pisa la fecha que traía el papel", () => {
     const put = server.slice(server.indexOf('app.put("/api/facturas/proveedor-pago"'), server.indexOf('// Ficha de un proveedor'));
-    assert.match(put, /COALESCE\(vencimiento_origen,''\) NOT IN \('factura','manual'\)/);
+    assert.match(put, /COALESCE\(vencimiento_origen,''\) NOT IN \('factura','manual','documento'\)/);
     assert.match(put, /COALESCE\(pagado,0\) = 0/, "una factura ya pagada no cambia de vencimiento");
   });
 
@@ -238,7 +239,7 @@ describe("la factura trae su vencimiento cuando lo lleva escrito", () => {
   });
   test("y al guardar se calcula con lo pactado si el papel no dice nada", () => {
     // Con la empresa: el mismo proveedor puede tener condiciones distintas en cada una.
-    assert.match(facturas, /calcularVencimiento\(\{[\s\S]{0,300}condicionesDePago\(dbGet, datos\.proveedor, empresa\)/);
+    assert.match(facturas, /const condicion = await condicionesDePago\(dbGet, datos\.proveedor, empresa\)/);
   });
 });
 

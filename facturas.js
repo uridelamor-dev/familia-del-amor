@@ -1,3 +1,4 @@
+import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
 import {planRelectura,ampliacionesDocumento,instruccionesFoco,orientarImagenLectura} from './src/modules/facturas/lectura-dirigida.js';
 import {pistasFormato,instruccionesFormato,instruccionesPlantillaProveedor} from './src/modules/facturas/memoria-formato.js';
@@ -14,8 +15,8 @@ import { completarNifConocido } from './src/modules/facturas/nif-conocido.js';
 import {guardarIvaLeido} from './src/modules/facturas/iva.js';
 import {sincronizarArchivo,reintentarArchivos} from './src/modules/facturas/drive-sync.js';
 import {esAdjuntoDecorativo,tipoInformativo} from './src/modules/facturas/clasificacion.js';
-import {pagoPorEmpresa} from './src/modules/facturas/pago-empresa.js';
-import { carpetaDocumento, nombreArchivo, moverVerificado } from "./src/modules/facturas/archivo-drive.js";
+import {condicionPagoProveedor, periodoPago} from './src/modules/facturas/pago-empresa.js';
+import { carpetaDocumento, carpetaDrive, claveCarpetaDrive, empresaDrive, nombreArchivo, moverVerificado, ALIAS_NOMBRE_DRIVE, extensionArchivoDrive, renombrarArchivoDrive, idArchivoDrive } from "./src/modules/facturas/archivo-drive.js";
 import { sincronizarAnuales as sincronizarAnualesBase, archivarHistoricos } from "./src/modules/facturas/sheets-anuales.js";
 import { fetchFactura as fetch } from "./src/modules/facturas/red.js";
 import { canalFactura } from "./src/modules/facturas/recepcion.js";
@@ -27,6 +28,7 @@ import { claveProveedor, seLeenLineas, nombreCanonico } from "./src/modules/fact
 import { buscarParecida, resumenMotivos } from "./src/modules/facturas/duplicados.js";
 import { corregirEmisorReceptor, nombresPropios, esNuestra, normNif } from "./src/modules/facturas/emisor.js";
 import { revisarCoherencia, textosDe } from "./src/modules/facturas/coherencia.js";
+import { leerReferenciasAlbaran, referenciasAlbaranValidas } from "./src/modules/facturas/referencias-albaran.js";
 import { extraerTextoPdf, bloqueTextoParaClaude } from "./src/modules/facturas/pdf-texto.js";
 import { pistasDeFecha, revisarFecha, contrastarFechaEmision } from "./src/modules/facturas/fecha-documento.js";
 import { VERSION_LINEAS } from "./src/modules/facturas/repaso.js";
@@ -84,6 +86,7 @@ markdown, con esta estructura exacta
   "periodo_facturado": "YYYY-MM o null",
   "vencimiento": "YYYY-MM-DD",
   "numero_factura": "string",
+  "referencias_albaran_literales": ["texto literal que identifica un albarán incluido en la factura"],
   "proveedor": "string",
   "nif_proveedor": "string",
   "evidencia_emisor": {"nombre_literal": "nombre del emisor copiado del original", "nif_literal": "NIF copiado o null", "ubicacion_nif": "ubicación concreta del NIF del emisor o null"},
@@ -105,14 +108,16 @@ markdown, con esta estructura exacta
   "cobertura": {"documento_completo": true | false, "paginas_leidas": number, "numeracion_impresa": {"total": number, "visibles": [number]} | null, "detalle": "completo" | "sin_detalle" | "incompleto", "motivo_sin_detalle": "texto literal que explica un documento sin detalle, o null"},
   "zonas": [{"tipo":"cabecera", "pagina":1, "x":0, "y":0, "ancho":1, "alto":0.3}],
   "lineas": [
-    { "formato_literal":"contenido del envase literalmente impreso o null", "descripcion": "string", "cantidad": number, "bultos": number, "unidad": "string", "precio_unitario": number, "importe": number, "descuento_pct": number, "descuento_euros": number, "importe_neto": number, "lectura_dudosa": boolean }
+    { "codigo_proveedor": "referencia literal del artículo o null", "unidad_compra": "unidad de compra literal o null", "unidad_precio": "unidad del precio literal o null", "iva_pct": number, "ibee": number, "punto_verde": number, "clase_linea": "producto" | "cargo", "formato_literal":"contenido del envase literalmente impreso o null", "descripcion": "string", "cantidad": number, "bultos": number, "unidad": "string", "precio_unitario": number, "importe": number, "descuento_pct": number, "descuento_euros": number, "importe_neto": number, "lectura_dudosa": boolean }
   ]
 }
 ZONAS: tipo debe ser cabecera, totales o detalle. Coordenadas normalizadas 0–1 desde la esquina superior izquierda de la página completa; señala solo zonas visibles, con número real de página. Si no puedes ubicarlas, devuelve zonas:[]. No son nuevas páginas.
+CATÁLOGO: copia código de artículo, unidad de compra y unidad de precio de las columnas impresas. En descripción conserva el nombre y tamaño, y separa descuentos, IBEE y punto verde. Copia el IVA por línea solo si el tipo está acreditado en el papel. Porte, servicio logístico y envase retornable cobrados son cargos, no mercancía. Una tasa informativa queda en su campo y nunca suma otra vez.
 UNIDADES Y FORMATOS: distingue la cantidad de envases del contenido de cada envase y la unidad del precio. Un producto llamado 1 KG no demuestra que se facture por kilos. Copia formato_literal solo si el original imprime el contenido por caja/envase. No deduzcas tamaños por división del importe. Lee siempre encabezados y descuentos; importe_neto es el total después del descuento, no vuelvas a descontarlo.
 TIPO DE DOCUMENTO: manda el título principal literal, no las etiquetas de referencias. Un documento titulado «Factura» con un campo «Albarán» sigue siendo factura. Ejemplo DDI: título Factura, Número 7822113451 y Albarán 829464418: tipo="factura", numero_factura="7822113451"; 829464418 es sólo la entrega referenciada. Un albarán que menciona una factura mensual sigue siendo albarán. Un único título principal «ALBARÁN / FACTURA» es una factura; copia el título combinado literalmente. Si hay varias facturas independientes, identifica sus cabeceras por separado. Factura proforma y presupuesto son "otro", no factura fiscal. No clasifiques por tener IVA ni por el nombre del archivo. Si falta un título legible y no puedes distinguir el tipo, o hay títulos contradictorios/varios documentos, marca "tipo" en campos_dudosos; no resuelvas por intuición.
 NÚMERO DEL DOCUMENTO: numero_factura es también el número del albarán cuando tipo="albaran". Busca «Nº albarán», «Núm. albarán» o «Número de documento» y copia la referencia completa con sus barras, guiones y ceros. Ejemplo: Nº albarán 2026/47159 → numero_factura="2026/47159". No lo confundas con número de cliente, pedido o trazabilidad. Si no se ve, devuelve null y marca numero_factura en campos_dudosos; no inventes «s/n».
 ABONOS: copia el título literal de la cabecera en titulo_documento. Un documento titulado Abono o Nota de crédito reduce la compra: representa sus bases, cuotas, totales e importes de devolución con signo negativo aunque el papel imprima magnitudes positivas. No deduzcas un abono de una mención en concepto, forma de pago o referencia. Una factura rectificativa puede aumentar o reducir: si no es explícito, marca total como dudoso. Si el archivo contiene factura y abono con números distintos, no los mezcles: marca numero_factura y total como dudosos para separarlos.
+REFERENCIAS DE ENTREGA: solo para factura, copia las menciones literales a albaranes que se facturan aquí, p. ej. «Albarà M26/048188». Incluye la etiqueta y el número completo, en todos los folios. Excluye pedidos, referencias de pago, números de factura y albaranes que no forman parte de la factura. Si no se ven, devuelve [].
 DESGLOSE FISCAL: copia en iva_desglose cada base, tipo porcentual y cuota del resumen fiscal del documento, incluidos tipos cero. Si hay varios tipos, porcentaje_iva es null; base_imponible y cuota_iva son las sumas. Nunca uses un tipo medio ni deduzcas el reparto a partir del total. No mezcles recargo de equivalencia, retenciones ni otros impuestos con IVA. Copia sus importes en retencion, recargo_equivalencia y otros_cargos solo si aparecen expresamente; si no, null. Si no puedes identificar todas las bases con seguridad, devuelve iva_desglose: [].
 TOTAL DEL DOCUMENTO: lee el cuadro final de Totales, incluso si está separado del producto. El importe neto de una línea no es el total de la compra. Ejemplo Peix Ros: línea 81,00; cuadro Base 81,00, IVA 10% 8,10, Total 89,10 → base_imponible=81, cuota_iva=8.10, porcentaje_iva=10, total=89.10. No pongas IVA cero porque no aparezca junto al producto. Copia en evidencia_total la etiqueta literal, el importe_texto impreso y su ubicación; no presentes una columna Importe o Neto como Total. Si no se ve el cuadro final, deja los campos ausentes a null y marca la duda; un albarán puede estar sin valorar, pero no se inventa un total con sus líneas.
 QUIÉN EMITE Y QUIÉN RECIBE. Es el error más fácil de cometer y el más caro:
@@ -300,11 +305,11 @@ export async function referenciasDeProveedor(dbAll, proveedor, claves) {
   if (!dbAll || !proveedor || !lista.length) return new Map();
   try {
     const filas = await dbAll(
-      `SELECT l.clave, l.unidad, l.precio_unitario::float AS precio, f.fecha
+      `SELECT l.clave, l.unidad, (${PRECIO_NETO_SQL})::float AS precio, f.fecha
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         WHERE LOWER(f.proveedor) = LOWER(?) AND COALESCE(f.dup_estado,'') <> 'duda'
-          AND COALESCE(f.lineas_iva_incluido,FALSE)=FALSE
-          AND l.clave = ANY(?) AND l.precio_unitario IS NOT NULL AND l.dudosa = FALSE
+          AND ${ES_MERCANCIA_SQL}
+          AND l.clave = ANY(?) AND (${PRECIO_NETO_SQL}) IS NOT NULL AND l.dudosa = FALSE
           AND COALESCE(f.lineas_version,1) >= ${VERSION_LINEAS}
         ORDER BY f.fecha DESC LIMIT 2000`, [proveedor, lista]);
     const porClave = new Map();
@@ -314,10 +319,11 @@ export async function referenciasDeProveedor(dbAll, proveedor, claves) {
       if (!porClave.has(clave)) porClave.set(clave, []);
       porClave.get(clave).push(f.precio);
     }
+    const margenes = new Map((await dbAll("SELECT clave,margen FROM facturas_umbral_producto WHERE clave=ANY(?)",[lista])).map(r=>[r.clave,Number(r.margen)]));
     const out = new Map();
     for (const [clave, precios] of porClave) {
       const ref = precioReferencia(precios);
-      if (ref != null) out.set(clave, { precio: ref, compras: precios.length });
+      if (ref != null) out.set(clave, { precio: ref, compras: precios.length, margen:margenes.get(JSON.parse(clave)[0]) });
     }
     return out;
   } catch (e) {
@@ -346,7 +352,7 @@ export async function condicionesDePago(dbGet, proveedor, empresa = "") {
         ORDER BY (empresa <> '') DESC LIMIT 1`, [clave, String(empresa || "")]);
     return r ? { dias: r.dias, dia_pago: r.dia_pago, modo: r.modo || "dias",
       meses_despues: r.meses_despues, domiciliado: !!Number(r.domiciliado),
-      empresa: r.empresa || "", general: !r.empresa } : pagoPorEmpresa(empresa);
+      empresa: r.empresa || "", general: !r.empresa } : condicionPagoProveedor(proveedor,empresa);
   } catch { return null; }
 }
 
@@ -357,22 +363,28 @@ export async function guardarLineas(dbRun, facturaId, datos, ahora, extra = {}) 
   const lineas = normalizarLineas(datos.lineas, datos.tipo);
   const v = validarSuma(lineas, datos.base_imponible, datos.tipo, datos);
   const aviso = mensajeValidacion(v);
+  const crudas = Array.isArray(datos.lineas) ? datos.lineas : [];
+  for (const l of lineas) {
+    l.catalogo = datosCatalogo(crudas[l.orden] || {},l,v.iva_incluido);
+    l.descripcion = limpiarDescripcionCatalogo(l.descripcion);
+    l.clave = claveCatalogo(l.catalogo,datos.nif_proveedor,claveProducto(l.descripcion));
+  }
 
   // ¿Nos están cobrando algo más caro de lo normal? Se mira ANTES de guardar las líneas, que
   // es cuando las de esta factura todavía no ensucian su propia referencia.
-  const avisosPrecio = !v.iva_incluido && extra.referencias && extra.referencias.size
-    ? revisarPrecios(lineas.map((l) => ({ ...l, clave: claveProducto(l.descripcion) })), extra.referencias,
+  const avisosPrecio = extra.referencias && extra.referencias.size
+    ? revisarPrecios(lineas.filter(l=>l.catalogo.clase==="producto").map(l=>({...l,precio_unitario:l.catalogo.precio_neto})), extra.referencias,
       { proveedor: extra.proveedor || "" })
     : { avisos: [], total: 0, ocultos: 0 };
 
   for (const l of lineas) {
     await dbRun(
       `INSERT INTO factura_lineas (factura_id, orden, descripcion, cantidad, unidad, precio_unitario, importe,
-         precio_bruto, importe_bruto, descuento_pct, factor_unidad, dudosa, clave, creado_en, bultos, descuento_euros)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         precio_bruto, importe_bruto, descuento_pct, factor_unidad, dudosa, clave, creado_en, bultos, descuento_euros, catalogo)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [facturaId, l.orden, l.descripcion || "(sin descripción)", l.cantidad, l.unidad,
        l.precio_unitario, l.importe, l.precio_bruto, l.importe_bruto, l.descuento_pct,
-       l.factor_unidad ?? null, l.dudosa, claveProducto(l.descripcion), ahora, l.bultos, l.descuento_euros]);
+       l.factor_unidad ?? null, l.dudosa, l.clave, ahora, l.bultos, l.descuento_euros, JSON.stringify(l.catalogo)]);
   }
   // Queda escrito CON QUÉ VERSIÓN se leyó. Es lo que permite releer hacia atrás solo lo que
   // se leyó con la de antes, en vez de volver a pasar por el modelo facturas que ya están al
@@ -492,6 +504,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   // deterministe que existe de qué año hay escrito en el papel: los dígitos exactos que puso el
   // emisor. Es lo que permite decir «ese año no está en el documento» sin volver a leer nada.
   let pistasFechaOriginal = null, evidenciaAbono = null, paginasOriginal = null;
+  let referenciasPdf = [];
   if(isPdf)try{paginasOriginal=(await PDFDocument.load(buffer)).getPageCount();}catch{}
   let ampliaciones=[];
   if(plan)try{ampliaciones=await ampliacionesDocumento(imagenLectura,mimeType,plan);}catch{}
@@ -505,6 +518,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
       contenido.push({ type: "text", text: bloqueTextoParaClaude(capa.texto) });
       pistasFechaOriginal = pistasDeFecha(capa.texto);
       evidenciaAbono = pistasAbono(capa.texto);
+      referenciasPdf = leerReferenciasAlbaran(capa.texto);
       console.log(`[Facturas] PDF con capa de texto: ${capa.texto.length} caracteres extraídos del archivo`);
     } else {
       console.log(`[Facturas] PDF sin capa de texto aprovechable (${capa.motivo}): se lee solo la imagen`);
@@ -543,6 +557,10 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   if (evidenciaAbono) r.valor._evidenciaAbono = evidenciaAbono;
   if (r.recortado || response.stop_reason === "max_tokens") r.valor._lecturaIncompleta = true;
   if (tituloFacturaCombinado(r.valor.titulo_documento)) r.valor.tipo = 'factura';
+  const menciones = Array.isArray(r.valor.referencias_albaran_literales) ? r.valor.referencias_albaran_literales : [];
+  r.valor.referencias_albaranes = r.valor.tipo === "factura"
+    ? referenciasAlbaranValidas([...referenciasPdf, ...menciones.filter(v => typeof v === "string").flatMap(leerReferenciasAlbaran)])
+    : [];
   return r.valor;
 }
 
@@ -674,64 +692,22 @@ export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatos
 
 // ── Google Drive API (via fetch) ────────────────────────────────────────────
 
-async function driveHeaders(token) {
-  return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-}
-
-async function driveBuscar(token, query) {
-  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name)&spaces=drive`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  const data = await r.json();
-  if (data.error) throw new Error("Drive buscar: " + JSON.stringify(data.error));
-  return data.files || [];
-}
-
-async function driveCrearCarpeta(token, nombre, parentId) {
-  const body = {
-    name: nombre,
-    mimeType: "application/vnd.google-apps.folder",
-    ...(parentId ? { parents: [parentId] } : {})
-  };
-  const r = await fetch("https://www.googleapis.com/drive/v3/files", {
-    method: "POST",
-    headers: await driveHeaders(token),
-    body: JSON.stringify(body)
-  });
-  const data = await r.json();
-  if (data.error) throw new Error("Drive crear carpeta: " + JSON.stringify(data.error));
-  return data.id;
-}
-
-// Cache de promesas por clave "parentId|nombre" — evita race conditions y llamadas duplicadas
+// El bloqueo y la comparación de nombres son los mismos en todos los caminos de archivo.
 const _folderCache = new Map();
-
-/**
- * Busca la carpeta y, si no está, la crea.
- *
- * OJO CON LA RAÍZ. Sin `parentId` la búsqueda era «cualquier carpeta que se llame así», y eso
- * incluye las que están en «Compartido conmigo» y las huérfanas —las que no cuelgan de ninguna
- * parte porque alguien borró su carpeta madre—. Si la raíz resolvía a una de esas, TODA la
- * estructura colgaba de un sitio que no aparece en «Mi unidad»: los archivos se veían en la
- * página principal de Drive y en «Reciente», pero no había forma de llegar a ellos navegando.
- *
- * Por eso la raíz se ancla explícitamente a `root`, que es la primera pantalla de Mi unidad.
- */
-async function findOrCreateFolder(token, nombre, parentId = null) {
-  const cacheKey = `${parentId || "root"}|${nombre}`;
-  if (_folderCache.has(cacheKey)) return _folderCache.get(cacheKey);
-
-  const padre = parentId || "root";
-  const promise = (async () => {
-    const q = `name = '${nombre.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
-      + ` and '${padre}' in parents`;
-    const files = await driveBuscar(token, q);
-    if (files.length) return files[0].id;
-    return driveCrearCarpeta(token, nombre, padre);
-  })();
-
-  _folderCache.set(cacheKey, promise);
-  setTimeout(() => _folderCache.delete(cacheKey), 60000); // TTL 60s
-  return promise;
+async function findOrCreateFolder(token, nombre, parentId = 'root') {
+  const padre = parentId || 'root';
+  const clave = padre + '|' + claveCarpetaDrive(nombre);
+  if (_folderCache.has(clave)) return _folderCache.get(clave);
+  const encontrada = carpetaDrive(token,nombre,padre);
+  _folderCache.set(clave,encontrada);
+  try {
+    const id = await encontrada;
+    setTimeout(() => _folderCache.delete(clave),60000).unref();
+    return id;
+  } catch (error) {
+    _folderCache.delete(clave);
+    throw error;
+  }
 }
 
 async function driveSubirArchivo(token, folderId, filename, buffer, mimeType) {
@@ -895,7 +871,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   // 6. Subir archivo a Drive con nuevo formato de nombre
   const ext = mimeType === "application/pdf" ? ".pdf"
     : mimeType.startsWith("image/png") ? ".png" : ".jpg";
-  const driveFilename = nombreArchivo({...datos,local}, ext);
+  const driveFilename = nombreArchivo({...datos,local:localContable},ext,dbAll ? await dbAll(ALIAS_NOMBRE_DRIVE) : []);
   const driveFile = await driveSubirArchivo(token, mesId, driveFilename, buffer, mimeType);
   console.log(`[Facturas] Archivo subido: ${driveFile.url}`);
 
@@ -909,16 +885,21 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const enDuda = sospecha && sospecha.veredicto === "duda" ? sospecha : null;
   // Cuándo hay que pagarla: manda lo que ponga el papel y, si no dice nada, lo pactado con el
   // proveedor. Si no hay ninguna de las dos, se queda sin fecha — y eso se ve en «Pagos».
+  const condicion = await condicionesDePago(dbGet, datos.proveedor, empresa);
+  const periodo = periodoPago({...datos,empresa,creado_en:new Date().toISOString()});
+  const mes = periodo.mes;
+  const pagoRevision = datos.tipo==='factura' && condicion?.modo==='mensual' &&
+    /^\d{4}-\d{2}-0[1-5]$/.test(datos.fecha||'') && !datos.periodo_facturado
+    ? 'Factura del día 1 al 5 sin periodo acreditado' : null;
   const venc = calcularVencimiento({
-    fecha: datos.fecha, vencimientoLeido: datos.vencimiento,
-    // Con la EMPRESA: el mismo proveedor puede tener condiciones distintas en cada una.
-    condiciones: await condicionesDePago(dbGet, datos.proveedor, empresa),
+    fecha: datos.tipo==='factura' && condicion?.modo==='mensual' && mes ? mes+'-15' : datos.fecha,
+    vencimientoLeido: datos.vencimiento, condiciones: datos.tipo==='ticket' ? null : condicion,
   });
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal,
-      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, sheet_synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
+      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, sheet_synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
     [local, empresa, datos.tipo, datos.fecha, datos.numero_factura, datos.proveedor,
      datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, sheetId, fileHash, canal,
@@ -927,7 +908,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
      coher.avisos.length ? JSON.stringify(textosDe(coher.avisos)) : null,
      venc.vencimiento, venc.origen,
      datos._pistasFecha ? JSON.stringify(datos._pistasFecha) : null,
-     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento"]
+     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision, JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes))]
   );
   if (enDuda) console.warn(`[Facturas] posible duplicado de #${enDuda.contra.id}: ${resumenMotivos(enDuda.motivos)}`);
   const facturaId = ins?.id;
@@ -953,7 +934,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
         // si hoy cobra más. Se piden ANTES de guardar: si no, las líneas de esta factura ya
         // estarían dentro de su propia referencia y una subida se taparía a sí misma.
         const referencias = await referenciasDeProveedor(dbAll, datos.proveedor,
-          normalizarLineas(datos.lineas).map((l) => claveProducto(l.descripcion)));
+          normalizarLineas(datos.lineas).map(l=>claveCatalogo(datosCatalogo(datos.lineas[l.orden],l,false),datos.nif_proveedor,claveProducto(limpiarDescripcionCatalogo(l.descripcion)))));
         const r = await guardarLineas(dbRun, facturaId, datos, new Date().toISOString(),
           { referencias, proveedor: datos.proveedor });
         if (r.aviso) console.warn(`[Facturas] #${facturaId} detalle: ${r.aviso}`);
@@ -963,7 +944,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     }
   } catch (e) { console.error("[Facturas] no se pudo guardar el detalle:", e.message); }
 
-  await reubicarEnDrive({factura:{...datos,id:facturaId,empresa,local,drive_url:driveFile.url},getToken,dbGet,dbRun});
+  await reubicarEnDrive({factura:{...datos,id:facturaId,empresa,local,drive_url:driveFile.url},getToken,dbGet,dbRun,dbAll});
 
   // 9. Proyectar al Sheet (NO fatal). Si algo falla, queda sheet_synced=0 y lo recoge el reintento.
   try {
@@ -980,20 +961,17 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
 }
 
 // Nueva copia conjunta: nunca sobrescribir ni enviar a la papelera los originales.
-export async function archivarPaginasFactura(f,buffer,getToken){
+export async function archivarPaginasFactura(f,buffer,getToken,dbAll){
  const id=idDeDriveUrl(f.drive_url);if(!id)throw new Error('La factura no tiene original archivado');
  const token=await getToken();
  const meta=await (await fetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=parents`,{headers:{Authorization:`Bearer ${token}`}})).json();
  if(!meta.parents?.[0])throw new Error('No se pudo localizar la carpeta del original');
- return (await driveSubirArchivo(token,meta.parents[0],nombreArchivo(f,'.pdf'),buffer,'application/pdf')).url;
+ return (await driveSubirArchivo(token,meta.parents[0],nombreArchivo(f,'.pdf',dbAll ? await dbAll(ALIAS_NOMBRE_DRIVE) : []),buffer,'application/pdf')).url;
 }
 
 // ── Migración retroactiva a estructura Raíz→Empresa→Local→Mes ──────────────
 
-function extractDriveFileId(url) {
-  const m = (url || "").match(/(?:file\/d\/|id=)([a-zA-Z0-9_-]+)/);
-  return m ? m[1] : null;
-}
+const extractDriveFileId = idArchivoDrive;
 
 /**
  * Deja UNA factura en la carpeta que le toca por su empresa, su local y su mes.
@@ -1004,10 +982,10 @@ function extractDriveFileId(url) {
  *
  * Devuelve `{ movido, motivo }`. NUNCA lanza: mover un archivo no puede costar la corrección.
  */
-export async function reubicarEnDrive({ factura, getToken, dbGet, dbRun }) {
-  return sincronizarArchivo({dbGet,dbRun},factura.id,actual=>moverArchivoActual({factura:actual,getToken,dbGet,dbRun}));
+export async function reubicarEnDrive({ factura, getToken, dbGet, dbRun, dbAll }) {
+  return sincronizarArchivo({dbGet,dbRun},factura.id,actual=>moverArchivoActual({factura:actual,getToken,dbGet,dbRun,dbAll}));
 }
-async function moverArchivoActual({ factura, getToken, dbGet, dbRun }) {
+async function moverArchivoActual({ factura, getToken, dbGet, dbRun, dbAll }) {
   try {
     const fileId = extractDriveFileId(factura?.drive_url);
     if (!fileId) return { movido: false, motivo: "sin archivo en Drive" };
@@ -1026,9 +1004,17 @@ async function moverArchivoActual({ factura, getToken, dbGet, dbRun }) {
     const localContable = localRow?.local_contable || factura.local;
     const fechaDoc = factura.fecha ? new Date(factura.fecha + "T12:00:00") : new Date(factura.creado_en);
     const mesLabel = `${MESES_ES[fechaDoc.getMonth()]} ${fechaDoc.getFullYear()}`;
+    const alias = dbAll ? await dbAll(ALIAS_NOMBRE_DRIVE) : [];
+    const nombre = nombreArchivo({...factura,local:localContable},extensionArchivoDrive(meta.name),alias);
+    if (factura.drive_solo_nombre) {
+      const renombrado = await renombrarArchivoDrive(token,{dbRun},{id:factura.id,driveId:fileId,nuevo:nombre});
+      return renombrado ? {movido:true} : {movido:false,motivo:'ya estaba en su sitio'};
+    }
     const mesId = await carpetaDocumento(token,rootIdDe(cfgRaiz),{...factura,empresa,local:localContable},findOrCreateFolder);
-    const nombre = nombreArchivo({...factura,local:localContable},meta.name?.match(/\.[a-zA-Z0-9]+$/)?.[0] || '.pdf');
-    const movido = await moverVerificado(token,{dbRun},fileId,mesId,nombre);
+    const mismoPadre = meta.parents?.length === 1 && meta.parents[0] === mesId;
+    const movido = mismoPadre
+      ? await renombrarArchivoDrive(token,{dbRun},{id:factura.id,driveId:fileId,nuevo:nombre})
+      : await moverVerificado(token,{dbRun},fileId,mesId,nombre);
     if (!movido) return {movido:false,motivo:"ya estaba en su sitio"};
     console.log(`[Facturas] #${factura.id} movido a ${empresa}/${localContable}/${mesLabel}`);
     return { movido: true, carpeta: `${empresa}/${localContable}/${mesLabel}` };
@@ -1046,7 +1032,7 @@ export async function migrarEstructuraDrive({getToken,dbAll,dbGet,dbRun}) {
   for(const f of rows){
     // El mismo bloqueo y lectura actual que una corrección manual: la migración no puede
     // devolver el PDF a una carpeta antigua mientras alguien cambia el local.
-    const r=await reubicarEnDrive({factura:f,getToken,dbGet,dbRun});
+    const r=await reubicarEnDrive({factura:f,getToken,dbGet,dbRun,dbAll});
     if(r.movido)res.movidos++;
     else if(r.motivo==='ya estaba en su sitio'||r.motivo==='Factura eliminada')res.omitidos++;
     else res.errores.push(`#${f.id}: ${r.motivo||'Movimiento pendiente de verificar'}`);
@@ -1289,7 +1275,7 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
     await dbRun("INSERT INTO config (key, value, updated_at) VALUES ('drive_facturas_root_id', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at", [rootId]);
   }
 
-  const empresaId  = await findOrCreateFolder(token, empresa, rootId);
+  const empresaId  = await findOrCreateFolder(token, empresaDrive(empresa), rootId);
   const pendId     = await findOrCreateFolder(token, "_Por asignar", empresaId);
   const ext = mimeType === "application/pdf" ? ".pdf" : mimeType.startsWith("image/png") ? ".png" : ".jpg";
   const driveFile  = await driveSubirArchivo(token, pendId, buildDriveFilename(datos, ext), buffer, mimeType);
@@ -1297,15 +1283,15 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
   await dbRun(
     `INSERT INTO facturas_pendientes
       (empresa_detectada, nif_receptor, nombre_receptor, local_receptor, tipo, fecha, numero_factura, proveedor, nif,
-       concepto, base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, drive_file_id, file_hash, origen, lineas_json, periodo_facturado, iva_desglose)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       concepto, base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, drive_file_id, file_hash, origen, lineas_json, periodo_facturado, iva_desglose, referencias_albaranes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [empresa, datos.nif_receptor, datos.nombre_receptor, datos.local_receptor || null, datos.tipo, datos.fecha, datos.numero_factura,
      datos.proveedor, datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, driveFile.id, fileHash, origen || "email",
      // El detalle se guarda aquí mientras la factura espera a que alguien le asigne local:
      // si no, al confirmarla habría que volver a leer el PDF y pagar la lectura dos veces.
      Array.isArray(datos.lineas) && datos.lineas.length ? JSON.stringify(datos.lineas) : null,
-     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, JSON.stringify(datos.iva_desglose??null)]
+     /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, JSON.stringify(datos.iva_desglose??null), JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes))]
   );
 
   console.log(`[Facturas] Guardada como pendiente: ${datos.proveedor} → ${empresa}/_Por asignar`);
@@ -1361,11 +1347,11 @@ export async function asignarFacturaPendiente({ pendiente, local, reparto = null
   // BD PRIMERO (fuente de verdad) y quitar de pendientes: la asignación no se pierde aunque falle el Sheet.
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
-       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal, periodo_facturado, periodo_origen, creado_en, sheet_synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
+       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal, periodo_facturado, periodo_origen, creado_en, referencias_albaranes, sheet_synced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
     [localContable, empresa, pendiente.tipo, pendiente.fecha, pendiente.numero_factura,
      pendiente.proveedor, pendiente.nif, pendiente.concepto, pendiente.base_imponible,
-     pendiente.porcentaje_iva, pendiente.cuota_iva, pendiente.total, pendiente.recargo_equivalencia??null, pendiente.retencion??null, pendiente.otros_cargos??null, driveUrl, sheetId, pendiente.file_hash, canal, pendiente.periodo_facturado || null, "documento", pendiente.creado_en || new Date().toISOString()]
+     pendiente.porcentaje_iva, pendiente.cuota_iva, pendiente.total, pendiente.recargo_equivalencia??null, pendiente.retencion??null, pendiente.otros_cargos??null, driveUrl, sheetId, pendiente.file_hash, canal, pendiente.periodo_facturado || null, "documento", pendiente.creado_en || new Date().toISOString(), JSON.stringify(referenciasAlbaranValidas(pendiente.referencias_albaranes))]
   );
   const facturaId = ins?.id;
   if(facturaId && pendiente.iva_desglose) {
@@ -1401,7 +1387,7 @@ export async function asignarFacturaPendiente({ pendiente, local, reparto = null
 
   await dbRun("DELETE FROM facturas_pendientes WHERE id = ?", [pendiente.id]);
 
-  await reubicarEnDrive({factura:{...pendiente,id:facturaId,empresa,local:localContable,drive_url:driveUrl},getToken,dbGet,dbRun});
+  await reubicarEnDrive({factura:{...pendiente,id:facturaId,empresa,local:localContable,drive_url:driveUrl},getToken,dbGet,dbRun,dbAll});
 
   // Proyectar al Sheet (NO fatal): si falla, sheet_synced=0 y lo recoge el reintento.
   try {

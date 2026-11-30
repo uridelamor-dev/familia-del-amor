@@ -95,7 +95,7 @@ export function revisarPrecios(lineas = [], referencias = new Map(), { proveedor
     const a = avisoPrecio({
       descripcion: l.descripcion, proveedor, precio: l.precio_unitario,
       referencia: ref.precio, compras: ref.compras,
-    }, { margen });
+    }, { margen:ref.margen ?? margen });
     if (a) avisos.push(a);
   }
   avisos.sort((a, b) => b.pct - a.pct);

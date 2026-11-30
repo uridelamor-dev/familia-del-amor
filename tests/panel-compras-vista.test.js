@@ -238,7 +238,7 @@ describe("el trabajo en lote se hace donde se ve", () => {
 
   test("antes de marcar se dice cuántas son y cuánto suman", () => {
     // Marcar veinte por error es fácil de hacer y molesto de deshacer.
-    assert.match(panel, /Se marcan \$\{sel\.length\}[^`]*\$\{eur\(suma\)\}/);
+    assert.match(panel, /const aviso=`\$\{sel\.length\}[^`]*\$\{eur\(suma\)\}/);
   });
 
   test("unificar productos se hace desde la lista, en una sola operación", () => {

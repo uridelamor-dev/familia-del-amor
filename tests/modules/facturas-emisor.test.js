@@ -12,7 +12,7 @@ const NUESTRAS = [
 ];
 const MAL_LEIDA = {
   proveedor: "DEL AMOR SALINAS, MATEO", nif_proveedor: "430001836",
-  nombre_receptor: "EUROCONTA ASSESSORIA", nif_receptor: "46535781L",
+  nombre_receptor: "EUROCONTA ASSESSORIA", nif_receptor: "B12345674",
   numero_factura: "2602278", total: 133.1,
 };
 
@@ -23,7 +23,7 @@ describe("el caso de Euroconta", () => {
   });
   test("y los cambia: Euroconta pasa a ser el proveedor", () => {
     assert.equal(r.datos.proveedor, "EUROCONTA ASSESSORIA");
-    assert.equal(r.datos.nif_proveedor, "46535781L");
+    assert.equal(r.datos.nif_proveedor, "B12345674");
   });
   test("nosotros pasamos a ser quien recibe", () => {
     assert.equal(r.datos.nombre_receptor, "DEL AMOR SALINAS, MATEO");
@@ -126,4 +126,10 @@ describe("cableado: por qué el filtro que ya existía no saltaba", () => {
     assert.match(src, /corregirEmisorReceptor\(datos, nuestras, propios\)/);
     assert.match(src, /nombresPropios\(LOCALES, marcados\.map/);
   });
+});
+
+test("sociedades validan el control y el titular autónomo siempre es propio", () => {
+  assert.equal(nifValido("ES-B12345674"), true);
+  assert.equal(nifValido("B12345678"), false);
+  assert.equal(esNuestra("Oficina", "ES 77620565G"), "cif");
 });
