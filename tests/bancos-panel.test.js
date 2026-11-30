@@ -38,7 +38,7 @@ test('asistente pide el intervalo una vez y lo conserva al volver atrás',async(
   modal:()=>({classList:{add(){}},querySelector:()=>box}),
   apiSend:async(_,ruta,datos)=>{
    peticiones.push({ruta,datos});
-   if(ruta.endsWith('/columnas'))return {filas:[['Fecha','Concepto','Importe']],periodo:{desde:'2026-11-29',hasta:'2026-12-02'}};
+   if(ruta.endsWith('/columnas'))return {filas:[['Movimientos de la cuenta','','','','',''],['Importes expresados en euros','','','','',''],['Fecha','Fecha valor','Movimiento','Más datos','Importe','Saldo']],periodo:{desde:'2026-11-29',hasta:'2026-12-02'}};
    return {id:'extracto',desde:datos.desde,hasta:datos.hasta,muestra:[]};
   }
  });
@@ -60,6 +60,12 @@ test('asistente pide el intervalo una vez y lo conserva al volver atrás',async(
  nodo('#banDesde').value='2026-11-28';
  nodo('#banHasta').value='2026-12-03';
  clic('#banSiguiente');
+ assert.equal(nodo('#banCab').value,'2');
+ assert.match(nodo('#banCols').innerHTML,/data-col="fecha"[^]*?<option value="0" selected>1 · Fecha</);
+ assert.match(nodo('#banCols').innerHTML,/data-col="concepto"[^]*?<option value="2" selected>3 · Movimiento</);
+ assert.match(nodo('#banCols').innerHTML,/data-col="importe"[^]*?<option value="4" selected>5 · Importe</);
+ assert.match(nodo('#banCols').innerHTML,/data-col="saldo"[^]*?<option value="5" selected>6 · Saldo</);
+ assert.equal(nodo('#banAtras').textContent,'Editar fechas');
  clic('#banAtras');
  assert.match(box.innerHTML,/value="2026-11-28"/);
  assert.match(box.innerHTML,/value="2026-12-03"/);

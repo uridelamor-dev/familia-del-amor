@@ -8,6 +8,21 @@ function banPeriodo(id,valor){
  return `<div class="ban-periodo"><label>Mes<select id="${id}Mes">${meses.map((m,i)=>`<option value="${String(i+1).padStart(2,'0')}" ${Number(mes)===i+1?'selected':''}>${m}</option>`).join('')}</select></label><label>Año<select id="${id}Ano">${Array.from({length:actual-1999},(_,i)=>actual-i).map(a=>`<option ${String(a)===ano?'selected':''}>${a}</option>`).join('')}</select></label></div>`;
 }
 function banLeerPeriodo(root,id){return root.querySelector('#'+id+'Ano').value+'-'+root.querySelector('#'+id+'Mes').value;}
+const banColumnasExtracto={
+ fecha:/^(fecha|fecha (de )?(operacion|movimiento|contable)|data( (d )?(operacio|moviment|comptable))?)$/,
+ concepto:/^(concepto|concepte|movimiento|moviment|descripcion|descripcio|detalle|detall)$/,
+ importe:/^importe?( (eur|euros))?$/,
+ cargo:/^(cargo|debe|debit)$/,
+ abono:/^(abono|haber|credit)$/,
+ saldo:/^saldo( (eur|euros))?$/,
+ referencia:/^(referencia|ref)$/
+};
+function banDetectarColumnas(fila){
+ const nombres=fila.map(c=>c.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z ]/g,' ').trim().replace(/ +/g,' '));
+ const columnas=Object.fromEntries(Object.entries(banColumnasExtracto).map(([clave,patron])=>[clave,nombres.findIndex(n=>patron.test(n))]));
+ if(columnas.fecha<0||columnas.concepto<0||(columnas.importe<0&&(columnas.cargo<0||columnas.abono<0)))return null;
+ return columnas;
+}
 async function loadBancos(){
  const version=++BANCO.version;BANCO.mes||=banMesAnterior();
  const view=document.getElementById('view');view.innerHTML='<p class="mut">Cargando cuentas…</p>';
@@ -76,7 +91,15 @@ function banImportar(desdeEnlace=false){
   const r=await apiSend("POST","/api/bancos/columnas",{texto,separador:mapa.separador});
   filas=r.filas;
   if(!filas.length)throw Error('El archivo está vacío.');
-  if(fichero!==archivoLeido||hoja!==hojaLeida)fechas=propuesta||r.periodo||{};
+  if(fichero!==archivoLeido||hoja!==hojaLeida){
+   fechas=propuesta||r.periodo||{};
+   const guardada=Number(mapa.cabecera)||0;
+   const cabecera=filas.slice(0,31).findIndex(banDetectarColumnas);
+   const mapaValido=mapa.fecha>=0&&mapa.concepto>=0&&(mapa.importe>=0||(mapa.cargo>=0&&mapa.abono>=0));
+   if(cabecera>=0&&(cabecera!==guardada||!mapaValido)){
+    mapa={...mapa,...banDetectarColumnas(filas[cabecera]),cabecera};
+   }
+  }
   archivoLeido=fichero;hojaLeida=hoja;
   periodo();
  };
@@ -105,6 +128,7 @@ function banImportar(desdeEnlace=false){
  }
  function periodo(){
   box.innerHTML=`<p class="mut">4 de 6 · Periodo</p><h3>¿Qué fechas cubre el extracto?</h3><div class="ban-periodo"><label>Desde<input type="date" id="banDesde" required value="${esc(fechas.desde||'')}"></label><label>Hasta<input type="date" id="banHasta" required value="${esc(fechas.hasta||'')}"></label></div><p role="alert"></p><div class="toolbar"><button class="btn" id="banAnterior">Atrás</button><button class="btn primary" id="banSiguiente">Continuar</button></div>`;
+  ov.querySelector('.modal').scrollTop=0;
   const desde=box.querySelector('#banDesde'),hasta=box.querySelector('#banHasta');
   const guardarFechas=()=>{fechas={desde:desde.value,hasta:hasta.value};};
   box.querySelector('#banAnterior').onclick=()=>{guardarFechas();inicio();};
@@ -154,7 +178,14 @@ function banImportar(desdeEnlace=false){
    mapa={...mapa,cabecera:Number(box.querySelector('#banCab').value),decimal:box.querySelector('#banDecimal').value,formatoFecha:box.querySelector('#banFechaFmt').value};
    box.querySelectorAll('[data-col]').forEach(x=>mapa[x.dataset.col]=Number(x.value));
   }
-  pintarCols();box.querySelector('#banCab').onchange=pintarCols;box.querySelector('#banAtras').onclick=()=>{guardarMapa();periodo();};
+  box.querySelector('#banCab').value=String(cab);
+  box.querySelector('#banAtras').textContent='Editar fechas';
+  ov.querySelector('.modal').scrollTop=0;
+  pintarCols();box.querySelector('#banCab').onchange=e=>{
+   const detectadas=banDetectarColumnas(filas[Number(e.target.value)]);
+   for(const clave of Object.keys(banColumnasExtracto))mapa[clave]=detectadas?.[clave]??-1;
+   pintarCols();
+  };box.querySelector('#banAtras').onclick=()=>{guardarMapa();periodo();};
   box.querySelector('#banVista').onclick=async e=>{e.target.disabled=true;try{
    guardarMapa();
    const r=await apiSend('POST','/api/bancos/previsualizar',{cuenta_id:cuenta.id,...fechas,archivo,texto,mapa});
