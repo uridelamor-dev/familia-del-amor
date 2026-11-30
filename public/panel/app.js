@@ -2599,7 +2599,7 @@ async function loadInvPedido(id) {
 function renderInvPedido(j) {
   const ped = j.pedido; const lineas = j.lineas || [];
   const editable = ped.estado === "DRAFT";
-  const estadoPill = ped.estado === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : ped.estado === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
+  const estadoPill = ped.estado.startsWith("RECEIVED") ? '<span class="pill ok">'+(ped.estado==="RECEIVED"?"Recibido":"Recibido con incidencias")+'</span>' : ped.estado === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : ped.estado === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
   const back = { act: "inv-pedidos", label: "Pedidos" };
   const head = invHeader("Pedido a " + esc(j.proveedor ? j.proveedor.nombre : ""), `${esc(ped.local)} · ${esc((ped.creado_en || "").slice(0, 10))} ${estadoPill}`, back, "pedidos");
   const bt = "width:44px;height:44px;font-size:22px;line-height:1;border-radius:12px;flex:0 0 auto";
@@ -2610,21 +2610,30 @@ function renderInvPedido(j) {
       ${editable ? `<button class="btn" data-act="inv-linea-minus" data-id="${l.id}" style="${bt}">−</button>` : ""}
       <input class="invpq" id="invpq-${l.id}" data-id="${l.id}" type="number" inputmode="decimal" min="0" step="any" value="${esc(num(l.cantidad_final))}" ${editable ? "" : "disabled"} style="width:90px;height:46px;text-align:center;font-size:20px;font-weight:600">
       ${editable ? `<button class="btn" data-act="inv-linea-plus" data-id="${l.id}" style="${bt}">+</button>` : ""}
-      <span class="mut" style="flex:1;text-align:right">${esc(l.unidad || "")}</span>
+      <span class="mut" style="flex:1;text-align:right">${esc(l.unidad || "")}${l.multiplo_pedido?" · múltiplos de "+num(l.multiplo_pedido):""}${l.precio_neto!=null?" · "+eur2(l.precio_neto)+" netos por unidad":" · precio pendiente"}</span>
     </div>
   </div>`).join("") : `<div class="card"><div class="mut" style="padding:8px">Pedido sin líneas.</div></div>`;
   const obs = `<div class="card" style="padding:12px;margin-bottom:10px"><label class="mut" style="font-size:12px;display:block;margin-bottom:6px">Observaciones del pedido</label><textarea id="invPedObs" rows="2" ${editable ? "" : "disabled"} style="width:100%">${esc(ped.observaciones || "")}</textarea></div>`;
   let acciones = "";
   if (editable) acciones = `<div class="toolbar"><button class="btn" data-act="inv-guardar-pedido">Guardar borrador</button><div style="flex:1"></div><button class="btn" data-act="inv-cancelar-pedido">Cancelar pedido</button><button class="btn primary" data-act="inv-aprobar-pedido">Aprobar pedido</button></div>`;
   else if (ped.estado === "APPROVED") acciones = `<div class="toolbar"><div class="mut" style="flex:1">Pedido aprobado (no editable).</div><button class="btn" data-act="inv-cancelar-pedido">Cancelar</button></div>`;
-  return `${head}${acciones}${obs}${filas}`;
+  const previo = (j.pieza?.problemas||[]).filter(p=>editable||!p.includes("fecha de entrega"));
+  const estadoEnvio = {simulado:"Envío simulado",en_curso:"Procesando envío",enviado:"Enviado al proveedor",por_verificar:"Comprueba si se entregó antes de reenviar"}[ped.expedicion?.estado];
+  return `${head}<section class="card"><label>Entrega deseada <input type="date" id="invPedEntrega" value="${esc(ped.entrega_deseada||"")}" ${editable?"":"disabled"}></label>
+    <p>${esc(j.pieza?.reparto ? "Reparto · "+j.pieza.reparto : "")}</p>
+    <p><b>Total neto estimado ${j.pieza?.total==null?"por determinar":eur2(j.pieza.total/100)}</b>${estadoEnvio?" · "+esc(estadoEnvio):j.modoPrueba?" · Modo prueba":""}</p>
+    ${editable&&previo.length?`<ul>${previo.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>`:""}
+    <button class="btn sm" data-act="inv-pdf-pedido" data-id="${ped.id}">Descargar PDF</button>
+    ${ped.estado==="APPROVED"?`<button class="btn sm" data-act="inv-recibir-pedido" data-id="${ped.id}">Comprobar albarán</button>`:""}
+    ${ped.albaran_id?`<p>Albarán vinculado #${num(ped.albaran_id)}${ped.recepcion?.nota?" · "+esc(ped.recepcion.nota):""}</p>`:""}
+    </section>${acciones}${obs}${filas}`;
 }
 function invPedLineaVal(id, v) { const inp = document.getElementById("invpq-" + id); if (inp) inp.value = v; }
 function invPedStep(id, delta) { const inp = document.getElementById("invpq-" + id); if (!inp) return; inp.value = Math.max(0, (Number(inp.value) || 0) + delta); }
 async function invGuardarPedido(silencioso) {
   const lineas = Array.from(document.querySelectorAll(".invpq")).map((inp) => ({ id: inp.getAttribute("data-id"), cantidad_final: Math.max(0, Number(inp.value) || 0) }));
   const obs = (document.getElementById("invPedObs") || {}).value || "";
-  try { await apiSend("PUT", "/api/inventario/pedido/" + encodeURIComponent(INV.pedidoId), { lineas, observaciones: obs }); if (!silencioso) toast("Borrador guardado ✅"); }
+  try { await apiSend("PUT", "/api/inventario/pedido/" + encodeURIComponent(INV.pedidoId), { lineas, observaciones: obs, entrega_deseada: document.getElementById("invPedEntrega")?.value || null }); if (!silencioso) { toast("Borrador guardado"); loadInvPedido(INV.pedidoId); } return true; }
   catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
 async function invDelLinea(id) {
@@ -2632,13 +2641,49 @@ async function invDelLinea(id) {
   catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
 async function invCambiarEstadoPedido(estado, msg) {
-  if (!(await confirmModal(estado === "APPROVED" ? "¿Aprobar este pedido? Después no se podrá editar." : "¿Cancelar este pedido?", { ok: msg, danger: estado === "CANCELLED" }))) return;
-  await invGuardarPedido(true); // conserva cantidades editadas antes de cambiar estado
+  if (!(await confirmModal(estado === "APPROVED" ? "¿Aprobar el pedido para el contacto configurado? Comprueba si el panel indica modo prueba." : "¿Cancelar este pedido?", { ok: msg, danger: estado === "CANCELLED" }))) return;
+  if (estado==="APPROVED" && !await invGuardarPedido(true)) return; // conserva cantidades editadas antes de cambiar estado
   try { await apiSend("PUT", "/api/inventario/pedido/" + encodeURIComponent(INV.pedidoId), { estado }); toast(msg + " ✅"); loadInvPedido(INV.pedidoId); }
   catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
 
 // ── Pedidos (historial) ──
+async function invPdfPedido(id) {
+  try {
+    const resp = await fetch("/api/inventario/pedido/"+id+"/pdf",{headers:{Authorization:"Bearer "+token()}});
+    if (!resp.ok) throw new Error("No se pudo cargar el PDF.");
+    const url=URL.createObjectURL(await resp.blob()), a=document.createElement("a");
+    a.href=url;a.download="pedido-"+id+".pdf";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  } catch(e) { toast(e.message); }
+}
+async function invRecibirPedido(id) {
+  try {
+    const url="/api/inventario/pedido/"+id+"/entrega";
+    const j=await apiRaw(url);
+    if (!j.data.length) return toast("Todavía no hay un albarán de ese proveedor y local para vincular.");
+    const ov=modal("Comprobar entrega",`<label>Albarán <select data-ped-alb>${j.data.map(a=>`<option value="${a.id}">${esc(a.numero_factura||"#"+a.id)} · ${esc(a.fecha)}</option>`).join("")}</select></label>
+      <button class="btn sm" data-ped-comparar>Comparar</button><div data-ped-res></div>
+      <label>Incidencias o sustituciones <textarea data-ped-nota maxlength="800"></textarea></label>
+      <button class="btn primary" data-ped-cerrar disabled>Confirmar recepción</button><p data-ped-error role="alert"></p>`);
+    const sel=ov.querySelector("[data-ped-alb]"), cerrar=ov.querySelector("[data-ped-cerrar]"), ver=ov.querySelector("[data-ped-comparar]");
+    sel.onchange=()=>{cerrar.disabled=true;ov.querySelector("[data-ped-res]").innerHTML="";};
+    const operar=async confirmado=>{
+      const seleccionado=Number(sel.value);
+      const btn=confirmado?cerrar:ver;btn.disabled=true;
+      try {
+        const r=await apiSend("PUT",url,{albaran_id:seleccionado,confirmado,nota:ov.querySelector("[data-ped-nota]").value});
+        if (confirmado) {ov.remove();return loadInvPedido(id);}
+        if (Number(sel.value)!==seleccionado) return;
+        ov.querySelector("[data-ped-res]").innerHTML=`<ul>${r.comparacion.filas.map(f=>`<li>${esc(f.nombre)} · pedido ${num(f.pedida)} · recibido ${num(f.recibida)}${f.precio_albaran==null?" · precio no comprobado":" · "+eur2(f.precio_albaran)+"/ud."}</li>`).join("")}
+          ${r.comparacion.extras.map(x=>`<li>Artículo adicional · ${esc(x)}</li>`).join("")}</ul>`;
+        cerrar.disabled=false;
+      } catch(e) {ov.querySelector("[data-ped-error]").textContent=e.message;}
+      finally {btn.disabled=false;}
+    };
+    ver.onclick=()=>operar(false);cerrar.onclick=()=>operar(true);
+  } catch(e) { toast(e.message); }
+}
+
 async function loadInvPedidos() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   const vigente=cargaContable("inventario-lista",view);
@@ -2677,6 +2722,7 @@ function invProductoForm(p) {
   return `<form id="fInvProd"><div class="form-grid">
     <div class="field full"><label>Nombre</label><input name="nombre" required value="${p ? esc(p.nombre) : ""}"></div>
     <div class="field"><label>Unidad de inventario</label><select name="unidad">${uniOpts}</select></div>
+    <div class="field"><label>Múltiplo para pedir</label><input name="multiplo_pedido" type="number" min="0.01" step="any" value="${esc(p?.multiplo_pedido??"")}"></div>
     <div class="field"><label>Stock necesario (normal)</label><input name="stock_objetivo" type="number" min="0" step="any" value="${p ? esc(p.stock_objetivo) : "0"}"></div>
     <div class="field"><label>Stock mínimo (opcional)</label><input name="stock_minimo" type="number" min="0" step="any" value="${p ? esc(p.stock_minimo) : "0"}"></div>
     <div class="field"><label>Orden</label><input name="orden" type="number" min="0" step="1" value="${p ? esc(p.orden) : "0"}"></div>
@@ -2690,7 +2736,7 @@ function invProductoForm(p) {
 }
 function invProductoData(form) {
   return {
-    nombre: form.nombre.value.trim(), unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
+    nombre: form.nombre.value.trim(),multiplo_pedido:form.multiplo_pedido.value, unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
     stock_minimo: form.stock_minimo.value, orden: form.orden.value, temporada_stock: form.temporada_stock.value,
     temporada_inicio: form.temporada_inicio.value.trim(), temporada_fin: form.temporada_fin.value.trim(),
     observaciones: form.observaciones.value.trim(), activo: form.activo.checked,
@@ -9092,7 +9138,7 @@ async function proveedorDetalle(nombre) {
  const d=j.datos||{};
  const field=(label,key,type="text")=>`<div class="field"><label>${label}<input type="${type}" data-pcampo="${key}" value="${esc(d[key]||"")}"></label></div>`;
  const condicion=(c={})=>`<div class="card" data-condicion style="padding:14px;margin-bottom:12px"><div class="form-grid"><div class="field"><label>Local<select data-ck="local"><option value="">Elegir local</option>${visiblesFE(null,LOCALES).map(l=>`<option ${c.local===l?'selected':''} value="${esc(l)}">${esc(l)}</option>`).join('')}</select></label></div>${[['Días para pedir','dias_pedido'],['Hora límite','hora_limite'],['Días de entrega','dias_entrega'],['Plazo de entrega','plazo'],['Pedido mínimo (€)','pedido_minimo']].map(([lab,k])=>`<div class="field"><label>${lab}<input data-ck="${k}" type="${k==='hora_limite'?'time':'text'}" value="${esc(c[k]||'')}"></label></div>`).join('')}</div><button class="btn sm" data-quitar-cond>Quitar local</button></div>`;
- const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('Dirección fiscal','direccion')}</div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div><details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><h3>Contactos</h3>${[['Comercial','comercial'],['Administración','administracion'],['Reparto','reparto']].map(([lab,k])=>`<details class="card fold"><summary><h3>${lab}</h3><span>${esc(d['contacto_'+k]||'Sin contacto')}</span></summary><div class="form-grid" style="padding:16px">${field('Nombre','contacto_'+k)}${field('Teléfono','telefono_'+k,'tel')}${field('Correo','email_'+k,'email')}</div></details>`).join('')}<h3>Pedidos y entregas por local</h3><div id="prCond">${(d.condiciones||[]).map(condicion).join('')}</div><button class="btn" id="prAdd">Añadir local</button><div class="field" style="margin-top:16px"><label>Notas<textarea data-pcampo="notas">${esc(d.notas||'')}</textarea></label></div></div></details><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="prSave">Guardar ficha</button></div>`);
+ const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('Dirección fiscal','direccion')}</div><h3>Contacto para pedidos</h3><div class="form-grid">${field('Nombre','contacto_pedidos')}${field('WhatsApp','telefono_pedidos','tel')}${field('Email','email_pedidos','email')}<label>Canal <select data-pcampo="canal_pedidos"><option value="">Según contacto</option><option value="whatsapp" ${d.canal_pedidos==="whatsapp"?"selected":""}>WhatsApp</option><option value="email" ${d.canal_pedidos==="email"?"selected":""}>Correo electrónico</option></select></label></div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div><details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><h3>Contactos</h3>${[['Comercial','comercial'],['Administración','administracion'],['Reparto','reparto']].map(([lab,k])=>`<details class="card fold"><summary><h3>${lab}</h3><span>${esc(d['contacto_'+k]||'Sin contacto')}</span></summary><div class="form-grid" style="padding:16px">${field('Nombre','contacto_'+k)}${field('Teléfono','telefono_'+k,'tel')}${field('Correo','email_'+k,'email')}</div></details>`).join('')}<h3>Pedidos y entregas por local</h3><div id="prCond">${(d.condiciones||[]).map(condicion).join('')}</div><button class="btn" id="prAdd">Añadir local</button><div class="field" style="margin-top:16px"><label>Notas<textarea data-pcampo="notas">${esc(d.notas||'')}</textarea></label></div></div></details><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="prSave">Guardar ficha</button></div>`);
  ov.querySelector('.modal').classList.add('proveedor-modal');
  ov.querySelector('.modal').style.width='min(760px,96vw)';
  ov.querySelector('#prAdd').onclick=()=>ov.querySelector('#prCond').insertAdjacentHTML('beforeend',condicion());
@@ -19797,6 +19843,8 @@ document.addEventListener("click", (e) => {
   else if (act === "inv-linea-plus") invPedStep(t.getAttribute("data-id"), 1);
   else if (act === "inv-linea-del") invDelLinea(t.getAttribute("data-id"));
   else if (act === "inv-guardar-pedido") invGuardarPedido();
+  else if (act === "inv-pdf-pedido") invPdfPedido(t.dataset.id);
+  else if (act === "inv-recibir-pedido") invRecibirPedido(t.dataset.id);
   else if (act === "inv-aprobar-pedido") invCambiarEstadoPedido("APPROVED", "Aprobar pedido");
   else if (act === "inv-cancelar-pedido") invCambiarEstadoPedido("CANCELLED", "Cancelar pedido");
   else if (act === "inv-nuevo-prod") invNuevoProducto();

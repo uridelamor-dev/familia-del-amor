@@ -1,3 +1,4 @@
+import { unidadComparable } from "./src/modules/facturas/precio-referencia.js";
 import { datosRevision } from './src/modules/facturas/validacion-lectura.js';
 import {CALIDAD_LECTURA_SCHEMA,registrarCalidadLectura} from './src/modules/facturas/calidad-lectura.js';
 import {clasificarRevision} from './src/modules/facturas/motivos-revision.js';
@@ -81,7 +82,8 @@ import { registrarRecorrido } from "./src/modules/campaigns/recorrido-rutas.js";
 import { ENVIOS_SCHEMA, destinatariosCorreo, validarSeleccionCorreo, prepararCorreoResend, confirmarCorreoResend } from "./src/modules/campaigns/email-envios.js";
 import { FICHA_COMERCIAL_SCHEMA, validarFichaComercial } from "./src/modules/facturas/ficha-comercial.js";
 import { puedePropagarUnidad } from "./src/modules/facturas/correccion-unidades.js";
-import { SEGUIMIENTO_COMPRAS_SCHEMA } from "./src/modules/facturas/seguimiento-compras.js";
+import { PEDIDOS_OPERATIVA_SCHEMA, prepararPedido, pdfPedido, correoPedido, compararEntregaPedido, pedidoPrueba } from "./src/modules/inventario/pedido-operativa.js";
+import { SEGUIMIENTO_COMPRAS_SCHEMA, fechaISO, nifProveedor } from "./src/modules/facturas/seguimiento-compras.js";
 import { registrarSeguimientoCompras } from "./src/modules/facturas/seguimiento-rutas.js";
 import { RECEPCION_SCHEMA, crearRecepcion, listarPaginas, nombreRecepcion } from "./src/modules/facturas/recepcion.js";
 import { MAX_DOCUMENTO, descargarLimitado } from "./src/modules/facturas/red.js";
@@ -1730,6 +1732,7 @@ async function initDB() {
       // convertiría un alta en lote en un 500. La unicidad se aplica en la aplicación, donde se
       // puede contestar «14 creados, 3 ya estaban» en vez de reventar.
       await client.query(`ALTER TABLE inv_productos ADD COLUMN IF NOT EXISTS clave_producto TEXT`);
+      await client.query(PEDIDOS_OPERATIVA_SCHEMA);
     } catch (e) { console.error("[DB] inventario:", e.message); }
     // sheet_synced: 1 = proyectada a Sheets; 0 = pendiente (la cola de reintentos la reproyecta desde la BD).
     // Las facturas existentes se asumen sincronizadas (default 1); las nuevas insertan 0 y pasan a 1 al proyectar.
@@ -20927,6 +20930,7 @@ function invProductoPayload(body, prev = {}) {
     unidad: (body.unidad !== undefined ? String(body.unidad).trim() : prev.unidad) || "unidades",
     stock_minimo: invNum(body.stock_minimo ?? prev.stock_minimo),
     stock_objetivo: invNum(body.stock_objetivo ?? prev.stock_objetivo),
+    multiplo_pedido: body.multiplo_pedido===undefined ? prev.multiplo_pedido ?? null : invNum(body.multiplo_pedido)||null,
     temporada_stock: (temp === "" || temp === null || temp === undefined) ? (prev.temporada_stock ?? null) : invNum(temp),
     temporada_inicio: (body.temporada_inicio ?? prev.temporada_inicio) || null,
     temporada_fin: (body.temporada_fin ?? prev.temporada_fin) || null,
@@ -20945,9 +20949,9 @@ app.post("/api/inventario/productos", requireAuth(INV_ROLES), async (req, res) =
     if (!d.nombre) return res.status(400).json({ ok: false, error: "Falta el nombre del producto" });
     if (!esMMDDValido(d.temporada_inicio) || !esMMDDValido(d.temporada_fin)) return res.status(400).json({ ok: false, error: "Fechas de temporada inválidas (MM-DD)" });
     const row = await dbRun(
-      `INSERT INTO inv_productos (proveedor_id, local, nombre, unidad, stock_minimo, stock_objetivo, temporada_stock, temporada_inicio, temporada_fin, activo, orden, observaciones, agora_product_id, creado_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      [p.id, p.local, d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id, new Date().toISOString()]);
+      `INSERT INTO inv_productos (proveedor_id, local, nombre, unidad, stock_minimo, stock_objetivo, temporada_stock, temporada_inicio, temporada_fin, activo, orden, observaciones, agora_product_id, multiplo_pedido, creado_en)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [p.id, p.local, d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido, new Date().toISOString()]);
     res.json({ ok: true, id: row.id });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
@@ -20960,8 +20964,8 @@ app.put("/api/inventario/productos/:id", requireAuth(INV_ROLES), async (req, res
     if (!d.nombre) return res.status(400).json({ ok: false, error: "Falta el nombre del producto" });
     if (!esMMDDValido(d.temporada_inicio) || !esMMDDValido(d.temporada_fin)) return res.status(400).json({ ok: false, error: "Fechas de temporada inválidas (MM-DD)" });
     await dbRun(
-      `UPDATE inv_productos SET nombre=?, unidad=?, stock_minimo=?, stock_objetivo=?, temporada_stock=?, temporada_inicio=?, temporada_fin=?, activo=?, orden=?, observaciones=?, agora_product_id=? WHERE id=?`,
-      [d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id, prod.id]);
+      `UPDATE inv_productos SET nombre=?, unidad=?, stock_minimo=?, stock_objetivo=?, temporada_stock=?, temporada_inicio=?, temporada_fin=?, activo=?, orden=?, observaciones=?, agora_product_id=?, multiplo_pedido=? WHERE id=?`,
+      [d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido, prod.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
@@ -21277,45 +21281,166 @@ app.get("/api/inventario/pedidos", requireAuth(INV_ROLES), async (req, res) => {
     res.json({ ok: true, data: rows });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
+async function estadoOperativoPedido(db,ped) {
+  const proveedor = await db.get("SELECT * FROM inv_proveedores WHERE id=?",[ped.proveedor_id]);
+  const nombre = proveedor?.factura_proveedor || proveedor?.nombre || "";
+  const ficha = await db.get("SELECT datos FROM facturas_proveedor_fichas WHERE clave=?",[claveProveedor(nombre)]);
+  const lineas = await db.all(`SELECT p.*,i.multiplo_pedido,i.clave_producto
+    FROM inv_pedido_lineas p LEFT JOIN inv_productos i ON i.id=p.producto_id WHERE p.pedido_id=? ORDER BY p.id`,[ped.id]);
+  if (ped.expedicion?.pieza) return {proveedor,nombre,pieza:ped.expedicion.pieza,lineas:ped.expedicion.lineas||lineas};
+  const fuentes = nombre ? await db.all(`SELECT l.clave,l.descripcion,l.cantidad,l.unidad,l.importe,a.producto_id
+    FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
+    LEFT JOIN producto_alias a ON a.clave=l.clave AND NOT COALESCE(a.descartado,FALSE)
+    WHERE f.local=? AND lower(trim(f.proveedor))=lower(trim(?)) AND f.tipo='factura'
+      AND NOT COALESCE(f.lineas_iva_incluido,FALSE) AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
+      AND NOT l.dudosa AND l.cantidad>0 AND l.importe>0 AND NOT COALESCE(a.descartado,FALSE)
+    ORDER BY f.fecha DESC NULLS LAST,f.id DESC,l.id DESC LIMIT 4000`,[ped.local,nombre]) : [];
+  for (const linea of lineas) {
+    const clave = linea.clave_producto || claveProducto(linea.nombre);
+    const unidad = unidadComparable(linea.unidad);
+    const fuente = unidad && fuentes.find(l=>unidadComparable(l.unidad)===unidad &&
+      (l.clave===clave || (l.producto_id && "p:"+l.producto_id===clave)));
+    linea.precio_neto = fuente ? Number(fuente.importe)/Number(fuente.cantidad) : null;
+  }
+  const {destino,...pieza} = prepararPedido(ped,lineas,ficha,instanteMadrid(new Date()).fecha);
+  return {proveedor,nombre,pieza,lineas,destino};
+}
+
+async function entregarPedidoProveedor({destino,pieza,pdf,ped}) {
+  const nombre = "pedido-"+ped.id+".pdf";
+  if (pieza.canal==="whatsapp") return sendDocumentoLibre(destino,pdf,nombre,"application/pdf");
+  const token = await getDriveAccessToken();
+  const resp = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{
+    method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+    body:JSON.stringify({raw:correoPedido(destino,"Adjuntamos el pedido #"+ped.id+" con entrega deseada el "+ped.entrega_deseada,pdf,nombre)}),
+  });
+  if(!resp.ok) throw new Error("Gmail no confirmó el envío.");
+}
+
+app.get("/api/inventario/pedido/:id/pdf",requireAuth(INV_ROLES),async(req,res,next)=>{
+  try {
+    const ped = await invPedidoRow(req.params.id);
+    if (!ped || !puedeAccederLocal(req,ped.local)) return res.status(404).json({error:"Pedido no disponible."});
+    const {nombre,pieza} = await estadoOperativoPedido({get:dbGet,all:dbAll},ped);
+    res.setHeader("Content-Disposition",`attachment; filename="pedido-${ped.id}.pdf"`);
+    res.type("pdf").send(await pdfPedido(ped,nombre,pieza));
+  } catch(e) { next(e); }
+});
+
+const albaranPedido = (ped,nombre,a) => a && a.tipo==="albaran" && !a.reservada
+  && claveProveedor(a.proveedor)===claveProveedor(nombre) && a.local===ped.local && a.fecha>=String(ped.creado_en||"").slice(0,10)
+  && !["duda","duplicado"].includes(a.dup_estado);
+
+app.get("/api/inventario/pedido/:id/entrega",requireAuth(INV_ROLES),async(req,res,next)=>{
+  try {
+    const ped = await invPedidoRow(req.params.id);
+    if (!ped || !puedeAccederLocal(req,ped.local)) return res.status(404).json({error:"Pedido no disponible."});
+    const {nombre} = await estadoOperativoPedido({get:dbGet,all:dbAll},ped);
+    const docs = await dbAll(`SELECT f.id,f.numero_factura,f.fecha,f.total,f.proveedor,f.tipo,f.local,f.dup_estado
+      FROM facturas f WHERE f.local=? AND f.tipo='albaran' AND f.fecha>=? AND NOT ${RESERVADA_CONCILIACION}
+      AND NOT EXISTS(SELECT FROM inv_pedidos p WHERE p.albaran_id=f.id) ORDER BY f.fecha,id`,[ped.local,String(ped.creado_en).slice(0,10)]);
+    res.json({ok:true,data:docs.filter(a=>albaranPedido(ped,nombre,a))});
+  } catch(e) { next(e); }
+});
+
+app.put("/api/inventario/pedido/:id/entrega",requireAuth(INV_ROLES),async(req,res,next)=>{
+  try {
+    const id = Number(req.body?.albaran_id);
+    const nota = String(req.body?.nota||"").trim();
+    if (!Number.isSafeInteger(id) || id<=0 || nota.length>800) return res.status(400).json({error:"Selecciona un albarán válido."});
+    const r = await transaccionPaginas(async db=>{
+      const ped = await db.get("SELECT * FROM inv_pedidos WHERE id=? FOR UPDATE",[req.params.id]);
+      if (!ped || !puedeAccederLocal(req,ped.local)) return {status:404,error:"Pedido no disponible."};
+      if (ped.estado!=="APPROVED" || ped.expedicion?.estado==="en_curso") return {status:409,error:"Solo se recibe un pedido aprobado."};
+      const {nombre,lineas} = await estadoOperativoPedido(db,ped);
+      const a = await compraParaConciliacion(db,id,true);
+      if (!albaranPedido(ped,nombre,a) || !a.empresa) return {status:409,error:"El albarán debe ser del mismo establecimiento y proveedor."};
+      if (await db.get("SELECT id FROM inv_pedidos WHERE albaran_id=?",[id])) return {status:409,error:"El albarán ya está vinculado a otro pedido."};
+      const entregadas = await db.all("SELECT descripcion,unidad,cantidad,importe,dudosa FROM factura_lineas WHERE factura_id=?",[id]);
+      const comparacion = compararEntregaPedido(lineas,entregadas);
+      if (req.body.confirmado!==true) return {status:200,ok:true,comparacion};
+      if (comparacion.requiere_revision && !nota) return {status:400,error:"Describe las diferencias antes de cerrar el pedido."};
+      const autor = req.user.username || req.user.nombre;
+      const estado = nota ? "RECEIVED_ISSUES" : "RECEIVED";
+      const ahora = new Date().toISOString();
+      await db.run("UPDATE inv_pedidos SET estado=?,albaran_id=?,recepcion=?,actualizado_en=? WHERE id=?",
+        [estado,id,JSON.stringify({comparacion,nota,autor}),ahora,ped.id]);
+      if (nota && !await db.get("SELECT id FROM facturas_incidencias_entrega WHERE compra_id=?",[id])) {
+        await db.run(`INSERT INTO facturas_incidencias_entrega(compra_id,clave_origen,empresa,local,proveedor,nif,tipo,nota,fecha,autor)
+          VALUES (?,?,?,?,?,?,'falta',?,?,?) ON CONFLICT (clave_origen) DO NOTHING`,
+          [id,"f:"+id,a.empresa,a.local,a.proveedor,nifProveedor(a.nif),nota,ahora.slice(0,10),autor]);
+      }
+      return {status:200,ok:true,comparacion};
+    });
+    const {status,...body} = r;
+    res.status(status).json(body);
+  } catch(e) { next(e); }
+});
 app.get("/api/inventario/pedido/:id", requireAuth(INV_ROLES), async (req, res) => {
   try {
     const ped = await invPedidoRow(req.params.id);
     if (!ped) return res.status(404).json({ ok: false, error: "Pedido no encontrado" });
     if (!puedeAccederLocal(req, ped.local)) return res.status(403).json({ ok: false, error: "Sin acceso a este local" });
-    const prov = await invProveedor(ped.proveedor_id);
-    const lineas = await dbAll("SELECT * FROM inv_pedido_lineas WHERE pedido_id = ? ORDER BY id", [ped.id]);
-    res.json({ ok: true, pedido: ped, proveedor: prov ? { id: prov.id, nombre: prov.nombre, local: prov.local } : null, lineas });
+    const {proveedor:prov,lineas,pieza} = await estadoOperativoPedido({get:dbGet,all:dbAll},ped);
+    const modoPrueba = process.env.INVENTARIO_ENVIOS_REALES!=="1" || !PROD || pedidoPrueba(ped);
+    res.json({ok:true,pedido:ped,proveedor:prov?{id:prov.id,nombre:prov.nombre,local:prov.local}:null,lineas,pieza,modoPrueba});
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
-app.put("/api/inventario/pedido/:id", requireAuth(INV_ROLES), async (req, res) => {
+app.put("/api/inventario/pedido/:id", requireAuth(INV_ROLES), async (req,res,next) => {
   try {
-    const ped = await invPedidoRow(req.params.id);
-    if (!ped) return res.status(404).json({ ok: false, error: "Pedido no encontrado" });
-    if (!puedeAccederLocal(req, ped.local)) return res.status(403).json({ ok: false, error: "Sin acceso a este local" });
-    const now = new Date().toISOString();
-    // Cambio de estado (DRAFT→APPROVED/CANCELLED, APPROVED→CANCELLED). Historial no se reescribe.
-    if (req.body.estado !== undefined) {
-      const nuevo = String(req.body.estado);
-      if (!esEstadoPedidoValido(nuevo)) return res.status(400).json({ ok: false, error: "Estado no válido" });
-      const permitido = (ped.estado === "DRAFT" && (nuevo === "APPROVED" || nuevo === "CANCELLED")) || (ped.estado === "APPROVED" && nuevo === "CANCELLED") || nuevo === ped.estado;
-      if (!permitido) return res.status(409).json({ ok: false, error: `Transición ${ped.estado} → ${nuevo} no permitida` });
-      await dbRun("UPDATE inv_pedidos SET estado = ?, actualizado_en = ? WHERE id = ?", [nuevo, now, ped.id]);
-    }
-    if (req.body.observaciones !== undefined) await dbRun("UPDATE inv_pedidos SET observaciones = ?, actualizado_en = ? WHERE id = ?", [req.body.observaciones || null, now, ped.id]);
-    // Edición de líneas solo en borrador.
-    const esBorrador = ped.estado === "DRAFT" && (req.body.estado === undefined || req.body.estado === "DRAFT");
-    if (esBorrador && Array.isArray(req.body.lineas)) {
-      for (const l of req.body.lineas) {
-        const linea = await dbGet("SELECT id FROM inv_pedido_lineas WHERE id = ? AND pedido_id = ?", [l.id, ped.id]);
-        if (!linea) continue;
-        await dbRun("UPDATE inv_pedido_lineas SET cantidad_final = ?, observacion = ? WHERE id = ?", [invSanitizarCantidad(l.cantidad_final), l.observacion || null, linea.id]);
+    const r = await transaccionPaginas(async db=>{
+      const ped = await db.get("SELECT * FROM inv_pedidos WHERE id=? FOR UPDATE",[req.params.id]);
+      if (!ped || !puedeAccederLocal(req,ped.local)) return {status:404,error:"Pedido no disponible."};
+      const nuevo = req.body?.estado || ped.estado;
+      const ahora = new Date().toISOString();
+      if (nuevo==="APPROVED" && ped.estado==="APPROVED") return {status:200,ok:true,envio:ped.expedicion?.estado};
+      if (ped.estado!=="DRAFT" && !(ped.estado==="APPROVED" && nuevo==="CANCELLED" && ped.expedicion?.estado!=="en_curso"))
+        return {status:409,error:"Solo se editan pedidos en borrador."};
+      if (!esEstadoPedidoValido(nuevo)) return {status:400,error:"Estado no válido."};
+      if (ped.estado==="DRAFT") {
+        if (req.body.observaciones!==undefined) {
+          const nuevaNota = String(req.body.observaciones||"").slice(0,980);
+          ped.observaciones = pedidoPrueba(ped) && !pedidoPrueba({observaciones:nuevaNota})
+            ? "PRUEBA - NO ENVIAR. "+nuevaNota : nuevaNota;
+          await db.run("UPDATE inv_pedidos SET observaciones=? WHERE id=?",[ped.observaciones,ped.id]);
+        }
+        if (req.body.entrega_deseada!==undefined) {
+          const fecha = req.body.entrega_deseada || null;
+          if (fecha!==null && !fechaISO(fecha)) throw Object.assign(new Error("Fecha de entrega no válida."),{status:400});
+          ped.entrega_deseada = fecha;
+          await db.run("UPDATE inv_pedidos SET entrega_deseada=? WHERE id=?",[fecha,ped.id]);
+        }
+        for (const l of Array.isArray(req.body.lineas)?req.body.lineas:[])
+          await db.run("UPDATE inv_pedido_lineas SET cantidad_final=?,observacion=COALESCE(?,observacion) WHERE id=? AND pedido_id=?",
+            [invSanitizarCantidad(l.cantidad_final),l.observacion??null,l.id,ped.id]);
+        for (const id of Array.isArray(req.body.eliminar)?req.body.eliminar:[])
+          await db.run("DELETE FROM inv_pedido_lineas WHERE id=? AND pedido_id=?",[id,ped.id]);
       }
+      if (nuevo!=="APPROVED") {
+        await db.run("UPDATE inv_pedidos SET estado=?,actualizado_en=? WHERE id=?",[nuevo,ahora,ped.id]);
+        return {status:200,ok:true};
+      }
+      const {nombre,pieza,lineas,destino} = await estadoOperativoPedido(db,ped);
+      if (pieza.problemas.length) throw Object.assign(new Error(pieza.problemas.join(" ")),{status:409});
+      const pdf = await pdfPedido(ped,nombre,pieza);
+      const prueba = !PROD || process.env.INVENTARIO_ENVIOS_REALES!=="1" || pedidoPrueba(ped);
+      const expedicion = {pieza,lineas,estado:prueba?"simulado":"en_curso",aprobado_por:req.user.username,fecha:ahora};
+      await db.run("UPDATE inv_pedidos SET estado='APPROVED',expedicion=?,actualizado_en=? WHERE id=?",
+        [JSON.stringify(expedicion),ahora,ped.id]);
+      return {status:200,ok:true,envio:expedicion.estado,...(prueba?{}:{salida:{pdf,ped,pieza,destino,expedicion}})};
+    });
+    const {status,salida,...body} = r;
+    if (salida) {
+      try { await entregarPedidoProveedor(salida); body.envio="enviado"; }
+      catch { body.envio="por_verificar"; }
+      await dbRun("UPDATE inv_pedidos SET expedicion=? WHERE id=?",
+        [JSON.stringify({...salida.expedicion,estado:body.envio}),salida.ped.id]);
     }
-    if (esBorrador && Array.isArray(req.body.eliminar)) {
-      for (const lid of req.body.eliminar) await dbRun("DELETE FROM inv_pedido_lineas WHERE id = ? AND pedido_id = ?", [lid, ped.id]);
-    }
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+    res.status(status).json(body);
+  } catch(e) {
+    if(e.status) return res.status(e.status).json({ok:false,error:e.message});
+    next(e);
+  }
 });
 
 // Historial de inventarios finalizados del local (con el pedido generado, si lo hay).
