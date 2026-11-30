@@ -19,12 +19,14 @@ BEGIN
     (OLD.empresa,OLD.local,OLD.fecha,OLD.periodo_facturado,OLD.tipo,OLD.proveedor,OLD.nif,OLD.numero_factura,OLD.concepto,
      OLD.total,OLD.base_imponible,OLD.cuota_iva,OLD.iva_desglose,OLD.porcentaje_iva,OLD.recargo_equivalencia,OLD.retencion,
      OLD.otros_cargos,OLD.pagado,OLD.fecha_pago,OLD.vencimiento,OLD.conciliado_con,OLD.dup_estado,OLD.abono_factura_id,
-     OLD.pago_medio,OLD.pago_justificante,OLD.albaran_pago_directo,OLD.pago_origen,OLD.pago_revision,OLD.reparto)
+     OLD.pago_medio,OLD.pago_justificante,OLD.albaran_pago_directo,OLD.pago_origen,OLD.pago_revision,OLD.reparto,
+     OLD.cargos_base,OLD.lineas_iva_incluido,OLD.referencias_albaranes,OLD.sin_albaran_por,OLD.vencimiento_origen,OLD.pago_automatico)
     IS NOT DISTINCT FROM
     (NEW.empresa,NEW.local,NEW.fecha,NEW.periodo_facturado,NEW.tipo,NEW.proveedor,NEW.nif,NEW.numero_factura,NEW.concepto,
      NEW.total,NEW.base_imponible,NEW.cuota_iva,NEW.iva_desglose,NEW.porcentaje_iva,NEW.recargo_equivalencia,NEW.retencion,
      NEW.otros_cargos,NEW.pagado,NEW.fecha_pago,NEW.vencimiento,NEW.conciliado_con,NEW.dup_estado,NEW.abono_factura_id,
-     NEW.pago_medio,NEW.pago_justificante,NEW.albaran_pago_directo,NEW.pago_origen,NEW.pago_revision,NEW.reparto)
+     NEW.pago_medio,NEW.pago_justificante,NEW.albaran_pago_directo,NEW.pago_origen,NEW.pago_revision,NEW.reparto,
+     NEW.cargos_base,NEW.lineas_iva_incluido,NEW.referencias_albaranes,NEW.sin_albaran_por,NEW.vencimiento_origen,NEW.pago_automatico)
     THEN RETURN NEW; END IF;
   IF TG_OP<>'INSERT' THEN
     PERFORM facturas_comprobar_mes(OLD.empresa,OLD.local,left(OLD.fecha,7));

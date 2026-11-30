@@ -21431,9 +21431,9 @@ async function estadoOperativoPedido(db,ped) {
   const fuentes = nombre ? await db.all(`SELECT l.clave,l.descripcion,l.cantidad,l.unidad,l.importe,(${PRECIO_NETO_SQL}) AS precio,a.producto_id
     FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
     LEFT JOIN producto_alias a ON a.clave=l.clave AND NOT COALESCE(a.descartado,FALSE)
-    WHERE f.local=? AND lower(trim(f.proveedor))=lower(trim(?)) AND f.tipo='factura'
+    WHERE f.local=? AND lower(trim(f.proveedor))=lower(trim(?)) AND f.tipo IN ('factura','ticket')
       AND ${ES_MERCANCIA_SQL} AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
-      AND NOT l.dudosa AND l.cantidad>0 AND l.importe>0 AND NOT COALESCE(a.descartado,FALSE)
+      AND NOT l.dudosa AND l.cantidad>0 AND l.importe>0 AND (${PRECIO_NETO_SQL})>0 AND NOT COALESCE(a.descartado,FALSE)
     ORDER BY f.fecha DESC NULLS LAST,f.id DESC,l.id DESC LIMIT 4000`,[ped.local,nombre]) : [];
   for (const linea of lineas) {
     const clave = linea.clave_producto || claveProducto(linea.nombre);
