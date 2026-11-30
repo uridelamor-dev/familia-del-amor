@@ -1,3 +1,4 @@
+import { rangoTrimestre, prepararLibroFiscal, excelLibroFiscal } from "./src/modules/facturas/libro-fiscal.js";
 import { CIERRE_MES_SCHEMA, registrarCierreMes } from "./src/modules/facturas/cierre-mes.js";
 import { CATALOGO_PRECIOS_SCHEMA, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import { INVENTARIO_MENSUAL_SCHEMA, resumenInventario, conteoValido } from "./src/modules/inventario/mensual.js";
@@ -4622,6 +4623,36 @@ app.get("/api/facturas/stats", requireAuth(["direccion", "contabilidad"]), async
     }
     res.json({ ok: true, data: { mensual, topProveedores, porLocal, resumenAnual, repartos, sinRepartir, año, local: local || null } });
   } catch (e) { res.json({ ok: false, error: e.message }); }
+});
+
+app.get("/api/facturas/libro-fiscal",requireAuth(["direccion","contabilidad"]),async(req,res,next)=>{
+  const {empresa,ano,trimestre,formato} = req.query;
+  const rango=rangoTrimestre(ano,trimestre);
+  if (!rango || typeof empresa!=="string" || !empresa.trim() || empresa.length>200)
+    return res.status(400).json({ok:false,error:"Indica un titular, año y trimestre válidos."});
+  try {
+    const locales=localesScope(req);
+    const titular=await dbGet(
+      `SELECT empresa FROM facturas_locales WHERE empresa=? ${locales.length?"AND COALESCE(NULLIF(local_contable,''),local)=ANY(?)":""} LIMIT 1`,
+      [empresa,...(locales.length?[locales]:[])]);
+    if (!titular) return res.status(404).json({ok:false,error:"Titular no disponible."});
+    const docs=await dbAll(`SELECT f.id,f.local,f.tipo,f.fecha,f.empresa,f.proveedor,f.nif,f.numero_factura,f.dup_estado,
+       f.base_imponible,f.porcentaje_iva,f.cuota_iva,f.recargo_equivalencia,f.retencion,f.otros_cargos,
+       f.total,f.iva_desglose,f.drive_url,
+       EXISTS(SELECT 1 FROM facturas padre WHERE padre.id::text=f.conciliado_con AND COALESCE(padre.tipo,'factura')='factura'
+         AND padre.local=f.local AND padre.empresa=f.empresa AND COALESCE(padre.dup_estado,'') NOT IN ('duda','duplicado')) AS facturado
+       FROM facturas f WHERE f.empresa=? AND f.fecha BETWEEN ? AND ? ${locales.length?"AND f.local=ANY(?)":""}
+       AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado') AND NOT ${RESERVADA_CONCILIACION}
+       ORDER BY f.fecha,f.id`,[empresa,rango.desde,rango.hasta,...(locales.length?[locales]:[])]);
+    const informe=prepararLibroFiscal(docs.filter(d=>d.local ? puedeAccederLocal(req,d.local) : !locales.length && localesDe(req.user).length===0));
+    res.setHeader("Cache-Control","private, no-store");
+    if (formato==="xlsx") {
+      res.setHeader("Content-Disposition",`attachment; filename="libro-fiscal-${ano}-T${trimestre}.xlsx"`);
+      return res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").send(excelLibroFiscal(informe));
+    }
+    const {libro,partes,...resumen}=informe;
+    res.json({ok:true,empresa,ano,trimestre,...rango,...resumen});
+  }catch(e){next(e);}
 });
 
 app.get("/api/facturas/modelo303", requireAuth(["direccion", "contabilidad"]), async (req, res) => {

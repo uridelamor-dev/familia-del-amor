@@ -8602,7 +8602,7 @@ function facHeader() {
   // así que el rótulo lo dice aparte: una pantalla que suma dos locales sin decirlo se lee
   // como si fuera la de uno.
   const donde = amb ? nombreCortoLocal(amb) : viendoVarios() ? etiquetaAmbito() : "";
-  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"], ["seguimiento", "Seguimiento"]]
+  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Conciliaciones"], ["seguimiento", "Seguimiento"], ["fiscal","Fiscal"]]
     .map(([v, t]) => `<button class="btn ${FACTAB === v ? "primary" : ""}" data-act="fac-tab" data-tab="${v}">${t}</button>`).join("");
   const listado = FACTAB === "facturas" || FACTAB === "albaranes";
   const acciones = !listado ? "" : `
@@ -11589,6 +11589,7 @@ async function loadFacturas() {
     if (FACTAB === "pagos") return loadPagos();
     if (FACTAB === "conciliar") return loadConciliacion();
     if (FACTAB === "seguimiento") return loadSeguimientoCompras();
+    if (FACTAB === "fiscal") return loadLibroFiscal();
     // Igual que en reservas: una petición por local y se juntan las filas.
     // La tabla no espera a los informes anuales ni a los documentos sin asignar.
     // Capturamos las consultas antes de esperar: otro filtro puede cambiar el ámbito.
@@ -11786,6 +11787,55 @@ async function loadSeguimientoCompras() {
   }
 }
 
+async function loadLibroFiscal() {
+  const view=document.getElementById("view");
+  view.innerHTML=facHeader()+'<div id="fiscalLibro"><p class="mut">Cargando titulares…</p></div>';
+  const caja=document.getElementById("fiscalLibro"), vigente=cargaContable("libro-fiscal",caja);
+  const ahora=new Date(), anoActual=ahora.getFullYear(), tActual=Math.ceil((ahora.getMonth()+1)/3);
+  try {
+    const empresas=await api("/api/facturas/empresas");
+    if(!vigente())return;
+    caja.innerHTML=`<section class="card"><h3>Libro de facturas recibidas</h3><p class="mut">Preparación para cotejo contable. Las cuotas pendientes de identificar aparecen aparte.</p>
+      <form id="fiscalForm"><div class="toolbar">
+        <label>Titular <select name="empresa" required>${empresas.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join("")}</select></label>
+        <label>Año <input name="ano" type="number" min="2000" max="2099" required value="${anoActual}"></label>
+        <label>Trimestre <select name="trimestre">${[1,2,3,4].map(t=>`<option value="${t}" ${t===tActual?"selected":""}>T${t}</option>`).join("")}</select></label>
+        <button class="btn primary">Consultar</button><button class="btn" type="button" data-fiscal-xlsx>Descargar Excel</button>
+        <button class="btn" type="button" disabled>Enviar a la gestoría</button>
+      </div></form><div data-fiscal-contenido></div><p role="alert"></p></section>`;
+    const form=caja.querySelector("form"), error=caja.querySelector('[role="alert"]'), contenido=caja.querySelector("[data-fiscal-contenido]");
+    const url="/api/facturas/libro-fiscal";
+    const consulta=()=>new URLSearchParams(new FormData(form));
+    let consultaId=0;
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const id=++consultaId;error.textContent="";
+      try {
+        const r=await apiRaw(url+"?"+consulta()+"&"+contAmbitoQS());
+        if(!vigente()||id!==consultaId)return;
+        contenido.innerHTML=`<p><b>${num(r.totales.facturas)} facturas · ${eur2(r.totales.facturado_centimos/100)}</b>
+          · Tickets aparte ${num(r.totales.tickets)} por ${eur2(r.totales.tickets_centimos/100)}</p>
+          <details open><summary>IVA desglosado</summary>${r.iva.map(i=>`<p>${num(i.tipo)} % · Base ${eur2(i.base/100)} · IVA ${eur2(i.cuota/100)}</p>`).join("")||"<p>Sin cuotas desglosadas para este periodo.</p>"}</details>
+          <details><summary>Retenciones</summary>${r.retenciones.map(i=>`<p>${esc(i.proveedor)} · ${eur2(i.centimos/100)}</p>`).join("")||"<p>Sin retenciones registradas.</p>"}</details>
+          <details><summary>Pendientes de cotejo · ${num(r.avisos.length)}</summary>${r.avisos.map(i=>`<p>${esc(i.proveedor||"Sin proveedor")} · ${esc(i.numero||"#"+i.id)} · ${esc(i.motivo)}
+          <button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${i.id}">Ficha</button></p>`).join("")}</details>`;
+      }catch(e){if(vigente()&&id===consultaId)error.textContent=e.message;}
+    };
+    caja.querySelector("[data-fiscal-xlsx]").onclick=async e=>{
+      if(!form.reportValidity())return;
+      e.target.disabled=true;error.textContent="";
+      try {
+        const params=consulta();params.set("formato","xlsx");
+        const r=await fetch(url+"?"+params+"&"+contAmbitoQS(),{headers:{Authorization:"Bearer "+token()}});
+        if(!r.ok)throw new Error("No se pudo descargar el libro fiscal de ese ámbito.");
+        const object=URL.createObjectURL(await r.blob()), a=document.createElement("a");
+        a.href=object;a.download="libro-fiscal-"+params.get("ano")+"-T"+params.get("trimestre")+".xlsx";
+        a.click();setTimeout(()=>URL.revokeObjectURL(object),60000);
+      }catch(err){error.textContent=err.message;}
+      finally{e.target.disabled=false;}
+    };
+  }catch(e){if(vigente())caja.innerHTML=errorCard(e.message);}
+}
 async function abrirCierreCompras(config) {
   if (!config.locales.length) return toast("Configura los titulares y locales en Compras.");
   const ov=modal("Cierre de mes",`<div class="toolbar"><label>Titular y local <select data-cierre-local>
