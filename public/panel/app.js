@@ -2352,15 +2352,35 @@ async function loadInvMensual() {
     let zona;
     caja.innerHTML=`<section class="card"><p>Fecha programada · <b>${esc(fechaCorta(j.fecha_programada))}</b></p>
       <p>Valorado · <b>${eur2(j.valor/100)}</b>${j.sinValorar?" · "+num(j.sinValorar)+" artículos sin precio comparable":""}</p>
-      ${["direccion","contabilidad"].includes(USER.rol)?`<form id="invMesConfig"><label>Día mensual <input name="dia" required type="number" min="1" max="31" value="${j.dia}"></label><button class="btn sm">Guardar frecuencia</button></form>`:""}
+      ${["direccion","contabilidad"].includes(USER.rol)?`<form id="invMesConfig"><label>Día mensual <input name="dia" required type="number" min="1" max="31" value="${j.dia}"></label><label><input type="checkbox" name="avisos" ${j.aviso_whatsapp?"checked":""}> Permitir avisos por WhatsApp en este local</label><button class="btn sm">Guardar frecuencia</button></form>`:""}
+      <div id="invTareasMes"></div><button class="btn sm" type="button" id="invVentasMes">Consultar unidades vendidas en Ágora</button><p id="invVentasEstado" class="mut" role="status"></p>
       <p class="mut">Consumo calculado con recuento inicial, compras comparables y recuento final.</p>
       <form id="invMesForm">${j.lineas.map(l=>{
         const encabezado=l.zona===zona?"":`<h3>${esc(l.zona)}</h3>`;zona=l.zona;
         return encabezado+`<div class="row"><div class="grow"><b>${esc(l.nombre)}</b> · ${esc(l.unidad||"")}
-          <div class="t2">Inicial ${l.apertura??"—"} · Compras ${l.cantidadComprada??"—"} · Consumo ${l.consumo??"—"} · Valor ${l.valor==null?"—":eur2(l.valor/100)}</div></div>
+          <div class="t2" data-inv-ventas="${l.id}">Inicial ${l.apertura??"—"} · Compras ${l.cantidadComprada??"—"} · Consumo ${l.consumo??"—"} · Valor ${l.valor==null?"—":eur2(l.valor/100)}</div></div>
           <label>Contado <input name="${l.id}" type="number" min="0" step="any" value="${l.cierre??""}" required></label></div>`;
       }).join("")||"<p>Añade productos al catálogo de este establecimiento.</p>"}
       ${j.lineas.length?'<button class="btn primary">Guardar recuento completo</button>':""}</form></section>`;
+    cargarTareasInventario(caja.querySelector("#invTareasMes"),local,mes);
+    caja.querySelector("#invVentasMes").onclick=async e=>{
+      const btn=e.currentTarget, estado=caja.querySelector("#invVentasEstado");
+      btn.disabled=true;estado.textContent="Consultando Ágora…";
+      try {
+        const ventas=await apiRaw(url+"/ventas?"+new URLSearchParams({local,mes}));
+        if(!vigente())return;
+        estado.textContent={listo:"Comparación de artículos enlazados por ID y contados en unidades.",sin_vinculos:"Aún no hay artículos enlazados por ID de Ágora.",
+          sin_cobertura:"Ágora no ha devuelto cobertura para este periodo.",sin_id_comparable:"El informe no devuelve IDs comparables para estos artículos."}[ventas.estado];
+        for(const partida of ventas.comparables) {
+          const f=j.lineas.find(l=>l.id===partida.id), el=caja.querySelector(`[data-inv-ventas="${partida.id}"]`);
+          if(!el)continue;
+          el.querySelector("span[data-ventas]")?.remove();
+          const s=document.createElement("span");
+          s.dataset.ventas="";s.textContent=" · Vendido "+num(partida.ventas)+(f?.consumo==null?"":" · Diferencia "+num(f.consumo-partida.ventas));el.append(s);
+        }
+      }catch(err){if(vigente())estado.textContent=err.message;}
+      finally{btn.disabled=false;}
+    };
     caja.querySelector("#invMesForm").onsubmit=async e=>{
       e.preventDefault();
       const datos=Object.fromEntries([...new FormData(e.currentTarget)].map(([k,v])=>[k,Number(v)]));
@@ -2369,10 +2389,37 @@ async function loadInvMensual() {
     const config=caja.querySelector("#invMesConfig");
     if(config)config.onsubmit=async e=>{
       e.preventDefault();
-      try {await apiSend("PUT",url+"/config",{local,dia:Number(config.elements.dia.value)});await loadInvMensual();}
+      try {await apiSend("PUT",url+"/config",{local,dia:Number(config.elements.dia.value),aviso_whatsapp:config.elements.avisos.checked});await loadInvMensual();}
       catch(err){toast(err.message);}
     };
   } catch (e) { if(vigente())caja.innerHTML=errorCard(e.message); }
+}
+async function cargarTareasInventario(caja,local,mes) {
+  const url="/api/inventario/tareas", tipo={recuento:"Completar recuento",pedido:"Preparar pedido"};
+  try {
+    const j=await apiRaw(url+"?"+new URLSearchParams({local,mes}));
+    if(!caja.isConnected)return;
+    caja.innerHTML=`<details><summary>Tareas · ${num(j.tareas.filter(t=>!t.resuelta).length)} pendientes</summary>
+      ${j.tareas.map(t=>`<div class="row"><div class="grow">${tipo[t.tipo]} · ${esc(t.nombre||"")} · ${t.resuelta?"Terminada":"Pendiente"}${t.aviso==="enviado"?" · Avisada por WhatsApp":t.aviso==="por_verificar"?" · Envío por verificar":""}</div>
+        ${t.resuelta?"":`<button class="btn sm" data-inv-tarea="${t.id}">Completar</button>`}</div>`).join("")}
+      ${j.encargados.length?`<form data-inv-asignar><label>Encargado <select name="encargado">${j.encargados.map(u=>`<option value="${u.id}">${esc(u.nombre)}</option>`).join("")}</select></label>
+        <label>Tarea <select name="tipo"><option value="recuento">Completar recuento</option><option value="pedido">Preparar pedido</option></select></label>
+        ${j.aviso?'<label><input name="aviso" type="checkbox"> Avisar por WhatsApp</label>':""}<button class="btn sm">Asignar</button></form>`:""}
+      </details>`;
+    for(const b of caja.querySelectorAll("[data-inv-tarea]"))b.onclick=async()=>{
+      b.disabled=true;
+      try{await apiSend("PUT",url+"/"+b.dataset.invTarea,{});await cargarTareasInventario(caja,local,mes);}
+      catch(e){toast(e.message);b.disabled=false;}
+    };
+    const f=caja.querySelector("[data-inv-asignar]");
+    if(f)f.onsubmit=async e=>{
+      e.preventDefault();e.submitter.disabled=true;
+      try {
+        await apiSend("POST",url,{local,mes,encargado:Number(f.elements.encargado.value),tipo:f.elements.tipo.value,aviso:f.elements.aviso?.checked===true});
+        await cargarTareasInventario(caja,local,mes);
+      }catch(err){toast(err.message);e.submitter.disabled=false;}
+    };
+  }catch(e){if(caja.isConnected)caja.textContent=e.message;}
 }
 async function loadInvProveedores() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
@@ -2731,7 +2778,7 @@ async function loadInvPedidos() {
   catch (e) { if (vigente() && e.message !== "noauth") view.innerHTML = errorCard(e.message); }
 }
 function renderInvPedidos(list) {
-  const pill = (e) => e === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : e === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
+  const pill = (e) => e === "RECEIVED" ? '<span class="pill ok">Recibido</span>' : e === "RECEIVED_ISSUES" ? '<span class="pill warn">Recibido con incidencias</span>' : e === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : e === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
   const rows = list.length ? `<div class="card p0"><div class="rows">${list.map((p) => `<div class="row" data-act="inv-ver-pedido" data-id="${p.id}" style="cursor:pointer"><div class="grow"><div class="t1">${esc(p.proveedor_nombre || "—")}</div><div class="t2">${esc((p.creado_en || "").slice(0, 10))} · ${num(p.n_lineas)} línea(s) · ${num(p.total_unidades)} uds</div></div>${pill(p.estado)}</div>`).join("")}</div></div>` : `<div class="card"><div class="mut" style="padding:8px">Aún no hay pedidos en este local.</div></div>`;
   return `${invHeader("Pedidos", esc(INV.local), null, "pedidos")}${rows}`;
 }
@@ -2762,6 +2809,7 @@ function invProductoForm(p) {
   return `<form id="fInvProd"><div class="form-grid">
     <div class="field full"><label>Nombre</label><input name="nombre" required value="${p ? esc(p.nombre) : ""}"></div>
     <div class="field"><label>Unidad de inventario</label><select name="unidad">${uniOpts}</select></div>
+    <div class="field"><label>ID de producto en Ágora</label><input name="agora_product_id" maxlength="60" value="${esc(p?.agora_product_id||"")}"></div>
     <div class="field"><label>Zona o ubicación</label><input name="zona" maxlength="60" value="${esc(p?.zona||"")}"></div>
     <div class="field"><label>Múltiplo para pedir</label><input name="multiplo_pedido" type="number" min="0.01" step="any" value="${esc(p?.multiplo_pedido??"")}"></div>
     <div class="field"><label>Stock necesario (normal)</label><input name="stock_objetivo" type="number" min="0" step="any" value="${p ? esc(p.stock_objetivo) : "0"}"></div>
@@ -2779,7 +2827,7 @@ function invProductoForm(p) {
 }
 function invProductoData(form) {
   return {
-    nombre: form.nombre.value.trim(),zona:form.elements.zona?.value,stock_semana:Array.from({length:7},(_,i)=>form.elements["semana"+i]?.value??""),multiplo_pedido:form.multiplo_pedido.value, unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
+    nombre: form.nombre.value.trim(),agora_product_id:form.elements.agora_product_id.value.trim(),zona:form.elements.zona?.value,stock_semana:Array.from({length:7},(_,i)=>form.elements["semana"+i]?.value??""),multiplo_pedido:form.multiplo_pedido.value, unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
     stock_minimo: form.stock_minimo.value, orden: form.orden.value, temporada_stock: form.temporada_stock.value,
     temporada_inicio: form.temporada_inicio.value.trim(), temporada_fin: form.temporada_fin.value.trim(),
     observaciones: form.observaciones.value.trim(), activo: form.activo.checked,

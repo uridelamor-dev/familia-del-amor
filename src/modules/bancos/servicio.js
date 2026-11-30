@@ -52,7 +52,7 @@ export function registrarBancos(app,{pool,auth}) {
   if (!cuenta) throw error("Selecciona una cuenta.");
   try {
    if(formato==="norma43")return {texto:leerNorma43(datos,cuenta.ultimos4),mapa:mapaFormatos};
-   if(formato==="pdf")return {texto:leerExtractoPdf(Buffer.from(datos,"base64")),mapa:mapaFormatos};
+   if(formato==="pdf")return {texto:await leerExtractoPdf(Buffer.from(datos,"base64")),mapa:mapaFormatos};
   } catch(e) {throw error(e.message);}
   throw error("Formato desconocido.");
  }));

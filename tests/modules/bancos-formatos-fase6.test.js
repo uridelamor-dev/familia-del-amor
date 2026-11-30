@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {leerNorma43,mapaFormatos} from "../../src/modules/bancos/formatos.js";
+import { PDFDocument,StandardFonts } from "pdf-lib";
+import {leerNorma43,leerExtractoPdf,mapaFormatos} from "../../src/modules/bancos/formatos.js";
 import {gruposRecibo,normalizarExtracto,propuestas} from "../../src/modules/bancos/importacion.js";
 const n=(n,l)=>String(n).padStart(l,"0");
 const r=(...p)=>p.join("").padEnd(80," ");
@@ -27,4 +28,20 @@ test("un recibo agrupado exige mismo proveedor, vencimiento cercano e importe al
  const ticket={...f,total:300,tipo:"ticket",fecha:"2026-11-11"};
  assert.equal(propuestas(m,[ticket]).length,0);
  assert.equal(propuestas(m,[{...ticket,fecha:"2026-11-12"}]).length,1);
+});
+
+test("PDF tabular valida que el signo y el saldo se puedan comprobar",async()=>{
+ const generar=async saldo=>{
+  const pdf=await PDFDocument.create(), font=await pdf.embedFont(StandardFonts.Helvetica);
+  const p=pdf.addPage();
+  p.drawText("Extracto bancario de prueba con saldo y fecha de movimiento",{x:40,y:760,font});
+  p.drawText("15/11/2026 RECIBO AMAT -15,00 85,00",{x:40,y:740,font});
+  p.drawText("16/11/2026 RECIBO GILMAR -25,00 "+saldo,{x:40,y:716,font});
+  return Buffer.from(await pdf.save());
+ };
+ const texto=await leerExtractoPdf(await generar("60,00"));
+ const r=normalizarExtracto(texto,mapaFormatos);
+ assert.deepEqual(r.movimientos.map(x=>x.importe),[-1500,-2500]);
+ const malo=await generar("55,00");
+ await assert.rejects(leerExtractoPdf(malo),/saldo/);
 });

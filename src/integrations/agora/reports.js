@@ -16,6 +16,7 @@ export function mapProducto(resp) {
   const rows = (resp && resp.Message && resp.Message.Report && resp.Message.Report.Sales) || [];
   const filas = rows.map((r) => ({
     producto: r.ProductName || "—",
+    ...(r.ProductId!=null && r.ProductId!=="" ? {producto_id:String(r.ProductId)} : {}),
     familia: r.FamilyName || "",
     uds: num(r.ProductQuantity),
     importe: r2(r.ProductNetAmount),   // con IVA (lo facturado)

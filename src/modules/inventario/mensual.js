@@ -47,3 +47,16 @@ export function conteoValido(catalogo,conteo) {
   return ids.length>0 && Object.keys(conteo).length===ids.length && ids.every(id=>Object.hasOwn(conteo,id)
     && typeof conteo[id]==="number" && Number.isFinite(conteo[id]) && conteo[id]>=0);
 }
+
+export function compararVentasInventario(productos, filas) {
+  const ventas = new Map();
+  for (const f of filas) {
+    if (!f.producto_id || typeof f.uds!=="number" || !Number.isFinite(f.uds)) continue;
+    const id=String(f.producto_id);
+    ventas.set(id,(ventas.get(id)||0)+f.uds);
+  }
+  const ids = new Map();
+  for(const p of productos) if(p.agora_product_id)ids.set(p.agora_product_id,(ids.get(p.agora_product_id)||0)+1);
+  return productos.filter(p=>unidadComparable(p.unidad)==="ud" && ids.get(p.agora_product_id)===1 && ventas.has(p.agora_product_id))
+    .map(p=>({id:p.id,ventas:ventas.get(p.agora_product_id)}));
+}

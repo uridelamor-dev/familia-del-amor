@@ -26,6 +26,10 @@ export function datosCatalogo(cruda, linea, ivaIncluido) {
   };
 }
 
+export function limpiarDescripcionCatalogo(texto) {
+  return String(texto||"").replace(/\s*\((?:dto\.?|descuento|ibee|punto verde)\s*[:=]?\s*\d+(?:[.,]\d+)?\s*(?:%|€)?\)/gi,"").trim() || texto;
+}
+
 export function claveCatalogo(meta,nif,alternativa) {
   const registrado = normNif(nif);
   return nifValido(registrado) && !esNifPropio(registrado) && meta.codigo && meta.clase==="producto"

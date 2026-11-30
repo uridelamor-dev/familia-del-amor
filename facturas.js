@@ -1,4 +1,4 @@
-import { datosCatalogo, claveCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
+import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
 import {planRelectura,ampliacionesDocumento,instruccionesFoco,orientarImagenLectura} from './src/modules/facturas/lectura-dirigida.js';
 import {pistasFormato,instruccionesFormato,instruccionesPlantillaProveedor} from './src/modules/facturas/memoria-formato.js';
@@ -366,6 +366,7 @@ export async function guardarLineas(dbRun, facturaId, datos, ahora, extra = {}) 
   const crudas = Array.isArray(datos.lineas) ? datos.lineas : [];
   for (const l of lineas) {
     l.catalogo = datosCatalogo(crudas[l.orden] || {},l,v.iva_incluido);
+    l.descripcion = limpiarDescripcionCatalogo(l.descripcion);
     l.clave = claveCatalogo(l.catalogo,datos.nif_proveedor,claveProducto(l.descripcion));
   }
 
@@ -933,7 +934,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
         // si hoy cobra más. Se piden ANTES de guardar: si no, las líneas de esta factura ya
         // estarían dentro de su propia referencia y una subida se taparía a sí misma.
         const referencias = await referenciasDeProveedor(dbAll, datos.proveedor,
-          normalizarLineas(datos.lineas).map(l=>claveCatalogo(datosCatalogo(datos.lineas[l.orden],l,false),datos.nif_proveedor,claveProducto(l.descripcion))));
+          normalizarLineas(datos.lineas).map(l=>claveCatalogo(datosCatalogo(datos.lineas[l.orden],l,false),datos.nif_proveedor,claveProducto(limpiarDescripcionCatalogo(l.descripcion)))));
         const r = await guardarLineas(dbRun, facturaId, datos, new Date().toISOString(),
           { referencias, proveedor: datos.proveedor });
         if (r.aviso) console.warn(`[Facturas] #${facturaId} detalle: ${r.aviso}`);

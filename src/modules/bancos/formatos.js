@@ -1,3 +1,4 @@
+import { PDFDocument } from "pdf-lib";
 import { extraerTextoPdf } from "../facturas/pdf-texto.js";
 import { centimos, fechaBanco } from "./importacion.js";
 const csv = filas => [["Fecha","Concepto","Importe","Saldo","Referencia"],...filas]
@@ -43,10 +44,11 @@ export function leerNorma43(texto, ultimos4) {
   return csv(pagos.map(p=>[p.fecha,p.concepto.filter(Boolean).join(" ")||"Clave bancaria "+p.codigo,eur(p.importe),eur(p.saldo),p.ref]));
 }
 
-export function leerExtractoPdf(buffer) {
+export async function leerExtractoPdf(buffer) {
   if (buffer.length>2000000 || !buffer.subarray(0,5).equals(Buffer.from("%PDF-"))) throw Error("El archivo debe ser un PDF de hasta 2 MB.");
+  if ((await PDFDocument.load(buffer)).getPageCount()>80) throw Error("El PDF supera 80 páginas. Exporta CSV o Norma 43.");
   const r = extraerTextoPdf(buffer,{maxPaginas:80,maxChars:400000});
-  if (!r.hayTexto) throw Error("El PDF no contiene texto legible. Exporta CSV o Norma 43 desde el banco.");
+  if (!r.hayTexto || r.texto.includes("[…texto recortado…]") || r.paginas.some(p=>!p.trim())) throw Error("El PDF no contiene texto completo y legible. Exporta CSV o Norma 43 desde el banco.");
   const paginas = r.texto.split(/\r?\n/);
   const filas = [];
   // Solo columnas con un importe firmado y un saldo explícitos. Cotejo humano en previsualización.
@@ -57,11 +59,12 @@ export function leerExtractoPdf(buffer) {
     else if (/^\d{2}[/.\-]\d{2}[/.\-]\d{4}\s+/.test(linea)) throw Error("Hay fechas en filas que el PDF no permite separar. Usa CSV o Norma 43.");
   }
   if (!filas.length) throw Error("Este diseño de PDF requiere CSV o Norma 43 para importar.");
+  let normal=true,inverso=true;
   for (let i=1;i<filas.length;i++) {
-    const normal=centimos(filas[i-1][3])+centimos(filas[i][2])===centimos(filas[i][3]);
-    const inverso=centimos(filas[i][3])+centimos(filas[i-1][2])===centimos(filas[i-1][3]);
-    if (!normal && !inverso) throw Error("La secuencia de importes y saldos del PDF no cuadra.");
+    normal &&= centimos(filas[i-1][3])+centimos(filas[i][2])===centimos(filas[i][3]);
+    inverso &&= centimos(filas[i][3])+centimos(filas[i-1][2])===centimos(filas[i-1][3]);
   }
+  if (!normal && !inverso) throw Error("La secuencia de importes y saldos del PDF no cuadra.");
   return csv(filas);
 }
 

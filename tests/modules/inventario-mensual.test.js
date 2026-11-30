@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {datosCatalogo,claveCatalogo} from "../../src/modules/facturas/catalogo-precios.js";
+import {datosCatalogo,claveCatalogo,limpiarDescripcionCatalogo} from "../../src/modules/facturas/catalogo-precios.js";
 import {resumenInventario,conteoValido} from "../../src/modules/inventario/mensual.js";
 import {stockNecesario} from "../../src/modules/inventario/calculo.js";
 test("código de proveedor agrupa Agua Veri y conserva el neto con IVA conocido",()=>{
@@ -9,6 +9,7 @@ test("código de proveedor agrupa Agua Veri y conserva el neto con IVA conocido"
  const b=datosCatalogo({codigo_proveedor:"0012a",iva_pct:10},{descripcion:"Veri botella 1,5 L",precio_unitario:1.10},true);
  assert.equal(claveCatalogo(a,"B17097593","a"),claveCatalogo(b,"B17097593","b"));
  assert.notEqual(claveCatalogo(a,"B62652805","a"),claveCatalogo(b,"B17097593","b"));
+ assert.equal(limpiarDescripcionCatalogo("TURIA 20L BARRIL (dto. 42,77)"),"TURIA 20L BARRIL");
  assert.equal(a.precio_neto,1);assert.equal(a.ibee,0.1);
  assert.equal(datosCatalogo({}, {descripcion:"Agua",precio_unitario:1.1},true).precio_neto,null);
  assert.equal(datosCatalogo({}, {descripcion:"S.L.",precio_unitario:4.06},false).clase,"cargo");

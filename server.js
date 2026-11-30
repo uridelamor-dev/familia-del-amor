@@ -1,7 +1,8 @@
+import { INVENTARIO_TAREAS_SCHEMA, registrarTareasInventario } from "./src/modules/inventario/tareas.js";
 import { rangoTrimestre, prepararLibroFiscal, excelLibroFiscal } from "./src/modules/facturas/libro-fiscal.js";
 import { CIERRE_MES_SCHEMA, registrarCierreMes } from "./src/modules/facturas/cierre-mes.js";
 import { CATALOGO_PRECIOS_SCHEMA, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
-import { INVENTARIO_MENSUAL_SCHEMA, resumenInventario, conteoValido } from "./src/modules/inventario/mensual.js";
+import { INVENTARIO_MENSUAL_SCHEMA, resumenInventario, conteoValido, compararVentasInventario } from "./src/modules/inventario/mensual.js";
 import { unidadComparable } from "./src/modules/facturas/precio-referencia.js";
 import { datosRevision } from './src/modules/facturas/validacion-lectura.js';
 import {CALIDAD_LECTURA_SCHEMA,registrarCalidadLectura} from './src/modules/facturas/calidad-lectura.js';
@@ -1740,6 +1741,7 @@ async function initDB() {
       await client.query(`ALTER TABLE inv_productos ADD COLUMN IF NOT EXISTS clave_producto TEXT`);
       await client.query(PEDIDOS_OPERATIVA_SCHEMA);
       await client.query(INVENTARIO_MENSUAL_SCHEMA);
+      await client.query(INVENTARIO_TAREAS_SCHEMA);
     } catch (e) { console.error("[DB] inventario:", e.message); }
     // sheet_synced: 1 = proyectada a Sheets; 0 = pendiente (la cola de reintentos la reproyecta desde la BD).
     // Las facturas existentes se asumen sincronizadas (default 1); las nuevas insertan 0 y pasan a 1 al proyectar.
@@ -20879,6 +20881,25 @@ async function invProductosDe(proveedorId, soloActivos = true) {
 }
 
 // 1) Locales a los que el usuario tiene acceso (paso 1 del flujo).
+registrarTareasInventario(app,{
+  auth:requireAuth(INV_ROLES),authGestion:requireAuth(["direccion","contabilidad"]),
+  dbGet,dbAll,dbRun,puedeAccederLocal,enviar:sendMensajeLibre,
+  modoReal:()=>PROD && process.env.INVENTARIO_ENVIOS_REALES==="1",
+});
+app.get("/api/inventario/mensual/ventas",requireAuth(INV_ROLES),async(req,res,next)=>{
+  const {local,mes}=req.query;
+  if (!local || !mesInventarioValido(mes) || !puedeAccederLocal(req,local))
+    return res.status(400).json({error:"Selecciona un mes y un local válidos."});
+  try {
+    const productos=await dbAll(`SELECT i.id,i.unidad,i.agora_product_id FROM inv_productos i JOIN inv_proveedores p
+      ON p.id=i.proveedor_id WHERE i.local=? AND i.activo=TRUE AND p.activo=TRUE AND NULLIF(i.agora_product_id,'') IS NOT NULL`,[local]);
+    if (!productos.length) return res.json({ok:true,estado:"sin_vinculos",comparables:[]});
+    const informe=await runInformeAgora("producto",{local,from:mes+"-01",to:finMes(mes)});
+    if (informe.sinCredenciales || informe.errores.length) return res.json({ok:true,estado:"sin_cobertura",comparables:[]});
+    const comparables=compararVentasInventario(productos,informe.filas);
+    res.json({ok:true,estado:comparables.length?"listo":"sin_id_comparable",comparables});
+  } catch(e){next(e);}
+});
 app.get("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
   const {local,mes} = req.query;
   if (!local || !puedeAccederLocal(req,local) || !mesInventarioValido(mes))
@@ -20895,11 +20916,11 @@ app.get("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
         WHERE f.local=? AND f.fecha BETWEEN ? AND ? AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
         AND COALESCE(a.descartado,FALSE)=FALSE AND ${ES_MERCANCIA_SQL} AND NOT ${ALBARAN_YA_CONTADO}
         ORDER BY f.fecha DESC,f.id DESC,l.id DESC`,[local,addDaysISO(mes+"-01",-550),finMes(mes)]),
-      dbGet("SELECT dia FROM inv_mensual_config WHERE local=?",[local]),
+      dbGet("SELECT dia,aviso_whatsapp FROM inv_mensual_config WHERE local=?",[local]),
     ]);
     const ini = recuentos.find(r=>r.mes===anterior), fin = recuentos.find(r=>r.mes===mes);
     res.json({ok:true,fecha_programada:fechaCargo(mes,regla?.dia||31),dia:regla?.dia||31,
-      inicial:!!ini,final:!!fin,...resumenInventario({productos,inicial:ini?.lineas,final:fin?.lineas,compras,mes})});
+      aviso_whatsapp:regla?.aviso_whatsapp===true,inicial:!!ini,final:!!fin,...resumenInventario({productos,inicial:ini?.lineas,final:fin?.lineas,compras,mes})});
   } catch(e) { next(e); }
 });
 app.put("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
@@ -20925,11 +20946,11 @@ app.put("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
   } catch(e) { if(e.code==="P3001")return res.status(409).json({ok:false,error:e.message});next(e); }
 });
 app.put("/api/inventario/mensual/config",requireAuth(["direccion","contabilidad"]),async(req,res,next)=>{
-  const {local,dia} = req.body||{};
+  const {local,dia,aviso_whatsapp} = req.body||{};
   if (!local || !puedeAccederLocal(req,local) || !Number.isInteger(dia) || dia<1 || dia>31)
     return res.status(400).json({error:"Indica un día del mes válido."});
-  try { await dbRun(`INSERT INTO inv_mensual_config(local,dia) VALUES (?,?)
-    ON CONFLICT(local) DO UPDATE SET dia=excluded.dia`,[local,dia]);res.json({ok:true}); }
+  try { await dbRun(`INSERT INTO inv_mensual_config(local,dia,aviso_whatsapp) VALUES (?,?,?)
+    ON CONFLICT(local) DO UPDATE SET dia=excluded.dia,aviso_whatsapp=excluded.aviso_whatsapp`,[local,dia,aviso_whatsapp===true]);res.json({ok:true}); }
   catch(e) { next(e); }
 });
 app.get("/api/inventario/locales", requireAuth(INV_ROLES), (req, res) => {
