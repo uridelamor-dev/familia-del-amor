@@ -1,3 +1,4 @@
+import { datosCatalogo, claveCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
 import {planRelectura,ampliacionesDocumento,instruccionesFoco,orientarImagenLectura} from './src/modules/facturas/lectura-dirigida.js';
 import {pistasFormato,instruccionesFormato,instruccionesPlantillaProveedor} from './src/modules/facturas/memoria-formato.js';
@@ -107,10 +108,11 @@ markdown, con esta estructura exacta
   "cobertura": {"documento_completo": true | false, "paginas_leidas": number, "numeracion_impresa": {"total": number, "visibles": [number]} | null, "detalle": "completo" | "sin_detalle" | "incompleto", "motivo_sin_detalle": "texto literal que explica un documento sin detalle, o null"},
   "zonas": [{"tipo":"cabecera", "pagina":1, "x":0, "y":0, "ancho":1, "alto":0.3}],
   "lineas": [
-    { "formato_literal":"contenido del envase literalmente impreso o null", "descripcion": "string", "cantidad": number, "bultos": number, "unidad": "string", "precio_unitario": number, "importe": number, "descuento_pct": number, "descuento_euros": number, "importe_neto": number, "lectura_dudosa": boolean }
+    { "codigo_proveedor": "referencia literal del artículo o null", "unidad_compra": "unidad de compra literal o null", "unidad_precio": "unidad del precio literal o null", "iva_pct": number, "ibee": number, "punto_verde": number, "clase_linea": "producto" | "cargo", "formato_literal":"contenido del envase literalmente impreso o null", "descripcion": "string", "cantidad": number, "bultos": number, "unidad": "string", "precio_unitario": number, "importe": number, "descuento_pct": number, "descuento_euros": number, "importe_neto": number, "lectura_dudosa": boolean }
   ]
 }
 ZONAS: tipo debe ser cabecera, totales o detalle. Coordenadas normalizadas 0–1 desde la esquina superior izquierda de la página completa; señala solo zonas visibles, con número real de página. Si no puedes ubicarlas, devuelve zonas:[]. No son nuevas páginas.
+CATÁLOGO: copia código de artículo, unidad de compra y unidad de precio de las columnas impresas. En descripción conserva el nombre y tamaño, y separa descuentos, IBEE y punto verde. Copia el IVA por línea solo si el tipo está acreditado en el papel. Porte, servicio logístico y envase retornable cobrados son cargos, no mercancía. Una tasa informativa queda en su campo y nunca suma otra vez.
 UNIDADES Y FORMATOS: distingue la cantidad de envases del contenido de cada envase y la unidad del precio. Un producto llamado 1 KG no demuestra que se facture por kilos. Copia formato_literal solo si el original imprime el contenido por caja/envase. No deduzcas tamaños por división del importe. Lee siempre encabezados y descuentos; importe_neto es el total después del descuento, no vuelvas a descontarlo.
 TIPO DE DOCUMENTO: manda el título principal literal, no las etiquetas de referencias. Un documento titulado «Factura» con un campo «Albarán» sigue siendo factura. Ejemplo DDI: título Factura, Número 7822113451 y Albarán 829464418: tipo="factura", numero_factura="7822113451"; 829464418 es sólo la entrega referenciada. Un albarán que menciona una factura mensual sigue siendo albarán. Un único título principal «ALBARÁN / FACTURA» es una factura; copia el título combinado literalmente. Si hay varias facturas independientes, identifica sus cabeceras por separado. Factura proforma y presupuesto son "otro", no factura fiscal. No clasifiques por tener IVA ni por el nombre del archivo. Si falta un título legible y no puedes distinguir el tipo, o hay títulos contradictorios/varios documentos, marca "tipo" en campos_dudosos; no resuelvas por intuición.
 NÚMERO DEL DOCUMENTO: numero_factura es también el número del albarán cuando tipo="albaran". Busca «Nº albarán», «Núm. albarán» o «Número de documento» y copia la referencia completa con sus barras, guiones y ceros. Ejemplo: Nº albarán 2026/47159 → numero_factura="2026/47159". No lo confundas con número de cliente, pedido o trazabilidad. Si no se ve, devuelve null y marca numero_factura en campos_dudosos; no inventes «s/n».
@@ -303,11 +305,11 @@ export async function referenciasDeProveedor(dbAll, proveedor, claves) {
   if (!dbAll || !proveedor || !lista.length) return new Map();
   try {
     const filas = await dbAll(
-      `SELECT l.clave, l.unidad, l.precio_unitario::float AS precio, f.fecha
+      `SELECT l.clave, l.unidad, (${PRECIO_NETO_SQL})::float AS precio, f.fecha
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         WHERE LOWER(f.proveedor) = LOWER(?) AND COALESCE(f.dup_estado,'') <> 'duda'
-          AND COALESCE(f.lineas_iva_incluido,FALSE)=FALSE
-          AND l.clave = ANY(?) AND l.precio_unitario IS NOT NULL AND l.dudosa = FALSE
+          AND ${ES_MERCANCIA_SQL}
+          AND l.clave = ANY(?) AND (${PRECIO_NETO_SQL}) IS NOT NULL AND l.dudosa = FALSE
           AND COALESCE(f.lineas_version,1) >= ${VERSION_LINEAS}
         ORDER BY f.fecha DESC LIMIT 2000`, [proveedor, lista]);
     const porClave = new Map();
@@ -317,10 +319,11 @@ export async function referenciasDeProveedor(dbAll, proveedor, claves) {
       if (!porClave.has(clave)) porClave.set(clave, []);
       porClave.get(clave).push(f.precio);
     }
+    const margenes = new Map((await dbAll("SELECT clave,margen FROM facturas_umbral_producto WHERE clave=ANY(?)",[lista])).map(r=>[r.clave,Number(r.margen)]));
     const out = new Map();
     for (const [clave, precios] of porClave) {
       const ref = precioReferencia(precios);
-      if (ref != null) out.set(clave, { precio: ref, compras: precios.length });
+      if (ref != null) out.set(clave, { precio: ref, compras: precios.length, margen:margenes.get(JSON.parse(clave)[0]) });
     }
     return out;
   } catch (e) {
@@ -360,22 +363,27 @@ export async function guardarLineas(dbRun, facturaId, datos, ahora, extra = {}) 
   const lineas = normalizarLineas(datos.lineas, datos.tipo);
   const v = validarSuma(lineas, datos.base_imponible, datos.tipo, datos);
   const aviso = mensajeValidacion(v);
+  const crudas = Array.isArray(datos.lineas) ? datos.lineas : [];
+  for (const l of lineas) {
+    l.catalogo = datosCatalogo(crudas[l.orden] || {},l,v.iva_incluido);
+    l.clave = claveCatalogo(l.catalogo,datos.nif_proveedor,claveProducto(l.descripcion));
+  }
 
   // ¿Nos están cobrando algo más caro de lo normal? Se mira ANTES de guardar las líneas, que
   // es cuando las de esta factura todavía no ensucian su propia referencia.
-  const avisosPrecio = !v.iva_incluido && extra.referencias && extra.referencias.size
-    ? revisarPrecios(lineas.map((l) => ({ ...l, clave: claveProducto(l.descripcion) })), extra.referencias,
+  const avisosPrecio = extra.referencias && extra.referencias.size
+    ? revisarPrecios(lineas.filter(l=>l.catalogo.clase==="producto").map(l=>({...l,precio_unitario:l.catalogo.precio_neto})), extra.referencias,
       { proveedor: extra.proveedor || "" })
     : { avisos: [], total: 0, ocultos: 0 };
 
   for (const l of lineas) {
     await dbRun(
       `INSERT INTO factura_lineas (factura_id, orden, descripcion, cantidad, unidad, precio_unitario, importe,
-         precio_bruto, importe_bruto, descuento_pct, factor_unidad, dudosa, clave, creado_en, bultos, descuento_euros)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         precio_bruto, importe_bruto, descuento_pct, factor_unidad, dudosa, clave, creado_en, bultos, descuento_euros, catalogo)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [facturaId, l.orden, l.descripcion || "(sin descripción)", l.cantidad, l.unidad,
        l.precio_unitario, l.importe, l.precio_bruto, l.importe_bruto, l.descuento_pct,
-       l.factor_unidad ?? null, l.dudosa, claveProducto(l.descripcion), ahora, l.bultos, l.descuento_euros]);
+       l.factor_unidad ?? null, l.dudosa, l.clave, ahora, l.bultos, l.descuento_euros, JSON.stringify(l.catalogo)]);
   }
   // Queda escrito CON QUÉ VERSIÓN se leyó. Es lo que permite releer hacia atrás solo lo que
   // se leyó con la de antes, en vez de volver a pasar por el modelo facturas que ya están al
@@ -925,7 +933,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
         // si hoy cobra más. Se piden ANTES de guardar: si no, las líneas de esta factura ya
         // estarían dentro de su propia referencia y una subida se taparía a sí misma.
         const referencias = await referenciasDeProveedor(dbAll, datos.proveedor,
-          normalizarLineas(datos.lineas).map((l) => claveProducto(l.descripcion)));
+          normalizarLineas(datos.lineas).map(l=>claveCatalogo(datosCatalogo(datos.lineas[l.orden],l,false),datos.nif_proveedor,claveProducto(l.descripcion))));
         const r = await guardarLineas(dbRun, facturaId, datos, new Date().toISOString(),
           { referencias, proveedor: datos.proveedor });
         if (r.aviso) console.warn(`[Facturas] #${facturaId} detalle: ${r.aviso}`);

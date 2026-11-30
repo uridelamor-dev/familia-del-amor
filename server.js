@@ -1,3 +1,5 @@
+import { CATALOGO_PRECIOS_SCHEMA, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
+import { INVENTARIO_MENSUAL_SCHEMA, resumenInventario, conteoValido } from "./src/modules/inventario/mensual.js";
 import { unidadComparable } from "./src/modules/facturas/precio-referencia.js";
 import { datosRevision } from './src/modules/facturas/validacion-lectura.js';
 import {CALIDAD_LECTURA_SCHEMA,registrarCalidadLectura} from './src/modules/facturas/calidad-lectura.js';
@@ -83,7 +85,7 @@ import { ENVIOS_SCHEMA, destinatariosCorreo, validarSeleccionCorreo, prepararCor
 import { FICHA_COMERCIAL_SCHEMA, validarFichaComercial } from "./src/modules/facturas/ficha-comercial.js";
 import { puedePropagarUnidad } from "./src/modules/facturas/correccion-unidades.js";
 import { PEDIDOS_OPERATIVA_SCHEMA, prepararPedido, pdfPedido, correoPedido, compararEntregaPedido, pedidoPrueba } from "./src/modules/inventario/pedido-operativa.js";
-import { SEGUIMIENTO_COMPRAS_SCHEMA, fechaISO, nifProveedor } from "./src/modules/facturas/seguimiento-compras.js";
+import { SEGUIMIENTO_COMPRAS_SCHEMA, fechaISO, nifProveedor, mesValido as mesInventarioValido, finMes, fechaCargo } from "./src/modules/facturas/seguimiento-compras.js";
 import { registrarSeguimientoCompras } from "./src/modules/facturas/seguimiento-rutas.js";
 import { RECEPCION_SCHEMA, crearRecepcion, listarPaginas, nombreRecepcion } from "./src/modules/facturas/recepcion.js";
 import { MAX_DOCUMENTO, descargarLimitado } from "./src/modules/facturas/red.js";
@@ -1373,6 +1375,7 @@ async function initDB() {
     await client.query(`CREATE INDEX IF NOT EXISTS idx_fl_factura ON factura_lineas (factura_id)`);
     // El índice que hace rápida la pregunta «cuántas Coca-Colas desde marzo».
     await client.query(`CREATE INDEX IF NOT EXISTS idx_fl_clave ON factura_lineas (clave)`);
+    await client.query(CATALOGO_PRECIOS_SCHEMA);
     // local_receptor: pista del establecimiento concreto que aparece en la factura (p.ej. "(TAPETA LLORET)").
     try { await client.query(`ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS local_receptor TEXT`); } catch (e) { console.error("[DB] alter facturas_pendientes local_receptor:", e.message); }
     // El detalle leído se guarda mientras la factura espera local: al confirmarla se
@@ -1733,6 +1736,7 @@ async function initDB() {
       // puede contestar «14 creados, 3 ya estaban» en vez de reventar.
       await client.query(`ALTER TABLE inv_productos ADD COLUMN IF NOT EXISTS clave_producto TEXT`);
       await client.query(PEDIDOS_OPERATIVA_SCHEMA);
+      await client.query(INVENTARIO_MENSUAL_SCHEMA);
     } catch (e) { console.error("[DB] inventario:", e.message); }
     // sheet_synced: 1 = proyectada a Sheets; 0 = pendiente (la cola de reintentos la reproyecta desde la BD).
     // Las facturas existentes se asumen sincronizadas (default 1); las nuevas insertan 0 y pasan a 1 al proyectar.
@@ -6046,6 +6050,22 @@ app.get("/api/leads", requireAuth(["direccion", "marketing"]), async (req, res) 
   }
 });
 
+app.get("/api/facturas/umbral-producto",requireAuth(["direccion"]),async(req,res,next)=>{
+  const clave=String(req.query.clave||"").slice(0,200);
+  try {const r=await dbGet("SELECT margen FROM facturas_umbral_producto WHERE clave=?",[clave]);res.json({ok:true,margen:r?Number(r.margen):null});}
+  catch(e) {next(e);}
+});
+app.put("/api/facturas/umbral-producto",requireAuth(["direccion"]),async(req,res,next)=>{
+  const clave = String(req.body?.clave||"").trim(), margen = req.body?.margen;
+  if (!clave || clave.length>200 || !(margen===null || typeof margen==="number" && margen>=0 && margen<=1000))
+    return res.status(400).json({error:"Introduce un porcentaje válido."});
+  try {
+    if (margen===null) await dbRun("DELETE FROM facturas_umbral_producto WHERE clave=?",[clave]);
+    else await dbRun(`INSERT INTO facturas_umbral_producto(clave,margen) VALUES (?,?)
+      ON CONFLICT(clave) DO UPDATE SET margen=excluded.margen`,[clave,margen]);
+    res.json({ok:true});
+  } catch(e) { next(e); }
+});
 registrarEscandallos(app, {
   auth: requireAuth(["direccion", "contabilidad"]), dbAll, dbGet, pool,
   albaranContado: ALBARAN_YA_CONTADO, hoy: hoyISO,
@@ -6181,19 +6201,19 @@ async function comprasDeLocal(query, local) {
          count(*) FILTER (WHERE l.importe IS NOT NULL)::int AS conimporte,
          SUM(l.cantidad)::float AS cantidad,
          SUM(l.importe)::float AS importe,
-         MIN(l.precio_unitario)::float AS preciomin,
-         MAX(l.precio_unitario)::float AS preciomax,
+         MIN(${PRECIO_NETO_SQL})::float AS preciomin,
+         MAX(${PRECIO_NETO_SQL})::float AS preciomax,
          MIN(f.fecha) AS primera,
          MAX(f.fecha) AS ultima,
-         (array_agg(l.precio_unitario::float ORDER BY f.fecha DESC, l.id DESC)
-            FILTER (WHERE l.precio_unitario IS NOT NULL))[1:40] AS precios,
+         (array_agg((${PRECIO_NETO_SQL})::float ORDER BY f.fecha DESC, l.id DESC)
+            FILTER (WHERE (${PRECIO_NETO_SQL}) IS NOT NULL))[1:40] AS precios,
          (array_agg(f.fecha ORDER BY f.fecha DESC, l.id DESC)
-            FILTER (WHERE l.precio_unitario IS NOT NULL))[1:40] AS precios_fechas,
+            FILTER (WHERE (${PRECIO_NETO_SQL}) IS NOT NULL))[1:40] AS precios_fechas,
          -- La unidad, solo si TODAS las compras coinciden: «441» sin unidad no dice nada, y
          -- «441 kg» junto a «441 ud» sumados diría algo falso. Con dos unidades distintas se
          -- calla, que es la respuesta honesta.
          (array_agg(jsonb_build_object('cantidad', l.cantidad, 'unidad', l.unidad,
-           'precio', l.precio_unitario, 'dudosa', l.dudosa) ORDER BY f.fecha DESC, l.id DESC))[1] AS ultima_lectura,
+           'precio', ${PRECIO_NETO_SQL}, 'dudosa', l.dudosa) ORDER BY f.fecha DESC, l.id DESC))[1] AS ultima_lectura,
          array_agg(DISTINCT l.unidad) AS unidades
        FROM factura_lineas l
        JOIN facturas f ON f.id = l.factura_id
@@ -20817,6 +20837,59 @@ async function invProductosDe(proveedorId, soloActivos = true) {
 }
 
 // 1) Locales a los que el usuario tiene acceso (paso 1 del flujo).
+app.get("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
+  const {local,mes} = req.query;
+  if (!local || !puedeAccederLocal(req,local) || !mesInventarioValido(mes))
+    return res.status(400).json({error:"Selecciona un establecimiento y un mes válidos."});
+  try {
+    const anterior = addDaysISO(mes+"-01",-1).slice(0,7);
+    const [productos,recuentos,compras,regla] = await Promise.all([
+      dbAll(`SELECT i.*,p.nombre AS proveedor,p.factura_proveedor FROM inv_productos i
+        JOIN inv_proveedores p ON p.id=i.proveedor_id WHERE i.local=? AND i.activo=TRUE AND p.activo=TRUE
+        ORDER BY i.zona NULLS LAST,i.nombre,i.id`,[local]),
+      dbAll("SELECT * FROM inv_cierres_recuento WHERE local=? AND mes=ANY(?)",[local,[anterior,mes]]),
+      dbAll(`SELECT f.fecha,f.proveedor,l.clave,l.unidad,l.cantidad,l.dudosa,(${PRECIO_NETO_SQL}) AS precio,a.producto_id
+        FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id LEFT JOIN producto_alias a ON a.clave=l.clave
+        WHERE f.local=? AND f.fecha BETWEEN ? AND ? AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
+        AND COALESCE(a.descartado,FALSE)=FALSE AND ${ES_MERCANCIA_SQL} AND NOT ${ALBARAN_YA_CONTADO}
+        ORDER BY f.fecha DESC,f.id DESC,l.id DESC`,[local,addDaysISO(mes+"-01",-550),finMes(mes)]),
+      dbGet("SELECT dia FROM inv_mensual_config WHERE local=?",[local]),
+    ]);
+    const ini = recuentos.find(r=>r.mes===anterior), fin = recuentos.find(r=>r.mes===mes);
+    res.json({ok:true,fecha_programada:fechaCargo(mes,regla?.dia||31),dia:regla?.dia||31,
+      inicial:!!ini,final:!!fin,...resumenInventario({productos,inicial:ini?.lineas,final:fin?.lineas,compras,mes})});
+  } catch(e) { next(e); }
+});
+app.put("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
+  const {local,mes,conteo} = req.body||{};
+  if (!local || !puedeAccederLocal(req,local) || !mesInventarioValido(mes) || mes>instanteMadrid(new Date()).fecha.slice(0,7))
+    return res.status(400).json({error:"Selecciona un mes actual o anterior."});
+  try {
+    const respuesta = await transaccionPaginas(async db=>{
+      await db.get("SELECT pg_advisory_xact_lock(hashtext(?))",["inventario mensual:"+local+":"+mes]);
+      const productos = await db.all(`SELECT i.id FROM inv_productos i JOIN inv_proveedores p ON p.id=i.proveedor_id
+        WHERE i.local=? AND i.activo=TRUE AND p.activo=TRUE`,[local]);
+      if (!conteoValido(productos,conteo)) return false;
+      const ahora = new Date().toISOString();
+      await db.run(`INSERT INTO inv_cierres_recuento(local,mes,lineas,autor,fecha) VALUES (?,?,?,?,?)
+        ON CONFLICT(local,mes) DO UPDATE SET lineas=excluded.lineas,autor=excluded.autor,fecha=excluded.fecha`,
+        [local,mes,JSON.stringify(conteo),req.user.username,ahora]);
+      await db.run(`INSERT INTO fic_auditoria(entidad,entidad_id,accion,local,autor,detalle,creado_en) VALUES (?,?,?,?,?,?,?)`,
+        ["inventario",null,"recuento_mensual",local,req.user.username,JSON.stringify({mes,filas:productos.length}),ahora]);
+      return true;
+    });
+    if (!respuesta) return res.status(409).json({error:"Completa todas las filas del catálogo actual, incluidos los ceros contados."});
+    res.json({ok:true});
+  } catch(e) { next(e); }
+});
+app.put("/api/inventario/mensual/config",requireAuth(["direccion","contabilidad"]),async(req,res,next)=>{
+  const {local,dia} = req.body||{};
+  if (!local || !puedeAccederLocal(req,local) || !Number.isInteger(dia) || dia<1 || dia>31)
+    return res.status(400).json({error:"Indica un día del mes válido."});
+  try { await dbRun(`INSERT INTO inv_mensual_config(local,dia) VALUES (?,?)
+    ON CONFLICT(local) DO UPDATE SET dia=excluded.dia`,[local,dia]);res.json({ok:true}); }
+  catch(e) { next(e); }
+});
 app.get("/api/inventario/locales", requireAuth(INV_ROLES), (req, res) => {
   res.json({ ok: true, data: localesAccesibles(req) });
 });
@@ -20930,6 +21003,9 @@ function invProductoPayload(body, prev = {}) {
     unidad: (body.unidad !== undefined ? String(body.unidad).trim() : prev.unidad) || "unidades",
     stock_minimo: invNum(body.stock_minimo ?? prev.stock_minimo),
     stock_objetivo: invNum(body.stock_objetivo ?? prev.stock_objetivo),
+    zona:body.zona===undefined ? prev.zona??null : String(body.zona||"").trim().slice(0,60)||null,
+    stock_semana:body.stock_semana===undefined ? prev.stock_semana??null : Array.from({length:7},(_,i)=>
+      body.stock_semana?.[i]==null||body.stock_semana[i]===""?null:invNum(body.stock_semana[i])),
     multiplo_pedido: body.multiplo_pedido===undefined ? prev.multiplo_pedido ?? null : invNum(body.multiplo_pedido)||null,
     temporada_stock: (temp === "" || temp === null || temp === undefined) ? (prev.temporada_stock ?? null) : invNum(temp),
     temporada_inicio: (body.temporada_inicio ?? prev.temporada_inicio) || null,
@@ -20949,9 +21025,9 @@ app.post("/api/inventario/productos", requireAuth(INV_ROLES), async (req, res) =
     if (!d.nombre) return res.status(400).json({ ok: false, error: "Falta el nombre del producto" });
     if (!esMMDDValido(d.temporada_inicio) || !esMMDDValido(d.temporada_fin)) return res.status(400).json({ ok: false, error: "Fechas de temporada inválidas (MM-DD)" });
     const row = await dbRun(
-      `INSERT INTO inv_productos (proveedor_id, local, nombre, unidad, stock_minimo, stock_objetivo, temporada_stock, temporada_inicio, temporada_fin, activo, orden, observaciones, agora_product_id, multiplo_pedido, creado_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      [p.id, p.local, d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido, new Date().toISOString()]);
+      `INSERT INTO inv_productos (proveedor_id, local, nombre, unidad, stock_minimo, stock_objetivo, temporada_stock, temporada_inicio, temporada_fin, activo, orden, observaciones, agora_product_id, multiplo_pedido, zona, stock_semana, creado_en)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [p.id, p.local, d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido,d.zona,JSON.stringify(d.stock_semana), new Date().toISOString()]);
     res.json({ ok: true, id: row.id });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
@@ -20964,8 +21040,8 @@ app.put("/api/inventario/productos/:id", requireAuth(INV_ROLES), async (req, res
     if (!d.nombre) return res.status(400).json({ ok: false, error: "Falta el nombre del producto" });
     if (!esMMDDValido(d.temporada_inicio) || !esMMDDValido(d.temporada_fin)) return res.status(400).json({ ok: false, error: "Fechas de temporada inválidas (MM-DD)" });
     await dbRun(
-      `UPDATE inv_productos SET nombre=?, unidad=?, stock_minimo=?, stock_objetivo=?, temporada_stock=?, temporada_inicio=?, temporada_fin=?, activo=?, orden=?, observaciones=?, agora_product_id=?, multiplo_pedido=? WHERE id=?`,
-      [d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido, prod.id]);
+      `UPDATE inv_productos SET nombre=?, unidad=?, stock_minimo=?, stock_objetivo=?, temporada_stock=?, temporada_inicio=?, temporada_fin=?, activo=?, orden=?, observaciones=?, agora_product_id=?, multiplo_pedido=?, zona=?, stock_semana=? WHERE id=?`,
+      [d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido,d.zona,JSON.stringify(d.stock_semana), prod.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
@@ -21030,6 +21106,7 @@ app.get("/api/inventario/proveedores/:id/catalogo", requireAuth(INV_ROLES), asyn
          LEFT JOIN producto_alias a ON a.clave = l.clave AND a.producto_id IS NOT NULL
          LEFT JOIN productos_canonicos p2 ON p2.id = a.producto_id
         WHERE COALESCE(f.dup_estado,'') <> 'duda' AND COALESCE(l.clave,'') <> ''
+          AND ${ES_MERCANCIA_SQL}
           AND NOT EXISTS (SELECT 1 FROM producto_alias ap WHERE ap.clave = l.clave AND ap.descartado)
           AND f.proveedor = ANY(?) AND f.fecha >= ?
           ${restringido ? "AND f.local = ANY(?)" : ""}
@@ -21225,7 +21302,7 @@ app.get("/api/inventario/sesion/:id/revision", requireAuth(INV_ROLES), async (re
     const productos = await invProductosDe(sesion.proveedor_id, true);
     const lineas = await dbAll("SELECT producto_id, cantidad FROM inv_lineas WHERE sesion_id = ?", [sesion.id]);
     const cant = {}; for (const l of (lineas || [])) cant[l.producto_id] = Number(l.cantidad);
-    const revision = invConstruirRevision(productos, cant, hoyMMDD());
+    const revision = invConstruirRevision(productos, cant, hoyMMDD(),new Date(instanteMadrid(new Date()).fecha+"T12:00:00Z").getUTCDay());
     const pedido = await dbGet("SELECT id, estado FROM inv_pedidos WHERE sesion_id = ? AND estado <> 'CANCELLED' ORDER BY id DESC LIMIT 1", [sesion.id]);
     res.json({ ok: true, sesion, proveedor: prov ? { id: prov.id, nombre: prov.nombre, local: prov.local } : null, revision, pedido_existente: pedido || null });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
@@ -21249,7 +21326,7 @@ app.post("/api/inventario/pedido", requireAuth(INV_ROLES), async (req, res) => {
     const productos = await dbAll("SELECT * FROM inv_productos WHERE proveedor_id=? AND activo=TRUE ORDER BY orden,id",[sesion.proveedor_id]);
     const lineasCont = await dbAll("SELECT producto_id, cantidad FROM inv_lineas WHERE sesion_id = ?", [sesion.id]);
     const cant = {}; for (const l of (lineasCont || [])) cant[l.producto_id] = Number(l.cantidad);
-    const revision = invConstruirRevision(productos, cant, hoyMMDD());
+    const revision = invConstruirRevision(productos, cant, hoyMMDD(),new Date(instanteMadrid(new Date()).fecha+"T12:00:00Z").getUTCDay());
     if (revision.some(r=>r.pendiente)) return res.status(409).json({ok:false,error:"Quedan productos sin contar. Completa el inventario antes de generar el pedido."});
     const lineas = invLineasPedido(revision);
     if (!lineas.length) return res.status(400).json({ ok: false, error: "No hay nada que pedir (todo cubierto)" });
@@ -21288,11 +21365,11 @@ async function estadoOperativoPedido(db,ped) {
   const lineas = await db.all(`SELECT p.*,i.multiplo_pedido,i.clave_producto
     FROM inv_pedido_lineas p LEFT JOIN inv_productos i ON i.id=p.producto_id WHERE p.pedido_id=? ORDER BY p.id`,[ped.id]);
   if (ped.expedicion?.pieza) return {proveedor,nombre,pieza:ped.expedicion.pieza,lineas:ped.expedicion.lineas||lineas};
-  const fuentes = nombre ? await db.all(`SELECT l.clave,l.descripcion,l.cantidad,l.unidad,l.importe,a.producto_id
+  const fuentes = nombre ? await db.all(`SELECT l.clave,l.descripcion,l.cantidad,l.unidad,l.importe,(${PRECIO_NETO_SQL}) AS precio,a.producto_id
     FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
     LEFT JOIN producto_alias a ON a.clave=l.clave AND NOT COALESCE(a.descartado,FALSE)
     WHERE f.local=? AND lower(trim(f.proveedor))=lower(trim(?)) AND f.tipo='factura'
-      AND NOT COALESCE(f.lineas_iva_incluido,FALSE) AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
+      AND ${ES_MERCANCIA_SQL} AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
       AND NOT l.dudosa AND l.cantidad>0 AND l.importe>0 AND NOT COALESCE(a.descartado,FALSE)
     ORDER BY f.fecha DESC NULLS LAST,f.id DESC,l.id DESC LIMIT 4000`,[ped.local,nombre]) : [];
   for (const linea of lineas) {
@@ -21300,7 +21377,7 @@ async function estadoOperativoPedido(db,ped) {
     const unidad = unidadComparable(linea.unidad);
     const fuente = unidad && fuentes.find(l=>unidadComparable(l.unidad)===unidad &&
       (l.clave===clave || (l.producto_id && "p:"+l.producto_id===clave)));
-    linea.precio_neto = fuente ? Number(fuente.importe)/Number(fuente.cantidad) : null;
+    linea.precio_neto = fuente && fuente.precio!=null ? Number(fuente.precio) : null;
   }
   const {destino,...pieza} = prepararPedido(ped,lineas,ficha,instanteMadrid(new Date()).fecha);
   return {proveedor,nombre,pieza,lineas,destino};

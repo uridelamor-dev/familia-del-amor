@@ -2301,7 +2301,7 @@ const _invTimers = {};
 // proveedores: en cuanto entrabas a configurar o a contar, desaparecían, y para ver un pedido
 // había que salir primero. Como pestañas fijas se ve dónde estás y se cambia de sección desde
 // cualquier sitio.
-const INV_SECCIONES = [["prov", "Proveedores", "inv-volver-prov"], ["pedidos", "Pedidos", "inv-pedidos"], ["historial", "Historial", "inv-historial"]];
+const INV_SECCIONES = [["prov", "Proveedores", "inv-volver-prov"], ["pedidos", "Pedidos", "inv-pedidos"], ["historial", "Historial", "inv-historial"], ["mensual","Recuento mensual","inv-mensual"]];
 function invTabs(activa) {
   return `<div class="seg invsecs">${INV_SECCIONES.map(([k, t, act]) =>
     `<button class="${activa === k ? "on" : ""}" data-act="${act}">${t}</button>`).join("")}</div>`;
@@ -2334,6 +2334,46 @@ async function loadInventario() {
   return loadInvProveedores();
 }
 
+let INV_MES = "";
+async function loadInvMensual() {
+  const view=document.getElementById("view");
+  invScope();
+  if (!INV.local) return loadInventario();
+  const local=INV.local, mes=INV_MES||todayStr().slice(0,7);
+  const url="/api/inventario/mensual";
+  view.innerHTML=invHeader("Recuento mensual",esc(nombreCortoLocal(local)),null,"mensual")+
+    `<div class="toolbar"><label>Mes <input id="invMes" type="month" value="${esc(mes)}"></label></div>
+    <div id="invMensual"><p class="mut">Cargando recuento…</p></div>`;
+  const caja=document.getElementById("invMensual"), vigente=cargaContable("inv-mes",caja);
+  document.getElementById("invMes").onchange=e=>{if(e.target.value){INV_MES=e.target.value;loadInvMensual();}};
+  try {
+    const j=await apiRaw(url+"?"+new URLSearchParams({local,mes}));
+    if (!vigente()) return;
+    let zona;
+    caja.innerHTML=`<section class="card"><p>Fecha programada · <b>${esc(fechaCorta(j.fecha_programada))}</b></p>
+      <p>Valorado · <b>${eur2(j.valor/100)}</b>${j.sinValorar?" · "+num(j.sinValorar)+" artículos sin precio comparable":""}</p>
+      ${["direccion","contabilidad"].includes(USER.rol)?`<form id="invMesConfig"><label>Día mensual <input name="dia" required type="number" min="1" max="31" value="${j.dia}"></label><button class="btn sm">Guardar frecuencia</button></form>`:""}
+      <p class="mut">Consumo calculado con recuento inicial, compras comparables y recuento final.</p>
+      <form id="invMesForm">${j.lineas.map(l=>{
+        const encabezado=l.zona===zona?"":`<h3>${esc(l.zona)}</h3>`;zona=l.zona;
+        return encabezado+`<div class="row"><div class="grow"><b>${esc(l.nombre)}</b> · ${esc(l.unidad||"")}
+          <div class="t2">Inicial ${l.apertura??"—"} · Compras ${l.cantidadComprada??"—"} · Consumo ${l.consumo??"—"} · Valor ${l.valor==null?"—":eur2(l.valor/100)}</div></div>
+          <label>Contado <input name="${l.id}" type="number" min="0" step="any" value="${l.cierre??""}" required></label></div>`;
+      }).join("")||"<p>Añade productos al catálogo de este establecimiento.</p>"}
+      ${j.lineas.length?'<button class="btn primary">Guardar recuento completo</button>':""}</form></section>`;
+    caja.querySelector("#invMesForm").onsubmit=async e=>{
+      e.preventDefault();
+      const datos=Object.fromEntries([...new FormData(e.currentTarget)].map(([k,v])=>[k,Number(v)]));
+      try{await apiSend("PUT",url,{local,mes,conteo:datos});await loadInvMensual();}catch(err){toast(err.message);}
+    };
+    const config=caja.querySelector("#invMesConfig");
+    if(config)config.onsubmit=async e=>{
+      e.preventDefault();
+      try {await apiSend("PUT",url+"/config",{local,dia:Number(config.elements.dia.value)});await loadInvMensual();}
+      catch(err){toast(err.message);}
+    };
+  } catch (e) { if(vigente())caja.innerHTML=errorCard(e.message); }
+}
 async function loadInvProveedores() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   const vigente=cargaContable("inventario-lista",view);
@@ -2722,6 +2762,7 @@ function invProductoForm(p) {
   return `<form id="fInvProd"><div class="form-grid">
     <div class="field full"><label>Nombre</label><input name="nombre" required value="${p ? esc(p.nombre) : ""}"></div>
     <div class="field"><label>Unidad de inventario</label><select name="unidad">${uniOpts}</select></div>
+    <div class="field"><label>Zona o ubicación</label><input name="zona" maxlength="60" value="${esc(p?.zona||"")}"></div>
     <div class="field"><label>Múltiplo para pedir</label><input name="multiplo_pedido" type="number" min="0.01" step="any" value="${esc(p?.multiplo_pedido??"")}"></div>
     <div class="field"><label>Stock necesario (normal)</label><input name="stock_objetivo" type="number" min="0" step="any" value="${p ? esc(p.stock_objetivo) : "0"}"></div>
     <div class="field"><label>Stock mínimo (opcional)</label><input name="stock_minimo" type="number" min="0" step="any" value="${p ? esc(p.stock_minimo) : "0"}"></div>
@@ -2732,11 +2773,13 @@ function invProductoForm(p) {
     <div class="field"><label>Hasta (MM-DD)</label><input name="temporada_fin" placeholder="09-15" value="${p ? esc(p.temporada_fin || "") : ""}"></div>
     <div class="field full"><label>Observaciones</label><input name="observaciones" value="${p ? esc(p.observaciones || "") : ""}"></div>
     <label class="field full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="activo" ${(!p || p.activo) ? "checked" : ""} style="width:auto"> Producto activo</label>
-  </div><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div></form>`;
+  </div><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div><details><summary>Stock necesario según día</summary><p class="mut">Deja en blanco los días que usan el stock normal. La temporada activa conserva prioridad.</p>
+    ${["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"].map((d,i)=>`<label>${d} <input name="semana${i}" type="number" min="0" step="any" value="${esc(p?.stock_semana?.[i]??"")}"></label>`).join("")}</details>
+    </form>`;
 }
 function invProductoData(form) {
   return {
-    nombre: form.nombre.value.trim(),multiplo_pedido:form.multiplo_pedido.value, unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
+    nombre: form.nombre.value.trim(),zona:form.elements.zona?.value,stock_semana:Array.from({length:7},(_,i)=>form.elements["semana"+i]?.value??""),multiplo_pedido:form.multiplo_pedido.value, unidad: form.unidad.value, stock_objetivo: form.stock_objetivo.value,
     stock_minimo: form.stock_minimo.value, orden: form.orden.value, temporada_stock: form.temporada_stock.value,
     temporada_inicio: form.temporada_inicio.value.trim(), temporada_fin: form.temporada_fin.value.trim(),
     observaciones: form.observaciones.value.trim(), activo: form.activo.checked,
@@ -12973,12 +13016,21 @@ function compCantidadCelda(g) {
   return `${esc(num(l.cantidad))} ${esc(l.unidad || '')}<div class="t2">${g.veces > 1 ? 'Última compra · ' : ''}${l.dudosa ? 'Lectura por revisar' : !l.unidad ? 'Unidad sin indicar' : 'Sin sumar medidas distintas'}</div>`;
 }
 function compPrecioCelda(g) {
-  if (g.ultimoPrecio != null) return esc(compPrecioUnidad(g.ultimoPrecio, g.unidad)) + compChipPrecio(g);
+  if (g.ultimoPrecio != null) return esc(compPrecioUnidad(g.ultimoPrecio, g.unidad)) + compChipPrecio(g)+
+    (USER?.rol==="direccion" && g.clave && !g.clave.startsWith("p:") ? ` <button class="linkbtn" data-act="comp-umbral" data-clave="${esc(g.clave)}">Umbral</button>`:"");
   const l = g.ultimaLectura;
   if (l?.precio == null) return '<span class="mut">Sin precio fiable</span>';
   return `${esc(compPrecioUnidad(l.precio, l.unidad))}<div class="t2">Última compra${l.dudosa ? ' · revisar lectura' : ' · sin comparar'}</div>`;
 }
 
+async function compUmbral(clave) {
+  try {
+    const url="/api/facturas/umbral-producto";
+    const j=await apiRaw(url+"?"+new URLSearchParams({clave}));
+    editorSeguimiento("Alerta de subida de precio",`<label>Avisar si supera (%) <input name="margen" type="number" min="0" max="1000" step="0.1" value="${esc(j.margen??"")}"></label><p class="mut">Déjalo en blanco para usar el umbral general.</p>`,
+      ({margen})=>apiSend("PUT",url,{clave,margen:margen===""?null:Number(margen)}));
+  }catch(e){toast(e.message);}
+}
 function compChipPrecio(g) {
   if (Number(g.dudosas) > 0 || !g.unidad) return ' <span class="pill warn" style="font-size:10px">Revisar unidad y lectura</span>';
   if (g.precioNormal == null || g.ultimoPrecio == null || g.precioNormal <= 0) return "";
@@ -19845,6 +19897,7 @@ document.addEventListener("click", (e) => {
   else if (act === "inv-guardar-pedido") invGuardarPedido();
   else if (act === "inv-pdf-pedido") invPdfPedido(t.dataset.id);
   else if (act === "inv-recibir-pedido") invRecibirPedido(t.dataset.id);
+  else if (act === "inv-mensual") loadInvMensual();
   else if (act === "inv-aprobar-pedido") invCambiarEstadoPedido("APPROVED", "Aprobar pedido");
   else if (act === "inv-cancelar-pedido") invCambiarEstadoPedido("CANCELLED", "Cancelar pedido");
   else if (act === "inv-nuevo-prod") invNuevoProducto();
@@ -20011,6 +20064,7 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-dup-revisar") facDupRevisar(t.getAttribute("data-id"));
   else if (act === "fac-dup") facDupResolver(t.getAttribute("data-id"), t.getAttribute("data-accion"));
   else if (act === "fac-ir-cats") facTab("config", true);
+  else if (act === "comp-umbral") compUmbral(t.dataset.clave);
   else if (act === "comp-unidad") comprasHistorial(t.getAttribute("data-clave"), t.getAttribute("data-nombre"), true);
   else if (act === "comp-producto") comprasHistorial(t.getAttribute("data-clave"), t.getAttribute("data-nombre"));
   else if (act === "fac-sel-resumen") facSelResumen();

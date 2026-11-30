@@ -13,6 +13,8 @@ describe('escandallos: rutas reales y PostgreSQL aislado',{skip:si?false:motivoS
  db=await conEsquema();await ensureSchemaEscandallos(db.raw);await ensureSchemaEscandallos(db.raw);
  await db.run('CREATE TABLE facturas(id SERIAL PRIMARY KEY,local TEXT,fecha TEXT,proveedor TEXT,tipo TEXT,dup_estado TEXT,conciliado_con TEXT,lineas_estado TEXT)');
  await db.run('CREATE TABLE factura_lineas(id SERIAL PRIMARY KEY,factura_id INTEGER,clave TEXT,descripcion TEXT,unidad TEXT,cantidad NUMERIC,importe NUMERIC,dudosa BOOLEAN DEFAULT FALSE)');
+ await db.run('ALTER TABLE facturas ADD COLUMN lineas_iva_incluido BOOLEAN');
+ await db.run('ALTER TABLE factura_lineas ADD COLUMN catalogo JSONB, ADD COLUMN precio_unitario NUMERIC');
  await db.run('CREATE TABLE producto_alias(clave TEXT PRIMARY KEY,descartado BOOLEAN DEFAULT FALSE)');
  const server=readFileSync('server.js','utf8');const expr=server.slice(server.indexOf('const ALBARAN_YA_CONTADO = '),server.indexOf('\n\nfunction facturasWhere'));
  const albaranContado=vm.runInNewContext(expr+'\nALBARAN_YA_CONTADO');

@@ -23,13 +23,13 @@ export function enTemporada(hoy, inicio, fin) {
 
 // Stock necesario de un producto para la fecha dada. Usa el stock de temporada si está
 // configurado (temporada_stock + fechas) y "hoy" cae dentro; si no, el stock objetivo normal.
-export function stockNecesario(prod = {}, hoy = null) {
+export function stockNecesario(prod = {}, hoy = null, diaSemana = null) {
   const temp = prod.temporada_stock;
   const tempOk = temp !== null && temp !== undefined && temp !== "";
   if (tempOk && prod.temporada_inicio && prod.temporada_fin && hoy && enTemporada(hoy, prod.temporada_inicio, prod.temporada_fin)) {
     return num(temp);
   }
-  return num(prod.stock_objetivo);
+  return diaSemana!=null && prod.stock_semana?.[diaSemana]!=null ? num(prod.stock_semana[diaSemana]) : num(prod.stock_objetivo);
 }
 
 /**
@@ -54,13 +54,13 @@ export function cantidadAPedir(necesario, contado) {
 
 // Construye la revisión del inventario: por cada producto, lo contado vs. lo necesario.
 // `cantidades` es un mapa { [producto_id]: cantidad }. `hoy` = "MM-DD".
-export function construirRevision(productos, cantidades, hoy = null) {
+export function construirRevision(productos, cantidades, hoy = null, diaSemana = null) {
   const map = (cantidades && typeof cantidades === "object") ? cantidades : {};
   return (Array.isArray(productos) ? productos : []).map((p) => {
     const valor = map[p.id];
     const pendiente = valor == null || String(valor).trim() === "" || !Number.isFinite(Number(valor)) || Number(valor) < 0;
     const contado = pendiente ? null : Number(valor);
-    const necesario = stockNecesario(p, hoy);
+    const necesario = stockNecesario(p, hoy, diaSemana);
     const sugerido = pendiente ? null : cantidadAPedir(necesario, contado);
     return {
       producto_id: p.id, nombre: p.nombre, unidad: p.unidad,
