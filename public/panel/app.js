@@ -2335,6 +2335,17 @@ async function loadInventario() {
 }
 
 let INV_MES = "";
+function resumenValorRecuento(j) {
+  if (!j.final) return '<p class="mut">Sin recuento final guardado.</p>';
+  let sinPrecio="";
+  if (j.sinValorar) {
+    const articulo=j.sinValorar===1?"artículo":"artículos";
+    sinPrecio=` · ${num(j.sinValorar)} ${articulo} sin precio comparable`;
+  }
+  if (!j.lineas.some(l=>l.valor!=null)) return `<p>Sin valoración disponible${sinPrecio}</p>`;
+  const etiqueta=j.sinValorar?"Valoración parcial":"Valorado";
+  return `<p>${etiqueta} · <b>${eur2(j.valor/100)}</b>${sinPrecio}</p>`;
+}
 async function loadInvMensual() {
   const view=document.getElementById("view");
   invScope();
@@ -2351,7 +2362,7 @@ async function loadInvMensual() {
     if (!vigente()) return;
     let zona;
     caja.innerHTML=`<section class="card"><p>Fecha programada · <b>${esc(fechaCorta(j.fecha_programada))}</b></p>
-      <p>Valorado · <b>${eur2(j.valor/100)}</b>${j.sinValorar?" · "+num(j.sinValorar)+" artículos sin precio comparable":""}</p>
+      ${resumenValorRecuento(j)}
       ${["direccion","contabilidad"].includes(USER.rol)?`<form id="invMesConfig"><label>Día mensual <input name="dia" required type="number" min="1" max="31" value="${j.dia}"></label><label><input type="checkbox" name="avisos" ${j.aviso_whatsapp?"checked":""}> Permitir avisos por WhatsApp en este local</label><button class="btn sm">Guardar frecuencia</button></form>`:""}
       <div id="invTareasMes"></div><button class="btn sm" type="button" id="invVentasMes">Consultar unidades vendidas en Ágora</button><p id="invVentasEstado" class="mut" role="status"></p>
       <p class="mut">Consumo calculado con recuento inicial, compras comparables y recuento final.</p>
