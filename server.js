@@ -87,6 +87,7 @@ import { RECORRIDO_SCHEMA, destinatariosSeguimiento, permisoSeguimiento, telefon
 import { PROMOCION_RESULTADOS_SCHEMA } from "./src/modules/campaigns/promocion-resultados.js";
 import { registrarRecorrido } from "./src/modules/campaigns/recorrido-rutas.js";
 import { ENVIOS_SCHEMA, destinatariosCorreo, validarSeleccionCorreo, prepararCorreoResend, confirmarCorreoResend } from "./src/modules/campaigns/email-envios.js";
+import { PAGO_LOCAL_SCHEMA, clavePagoLocal, claveAmbitoPago, validarPagoLocal, condicionesPagoLocal, pagoLocalPredeterminado, leerPagoLocal, reglaPagoLocalVigente, fechaPrevistaPorRegla } from './src/modules/facturas/pago-local.js';
 import { FICHA_COMERCIAL_SCHEMA, validarFichaComercial } from "./src/modules/facturas/ficha-comercial.js";
 import { puedePropagarUnidad } from "./src/modules/facturas/correccion-unidades.js";
 import { PEDIDOS_OPERATIVA_SCHEMA, prepararPedido, pdfPedido, correoPedido, compararEntregaPedido, pedidoPrueba } from "./src/modules/inventario/pedido-operativa.js";
@@ -554,7 +555,7 @@ const decidirRepasoHistorico=crearDecisionesHistorico({
 });
 const procesarFactura = o => recepcionFacturas.recibir({...o,canal:o.canal || "WhatsApp"});
 const condicionesCompra = async (dbGet,f) =>
-  condicionesPagoDireccion(reglaPagoDireccion(f)) || condicionesDePago(dbGet,f.proveedor,f.empresa);
+  condicionesPagoLocal(await leerPagoLocal(dbGet,f)) || condicionesPagoDireccion(reglaPagoDireccion(f)) || condicionesDePago(dbGet,f.proveedor,f.empresa);
 
 const procesarFacturaSinLocal = o => recepcionFacturas.recibir(o);
 
@@ -2344,6 +2345,7 @@ async function initDB() {
     await client.query(REPASO_HISTORICO_SCHEMA);
     await client.query(AUDITORIA_COMPLETA_SCHEMA);
     await client.query(FICHA_COMERCIAL_SCHEMA);
+    await client.query(PAGO_LOCAL_SCHEMA);
     try { await ensureSchemaEscandallos((sql,p=[]) => client.query(sql,p)); }
     catch(e) { console.error("[DB] escandallos:",e.message); }
 
@@ -3401,7 +3403,9 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
       }
     }
     if(req.body.vencimiento !== undefined) {
-      const origen=origenVencimientoEditado(antes,req.body.vencimiento);
+      let origen=origenVencimientoEditado(antes,req.body.vencimiento);
+      if(soloPanel&&req.body.vencimiento_impreso_verificado===true&&req.body.vencimiento&&antes.drive_url)
+        origen='factura';
       sets.push('vencimiento_origen=?'); vals.push(origen);
       if(origen==='manual' && antes.pago_revision && !(req.body.periodo_facturado && antes.pago_revision.startsWith('Factura del día 1 al 5'))) sets.push('pago_revision=NULL');
     }
@@ -6881,7 +6885,7 @@ registrarSeguimientoCompras(app,{
 app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const locales = localesScope(req);
-    const [documentos, reglas, historialBancario] = await Promise.all([
+    const [documentos, reglas, historialBancario, reglasLocales] = await Promise.all([
       dbAll(`SELECT id,local,empresa,proveedor,tipo,nif,fecha,creado_en,periodo_facturado,periodo_origen,
         numero_factura,total::float AS total,vencimiento,vencimiento_origen,pagado,pago_automatico,pago_origen,
         fecha_pago,pago_medio,pago_justificante,pago_registrado_por,pago_revision,albaran_pago_directo,conciliado_con,
@@ -6897,7 +6901,9 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
         WHERE NOT m.anulado AND m.fecha>=CURRENT_DATE-180 AND f.vencimiento IS NOT NULL
          AND NOT EXISTS(SELECT 1 FROM banco_cargos_resumen cr WHERE cr.principal_id=m.id)
          ${locales.length ? 'AND f.local = ANY(?)' : ''}`,locales.length?[locales]:[]),
+      dbAll('SELECT proveedor,empresa,local,datos FROM facturas_pago_local'),
     ]);
+    const pagosLocales=new Map(reglasLocales.map(r=>[claveAmbitoPago(r.proveedor,r.empresa,r.local),r.datos]));
     const hoy = instanteMadrid(new Date()).fecha;
     const entregas = new Map();
     for (const a of documentos) {
@@ -6910,16 +6916,25 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
     const filas=[];
     for(const f of documentos) {
       if(f.reservada) continue;
-      const c=condicionesPagoDireccion(reglaPagoDireccion(f)) || reglaPagoEnLista(reglas,f.proveedor,f.empresa);
+      const reglaLocal=reglaPagoLocalVigente(pagosLocales.get(claveAmbitoPago(clavePagoLocal(f),f.empresa,f.local)),f);
+      const c=condicionesPagoLocal(reglaLocal) || condicionesPagoDireccion(reglaPagoDireccion(f)) || reglaPagoEnLista(reglas,f.proveedor,f.empresa);
       f.periodo=periodoPago(f);
       f.prov_clave=claveProveedor(f.proveedor);
       f.recibo=c?.modo==="mensual";
       f.domiciliado=Boolean(Number(c?.domiciliado))||Boolean(Number(f.pago_automatico));
       const cobertura = coberturaAlbaranesPagados(f, entregas.get(String(f.id)) || [], hoy);
       if (cobertura) f.cobertura_albaranes = cobertura;
-      f.en_prevision = !cobertura && cargoPrevisible(f,c);
+      f.en_prevision = !cobertura && reglaLocal?.forma!=="efectivo" && cargoPrevisible(f,c);
       if(documentoDePago(f)||f.pago_revision||Number(f.pagado)) prevision.push(f);
-      if(f.en_prevision) f.fecha_prevision_bancaria=cargoPrevistoEn(f,diasAprendidos(f));
+      if(f.en_prevision) {
+        const fechaRegla=fechaPrevistaPorRegla(f,reglaLocal);
+        const corrimiento=/transgourmet/.test(f.prov_clave)&&f.empresa==='Del Amor Uriel SLU'?1:diasAprendidos(f);
+        f.fecha_prevision_bancaria=fechaRegla||cargoPrevistoEn(f,corrimiento);
+        f.origen_prevision=fechaRegla?reglaLocal.origen:
+          f.fecha_prevision_bancaria&&f.fecha_prevision_bancaria!==f.vencimiento?'Desfase de cargo bancario':
+          f.vencimiento_origen==='factura'?'Fecha impresa en la factura':
+          f.vencimiento_origen==='manual'?'Fecha fijada a mano':f.vencimiento?'Regla del proveedor':'Sin fecha acreditada';
+      }
       if(f.en_prevision) filas.push(f);
     }
 
@@ -7101,6 +7116,58 @@ for(const paso of ['preview','confirmar'])app.post('/api/facturas/proveedores-un
   const result=paso==='preview'?resumenGrupo(await prepararUnionGrupo((s,p)=>client.query(s,p),req.body.nombres)):await ejecutarUnionGrupo((s,p)=>client.query(s,p),req.body,req.user.username||req.user.nombre);
   await client.query('COMMIT');res.json({ok:true,...result});
  }catch(e){await client.query('ROLLBACK');res.status(409).json({ok:false,error:e.message});}finally{client.release();}
+});
+
+async function identificarPagoLocal(nombre){
+ const r=await dbGet("SELECT nif FROM facturas WHERE proveedor=? AND NULLIF(nif,'') IS NOT NULL GROUP BY nif ORDER BY count(*) DESC LIMIT 1",[nombre]);
+ return {nif:r?.nif,clave:clavePagoLocal({proveedor:nombre,nif:r?.nif})};
+}
+app.get('/api/facturas/proveedor-pago-local', requireAuth(['direccion','contabilidad']), async(req,res,next)=>{
+ try {
+  const proveedor=String(req.query.proveedor||'').trim();
+  if(!proveedor)return res.status(400).json({error:'Indica el proveedor.'});
+  const {clave,nif}=await identificarPagoLocal(proveedor);
+  const [ambitos,guardadas,historial,reglas]=await Promise.all([
+   dbAll("SELECT DISTINCT empresa, COALESCE(NULLIF(local_contable,''),local) AS local FROM facturas_locales WHERE NULLIF(empresa,'') IS NOT NULL ORDER BY empresa,local"),
+   dbAll('SELECT empresa,local,datos,version FROM facturas_pago_local WHERE proveedor=?',[clave]),
+   dbAll('SELECT empresa,local,autor,anterior,nuevo,fecha FROM facturas_pago_local_historial WHERE proveedor=? ORDER BY id DESC LIMIT 100',[clave]),
+   dbAll('SELECT * FROM facturas_pago_reglas WHERE prov_clave=?',[claveProveedor(proveedor)]),
+  ]);
+  const filas=ambitos.filter(r=>puedeAccederLocal(req,r.local)).map(({empresa,local})=>{
+   const guardada=guardadas.find(r=>r.empresa===empresa&&r.local===local);
+   const v=reglas.find(r=>r.empresa===empresa)||reglas.find(r=>!r.empresa)||condicionPagoProveedor(proveedor,empresa);
+   const pred=pagoLocalPredeterminado({proveedor,nif,empresa,local,fecha:instanteMadrid(new Date()).fecha},v);
+   return {empresa,local,datos:guardada?.datos||pred,version:guardada?.version||0};
+  });
+  res.json({ok:true,filas,editable:req.user.rol==='direccion',historial:historial.filter(r=>puedeAccederLocal(req,r.local))});
+ }catch(e){next(e);}
+});
+app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion']), async(req,res,next)=>{
+ try {
+  const {empresa,local}=req.body;
+  const proveedor=String(req.body.proveedor||'').trim();
+  const version=Number(req.body.version);
+  if(!proveedor||!Number.isInteger(version)||version<0||
+    !await dbGet("SELECT 1 FROM facturas_locales WHERE empresa=? AND COALESCE(NULLIF(local_contable,''),local)=?",[empresa,local])||
+    !puedeAccederLocal(req,local))return res.status(400).json({error:'Selecciona una fila de proveedor, titular y local válida.'});
+  const {clave}=await identificarPagoLocal(proveedor);
+  const datos=validarPagoLocal(req.body);
+  datos.origen+=' '+new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeZone:'Europe/Madrid'}).format(new Date());
+  const versionGuardada=await transaccionPaginas(async db=>{
+   const ambito=[clave,empresa,local];
+   const existente=await db.get('SELECT datos,version FROM facturas_pago_local WHERE proveedor=? AND empresa=? AND local=? FOR UPDATE',ambito);
+   if((existente?.version||0)!==version)return null;
+   const nuevo=JSON.stringify(datos);
+   const row=existente?
+     await db.get('UPDATE facturas_pago_local SET datos=?::jsonb,version=version+1 WHERE proveedor=? AND empresa=? AND local=? RETURNING version',[nuevo,...ambito]):
+     await db.get('INSERT INTO facturas_pago_local(proveedor,empresa,local,datos) VALUES(?,?,?,?::jsonb) ON CONFLICT DO NOTHING RETURNING version',[...ambito,nuevo]);
+   if(!row)return null;
+   await db.run('INSERT INTO facturas_pago_local_historial(proveedor,empresa,local,autor,anterior,nuevo) VALUES(?,?,?,?,?::jsonb,?::jsonb)',[...ambito,req.user.username,existente?JSON.stringify(existente.datos):null,nuevo]);
+   return row.version;
+  });
+  if(!versionGuardada)return res.status(409).json({error:'La regla cambió. Vuelve a abrir la ficha.'});
+  res.json({ok:true,version:versionGuardada});
+ }catch(e){if(e.message?.startsWith('Indica')||e.message?.startsWith('Selecciona'))return res.status(400).json({error:e.message});next(e);}
 });
 
 // La versión evita sobrescribir una ficha que otra persona acaba de editar.

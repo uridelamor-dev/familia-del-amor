@@ -155,9 +155,18 @@ const palabrasProveedor = s => String(s||'').normalize('NFD').replace(/\p{M}/gu,
  .match(/[A-Z0-9]+/g)||[];
 const nifProveedor = nif => norm(nif).replace(/^ES(?=[A-Z0-9]{9}$)/,'');
 const claveProveedor = f => nifProveedor(f.nif)||norm(f.proveedor);
+const comerciosAbreviados = [
+ [/^AGUISSONA(?:LLORE)?$/, /GUISSONA/],
+ [/^FOLDERLLORET$/, /OFI?ARTSUBMINISTRAMENTS/],
+ [/^DAVIDTERUELHOLG$/, /GRUPOCARNICOTTT|DAVIDTERUELHOLGADO/],
+ [/^VINSILICORSGR$/, /VINSILICORSGRAU/],
+ [/^SERHSDISTRLOGIS$/, /SERHSDISTRIBUCIOILOGISTICA/],
+ [/^TRANSGOURMETIBER$/, /TRANSGOURMETIBERICA/],
+];
 export function proveedorEnConcepto(m,f) {
  const texto=norm(m.concepto),nif=nifProveedor(f.nif),nombre=palabrasProveedor(f.proveedor);
  if(nif.length>=8&&texto.includes(nif))return true;
+ if(comerciosAbreviados.some(([banco,proveedor])=>banco.test(texto)&&proveedor.test(norm(f.proveedor))))return true;
  const nucleo=norm(nombre.join('')).replace(/(?:SLU|SAU|SL|SA)$/,'');
  if(nucleo.length>=6&&texto.includes(nucleo))return true;
  if(nucleo==='FRUITESIVERDURESSANTIAGO'&&/^FRUITESI?VERDUR(?:E|ES)?$/.test(texto))return true;

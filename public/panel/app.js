@@ -9311,6 +9311,53 @@ async function proveedorUnir(origen, ficha) {
  }catch(e){toast(e.message);}
 }
 
+const formasPagoLocal={sin_determinar:'Según factura',banco:'Banco · modalidad por comprobar',efectivo:'Efectivo',recibo:'Recibo bancario',transferencia:'Transferencia',tarjeta:'Tarjeta'};
+const plazosPagoLocal={impreso:'Fecha impresa en la factura',recepcion:'Al recibir',mensual:'Día del mes siguiente',dias:'Días desde la factura',fin_mes_siguiente:'Último día del mes siguiente'};
+function describirPagoLocal(d){
+ if(!d)return 'Por defecto';
+ return formasPagoLocal[d.forma]+' · '+((d.plazo==='mensual'||d.plazo==='dias')?d.numero+' ':'')+plazosPagoLocal[d.plazo];
+}
+async function facComoSePaga(caja,proveedor){
+ if(!caja)return;
+ try {
+  const j=await apiRaw('/api/facturas/proveedor-pago-local?proveedor='+encodeURIComponent(proveedor));
+  const opciones=(datos,valor)=>Object.entries(datos).map(([v,t])=>`<option value="${esc(v)}" ${v===valor?'selected':''}>${esc(t)}</option>`).join('');
+  caja.innerHTML=`<h3>Cómo se paga</h3><p class="mut">Elige la forma y el plazo para cada titular y local.</p>
+   <div class="ban-scroll" role="region" aria-label="Formas y plazos de pago"><table><thead><tr><th>Titular y local</th><th>Forma</th><th>Plazo</th><th>Origen</th><th></th></tr></thead><tbody>
+   ${j.filas.map(({empresa,local,datos},i)=>`<tr><th scope="row">${esc(local)}<small class="mut ban-secundario">${esc(empresa)}</small></th>
+    <td><select aria-label="Forma de pago en ${esc(local)}" data-forma="${i}" ${j.editable?'':'disabled'}>${opciones(formasPagoLocal,datos.forma)}</select></td>
+    <td><select aria-label="Plazo de pago en ${esc(local)}" data-plazo="${i}" ${j.editable?'':'disabled'}>${opciones(plazosPagoLocal,datos.plazo)}</select>
+    <input type="number" aria-label="Día o número de días en ${esc(local)}" data-numero="${i}" value="${esc(datos.numero??'')}" ${j.editable?'':'disabled'}></td>
+    <td>${esc(datos.origen)}</td><td>${j.editable?`<button class="btn sm" data-guardar-pago-local="${i}" type="button">Guardar</button>`:''}</td></tr>`).join('')}</tbody></table></div>
+   <p role="status" data-pago-local-estado></p>
+   <details><summary>Historial de cambios</summary>${j.historial.map(h=>`<p>${esc(fechaCorta(String(h.fecha).slice(0,10)))} · ${esc(h.local)} · ${esc(h.autor)}<br>${esc(describirPagoLocal(h.anterior))} → ${esc(describirPagoLocal(h.nuevo))}</p>`).join('')||'<p class="mut">Todavía no hay cambios guardados desde esta ficha.</p>'}</details>`;
+  for(const plazo of caja.querySelectorAll('[data-plazo]')){
+   const i=plazo.dataset.plazo, numero=caja.querySelector('[data-numero="'+i+'"]');
+   plazo.onchange=()=>{
+    numero.hidden=!['mensual','dias'].includes(plazo.value);
+    numero.min=plazo.value==='mensual'?1:0;
+    numero.max=plazo.value==='mensual'?31:365;
+   };
+   plazo.onchange();
+  }
+  for(const boton of caja.querySelectorAll('[data-guardar-pago-local]'))boton.onclick=async()=>{
+   const i=boton.dataset.guardarPagoLocal,row=j.filas[Number(i)], mensaje=caja.querySelector('[data-pago-local-estado]');
+   boton.disabled=true;
+   try {
+    await apiSend('PUT','/api/facturas/proveedor-pago-local',{proveedor,empresa:row.empresa,local:row.local,version:row.version,
+       forma:caja.querySelector('[data-forma="'+i+'"]').value,plazo:caja.querySelector('[data-plazo="'+i+'"]').value,
+       numero:caja.querySelector('[data-numero="'+i+'"]').value});
+    await facComoSePaga(caja,proveedor);
+    caja.querySelector('[data-pago-local-estado]').textContent='Regla guardada.';
+   }catch(e){mensaje.textContent=e.message;boton.disabled=false;}
+  };
+ }catch(e){caja.textContent=e.message;}
+}
+async function facAbrirReglaPago(nombre){
+ const ov=modal('Cómo se paga · '+nombre,'<div class="proveedor-pago-local">Cargando reglas…</div>');
+ ov.classList.add('ban-modal');
+ await facComoSePaga(ov.querySelector('.proveedor-pago-local'),nombre);
+}
 async function facProveedorFicha(nombre, inlineTarget = null) {
   let j;
   try { j = await apiRaw("/api/facturas/proveedor?nombre=" + encodeURIComponent(nombre)); } catch (e) { return toast(e.message); }
@@ -9327,6 +9374,7 @@ async function facProveedorFicha(nombre, inlineTarget = null) {
       <div class="kpi"><span>Desde</span><b style="font-size:14px">${esc(fechaCorta(j.primera) || "—")}</b></div>
       <div class="kpi"><span>Última</span><b style="font-size:14px">${esc(fechaCorta(j.ultima) || "—")}</b></div>
     </div>
+    <section class="proveedor-pago-local" aria-label="Cómo se paga">Cargando reglas…</section>
     <div class="form-grid">
       <div class="field full"><label>Nombre del proveedor</label>
         <input class="inp" id="fpNombre" value="${esc(nombre)}"></div>
@@ -9384,7 +9432,7 @@ async function facProveedorFicha(nombre, inlineTarget = null) {
     ${j.alias ? `<p class="mut" style="margin:8px 0 0;font-size:12.5px">Ya se corrigió antes: ${esc(j.alias.autor || "alguien")} lo dejó como «${esc(j.alias.proveedor)}».</p>` : ""}
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">
       <button class="btn" data-close>Cerrar</button><button class="btn primary" id="fpOk">Guardar y aprender</button></div>`);
-  if (!inlineTarget) ov.querySelector(".modal").style.width = "min(560px, 96vw)";
+  if (!inlineTarget) ov.querySelector(".modal").style.width = "min(1060px, 96vw)";
   if (inlineTarget) {
     ov.querySelector('.kpis4')?.remove();
     ov.querySelector('#fpNombre').closest('.field').hidden = true;
@@ -9405,6 +9453,14 @@ async function facProveedorFicha(nombre, inlineTarget = null) {
     fiscalActions.classList.add('prov-fiscal-actions');
     ov.querySelector('.form-grid').appendChild(fiscalActions);
   }
+  const reglasProveedor=ov.querySelector('.proveedor-pago-local');
+  const grid=ov.querySelector('.form-grid');
+  const detalle=document.createElement('details');
+  const legend=document.createElement('summary');
+  legend.textContent='Nombre, NIF y condiciones generales';
+  grid.before(detalle);
+  detalle.append(legend,grid);
+  void facComoSePaga(reglasProveedor,nombre);
   const cerrarFiscal = () => { if (!inlineTarget) ov.remove(); };
 
   // Aviso en vivo si lo escrito no puede ser un NIF. No bloquea: hay proveedores extranjeros
@@ -11810,19 +11866,22 @@ function pintarPrevisionPagos(j) {
    if(f.cobertura_albaranes?.completa) return "Pagada por albaranes vinculados";
    if(f.cobertura_albaranes) return eur2(f.cobertura_albaranes.importe)+" acreditados en albaranes · comprobar saldo antes de pagar";
    if(Number(f.pagado)) return f.pago_medio?"Pago registrado · "+f.pago_medio:"Pago registrado";
-   if(f.fecha_prevision_bancaria)return "Fecha de cargo según el historial del banco · Vencimiento "+f.vencimiento;
+   const prevista=f.fecha_prevision_bancaria||f.vencimiento;
+   if(prevista)return 'Previsto el '+prevista.split('-').reverse().slice(0,2).join('/')+' · '+(f.origen_prevision||'Vencimiento de la factura');
    return f.domiciliado?"Domiciliación prevista":"Pago pendiente";
  };
  const etiquetaImporte={historico:"Registrado",cubiertas:"Cubierto por albaranes",revision:"Importe por verificar"}[PREVP.modo]||"Cargo previsto";
- const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"documento":"documentos"} · ${esc(g.fecha||(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'))}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${esc(etiquetaPago(f))}</div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
+ const proveedorHtml = g=>`<details class="card fold" style="margin-bottom:12px"><summary><div><b>${esc(g.proveedor||'Sin proveedor')}</b><div class="t2">${esc(g.empresa||'Sin empresa')} · ${g.fs.length} ${g.fs.length===1?"documento":"documentos"} · ${esc(g.fecha||(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'))}</div></div><b>${eur2(g.centimos/100)}</b></summary>${g.fs.map(f=>`<div class="row" style="flex-wrap:wrap;gap:10px"><div class="grow"><b>${esc(f.numero_factura||'Sin número')} · ${esc(nombreCortoLocal(f.local))}</b><div class="t2">Periodo: ${esc(f.periodo?.mes||'Sin determinar')} · ${esc(origen[f.periodo?.origen]||'')}</div><div class="t2">Factura: ${esc(f.fecha||'—')} · Recibida: ${esc(String(f.creado_en||'').slice(0,10)||'—')}</div><div class="t2">${esc(etiquetaPago(f))} <button type="button" class="linkbtn" data-prev-regla="${esc(f.proveedor||'')}">Ver regla</button></div></div><b>${eur2(f.total)}</b><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Ficha</button><button class="btn sm" data-periodo-id="${f.id}">Corregir periodo</button></div>`).join('')}</details>`;
  const dias=new Map();
  for(const g of grupos.values()){const fecha=g.fecha||'sin_fecha';if(!dias.has(fecha))dias.set(fecha,[]);dias.get(fecha).push(g);}
  const fechaPagoTitulo=fecha=>{const d=new Date(fecha+'T12:00:00');return Number.isNaN(d.getTime())?fecha:new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'long',year:'numeric'}).format(d);};
- caja.innerHTML=`<h2>Previsión de pagos</h2><p class="mut">Tus próximos cargos, ordenados por día. Abre una fecha para ver los proveedores y las facturas.</p>
+ caja.innerHTML=`<div class="toolbar"><h2>Previsión de pagos</h2><button class="btn sm" id="prevReglas">Reglas</button></div><p class="mut">Tus próximos cargos, ordenados por día. Abre una fecha para ver los proveedores y las facturas.</p>
  <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["cubiertas","Pagadas por albaranes"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"],["revision","Por verificar"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
  <p class="mut prev-resumen">${filas.length} documentos · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':PREVP.modo==='cubiertas'?'cubiertos por albaranes':PREVP.modo==='revision'?'por verificar':'previstos'} · Según las facturas recibidas</p>
 
  ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'):fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${etiquetaImporte}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
+ caja.querySelector('#prevReglas').onclick=banReglasPanel;
+ caja.querySelectorAll('[data-prev-regla]').forEach(b=>b.onclick=()=>facAbrirReglaPago(b.dataset.prevRegla));
  caja.querySelector('#prevModo').onchange=e=>{PREVP.modo=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelector('#prevEmpresa').onchange=e=>{PREVP.empresa=e.target.value;pintarPrevisionPagos(j);};
  caja.querySelectorAll('[data-periodo-id]').forEach(b=>b.onclick=()=>{

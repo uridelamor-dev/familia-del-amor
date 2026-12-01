@@ -16,6 +16,7 @@ import {guardarIvaLeido} from './src/modules/facturas/iva.js';
 import {sincronizarArchivo,reintentarArchivos} from './src/modules/facturas/drive-sync.js';
 import {esAdjuntoDecorativo,tipoInformativo} from './src/modules/facturas/clasificacion.js';
 import {condicionPagoProveedor, periodoPago} from './src/modules/facturas/pago-empresa.js';
+import {leerPagoLocal, condicionesPagoLocal} from './src/modules/facturas/pago-local.js';
 import {reglaPagoDireccion, condicionesPagoDireccion, pagoDireccionAlta} from './src/modules/facturas/pago-direccion.js';
 import { carpetaDocumento, carpetaDrive, claveCarpetaDrive, empresaDrive, nombreArchivo, moverVerificado, ALIAS_NOMBRE_DRIVE, extensionArchivoDrive, renombrarArchivoDrive, idArchivoDrive } from "./src/modules/facturas/archivo-drive.js";
 import { sincronizarAnuales as sincronizarAnualesBase, archivarHistoricos } from "./src/modules/facturas/sheets-anuales.js";
@@ -890,11 +891,13 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   // Cuándo hay que pagarla: manda lo que ponga el papel y, si no dice nada, lo pactado con el
   // proveedor. Si no hay ninguna de las dos, se queda sin fecha — y eso se ve en «Pagos».
   const compraPago={...datos,empresa,local,nif:datos.nif_proveedor,dup_estado:coincidencia?.veredicto};
-  const reglaDireccion=reglaPagoDireccion(compraPago);
+  const reglaLocal=await leerPagoLocal(dbGet,compraPago);
+  const alternativa=reglaPagoDireccion(compraPago);
+  const reglaDireccion=reglaLocal&&!(reglaLocal.forma==='efectivo'&&alternativa?.medio==='efectivo') ? null : alternativa;
   const pagoDireccion=pagoDireccionAlta(compraPago,reglaDireccion,{
     impreso:datos.forma_pago_impresa,vencimiento:datos.vencimiento,
   });
-  const condicion = pagoDireccion ? condicionesPagoDireccion(reglaDireccion) : await condicionesDePago(dbGet, datos.proveedor, empresa);
+  const condicion = condicionesPagoLocal(reglaLocal) || (pagoDireccion ? condicionesPagoDireccion(reglaDireccion) : await condicionesDePago(dbGet, datos.proveedor, empresa));
   const periodo = periodoPago({...datos,empresa,creado_en:new Date().toISOString()});
   const mes = periodo.mes;
   const pagoRevision = !pagoDireccion && datos.tipo==='factura' && condicion?.modo==='mensual' &&
@@ -918,7 +921,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
      venc.vencimiento, venc.origen,
      datos._pistasFecha ? JSON.stringify(datos._pistasFecha) : null,
      /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision, JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes)),
-     pagoDireccion?.pagado??0,pagoDireccion?.fecha_pago??null,pagoDireccion?reglaDireccion.medio:null,
+     pagoDireccion?.pagado??0,pagoDireccion?.fecha_pago??null,pagoDireccion?reglaDireccion.medio:reglaLocal?.forma==='tarjeta'?'tarjeta':['recibo','banco','transferencia'].includes(reglaLocal?.forma)?'banco':null,
      pagoDireccion?.pagado?'regla_direccion_20261201':null,pagoDireccion?.nota??null,
      pagoDireccion?.pagado?'Forma de pago en efectivo según decisión de Dirección 01/12/2026':null]
   );

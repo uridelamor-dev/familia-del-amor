@@ -44,10 +44,11 @@ async function loadBancos(){
   const cuentasVisibles=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   BANCO.datos=[];BANCO.alta=[];BANCO.grupo='';
   view.innerHTML=`<div class="ph"><div class="eyebrow">Contabilidad</div><h1>Bancos</h1><p class="sub">Sube un extracto y revisa qué cobros y pagos están justificados.</p></div>
-   <div class="toolbar"><button class="btn primary" id="banSubir">Subir extracto</button><button class="btn" id="banCuentaNueva">Añadir cuenta</button></div>
+   <div class="toolbar"><button class="btn primary" id="banSubir">Subir extracto</button><button class="btn" id="banCuentaNueva">Añadir cuenta</button><button class="btn" id="banReglasPrincipal">Reglas</button></div>
    <div class="card ban-card"><div class="toolbar"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label><input type="checkbox" id="banPend" ${BANCO.pendientes?'checked':''}> Solo pendientes</label><label><input type="checkbox" id="banCoincidencias"> Solo cargos con posible factura</label></div><p class="mut">Las propuestas se revisan antes de vincular el cargo y confirmar el pago.</p><div id="banResumen"></div></div>
    <div id="banCobertura"></div><div id="banBloques"></div><div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
   document.getElementById('banEmpresa').onchange=async e=>{BANCO.empresa=e.target.value;BANCO.cuenta='';BANCO.cuentaManual='';await loadBancos();};
+  document.getElementById('banReglasPrincipal').onclick=banReglasPanel;
   document.getElementById('banCuentaNueva').onclick=()=>banCrearCuenta();
   document.getElementById('banSubir').onclick=banImportar;
   document.getElementById('banReglas').onclick=banReglas;
@@ -166,7 +167,8 @@ function banConciliarClaras(filas) {
 
 const banGrupos = [
  ['cobros-tpv','Cobros TPV'],['comisiones-tpv','Comisiones TPV'],['alta','Alta confianza'],
- ['nominas','Nóminas'],['fijos','Gastos fijos'],['traspasos','Traspasos'],['resto','Resto por revisar'],
+ ['nominas','Nóminas'],['fijos','Gastos fijos'],['traspasos','Traspasos'],['efectivo','Ingresos de efectivo'],
+ ['sin-identificar','Anticipos y transferencias por identificar'],['resto','Resto por revisar'],
 ];
 function banGrupo(m,altas){
  if(m.revisado||m.factura_id)return '';
@@ -175,6 +177,8 @@ function banGrupo(m,altas){
  if(m.sugerencia?.categoria==='Sueldos y nóminas')return 'nominas';
  if(m.fijo)return 'fijos';
  if(m.sugerencia?.categoria==='Traspaso interno')return 'traspasos';
+ if(m.sugerencia?.categoria==='Ingreso de efectivo')return 'efectivo';
+ if(m.categoria==='Por clasificar'||m.transferencia_pendiente)return 'sin-identificar';
  return 'resto';
 }
 function banBloques(error,cierre){
@@ -187,7 +191,7 @@ function banBloques(error,cierre){
   <option value="clasificado">Clasificados</option><option value="conciliado">Conciliados</option></select></label><button class="btn sm" id="banComercios">Comercios TPV</button><button class="btn sm" id="banAbrirResumen">Vincular cargos con factura resumen</button><button class="btn sm" id="banLimiteAuto">Límite de automáticos</button>${cierre?`<span class="pill ok">Mes cerrado</span>`:`<button class="btn sm" id="banCierreCuenta">Cerrar mes</button>`}</div>
   ${banGrupos.map(([id,nombre])=>{
    const filas=porGrupo[id];
-   return `<div class="row"><span class="grow">${esc(nombre)} · <b>${filas.length}</b></span>
+   return `<div class="row"><span class="grow">${esc(nombre)} · <b>${filas.length}</b> <small class="mut">${filas.length?banEuro(filas.reduce((total,m)=>total+Number(m.importe),0)):''}</small></span>
     ${filas.length?`<button class="btn sm" data-grupo="${id}">${id==='alta'?'Revisar y confirmar':id.endsWith('-tpv')?'Revisar clasificación':'Ver movimientos'}</button>`:''}</div>`;
   }).join('')}</section>`;
  caja.querySelector('#banGrupo').onchange=e=>{BANCO.grupo=e.target.value;banPintar();};
@@ -727,7 +731,7 @@ async function banRevisar(m){
    <label>Periodo (AAAA-MM o AAAA-Tn)<input name="periodo" placeholder="2026-11" value="${esc(m.clasificacion_periodo||m.sugerencia?.periodo||m.fecha.slice(0,7))}"></label>
    <label>Modelo AEAT<select name="modelo"><option value="">Selecciona el modelo</option>${config.modelos.map(x=>`<option ${x===(m.clasificacion_modelo||m.sugerencia?.modelo)?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
    <label>Nota<input name="nota" maxlength="300" value="${esc(m.clasificacion_nota||'')}"></label></div>
-   <label>Guardar una regla opcional<input name="regla" placeholder="Texto que se repite en el concepto" maxlength="120"></label>`:''}
+   <label><input type="checkbox" name="aplicarRegla"> Aplicar siempre a conceptos como este · solo sugerir</label><label hidden>Texto que se repite<input disabled name="regla" value="${esc(m.concepto.slice(0,120))}" maxlength="120"></label>`:''}
   <button class="btn primary" type="submit">Guardar clasificación</button><div data-ban-contrapartidas></div></form>`;
  const form=box.querySelector('#banClasificar');
  if(config){
@@ -737,6 +741,9 @@ async function banRevisar(m){
     local:config.conLocal.includes(cat)||!!m.sugerencia?.comercio,periodo:config.conPeriodo.includes(cat),
     modelo:cat==='Impuestos y tributos AEAT',nota:cat==='Otros',
    };
+   form.elements.regla.disabled=!form.elements.aplicarRegla.checked;
+   form.elements.regla.required=form.elements.aplicarRegla.checked;
+   form.elements.regla.closest('label').hidden=form.elements.regla.disabled;
    for(const k of campos){
     const c=form.elements[k];c.closest('label').hidden=!usar[k];c.disabled=!usar[k];c.required=usar[k];
    }
@@ -862,6 +869,32 @@ async function banRevisar(m){
  }catch(e){propuestas.textContent=e.message;}
 }
 
+function banReglasPanel(){
+ const ov=modal('Reglas',`<div class="toolbar"><button class="btn" data-conciliacion>Conciliación bancaria</button><button class="btn" data-conceptos>Clasificación por concepto</button></div>
+   <form class="ban-form"><label>Reglas de pago de un proveedor<input name="proveedor" list="banNombresProveedor" required></label>
+   <datalist id="banNombresProveedor"></datalist><button class="btn" type="submit">Ver reglas de pago</button></form>`);
+ ov.querySelector('[data-conciliacion]').onclick=()=>{ov.remove();banReglasConciliacion();};
+ ov.querySelector('[data-conceptos]').onclick=()=>{ov.remove();banReglas();};
+ const form=ov.querySelector('form');
+ form.onsubmit=e=>{e.preventDefault();const nombre=form.elements.proveedor.value.trim();if(nombre){ov.remove();facAbrirReglaPago(nombre);}};
+ const campo=form.elements.proveedor;
+ campo.oninput=async()=>{
+  const q=campo.value.trim();
+  if(q.length<2)return;
+  try {
+   const j=await apiRaw('/api/facturas/proveedores');
+   if(campo.value.trim()===q)ov.querySelector('datalist').innerHTML=j.data.filter(r=>r.proveedor.toLowerCase().includes(q.toLowerCase())).slice(0,20).map(r=>`<option value="${esc(r.proveedor)}"></option>`).join('');
+  }catch{}
+ };
+}
+function banReglaExplicacion(r){
+ const [tipo,codigo]=r.clave.split(':');
+ if(tipo==='cobros-tpv'||tipo==='comisiones-tpv')return 'Si el concepto identifica el TPV '+codigo+' → '+r.nombre;
+ if(tipo==='transgourmet')return 'Si el recibo de Transgourmet cuadra exactamente y llega un día hábil después del vencimiento.';
+ if(tipo==='traspaso')return 'Si hay un único movimiento opuesto por el mismo importe en otra cuenta propia.';
+ if(tipo==='referencias')return 'Si el concepto cita números de factura, propone las facturas que coincidan.';
+ return 'Si coincide con una única factura del mes por el mismo importe.';
+}
 async function banReglasConciliacion(){
  const ov=modal('Reglas de conciliación','<div id="banReglasRevision"></div><p role="alert"></p>');
  ov.classList.add('ban-modal');
@@ -869,13 +902,30 @@ async function banReglasConciliacion(){
  async function cargar(){
   const {data}=await apiRaw('/api/bancos/reglas-conciliacion');
   box.innerHTML=`<p>Las reglas en sombra solo proponen. Se pueden activar tras 20 confirmaciones consecutivas sin correcciones.</p>
-   <div class="ban-scroll"><table><thead><tr><th>Regla</th><th>Estado</th><th>Aciertos</th><th>Racha</th><th>Correcciones</th><th>Descartes</th><th>Activada</th><th></th></tr></thead><tbody>
-   ${data.map((r,i)=>`<tr><td>${esc(r.nombre)}${r.aviso?`<small class="mut ban-secundario">${esc(r.aviso)}</small>`:''}</td>
-   <td>${r.solo_propuesta?'Solo propuesta':r.estado==='automatica'?'Automática':'En sombra'}</td>
+   <div class="ban-scroll"><table><thead><tr><th>Regla</th><th>Estado</th><th>Aciertos</th><th>Racha</th><th>Correcciones</th><th>Descartes</th><th>Última aplicación</th><th></th></tr></thead><tbody>
+   ${data.map((r,i)=>`<tr><td>${esc(r.nombre)}<small class="mut ban-secundario">${esc(banReglaExplicacion(r))}</small>${r.aviso?`<small class="mut ban-secundario">${esc(r.aviso)}</small>`:''}</td>
+   <td>${r.pausada?'Pausada':r.solo_propuesta?'Solo propuesta':r.estado==='automatica'?'Automática':'En sombra'}</td>
    <td>${Number(r.aciertos)}</td><td>${Number(r.racha)}</td><td>${Number(r.correcciones)}</td><td>${Number(r.descartes)}</td>
-   <td>${r.activada_en?esc(fechaCorta(String(r.activada_en).slice(0,10))):'—'}</td>
-   <td>${r.puede_activar||r.estado==='automatica'?`<button class="btn sm" data-regla-estado="${i}">${r.puede_activar?'Puede pasar a automática':'Volver a sombra'}</button>`:''}</td></tr>`).join('')}
+   <td>${r.ultima_aplicacion?esc(fechaCorta(String(r.ultima_aplicacion).slice(0,10))):'—'}</td>
+   <td>${r.puede_activar||r.estado==='automatica'?`<button class="btn sm" data-regla-estado="${i}">${r.puede_activar?'Puede pasar a automática':'Volver a sombra'}</button>`:''}
+   <button class="btn sm" data-regla-config="${i}" data-accion="editar">Editar nombre</button>
+   <button class="btn sm" data-regla-config="${i}" data-accion="${r.pausada?'reanudar':'pausar'}">${r.pausada?'Reanudar en sombra':'Pausar'}</button>
+   <button class="btn sm" data-regla-config="${i}" data-accion="borrar">Borrar</button></td></tr>`).join('')}
    </tbody></table></div>`;
+  for(const b of box.querySelectorAll('[data-regla-config]'))b.onclick=async()=>{
+   const r=data[Number(b.dataset.reglaConfig)],accion=b.dataset.accion;
+   const enviar=async nombre=>{
+    await apiSend('POST','/api/bancos/reglas-conciliacion/configurar',{clave:r.clave,accion,nombre});
+    await cargar();
+   };
+   if(accion==='editar'){
+    const ed=modal('Nombre de la regla',`<label>Nombre<input maxlength="120" value="${esc(r.nombre)}"></label><button class="btn primary">Guardar</button><p role="alert"></p>`);
+    ed.querySelector('.primary').onclick=async()=>{try{await enviar(ed.querySelector('input').value);ed.remove();}catch(e){ed.querySelector('[role="alert"]').textContent=e.message;}};
+    return;
+   }
+   if(accion==='borrar'&&!await confirmModal('¿Archivar la regla? Se conserva el historial y se detiene su automatización.'))return;
+   try{await enviar();}catch(e){alerta.textContent=e.message;}
+  };
   for(const b of box.querySelectorAll('[data-regla-estado]'))b.onclick=async()=>{
    const r=data[Number(b.dataset.reglaEstado)],activar=r.estado!=='automatica';
    if(!await confirmModal(activar?'¿Activar esta regla para nuevas importaciones?':'¿Volver a modo sombra?'))return;
@@ -890,7 +940,7 @@ async function banReglas(){
  const ov=modal('Reglas por concepto','<div id="banReglasLista"></div><p role="alert"></p>');
  ov.classList.add('ban-modal');
  const caja=ov.querySelector('#banReglasLista'), alerta=ov.querySelector('[role="alert"]');
- const config=BANCO.config.clasificacion;
+ const config=(BANCO.config||await apiRaw('/api/bancos')).clasificacion;
  if(!config){caja.textContent='No hay categorías configuradas.';return;}
  const opciones=[...new Set([...config.salidas,...config.entradas])];
  async function cargar(){
@@ -902,7 +952,7 @@ async function banReglas(){
    <label>Categoría<select name="categoria">${opciones.map(c=>`<option ${c===r.categoria?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
    <div class="toolbar"><button class="btn" type="submit">Guardar</button><button type="button" class="linkbtn" data-regla-borrar>Borrar</button></div></form>`).join('')||'<p class="mut">Todavía no has guardado reglas por concepto.</p>';
   async function guardar(body){
-   try {await apiSend('POST','/api/bancos/reglas',body);await cargar();await banCargar();}
+   try {await apiSend('POST','/api/bancos/reglas',body);await cargar();if(CURRENT==='bancos')await banCargar();}
    catch(e){alerta.textContent=e.message;}
   }
   [...caja.querySelectorAll('form')].forEach((form,i)=>{

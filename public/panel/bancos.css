@@ -7,3 +7,9 @@
 .ban-par input{margin-top:4px}
 #banSugerencias,#banResultados,#banSeleccion{margin-bottom:12px}
 #banResultados{max-height:34vh;overflow:auto}
+
+.proveedor-pago-local { margin: 0 0 20px; }
+.proveedor-pago-local th { text-align: left; }
+.proveedor-pago-local select { width: 100%; }
+.proveedor-pago-local input:not([hidden]) { display: block; width: 6rem; margin-top: 6px; }
+.proveedor-pago-local details { margin-top: 10px; }

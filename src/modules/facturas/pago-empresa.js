@@ -26,7 +26,7 @@ export function condicionPagoProveedor(proveedor, empresa) {
  const clave=claveProveedor(proveedor);
  if(/transgourmet|gros *mercat/.test(clave)) return {...titular,modo:'dias',dias:7,dia_pago:null};
  if(/virutas? branco|eurocompte/.test(clave)) return {...titular,dia_pago:20};
- if(/\bcerezo\b/.test(clave)) return {...titular,dia_pago:30};
+ if(/\bcerezo\b/.test(clave)) return {...titular,dia_pago:31};
  return titular;
 }
 

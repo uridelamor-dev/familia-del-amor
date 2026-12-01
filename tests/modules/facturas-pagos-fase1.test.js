@@ -19,7 +19,7 @@ test('la previsión incluye domiciliaciones pendientes y exige evidencia para pa
 });
 
 test('los vencimientos de las excepciones SLU no registran un pago',()=>{
-  const casos=[['Eurocompte','2026-12-20'],['Virutas Branco','2026-12-20'],['Cerezo','2026-12-30'],
+  const casos=[['Eurocompte','2026-12-20'],['Virutas Branco','2026-12-20'],['Cerezo','2026-12-31'],
     ['Transgourmet','2026-12-04'],['Gros Mercat','2026-12-04']];
   for(const [proveedor,vencimiento] of casos){
     assert.deepEqual(planPagoEmpresa({...factura,empresa:'Del Amor Uriel SLU',proveedor},[]),{vencimiento,automatico:0});

@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS banco_reglas_conciliacion (
  correcciones INTEGER NOT NULL DEFAULT 0, descartes INTEGER NOT NULL DEFAULT 0,
  activada_en TIMESTAMPTZ, aviso TEXT
 );
+ALTER TABLE banco_reglas_conciliacion ADD COLUMN IF NOT EXISTS pausada BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE banco_reglas_conciliacion ADD COLUMN IF NOT EXISTS archivada_en TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS banco_reglas_conciliacion_eventos (
  id BIGSERIAL PRIMARY KEY, regla TEXT NOT NULL REFERENCES banco_reglas_conciliacion(clave),
  movimiento BIGINT NOT NULL REFERENCES banco_movimientos(id), resultado TEXT NOT NULL,

@@ -416,7 +416,7 @@ export function registrarBancos(app,{pool,auth}) {
     }
     if(!regla)return;
     const activa=(await c.query(`SELECT clave FROM banco_reglas_conciliacion
-      WHERE clave=$1 AND estado='automatica' AND NOT solo_propuesta AND activada_en<=$2 FOR UPDATE`,[regla,m.confirmado_en])).rows[0];
+      WHERE clave=$1 AND estado='automatica' AND NOT solo_propuesta AND NOT pausada AND archivada_en IS NULL AND activada_en<=$2 FOR UPDATE`,[regla,m.confirmado_en])).rows[0];
     if(!activa)return;
     const hist=(await c.query(`SELECT detalle FROM banco_reglas_conciliacion_eventos
      WHERE regla=$1 AND resultado='acierto' ORDER BY id DESC LIMIT 20`,[regla])).rows.map(r=>r.detalle);
@@ -740,18 +740,34 @@ export function registrarBancos(app,{pool,auth}) {
   return {};
  })));
  app.get(ruta+'/reglas-conciliacion',permiso,wrap(async()=>({data:(await pool.query(
-  `SELECT *, NOT solo_propuesta AND estado='sombra' AND racha>=20 AS puede_activar
-    FROM banco_reglas_conciliacion ORDER BY nombre`)).rows})));
+  `SELECT r.*, NOT r.solo_propuesta AND NOT r.pausada AND r.estado='sombra' AND r.racha>=20 AS puede_activar,
+    (SELECT max(a.creado_en) FROM banco_automaticos a WHERE a.regla=r.clave) AS ultima_aplicacion
+    FROM banco_reglas_conciliacion r WHERE r.archivada_en IS NULL ORDER BY r.nombre`)).rows})));
  app.post(ruta+'/reglas-conciliacion/estado',permiso,wrap(async req=>transaccion(pool,async c=>{
   if(req.user.rol!=='direccion')throw error('Solo Dirección puede cambiar el modo.',403);
   const {clave,activar}=req.body||{};
   if(typeof clave!=='string'||typeof activar!=='boolean')throw error('Indica la regla y su modo.');
   const guardada=await c.query(`UPDATE banco_reglas_conciliacion SET estado=$2,
    activada_en=CASE WHEN $2='automatica' THEN now() ELSE activada_en END, aviso=NULL
-   WHERE clave=$1 AND ($2='sombra' OR (estado='sombra' AND racha>=20 AND NOT solo_propuesta)) RETURNING clave`,
+   WHERE clave=$1 AND archivada_en IS NULL AND ($2='sombra' OR (estado='sombra' AND racha>=20 AND NOT solo_propuesta AND NOT pausada)) RETURNING clave`,
    [clave,activar?'automatica':'sombra']);
   if(!guardada.rows.length)throw error('La regla aún no reúne los requisitos para activarse.',409);
   await auditar(c,'modo_regla_conciliacion',clave,req.user.username,{activar});
+  return {};
+ })));
+ app.post(ruta+'/reglas-conciliacion/configurar',permiso,wrap(async req=>transaccion(pool,async c=>{
+  if(req.user.rol!=='direccion')throw error('Solo Dirección puede editar las reglas.',403);
+  const {clave,accion,nombre}=req.body||{};
+  if(typeof clave!=='string'||!['editar','pausar','reanudar','borrar'].includes(accion)||
+     accion==='editar'&&(!String(nombre||'').trim()||String(nombre).length>120))throw error('Indica la regla y la acción.');
+  const result=await c.query(`UPDATE banco_reglas_conciliacion SET
+   nombre=CASE WHEN $2='editar' THEN $3 ELSE nombre END,
+   pausada=CASE WHEN $2 IN ('pausar','borrar') THEN true WHEN $2='reanudar' THEN false ELSE pausada END,
+   estado=CASE WHEN $2 IN ('pausar','borrar') THEN 'sombra' ELSE estado END,
+   archivada_en=CASE WHEN $2='borrar' THEN now() ELSE archivada_en END
+   WHERE clave=$1 AND archivada_en IS NULL RETURNING clave`,[clave,accion,String(nombre||'').trim()]);
+  if(!result.rows.length)throw error('La regla ya no está disponible.',409);
+  await auditar(c,'configurar_regla_conciliacion',clave,req.user.username,{accion,nombre});
   return {};
  })));
  app.post(ruta+'/nota-revision',permiso,wrap(async req=>transaccion(pool,async c=>{
