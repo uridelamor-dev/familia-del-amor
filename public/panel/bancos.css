@@ -3,6 +3,10 @@
 .ban-periodo{display:flex;gap:12px;flex-wrap:wrap}.ban-periodo label{flex:1;min-width:100px}
 
 .ban-secundario{display:block;margin-top:3px}
+.ban-scroll .ban-tabla-reglas{min-width:620px}
+.ban-tabla-reglas th:first-child{width:37%}
+.ban-tabla-reglas th:last-child{width:18%}
+.ban-tabla-reglas td:last-child .btn{margin-bottom:4px}
 .ban-par{display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)}
 .ban-par input{margin-top:4px}
 #banSugerencias,#banResultados,#banSeleccion{margin-bottom:12px}

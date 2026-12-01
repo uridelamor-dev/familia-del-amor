@@ -902,10 +902,11 @@ async function banReglasConciliacion(){
  async function cargar(){
   const {data}=await apiRaw('/api/bancos/reglas-conciliacion');
   box.innerHTML=`<p>Las reglas en sombra solo proponen. Se pueden activar tras 20 confirmaciones consecutivas sin correcciones.</p>
-   <div class="ban-scroll"><table><thead><tr><th>Regla</th><th>Estado</th><th>Aciertos</th><th>Racha</th><th>Correcciones</th><th>Descartes</th><th>Última aplicación</th><th></th></tr></thead><tbody>
+   <div class="ban-scroll"><table class="ban-tabla-reglas"><thead><tr><th>Regla</th><th>Estado</th><th>Resultados</th><th>Última aplicación</th><th>Acciones</th></tr></thead><tbody>
    ${data.map((r,i)=>`<tr><td>${esc(r.nombre)}<small class="mut ban-secundario">${esc(banReglaExplicacion(r))}</small>${r.aviso?`<small class="mut ban-secundario">${esc(r.aviso)}</small>`:''}</td>
    <td>${r.pausada?'Pausada':r.solo_propuesta?'Solo propuesta':r.estado==='automatica'?'Automática':'En sombra'}</td>
-   <td>${Number(r.aciertos)}</td><td>${Number(r.racha)}</td><td>${Number(r.correcciones)}</td><td>${Number(r.descartes)}</td>
+   <td>${Number(r.aciertos)} aciertos
+   <small class="mut ban-secundario">Racha de ${Number(r.racha)} · ${Number(r.correcciones)} correcciones · ${Number(r.descartes)} descartes</small></td>
    <td>${r.ultima_aplicacion?esc(fechaCorta(String(r.ultima_aplicacion).slice(0,10))):'—'}</td>
    <td>${r.puede_activar||r.estado==='automatica'?`<button class="btn sm" data-regla-estado="${i}">${r.puede_activar?'Puede pasar a automática':'Volver a sombra'}</button>`:''}
    <button class="btn sm" data-regla-config="${i}" data-accion="editar">Editar nombre</button>
