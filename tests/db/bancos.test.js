@@ -20,7 +20,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const pool={query:db.raw,connect:async()=>({query:db.raw,release(){}})},rutas={};let roles;
  registrarBancos({get:(p,a,h)=>rutas['GET '+p]=h,post:(p,a,h)=>rutas['POST '+p]=h},{pool,auth:r=>(roles=r,()=>{})});
  assert.deepEqual(roles,['direccion','contabilidad']);
- async function call(method,path,body={},query={},params={}){let out,code=200;await rutas[method+' /api/bancos'+path]({body,query,params,user:{username:'Silvia'}},{status(n){code=n;return this;},json(v){out=v;}});return {code,...out};}
+ async function call(method,path,body={},query={},params={}){let out,code=200;await rutas[method+' /api/bancos'+path]({body,query,params,user:{username:'Silvia',rol:'direccion'}},{status(n){code=n;return this;},json(v){out=v;}});return {code,...out};}
  const a=await call('POST','/cuentas',{nombre:'Principal',empresa:'Empresa A',banco:'Sabadell',ultimos4:'1234'});assert.equal(a.code,200);
  assert.equal((await call('POST','/cuentas',{nombre:'Falsa',empresa:'Desconocida',banco:'Sabadell',ultimos4:'1234'})).code,400);
  for(const banco of ['CaixaBank','BBVA','Santander','Otro banco']){assert.equal((await call('POST','/cuentas',{nombre:banco,empresa:'Empresa B',banco,ultimos4:'1234'})).code,200);}
@@ -194,6 +194,36 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/clasificar-tpv',{ids:marzo.map(m=>m.id)})).clasificados,2);
  assert.deepEqual((await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-03'})).tpvDiario,
   [{fecha:'2027-03-01',local:'La Tapeta - Blanes',fecha_venta:false,abonos:'10000',comisiones:'50'}]);
+ const reglasRevision=() => call('GET','/reglas-conciliacion');
+ assert.ok((await reglasRevision()).data.every(r=>r.estado==='sombra'&&!r.puede_activar));
+ const regla='cobros-tpv:0354726853';
+ const entrenar=Array.from({length:19},(_,i)=>'02/03/2027;ABONO TPV 0354726853 03 LA TAPETA '+(6360191001+i)+';100,00');
+ const loteTpv=async lineas=>{
+  const p=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
+   desde:'2027-03-01',hasta:'2027-03-31',texto:['Fecha;Concepto;Importe',...lineas].join('\n')});
+  return call('POST','/confirmar',{id:p.id});
+ };
+ assert.equal((await loteTpv(entrenar)).nuevos,19);
+ assert.equal((await call('GET','/automaticos')).data.length,0);
+ const paraConfirmar=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-03'})).data.filter(m=>!m.revisado).map(m=>m.id);
+ assert.equal((await call('POST','/clasificar-tpv',{ids:paraConfirmar})).clasificados,19);
+ const listaActivas=(await reglasRevision()).data;
+ assert.equal(listaActivas.find(r=>r.clave===regla).racha,20);
+ assert.equal(listaActivas.find(r=>r.clave===regla).puede_activar,true);
+ assert.equal(listaActivas.find(r=>r.clave===regla).estado,'sombra');
+ assert.equal((await call('POST','/reglas-conciliacion/estado',{clave:regla,activar:true})).code,200);
+ assert.equal((await loteTpv(['03/03/2027;ABONO TPV 0354726853 03 LA TAPETA 6360100101;100,00'])).nuevos,1);
+ const auto=(await call('GET','/automaticos')).data[0];
+ assert.equal(auto.regla,regla);
+ assert.equal(Number(auto.importe),10000);
+ assert.equal((await call('POST','/cierre-conciliacion',{cuenta:a.id,mes:'2027-03'})).code,200);
+ assert.equal((await call('POST','/deshacer-automatico',{id:auto.movimiento})).code,409);
+ assert.equal((await call('POST','/deshacer-automatico',{id:auto.movimiento,confirmarCierre:true})).code,200);
+ const revertida=(await reglasRevision()).data.find(r=>r.clave===regla);
+ assert.equal(revertida.estado,'sombra');
+ assert.equal(revertida.correcciones,1);
+ assert.equal(revertida.racha,0);
+ assert.equal((await db.get('SELECT revisado FROM banco_movimientos WHERE id=?',[auto.movimiento])).revisado,false);
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);

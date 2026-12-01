@@ -72,3 +72,16 @@ test('los números de factura cortos se cotejan como referencias y el desfase re
  assert.equal(cargoPrevistoEn(f,1),'2026-11-16');
  assert.equal(f.vencimiento,'2026-11-13');
 });
+
+test('dos combinaciones exactas bloquean el nivel automático',async()=>{
+ const {combinacionExactaUnica,sinAvisosParaAutomatico}=await import('../src/modules/bancos/reglas-conciliacion.js');
+ assert.equal(combinacionExactaUnica(1000,[200,800]),true);
+ assert.equal(combinacionExactaUnica(1000,[200,800,400,600]),false);
+ assert.equal(combinacionExactaUnica(1000,[1000,200,800]),false);
+ assert.equal(combinacionExactaUnica(1000,[200,801]),false);
+ const f={tipo:'factura',drive_url:'https://drive.google.com/file/d/prueba/view',nif:'A17371758',pagado:0};
+ assert.equal(sinAvisosParaAutomatico(f),true);
+ assert.equal(sinAvisosParaAutomatico({...f,iva_aviso:'Revisa IVA'}),false);
+ assert.equal(sinAvisosParaAutomatico({...f,empresa_original:'Otro titular'}),false);
+ assert.equal(sinAvisosParaAutomatico({...f,drive_url:''}),false);
+});

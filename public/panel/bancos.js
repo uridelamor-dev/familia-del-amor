@@ -46,11 +46,12 @@ async function loadBancos(){
   view.innerHTML=`<div class="ph"><div class="eyebrow">Contabilidad</div><h1>Bancos</h1><p class="sub">Sube un extracto y revisa qué cobros y pagos están justificados.</p></div>
    <div class="toolbar"><button class="btn primary" id="banSubir">Subir extracto</button><button class="btn" id="banCuentaNueva">Añadir cuenta</button></div>
    <div class="card ban-card"><div class="toolbar"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label><input type="checkbox" id="banPend" ${BANCO.pendientes?'checked':''}> Solo pendientes</label><label><input type="checkbox" id="banCoincidencias"> Solo cargos con posible factura</label></div><p class="mut">Las propuestas se revisan antes de vincular el cargo y confirmar el pago.</p><div id="banResumen"></div></div>
-   <div id="banCobertura"></div><div id="banBloques"></div><div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
+   <div id="banCobertura"></div><div id="banBloques"></div><div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
   document.getElementById('banEmpresa').onchange=async e=>{BANCO.empresa=e.target.value;BANCO.cuenta='';BANCO.cuentaManual='';await loadBancos();};
   document.getElementById('banCuentaNueva').onclick=()=>banCrearCuenta();
   document.getElementById('banSubir').onclick=banImportar;
   document.getElementById('banReglas').onclick=banReglas;
+  document.getElementById('banReglasConciliacion').onclick=banReglasConciliacion;
   document.getElementById('banPlantillas').onclick=banPlantillas;
   document.getElementById('banCuenta').onchange=e=>{BANCO.cuenta=e.target.value;BANCO.cuentaManual=e.target.value;banCargar();};
   for(const id of ['banFiltroMes','banFiltroAno'])document.getElementById(id).onchange=()=>{BANCO.mes=banLeerPeriodo(document,'banFiltro');banCargar();};
@@ -81,7 +82,7 @@ async function banCargar(){
   BANCO.config.conciliacionPorBloques?apiRaw('/api/bancos/propuestas-lote'+query).catch(e=>({data:[],error:e.message})):null]);
  if(CURRENT!=='bancos'||lectura!==BANCO.lectura||version!==BANCO.version||cuenta!==BANCO.cuenta||mes!==BANCO.mes)return;
  BANCO.datos=r.data;BANCO.alta=propuestas?.data||[];banPintar();
- if(propuestas)banBloques(propuestas.error);
+ if(propuestas)banBloques(propuestas.error,r.cierre);
  const diario=document.getElementById('banTpvDiario');
  if(diario)banPintarTpvDiario(diario,r.tpvDiario||[]);
  if(r.resumenCategorias?.length)document.getElementById('banCategoriasResumen').innerHTML=`<details class="card ban-card">
@@ -113,11 +114,13 @@ function banPintarTpvDiario(caja,filas){
  };
 }
 function banEstado(m) {
+ if(m.automatico_id)return {texto:'Automático',clase:'ok',accion:'Revisar automático'};
  if(m.traspaso_con)return {texto:'Traspaso interno',clase:'ok',accion:'Ver traspaso'};
  if(m.factura_id)return {texto:'Conciliado',clase:'ok',accion:'Ver facturas'};
  if(!m.revisado&&m.sugerencia&&m.sugerencia.categoria!=='Pago a proveedor')
   return {texto:'Sugerida: '+m.sugerencia.categoria,clase:'warn',accion:'Clasificar'};
  if(m.transferencia_pendiente&&!m.revisado)return {texto:'Transferencia por clasificar',clase:'',accion:'Clasificar'};
+ if(m.categoria==='Por clasificar'&&!m.revisado)return {texto:'Por clasificar',clase:'warn',accion:'Clasificar'};
  if(m.sin_factura&&!m.revisado)return {texto:'Sin factura',clase:'',accion:'Clasificar'};
  if(m.revisado && m.categoria==='Pago a proveedor')return {texto:'Sin conciliar',clase:'',accion:'Buscar factura'};
  if(m.revisado || Number(m.importe)>0)return {texto:m.revisado?m.categoria:'Ingreso por clasificar',clase:'',accion:'Clasificar'};
@@ -174,14 +177,14 @@ function banGrupo(m,altas){
  if(m.sugerencia?.categoria==='Traspaso interno')return 'traspasos';
  return 'resto';
 }
-function banBloques(error){
+function banBloques(error,cierre){
  const caja=document.getElementById('banBloques'),altas=new Set(BANCO.alta.map(p=>p.movimiento_id));
  const porGrupo=Object.fromEntries(banGrupos.map(([k])=>[k,BANCO.datos.filter(m=>banGrupo(m,altas)===k)]));
  caja.innerHTML=`<section class="card ban-card"><h3>Revisar por grupos</h3>${error?`<p role="alert">${esc(error)}</p>`:''}
   <div class="toolbar"><label>Grupo<select id="banGrupo"><option value="">Todos los grupos</option>
   ${banGrupos.map(([id,n])=>`<option value="${id}" ${BANCO.grupo===id?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
   <label>Estado<select id="banEstadoFiltro"><option value="">Todos los estados</option><option value="pendiente">Por revisar</option>
-  <option value="clasificado">Clasificados</option><option value="conciliado">Conciliados</option></select></label><button class="btn sm" id="banComercios">Comercios TPV</button><button class="btn sm" id="banAbrirResumen">Vincular cargos con factura resumen</button></div>
+  <option value="clasificado">Clasificados</option><option value="conciliado">Conciliados</option></select></label><button class="btn sm" id="banComercios">Comercios TPV</button><button class="btn sm" id="banAbrirResumen">Vincular cargos con factura resumen</button><button class="btn sm" id="banLimiteAuto">Límite de automáticos</button>${cierre?`<span class="pill ok">Mes cerrado</span>`:`<button class="btn sm" id="banCierreCuenta">Cerrar mes</button>`}</div>
   ${banGrupos.map(([id,nombre])=>{
    const filas=porGrupo[id];
    return `<div class="row"><span class="grow">${esc(nombre)} · <b>${filas.length}</b></span>
@@ -192,12 +195,59 @@ function banBloques(error){
  caja.querySelector('#banEstadoFiltro').onchange=e=>{BANCO.estadoFiltro=e.target.value;banPintar();};
  caja.querySelector('#banComercios').onclick=()=>banComercios(BANCO.datos);
  caja.querySelector('#banAbrirResumen').onclick=banConciliarResumen;
+ caja.querySelector('#banLimiteAuto').onclick=banLimiteAutomaticos;
+ const cerrar=caja.querySelector('#banCierreCuenta');
+ if(cerrar)cerrar.onclick=async()=>{
+  if(!await confirmModal('¿Cerrar la conciliación de esta cuenta en '+BANCO.mes+'?'))return;
+  try{await apiSend('POST','/api/bancos/cierre-conciliacion',{cuenta:BANCO.cuenta,mes:BANCO.mes});await banCargar();}
+  catch(e){toast(e.message);}
+ };
  for(const boton of caja.querySelectorAll('[data-grupo]'))boton.onclick=()=>{
   const id=boton.dataset.grupo;
   if(id==='alta')return banRevisarAlta();
   if(id.endsWith('-tpv'))return banRevisarTpv(porGrupo[id]);
   BANCO.grupo=id;caja.querySelector('#banGrupo').value=id;banPintar();
  };
+}
+function banLimiteAutomaticos(){
+ const cuenta=BANCO.config.cuentas.find(c=>String(c.id)===String(BANCO.cuenta));
+ if(!cuenta)return;
+ const ov=modal('Límite diario de automáticos',`<form class="ban-form"><label>Importe (€)
+  <input type="number" step="0.01" min="0.01" name="importe" value="${Number(cuenta.maximo_automatico||1000000)/100}" required></label>
+  ${cuenta.automatizacion_pausada?`<p>${esc(cuenta.automatizacion_pausada)}</p><label><input type="checkbox" name="reanudar"> Reanudar automatización</label>`:''}
+  <p role="alert"></p><button class="btn primary">Guardar</button></form>`);
+ const form=ov.querySelector('form');
+ form.onsubmit=async e=>{
+  e.preventDefault();e.submitter.disabled=true;
+  try{await apiSend('POST','/api/bancos/limite-automaticos',{cuenta:cuenta.id,
+   limite:Math.round(Number(form.elements.importe.value)*100),reanudar:form.elements.reanudar?.checked===true});
+   ov.remove();await loadBancos();
+  }catch(err){form.querySelector('[role="alert"]').textContent=err.message;}finally{e.submitter.disabled=false;}
+ };
+}
+async function banDeshacerAutomatico(id){
+ if(!await confirmModal('¿Deshacer el automático y devolver su regla a modo sombra?'))return;
+ try {
+  await apiSend('POST','/api/bancos/deshacer-automatico',{id});if(CURRENT==='bancos')await banCargar();
+ }catch(e){
+  if(!/periodo está cerrado/i.test(e.message)){toast(e.message);return;}
+  if(!await confirmModal('El periodo ya está cerrado. ¿Confirmas que quieres deshacerlo y dejar constancia en el historial?'))return;
+  try{await apiSend('POST','/api/bancos/deshacer-automatico',{id,confirmarCierre:true});if(CURRENT==='bancos')await banCargar();}
+  catch(error){toast(error.message);}
+ }
+}
+async function banAutomaticosSeguimiento(caja){
+ try{
+  const {hoy,data,pausadas}=await apiRaw('/api/bancos/automaticos');
+  if(!caja.isConnected)return;
+  const total=list=>banEuro(list.reduce((n,r)=>n+Math.abs(Number(r.importe)),0));
+  const hoyFilas=data.filter(r=>r.dia===hoy);
+  caja.innerHTML=`<section class="card ban-card"><h3>Conciliado automáticamente</h3>
+   <p>Hoy · ${hoyFilas.length} · ${total(hoyFilas)}<br>Esta semana · ${data.length} · ${total(data)}</p>
+   ${pausadas.map(c=>`<p role="status">${esc(c.banco)} •••• ${esc(c.ultimos4)} · ${esc(c.automatizacion_pausada)}</p>`).join('')}
+   ${data.map(x=>`<div class="row"><span class="grow">#${esc(x.movimiento)} · ${esc(x.banco)} •••• ${esc(x.ultimos4)} · ${banEuro(x.importe)} · ${esc(x.motivo)}</span><button class="btn sm" data-auto-deshacer="${esc(x.movimiento)}">Deshacer</button></div>`).join('')}</section>`;
+  for(const b of caja.querySelectorAll('[data-auto-deshacer]'))b.onclick=async()=>{await banDeshacerAutomatico(b.dataset.autoDeshacer);await banAutomaticosSeguimiento(caja);};
+ }catch(e){if(caja.isConnected)caja.textContent=e.message;}
 }
 function banConciliarResumen(){
  const mes=BANCO.mes;
@@ -342,7 +392,7 @@ function banPintar(){
   <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th><th>Acción</th></tr></thead><tbody>${filas.map(m=>{
    const estado=banEstado(m);
    return `<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto_visible||m.concepto)}</td><td class="ban-num">${banEuro(m.importe)}</td>
-    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}</td>
+    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
     <td><button class="btn sm" data-ban="${esc(m.id)}">${estado.accion}</button></td></tr>`;
   }).join('')}</tbody></table></div></div>`:'<p class="mut">No hay movimientos con estos filtros.</p>';
  if(claras.length)document.getElementById('banConciliarClaras').onclick=()=>banConciliarClaras(claras);
@@ -636,6 +686,11 @@ async function banRevisar(m){
   finally{guardando=false;botones.forEach(b=>b.disabled=false);}
  }
  const verFicha=id=>`<button class="linkbtn" type="button" data-act="fac-compra-seguimiento" data-id="${Number(id)}">Ver factura #${Number(id)}</button>`;
+ if(m.automatico_id){
+  box.innerHTML=`<p>Automático · ${esc(m.regla_automatica)}</p><button class="btn" id="banDeshacerAutoFila">Deshacer automático</button>`;
+  box.querySelector('#banDeshacerAutoFila').onclick=async()=>{await banDeshacerAutomatico(m.id);ov.remove();};
+  return;
+ }
  if(m.factura_id){
   box.innerHTML=`<p>Conciliado el ${esc(fechaCorta(m.fecha))}.</p><div class="toolbar">${(m.facturas_ids||[m.factura_id]).map(verFicha).join('')}</div>
    <button class="btn" id="banDeshacer">Deshacer conciliación</button>`;
@@ -807,6 +862,30 @@ async function banRevisar(m){
  }catch(e){propuestas.textContent=e.message;}
 }
 
+async function banReglasConciliacion(){
+ const ov=modal('Reglas de conciliación','<div id="banReglasRevision"></div><p role="alert"></p>');
+ ov.classList.add('ban-modal');
+ const box=ov.querySelector('#banReglasRevision'),alerta=ov.querySelector('[role="alert"]');
+ async function cargar(){
+  const {data}=await apiRaw('/api/bancos/reglas-conciliacion');
+  box.innerHTML=`<p>Las reglas en sombra solo proponen. Se pueden activar tras 20 confirmaciones consecutivas sin correcciones.</p>
+   <div class="ban-scroll"><table><thead><tr><th>Regla</th><th>Estado</th><th>Aciertos</th><th>Racha</th><th>Correcciones</th><th>Descartes</th><th>Activada</th><th></th></tr></thead><tbody>
+   ${data.map((r,i)=>`<tr><td>${esc(r.nombre)}${r.aviso?`<small class="mut ban-secundario">${esc(r.aviso)}</small>`:''}</td>
+   <td>${r.solo_propuesta?'Solo propuesta':r.estado==='automatica'?'Automática':'En sombra'}</td>
+   <td>${Number(r.aciertos)}</td><td>${Number(r.racha)}</td><td>${Number(r.correcciones)}</td><td>${Number(r.descartes)}</td>
+   <td>${r.activada_en?esc(fechaCorta(String(r.activada_en).slice(0,10))):'—'}</td>
+   <td>${r.puede_activar||r.estado==='automatica'?`<button class="btn sm" data-regla-estado="${i}">${r.puede_activar?'Puede pasar a automática':'Volver a sombra'}</button>`:''}</td></tr>`).join('')}
+   </tbody></table></div>`;
+  for(const b of box.querySelectorAll('[data-regla-estado]'))b.onclick=async()=>{
+   const r=data[Number(b.dataset.reglaEstado)],activar=r.estado!=='automatica';
+   if(!await confirmModal(activar?'¿Activar esta regla para nuevas importaciones?':'¿Volver a modo sombra?'))return;
+   b.disabled=true;alerta.textContent='';
+   try{await apiSend('POST','/api/bancos/reglas-conciliacion/estado',{clave:r.clave,activar});await cargar();}
+   catch(e){alerta.textContent=e.message;}finally{b.disabled=false;}
+  };
+ }
+ try{await cargar();}catch(e){alerta.textContent=e.message;}
+}
 async function banReglas(){
  const ov=modal('Reglas por concepto','<div id="banReglasLista"></div><p role="alert"></p>');
  ov.classList.add('ban-modal');

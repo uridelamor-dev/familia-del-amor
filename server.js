@@ -3335,7 +3335,10 @@ registrarMemoria(app,{auth:requireAuth(['direccion','contabilidad']),dbAll,dbGet
 
 app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    const antes = await dbGet("SELECT * FROM facturas WHERE id = ?", [req.params.id]);
+    const soloPanel=req.body?.soloPanel===true;
+    if(soloPanel&&req.user.rol!=='direccion')return res.status(403).json({error:'Solo Dirección puede guardar sin sincronizar.'});
+    const antes = await dbGet(`SELECT f.* FROM facturas f WHERE id = ? ${soloPanel?'AND NOT '+RESERVADA_CONCILIACION:''}`, [req.params.id]);
+    if(soloPanel&&!antes)return res.status(404).json({error:'Compra no disponible para esta revisión.'});
     const allowed = ["proveedor", "nif", "concepto", "fecha", "numero_factura", "tipo", "base_imponible", "porcentaje_iva", "cuota_iva", "total", "recargo_equivalencia", "retencion", "otros_cargos", "local", "empresa", "periodo_facturado", "vencimiento", "lineas_iva_incluido", "cargos_base"];
     if(req.body.lineas_iva_incluido !== undefined && (typeof req.body.lineas_iva_incluido !== 'boolean' || req.body.confirmar_iva_lineas !== true))
       return res.status(400).json({ok:false,error:'Confirma en el original si los precios incluyen IVA.'});
@@ -3412,7 +3415,7 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
         return res.status(409).json({error:'La factura cambió mientras guardabas. Ábrela de nuevo para revisar los datos actuales.'});
       }
       const run=async(sql,p)=>(await client.query(toPositional(sql),p)).rows[0];
-      await run(`UPDATE facturas SET ${sets.join(", ")}, sheet_synced = 0 WHERE id = ?`,vals);
+      await run(`UPDATE facturas SET ${sets.join(", ")}${soloPanel?"":", sheet_synced = 0"} WHERE id = ?`,vals);
       if(['lineas_iva_incluido','base_imponible','cuota_iva','tipo','cargos_base'].some(k=>req.body[k]!==undefined)) {
         const actual=(await client.query('SELECT * FROM facturas WHERE id=$1',[req.params.id])).rows[0];
         const lineas=(await client.query('SELECT importe::float AS importe,dudosa FROM factura_lineas WHERE factura_id=$1',[req.params.id])).rows;
@@ -3448,6 +3451,7 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
     }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     await ficAuditar('facturas',req.params.id,'correccion',req.user.nombre||req.user.username,{local:antes?.local,detalle:{antes,campos:allowed.filter(k=>req.body[k]!==undefined),despues:await dbGet('SELECT * FROM facturas WHERE id = ?',[req.params.id])}});
     res.json({ ok: true });
+    if(soloPanel)return;
     // Re-proyectar (fondo, no fatal): la pestaña vieja y la nueva si cambió local/fecha, + maestro.
     const despues = await dbGet("SELECT * FROM facturas WHERE id = ?", [req.params.id]);
     (async () => {
@@ -3735,13 +3739,18 @@ app.patch("/api/facturas/:id/pago-direccion", requireAuth(["direccion"]), async(
       if(f.pago_origen==='banco'||f.pago_medio==='tarjeta'||(f.pago_origen==='manual'&&f.pago_justificante))
         throw Object.assign(Error("La compra ya tiene un pago registrado que hay que conservar."),{status:409});
       let cambios;
-      if(f.fecha < "2026-11-01") {
+      if(f.fecha < "2026-11-01" || (b.migracionVencimiento===true && f.periodo_facturado=== "2026-10")) {
         const medio=b.medio===undefined?f.pago_medio:b.medio;
         const impresa=typeof b.formaImpresa==='string'?b.formaImpresa.trim().slice(0,160):'';
         if(medio!=null&&!['efectivo','banco'].includes(medio))throw Object.assign(Error("Medio inválido."),{status:400});
         const nota=impresa&&medio?"Forma de pago impresa: "+impresa+" · aplicada: "+medio+" por decisión de dirección 01/12/2026"
           :"Pago anterior a noviembre de 2026 declarado por Dirección el 01/12/2026.";
-        cambios={pagado:1,fecha_pago:f.fecha_pago,pago_medio:medio,pago_origen:"declaracion_direccion",pago_revision:null,pago_nota:nota};
+        if(b.migracionVencimiento===true){
+          if(!f.vencimiento||!vencimientoManualValido(f.vencimiento)||b.vencimiento!==f.vencimiento)
+            throw Object.assign(Error("Comprueba el vencimiento antes de aplicar la regla de migración."),{status:409});
+          cambios={pagado:1,fecha_pago:f.fecha_pago||f.vencimiento,pago_medio:medio,pago_origen:"declaracion_direccion",
+            pago_automatico:0,pago_revision:null,pago_nota:"Pagada · regla de migración (todo lo anterior a noviembre de 2026) · fecha de pago no acreditada."};
+        }else cambios={pagado:1,fecha_pago:f.fecha_pago,pago_medio:medio,pago_origen:"declaracion_direccion",pago_revision:null,pago_nota:nota};
       } else {
         const regla=reglaPagoDireccion(f);
         const tipo=f.tipo==='albaran'&&f.albaran_pago_directo&&!f.conciliado_con?'factura':f.tipo;
@@ -3756,7 +3765,7 @@ app.patch("/api/facturas/:id/pago-direccion", requireAuth(["direccion"]), async(
           pago_revision:null,pago_nota:pago.nota,vencimiento:pago.vencimiento,vencimiento_origen:pago.origen,pago_automatico:0};
       }
       const cols=Object.keys(cambios), valores=cols.map(k=>cambios[k]);
-      await db.run(`UPDATE facturas SET ${cols.map(k=>k+'=?').join(',')},sheet_synced=0 WHERE id=?`,[...valores,id]);
+      await db.run(`UPDATE facturas SET ${cols.map(k=>k+'=?').join(',')}${b.soloPanel===true?'':',sheet_synced=0'} WHERE id=?`,[...valores,id]);
       await db.run("INSERT INTO fic_auditoria(entidad,entidad_id,accion,local,autor,detalle,creado_en) VALUES(?,?,?,?,?,?,?)",
         ["facturas",id,"pago_direccion_20261201",f.local,req.user.username||req.user.nombre,
         JSON.stringify({original:f.drive_url,antes:Object.fromEntries(cols.map(k=>[k,f[k]])),despues:cambios}),isoConOffset(Date.now())]);

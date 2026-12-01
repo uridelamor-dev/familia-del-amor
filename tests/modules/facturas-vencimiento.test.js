@@ -239,7 +239,7 @@ describe("la factura trae su vencimiento cuando lo lleva escrito", () => {
   });
   test("y al guardar se calcula con lo pactado si el papel no dice nada", () => {
     // Con la empresa: el mismo proveedor puede tener condiciones distintas en cada una.
-    assert.match(facturas, /const condicion = await condicionesDePago\(dbGet, datos\.proveedor, empresa\)/);
+    assert.match(facturas, /const condicion = pagoDireccion \? condicionesPagoDireccion\(reglaDireccion\) : await condicionesDePago\(dbGet, datos\.proveedor, empresa\)/);
   });
 });
 

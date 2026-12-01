@@ -11908,7 +11908,7 @@ async function loadSeguimientoCompras() {
     const nip = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${num(f.cantidad)} documentos</div>${f.documentos.map(id=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${id}">#${id}</button>`).join("")}
       ${(f.recepciones||[]).map(id=>`<button class="linkbtn" data-act="fac-recepcion-revision" data-id="${id}">Recepción #${id}</button>`).join("")}</div>`;
     const repercusiones = j.repercusiones.flatMap(r=>(r.partes||[]).map(p=>({...p,compra_id:r.compra_id,proveedor:r.proveedor,numero:r.numero_factura})));
-    caja.innerHTML = `<section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
+    caja.innerHTML = `<div id="banAutomaticosSeguimiento"></div><section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
       ${recurrentesHtml(j.recurrentes)}</section>
       <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
       ${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">Sin incidencias de entrega.</p>'}</section>
@@ -11924,6 +11924,7 @@ async function loadSeguimientoCompras() {
           const partidas = repercusiones.filter(r=>r.empresa===empresa);
           return partidas.length?`<h4>${esc(empresa)} · ${eur2(partidas.reduce((n,r)=>n+r.centimos,0)/100)}</h4>${partidas.map(r=>`<div class="row"><div class="grow">${esc(r.proveedor)} · ${esc(r.numero||"#"+r.compra_id)} · ${num(r.puntos/100)} %</div><b>${eur2(r.centimos/100)}</b><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${r.compra_id}">Ver compra</button></div>`).join("")}`:"";
         }).join("") || '<p class="mut">Sin compras a repercutir este mes.</p>'}</section>`:""}`;
+    if(caja.querySelector("#banAutomaticosSeguimiento"))banAutomaticosSeguimiento(caja.querySelector("#banAutomaticosSeguimiento"));
     caja.querySelector("[data-abrir-cierre]").onclick=()=>abrirCierreCompras(j);
     caja.querySelector("[data-nuevo-recurrente]").onclick=()=>editarRecurrente(j);
     caja.querySelectorAll("[data-fin-recurrente]").forEach(b=>{
