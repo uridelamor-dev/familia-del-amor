@@ -68,6 +68,9 @@ export function proveedorFijo(m){
  const texto=normalizar(m.concepto);
  return Number(m.importe)<0?fijos.find(([,patron])=>texto.includes(patron))?.[0]||null:null;
 }
+const importeFijo=new Set(['Grenke','Securitas Direct','Yoigo','Josefina Ordis']);
+export const tipoFijo = proveedor => importeFijo.has(proveedor) ? 'fijo' :
+ ['Factor Energía','A. Adrià Gas','Aubrass'].includes(proveedor) ? 'variable' : 'por comprobar';
 const mesesNomina=['ENERO','FEBRERO','MARZO','ABRIL','MAYO','JUNIO','JULIO','AGOSTO','SEPTIEMBRE','OCTUBRE','NOVIEMBRE','DICIEMBRE'];
 export function datosNomina(m){
  const texto=normalizar(m.concepto);

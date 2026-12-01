@@ -31,13 +31,25 @@ export const clavePagoLocal = f => /^B60599461$/i.test(f.nif||'')
 const localPago = local => canonizarLocal(local) || local;
 export const claveAmbitoPago = (clave,empresa,local) => JSON.stringify([clave,empresa,localPago(local)]);
 
+const establecimientosDireccion = [
+  ['Del Amor Uriel SLU','La Tapeta - Blanes'],['Del Amor Uriel SLU','La Tapeta - Lloret'],['Del Amor Uriel SLU','La Tapeta - Girona'],
+  ['Pilar Ayllón Torres','Can Mateu - Tordera'],['Pilar Ayllón Torres',"Botiga d'en Mateu - Tordera"],
+  ['Mateu Del Amor Salinas','Tribeca - Palafolls'],['Mateu Del Amor Salinas','La Tapa Ibérica - Tordera'],
+  ['Uriel Del Amor Ayllón','Oficina'],
+].map(([empresa,local])=>({empresa,local}));
+
 export function ambitosPagoLocal(configurados, guardados) {
   const ambitos = new Map();
-  for (const fila of [...configurados, ...guardados]) {
+  for (const fila of [...establecimientosDireccion,...configurados,...guardados]) {
     const local = localPago(fila.local_contable || fila.local);
     ambitos.set(claveAmbitoPago('',fila.empresa,local),{empresa:fila.empresa,local});
   }
-  return [...ambitos.values()];
+  const filas=[...ambitos.values()];
+  for(const empresa of new Set(filas.map(f=>f.empresa))){
+    const clave=claveAmbitoPago('',empresa,'*');
+    if(!ambitos.has(clave))filas.push({empresa,local:'*'});
+  }
+  return filas.sort((a,b)=>a.empresa.localeCompare(b.empresa)||Number(a.local==='*')-Number(b.local==='*'));
 }
 
 export function validarPagoLocal({forma,plazo,numero}) {
@@ -74,8 +86,11 @@ export async function leerPagoLocal(dbGet,f) {
   const k=clavePagoLocal(f);
   if(!k||!f.empresa||!f.local)return null;
   const local = localPago(f.local);
-  const row=await dbGet('SELECT datos FROM facturas_pago_local WHERE proveedor=? AND empresa=? AND local IN (?,?) ORDER BY (local=?) DESC LIMIT 1',[k,f.empresa,local,f.local,local]);
-  return reglaPagoLocalVigente(row?.datos,f);
+  const resto=reglaPagoDireccion(f)?local:'*';
+  const fila=await dbGet(`SELECT datos FROM facturas_pago_local WHERE proveedor=? AND empresa=? AND local IN (?,?,?)
+    AND (datos->>'desde' IS NULL OR datos->>'desde'<=?)
+    ORDER BY (local=?) DESC,(local='*') ASC LIMIT 1`,[k,f.empresa,local,f.local,resto,f.fecha||'',local]);
+  return fila?.datos||null;
 }
 export function reglaPagoLocalVigente(datos,f) {
   return datos && (!datos.desde || String(f.fecha||'')>=datos.desde) ? datos : null;

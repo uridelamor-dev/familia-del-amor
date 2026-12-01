@@ -1,3 +1,4 @@
+import {registrarVersionPanel} from './src/modules/panel/version.js';
 import { INVENTARIO_TAREAS_SCHEMA, registrarTareasInventario } from "./src/modules/inventario/tareas.js";
 import { rangoTrimestre, prepararLibroFiscal, excelLibroFiscal } from "./src/modules/facturas/libro-fiscal.js";
 import { CIERRE_MES_SCHEMA, registrarCierreMes } from "./src/modules/facturas/cierre-mes.js";
@@ -726,13 +727,16 @@ if (process.env.TIENDA_ENABLED !== "false") {
   app.get("/api/tienda/status", (req,res)=>res.json({active:false}));
   app.use("/api/tienda", (req,res)=>res.status(404).json({error:"Tienda no habilitada"}));
 }
+registrarVersionPanel(app, path.join(__dirname, "public"));
 app.use(express.static(path.join(__dirname, "public"), {
   // Las fotos y los PDF de `uploads/` llevan el id en el nombre y no cambian nunca: se pueden
   // guardar un año sin volver a preguntar. El HTML/JS/CSS sí cambia en cada despliegue, así que
   // ese se revalida siempre (ETag) — el navegador sigue ahorrándose la descarga con un 304,
   // pero nunca sirve una versión vieja del panel.
   setHeaders(res, ruta) {
-    res.setHeader("Cache-Control", /[\\/]uploads[\\/]/.test(ruta) ? "public, max-age=31536000, immutable" : "no-cache");
+    const cache = /[\\/]uploads[\\/]/.test(ruta) ? "public, max-age=31536000, immutable" :
+      /[\\/]public[\\/]panel[\\/]/.test(ruta) ? "no-store" : "no-cache";
+    res.setHeader("Cache-Control", cache);
   },
 }));
 
@@ -6916,8 +6920,11 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
     const filas=[];
     for(const f of documentos) {
       if(f.reservada) continue;
-      const reglaLocal=reglaPagoLocalVigente(pagosLocales.get(claveAmbitoPago(clavePagoLocal(f),f.empresa,f.local)),f);
-      const c=condicionesPagoLocal(reglaLocal) || condicionesPagoDireccion(reglaPagoDireccion(f)) || reglaPagoEnLista(reglas,f.proveedor,f.empresa);
+      const proveedor=clavePagoLocal(f);
+      const direccion=reglaPagoDireccion(f);
+      const reglaLocal=reglaPagoLocalVigente(pagosLocales.get(claveAmbitoPago(proveedor,f.empresa,f.local)),f)
+        ||(!direccion&&reglaPagoLocalVigente(pagosLocales.get(claveAmbitoPago(proveedor,f.empresa,'*')),f));
+      const c=condicionesPagoLocal(reglaLocal) || condicionesPagoDireccion(direccion) || reglaPagoEnLista(reglas,f.proveedor,f.empresa);
       f.periodo=periodoPago(f);
       f.prov_clave=claveProveedor(f.proveedor);
       f.recibo=c?.modo==="mensual";
@@ -7072,6 +7079,8 @@ app.put("/api/facturas/proveedor-pago", requireAuth(["direccion", "contabilidad"
   }
 });
 
+const puedeVerAmbitoPago = (req, local) => local==='*'?contabilidadGlobal(req.user):puedeAccederLocal(req,local);
+
 // Unión explícita de proveedores: revisión previa y confirmación sobre la misma versión.
 app.get('/api/facturas/proveedores-unir', requireAuth(['direccion','contabilidad']), async(req,res)=>{
  try {
@@ -7133,13 +7142,15 @@ app.get('/api/facturas/proveedor-pago-local', requireAuth(['direccion','contabil
    dbAll('SELECT empresa,local,autor,anterior,nuevo,fecha FROM facturas_pago_local_historial WHERE proveedor=? ORDER BY id DESC LIMIT 100',[clave]),
    dbAll('SELECT * FROM facturas_pago_reglas WHERE prov_clave=?',[claveProveedor(proveedor)]),
   ]);
-  const filas=ambitosPagoLocal(ambitos,guardadas).filter(r=>puedeAccederLocal(req,r.local)).map(({empresa,local})=>{
+  const filas=ambitosPagoLocal(ambitos,guardadas).filter(r=>puedeVerAmbitoPago(req,r.local)).map(({empresa,local})=>{
    const guardada=guardadas.find(r=>r.empresa===empresa&&r.local===local);
+   const resto=guardadas.find(r=>r.empresa===empresa&&r.local==='*');
    const v=reglas.find(r=>r.empresa===empresa)||reglas.find(r=>!r.empresa)||condicionPagoProveedor(proveedor,empresa);
    const pred=pagoLocalPredeterminado({proveedor,nif,empresa,local,fecha:instanteMadrid(new Date()).fecha},v);
-   return {empresa,local,datos:guardada?.datos||pred,version:guardada?.version||0};
+   return {empresa,local,datos:guardada?.datos||(local!=='*'&&resto&&pred.origen!=='Decisión de dirección 01/12/2026'?
+    {...resto.datos,origen:'Regla del resto de locales'}:pred),version:guardada?.version||0};
   });
-  res.json({ok:true,filas,editable:req.user.rol==='direccion',historial:historial.filter(r=>puedeAccederLocal(req,r.local))});
+  res.json({ok:true,filas,editable:req.user.rol==='direccion',historial:historial.filter(r=>puedeVerAmbitoPago(req,r.local))});
  }catch(e){next(e);}
 });
 app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion']), async(req,res,next)=>{
@@ -7148,13 +7159,13 @@ app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion']), async(
   const proveedor=String(req.body.proveedor||'').trim();
   const version=Number(req.body.version);
   if(!proveedor||!Number.isInteger(version)||version<0||
-    !puedeAccederLocal(req,local))return res.status(400).json({error:'Selecciona una fila de proveedor, titular y local válida.'});
+    !puedeVerAmbitoPago(req,local))return res.status(400).json({error:'Selecciona una fila de proveedor, titular y local válida.'});
   const {clave}=await identificarPagoLocal(proveedor);
   const [configurados,guardados]=await Promise.all([
     dbAll('SELECT empresa,local,local_contable FROM facturas_locales WHERE empresa=?',[empresa]),
     dbAll('SELECT empresa,local FROM facturas_pago_local WHERE proveedor=? AND empresa=?',[clave,empresa]),
   ]);
-  if(!ambitosPagoLocal(configurados,guardados).some(r=>r.local===local))
+  if(!ambitosPagoLocal(configurados,guardados).some(r=>r.empresa===empresa&&r.local===local))
     return res.status(400).json({error:'Selecciona una fila de proveedor, titular y local válida.'});
   const datos=validarPagoLocal(req.body);
   datos.origen+=' '+new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeZone:'Europe/Madrid'}).format(new Date());

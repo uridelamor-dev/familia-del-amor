@@ -495,7 +495,7 @@ function shell(active, bodyHtml) {
   return `<div class="app${COLLAPSED ? " collapsed" : ""}" id="appEl">
     <aside class="sidebar">
       <div class="brand"><div class="logo">FA</div><div class="bt"><b>Familia del Amor</b><span>Sistema operativo interno</span></div></div>
-      <nav class="nav">${nav}</nav>
+      <nav class="nav">${nav}<small class="panel-revision">Revisión ${esc(document.querySelector('meta[name="panel-revision"]')?.content||'local')}</small></nav>
       <div class="sbf"><div class="u"><span class="avatar">${esc(initials)}</span><div class="txt"><b>${esc(uname)}</b><span>${esc(cap(USER.rol || ""))} · acceso ${USER.rol === "direccion" ? "global" : "de módulo"}</span></div></div></div>
     </aside>
     <div class="main">
@@ -9311,7 +9311,7 @@ async function proveedorUnir(origen, ficha) {
  }catch(e){toast(e.message);}
 }
 
-const formasPagoLocal={sin_determinar:'Según factura',banco:'Banco · modalidad por comprobar',efectivo:'Efectivo',recibo:'Recibo bancario',transferencia:'Transferencia',tarjeta:'Tarjeta'};
+const formasPagoLocal={sin_determinar:'Pendiente de confirmar',banco:'Banco',efectivo:'Efectivo',recibo:'Recibo bancario',transferencia:'Transferencia',tarjeta:'Tarjeta'};
 const plazosPagoLocal={impreso:'Fecha impresa en la factura',recepcion:'Al recibir',mensual:'Día del mes siguiente',dias:'Días desde la factura',fin_mes_siguiente:'Último día del mes siguiente'};
 function describirPagoLocal(d){
  if(!d)return 'Por defecto';
@@ -9324,11 +9324,11 @@ async function facComoSePaga(caja,proveedor){
   const opciones=(datos,valor)=>Object.entries(datos).map(([v,t])=>`<option value="${esc(v)}" ${v===valor?'selected':''}>${esc(t)}</option>`).join('');
   caja.innerHTML=`<h3>Cómo se paga</h3><p class="mut">Elige la forma y el plazo para cada titular y local.</p>
    <div class="ban-scroll" role="region" aria-label="Formas y plazos de pago"><table><thead><tr><th>Titular y local</th><th>Forma</th><th>Plazo</th><th>Origen</th><th></th></tr></thead><tbody>
-   ${j.filas.map(({empresa,local,datos},i)=>`<tr><th scope="row">${esc(local)}<small class="mut ban-secundario">${esc(empresa)}</small></th>
-    <td><select aria-label="Forma de pago en ${esc(local)}" data-forma="${i}" ${j.editable?'':'disabled'}>${opciones(formasPagoLocal,datos.forma)}</select></td>
-    <td><select aria-label="Plazo de pago en ${esc(local)}" data-plazo="${i}" ${j.editable?'':'disabled'}>${opciones(plazosPagoLocal,datos.plazo)}</select>
+   ${j.filas.map(({empresa,local,datos},i)=>{const nombre=local==='*'?'Resto de locales de este titular':local;return `<tr><th scope="row">${esc(nombre)}<small class="mut ban-secundario">${esc(empresa)}</small></th>
+    <td><select aria-label="Forma de pago en ${esc(nombre)}" ${datos.forma==='sin_determinar'?'class="pago-local-pendiente"':''} data-forma="${i}" ${j.editable?'':'disabled'}>${opciones(formasPagoLocal,datos.forma)}</select></td>
+    <td><select aria-label="Plazo de pago en ${esc(nombre)}" data-plazo="${i}" ${j.editable?'':'disabled'}>${opciones(plazosPagoLocal,datos.plazo)}</select>
     <input type="number" aria-label="Día o número de días en ${esc(local)}" data-numero="${i}" value="${esc(datos.numero??'')}" ${j.editable?'':'disabled'}></td>
-    <td>${esc(datos.origen)}</td><td>${j.editable?`<button class="btn sm" data-guardar-pago-local="${i}" type="button">Guardar</button>`:''}</td></tr>`).join('')}</tbody></table></div>
+    <td>${esc(datos.origen)}</td><td>${j.editable?`<button class="btn sm" data-guardar-pago-local="${i}" type="button">Guardar</button>`:''}</td></tr>`;}).join('')}</tbody></table></div>
    <p role="status" data-pago-local-estado></p>
    <details><summary>Historial de cambios</summary>${j.historial.map(h=>`<p>${esc(fechaCorta(String(h.fecha).slice(0,10)))} · ${esc(h.local)} · ${esc(h.autor)}<br>${esc(describirPagoLocal(h.anterior))} → ${esc(describirPagoLocal(h.nuevo))}</p>`).join('')||'<p class="mut">Todavía no hay cambios guardados desde esta ficha.</p>'}</details>`;
   for(const plazo of caja.querySelectorAll('[data-plazo]')){
@@ -12113,7 +12113,7 @@ function editorSeguimiento(titulo, campos, guardar, despues) {
 function editarRecurrente(j, sugerencia = {}) {
   if (!j.locales.length) return toast("Configura el titular y el establecimiento en Compras.");
   editorSeguimiento("Nuevo gasto recurrente",`
-    <label>Titular y establecimiento <select name="config" required>${j.locales.map((f,i)=>`<option value="${i}">${esc(f.empresa)} · ${esc(nombreCortoLocal(f.local))}</option>`).join("")}</select></label>
+    <label>Titular y establecimiento <select name="config" required>${j.locales.length>1?'<option value="">Elige local</option>':''}${j.locales.map((f,i)=>`<option value="${i}" ${f.local===sugerencia.local?'selected':''}>${esc(f.empresa)} · ${esc(nombreCortoLocal(f.local))}</option>`).join("")}</select></label>
     <label>Proveedor <input name="proveedor" value="${esc(sugerencia.proveedor??'')}" maxlength="180" required></label>
     <label>NIF del proveedor <input name="nif" required></label>
     <label>Importe estimado (€) <input name="importe" value="${esc(sugerencia.importe??'')}" type="number" step="0.01" min="0.01" required></label>

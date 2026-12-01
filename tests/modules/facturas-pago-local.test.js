@@ -36,11 +36,13 @@ test('Cerezo proyecta fin de mes para la SLU y usa la fecha impresa para Pilar',
 test('la ficha une alias de locales y muestra reglas de ámbitos ya guardados',()=>{
  const empresa='Del Amor Uriel SLU', pilar='Pilar Ayllón Torres';
  const botiga="Botiga d'en Mateu - Tordera";
- assert.deepEqual(ambitosPagoLocal([
+ const filas=ambitosPagoLocal([
   {empresa,local:'Blanes',local_contable:'BLANES'},
   {empresa,local:'La Tapeta - Blanes'},
- ],[{empresa:pilar,local:botiga}]),[
-  {empresa,local:'La Tapeta - Blanes'},{empresa:pilar,local:botiga},
- ]);
+ ],[{empresa:pilar,local:botiga}]);
+ assert.equal(filas.filter(f=>f.empresa===empresa&&f.local==='La Tapeta - Blanes').length,1);
+ assert.ok(filas.some(f=>f.empresa===pilar&&f.local===botiga));
+ assert.ok(filas.some(f=>f.empresa===pilar&&f.local==='*'));
+ assert.ok(filas.some(f=>f.local==='Tribeca - Palafolls'));
  assert.equal(claveAmbitoPago('cerezo',empresa,'Lloret'),claveAmbitoPago('cerezo',empresa,'La Tapeta - Lloret'));
 });

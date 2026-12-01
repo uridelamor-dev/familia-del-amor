@@ -138,6 +138,18 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/confirmar',{id:opos.id})).nuevos,1);
  const opuestos=await call('GET','/traspasos/:id',{},{},{id:entreCuentas.id});
  assert.equal(opuestos.data.length,1);
+ const pareja=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'})).data.find(m=>m.id===entreCuentas.id).pareja;
+ assert.equal(pareja.id,opuestos.data[0].id);
+ assert.equal(Number(pareja.importe),60000);
+ const alternativa=await db.get("SELECT id FROM banco_cuentas WHERE empresa='Empresa B' AND banco='BBVA'");
+ const repetidoTraspaso=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},cuenta_id:alternativa.id,
+  desde:'2027-01-01',hasta:'2027-01-10',texto:'Fecha;Concepto;Importe\n08/01/2027;OTRO TRASPASO;600,00'});
+ assert.equal((await call('POST','/confirmar',{id:repetidoTraspaso.id})).nuevos,1);
+ const ambiguo=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'})).data.find(m=>m.id===entreCuentas.id);
+ assert.equal(ambiguo.pareja,null);
+ assert.equal(ambiguo.transferencia_pendiente,true);
+ assert.equal((await call('POST','/traspasos',{id:entreCuentas.id,opuesto:pareja.id})).code,409);
+ assert.equal((await call('POST','/anular-importacion',{id:repetidoTraspaso.id})).code,200);
  assert.equal((await call('POST','/traspasos',{id:entreCuentas.id,opuesto:opuestos.data[0].id})).code,200);
  const categ=await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'});
  assert.ok(!categ.resumenCategorias.some(x=>x.categoria==='Traspaso interno'));
@@ -158,6 +170,9 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal(lote.data.length,1);
  assert.deepEqual(lote.data[0].ids,[75,76]);
  assert.match(lote.data[0].motivo,/1 día hábil antes/);
+ await db.raw("UPDATE banco_movimientos SET clasificacion_nota='Falta documentación' WHERE id=$1",[lote.data[0].movimiento_id]);
+ assert.equal((await call('GET','/propuestas-lote',{}, {cuenta:a.id,mes:'2027-02'})).data.length,0);
+ await db.raw("UPDATE banco_movimientos SET clasificacion_nota=NULL WHERE id=$1",[lote.data[0].movimiento_id]);
  const confirmar={cuenta:a.id,mes:'2027-02',seleccion:lote.data};
  assert.equal((await call('POST','/propuestas-lote',confirmar)).conciliados,1);
  assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM facturas WHERE id IN (75,76) AND pagado=1')).n,2);
@@ -224,6 +239,13 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal(revertida.correcciones,1);
  assert.equal(revertida.racha,0);
  assert.equal((await db.get('SELECT revisado FROM banco_movimientos WHERE id=?',[auto.movimiento])).revisado,false);
+ await db.raw("UPDATE banco_reglas_conciliacion SET racha=20,estado='automatica' WHERE clave=$1",[regla]);
+ const cambioRegla=await call('POST','/reglas-conciliacion/configurar',{clave:regla,accion:'editar',nombre:'Ingreso revisado',
+  criterio:{patron:'LA TAPETA',destino:'Ingreso de efectivo'}});
+ assert.equal(cambioRegla.code,200);
+ const editada=(await reglasRevision()).data.find(r=>r.clave===regla);
+ assert.equal(editada.estado,'sombra');assert.equal(editada.racha,0);assert.equal(editada.puede_activar,false);
+ assert.equal((await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-03'})).data.find(m=>m.id===auto.movimiento).sugerencia.categoria,'Ingreso de efectivo');
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);

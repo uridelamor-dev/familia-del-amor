@@ -114,13 +114,16 @@ function banPintarTpvDiario(caja,filas){
   } catch(e){celda.textContent=e.message;}
  };
 }
-function banEstado(m) {
+function banEstado(m, propuesta) {
  if(m.automatico_id)return {texto:'Automático',clase:'ok',accion:'Revisar automático'};
  if(m.traspaso_con)return {texto:'Traspaso interno',clase:'ok',accion:'Ver traspaso'};
  if(m.factura_id)return {texto:'Conciliado',clase:'ok',accion:'Ver facturas'};
+ if(m.fijo)return {texto:m.tipo_fijo==='variable'?'Gasto recurrente · importe variable':m.tipo_fijo==='fijo'?'Gasto recurrente · importe fijo':'Gasto recurrente · importe por comprobar',clase:'warn',accion:'Clasificar'};
+ if(propuesta)return {texto:'Alta confianza',clase:'ok',accion:'Ver propuesta'};
+ if(m.pareja)return {texto:'Traspaso interno propuesto',clase:'warn',accion:'Ver traspaso'};
  if(!m.revisado&&m.sugerencia&&m.sugerencia.categoria!=='Pago a proveedor')
   return {texto:'Sugerida: '+m.sugerencia.categoria,clase:'warn',accion:'Clasificar'};
- if(m.transferencia_pendiente&&!m.revisado)return {texto:'Transferencia por clasificar',clase:'',accion:'Clasificar'};
+ if(m.transferencia_pendiente&&!m.revisado)return {texto:'Transferencia por identificar',clase:'',accion:'Clasificar'};
  if(m.categoria==='Por clasificar'&&!m.revisado)return {texto:'Por clasificar',clase:'warn',accion:'Clasificar'};
  if(m.sin_factura&&!m.revisado)return {texto:'Sin factura',clase:'',accion:'Clasificar'};
  if(m.revisado && m.categoria==='Pago a proveedor')return {texto:'Sin conciliar',clase:'',accion:'Buscar factura'};
@@ -168,7 +171,7 @@ function banConciliarClaras(filas) {
 const banGrupos = [
  ['cobros-tpv','Cobros TPV'],['comisiones-tpv','Comisiones TPV'],['alta','Alta confianza'],
  ['nominas','Nóminas'],['fijos','Gastos fijos'],['traspasos','Traspasos'],['efectivo','Ingresos de efectivo'],
- ['sin-identificar','Anticipos y transferencias por identificar'],['resto','Resto por revisar'],
+ ['sin-identificar','Transferencias por identificar'],['anticipos','Anticipos por clasificar'],['otras-sugerencias','Otras sugerencias'],['resto','Resto por revisar'],
 ];
 function banGrupo(m,altas){
  if(m.revisado||m.factura_id)return '';
@@ -176,9 +179,11 @@ function banGrupo(m,altas){
  if(altas.has(Number(m.id)))return 'alta';
  if(m.sugerencia?.categoria==='Sueldos y nóminas')return 'nominas';
  if(m.fijo)return 'fijos';
- if(m.sugerencia?.categoria==='Traspaso interno')return 'traspasos';
+ if(m.pareja)return 'traspasos';
  if(m.sugerencia?.categoria==='Ingreso de efectivo')return 'efectivo';
- if(m.categoria==='Por clasificar'||m.transferencia_pendiente)return 'sin-identificar';
+ if(m.transferencia_pendiente)return 'sin-identificar';
+ if(m.categoria==='Por clasificar')return 'anticipos';
+ if(m.sugerencia&&m.sugerencia.categoria!=='Pago a proveedor')return 'otras-sugerencias';
  return 'resto';
 }
 function banBloques(error,cierre){
@@ -322,7 +327,7 @@ function banRevisarAlta(){
    <div class="ban-scroll"><table><thead><tr><th>Cargo</th><th>Facturas</th><th>Diferencia</th><th>Motivo</th><th></th></tr></thead><tbody>
    ${filas.map((p,i)=>`<tr><td><label><input type="checkbox" data-alta="${i}"> ${esc(fechaCorta(p.fecha))} · ${esc(p.concepto)} · ${banEuro(p.importe)}</label></td>
     <td>${p.ids.map(id=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${id}">#${id}</button>`).join(' ')}</td>
-    <td>${banEuro(p.diferencia)}</td><td>${esc(p.motivo)}</td><td><button class="btn sm" data-descartar-alta="${i}">Descartar</button></td></tr>`).join('')}</tbody></table></div>
+    <td>${banEuro(p.diferencia)}</td><td>${esc(p.motivo)}${p.avisos_documentos?.length?`<small class="mut ban-secundario">Revisar líneas de ${p.avisos_documentos.map(id=>'#'+Number(id)).join(', ')}</small>`:''}</td><td><button class="btn sm" data-descartar-alta="${i}">Descartar</button></td></tr>`).join('')}</tbody></table></div>
    <button class="btn primary" id="banConfirmarAlta" disabled>Confirmar seleccionados</button>`;
   const inputs=[...caja.querySelectorAll('[data-alta]')],todos=caja.querySelector('#banTodas'),confirmar=caja.querySelector('#banConfirmarAlta');
   const actualiza=()=>{confirmar.disabled=!inputs.some(i=>i.checked);todos.checked=!!inputs.length&&inputs.every(i=>i.checked);};
@@ -382,25 +387,40 @@ async function banComercios(filas){
 function banPintar(){
  BANCO.pendientes=document.getElementById('banPend').checked;
  const conPropuesta=document.getElementById('banCoincidencias').checked;
- const altas=new Set(BANCO.alta.map(p=>p.movimiento_id));
+ const propuestas=new Map(BANCO.alta.map(p=>[Number(p.movimiento_id),p]));
+ const altas=new Set(propuestas.keys());
  const datos=BANCO.datos.filter(m=>(!BANCO.pendientes||!m.revisado)&&(!conPropuesta||m.coincidencia_exacta||altas.has(Number(m.id)))&&
   (!BANCO.grupo||banGrupo(m,altas)===BANCO.grupo)&&
   (BANCO.estadoFiltro==='pendiente'?!m.revisado:BANCO.estadoFiltro==='clasificado'?m.revisado&&!m.factura_id:
    BANCO.estadoFiltro==='conciliado'?!!m.factura_id:true));
  const computables=datos.filter(m=>!m.traspaso_con && !['Traspaso interno','Transferencia entre cuentas'].includes(m.categoria));
  const entradas=computables.filter(m=>Number(m.importe)>0).reduce((a,m)=>a+Number(m.importe),0),salidas=-computables.filter(m=>Number(m.importe)<0).reduce((a,m)=>a+Number(m.importe),0);
- document.getElementById('banResumen').innerHTML=`<div class="ban-totales"><div>Entradas<strong>${banEuro(entradas)}</strong></div><div>Salidas<strong>${banEuro(salidas)}</strong></div><div>Por revisar<strong>${BANCO.datos.filter(m=>!m.revisado).length}</strong></div><div>Con posible factura<strong>${BANCO.datos.filter(m=>m.coincidencia_exacta).length}</strong></div></div><p class="mut">${datos.length} movimientos ${BANCO.pendientes?'pendientes mostrados':'mostrados'}. Diferencia de entradas y salidas: ${banEuro(entradas-salidas)}; no es el saldo de la cuenta.</p>`;
+ const totales={Sugeridos:0,Propuestas:0,'Sin resolver':0,Conciliados:0,Clasificados:0};
+ for(const m of BANCO.datos){
+  const g=banGrupo(m,altas);
+  if(m.factura_id||m.traspaso_con)totales.Conciliados++;
+  else if(m.revisado)totales.Clasificados++;
+  else if(altas.has(Number(m.id)))totales.Propuestas++;
+  else if(['resto','sin-identificar','anticipos'].includes(g))totales['Sin resolver']++;
+  else totales.Sugeridos++;
+ }
+ document.getElementById('banResumen').innerHTML=`<div class="ban-totales">${Object.entries(totales).map(([nombre,n])=>`<div>${nombre}<strong>${n}</strong></div>`).join('')}</div><p class="mut">${datos.length} movimientos mostrados · Entradas ${banEuro(entradas)} · Salidas ${banEuro(salidas)} · Diferencia ${banEuro(entradas-salidas)}.</p>`;
  const filas=datos, claras=filas.filter(m=>m.propuesta_clara);
  document.getElementById('banMovimientos').innerHTML=filas.length?`<div class="card ban-card">
   ${claras.length?`<div class="toolbar"><button class="btn primary" id="banConciliarClaras">Revisar ${claras.length} coincidencias claras</button></div>`:''}
   <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th><th>Acción</th></tr></thead><tbody>${filas.map(m=>{
-   const estado=banEstado(m);
+   const p=propuestas.get(Number(m.id)),estado=banEstado(m,p);
    return `<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto_visible||m.concepto)}</td><td class="ban-num">${banEuro(m.importe)}</td>
-    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
+    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${p?`<small class="ban-secundario">Propuesta: ${p.ids.map(id=>'#'+Number(id)).join(' + ')} · ${banEuro(p.diferencia)} de diferencia</small>`:m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.pareja?banParejaHtml(m.pareja):''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
     <td><button class="btn sm" data-ban="${esc(m.id)}">${estado.accion}</button></td></tr>`;
   }).join('')}</tbody></table></div></div>`:'<p class="mut">No hay movimientos con estos filtros.</p>';
  if(claras.length)document.getElementById('banConciliarClaras').onclick=()=>banConciliarClaras(claras);
  document.querySelectorAll('[data-ban]').forEach(b=>b.onclick=()=>banRevisar(BANCO.datos.find(m=>String(m.id)===b.dataset.ban)));
+}
+function banParejaHtml(p){
+ const enlace='#bancos/revisar?'+new URLSearchParams({cuenta:p.cuenta_id,mes:p.fecha.slice(0,7),movimiento:p.id});
+ const signo=Number(p.importe)>0?'+':'';
+ return `<small class="ban-secundario"><a href="${esc(enlace)}">Pareja: ${esc(p.banco)} ${esc(p.ultimos4)} · ${esc(fechaCorta(p.fecha))} · ${signo}${banEuro(p.importe)}</a></small>`;
 }
 function banCrearCuenta(continuar=false){
  const c=BANCO.config,ov=modal('Añadir cuenta bancaria',`${continuar?'<p>Primero registra la cuenta de la que procede el extracto. Solo tendrás que hacerlo una vez; después podrás subir el archivo.</p>':''}<form id="banNueva" class="ban-form"><label>Nombre para reconocerla<input name="nombre" maxlength="100" placeholder="Sabadell · cuenta principal" required></label><label>Banco<select name="banco"><option>Sabadell</option><option>CaixaBank</option><option>BBVA</option><option>Santander</option><option>Otro banco</option></select></label><label>Empresa o titular fiscal<select name="empresa" required><option value="">Elige empresa</option>${c.empresas.map(e=>`<option ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Últimos cuatro dígitos<input name="ultimos4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label><p class="mut">Solo cuentas en euros. No introduzcas contraseñas ni el IBAN completo. La empresa no se podrá cambiar después de importar.</p><p role="alert" id="banErr"></p><button class="btn primary">Guardar cuenta</button></form>`);
@@ -670,7 +690,7 @@ async function banPlantillas(){
 async function banRevisar(m){
  if(!m)return;
  const cargo=Number(m.importe)<0, config=BANCO.config.clasificacion;
- const buscarFacturas=cargo&&!m.transferencia_pendiente&&!m.sin_factura&&(!m.sugerencia||m.sugerencia.categoria==='Pago a proveedor');
+ const buscarFacturas=cargo&&!m.fijo&&!m.transferencia_pendiente&&!m.sin_factura&&(!m.sugerencia||m.sugerencia.categoria==='Pago a proveedor');
  const opciones=[...((cargo?config?.salidas:config?.entradas)||BANCO.config.categorias)];
  if(m.revisado&&m.categoria&&!opciones.includes(m.categoria))opciones.unshift(m.categoria);
  const ov=modal(cargo?'Revisar cargo':'Clasificar ingreso',`<p>${esc(fechaCorta(m.fecha))} · <b>${banEuro(m.importe)}</b></p><p>${esc(m.concepto_visible||m.concepto)}</p>${m.concepto_visible?`<p class="mut">Concepto del banco · ${esc(m.concepto)}</p>`:''}<div id="banPropuestas"></div><p role="alert" id="banRevErr"></p>`);
@@ -714,7 +734,7 @@ async function banRevisar(m){
  }
  const categoria=m.revisado?m.categoria:m.sugerencia?.categoria||m.categoria||'Por revisar';
  const locales=banLocales;
- box.innerHTML=`${buscarFacturas?`<div id="banSugerencias"><p class="mut">Buscando coincidencias…</p></div>
+ box.innerHTML=`${m.pareja?banParejaHtml(m.pareja):''}${m.fijo?'<div id="banGastoFijo"><p class="mut">Comprobando la factura del mes…</p></div>':''}${buscarFacturas?`<div id="banSugerencias"><p class="mut">Buscando coincidencias…</p></div>
   <h3>Buscar facturas de este titular</h3>
   <p class="mut">Para un cargo agrupado, selecciona las facturas del mismo proveedor hasta cuadrar el importe.</p>
   <form class="ban-form" id="banBuscar"><div class="ban-periodo">
@@ -758,7 +778,7 @@ async function banRevisar(m){
   caja.textContent='Buscando el movimiento opuesto…';
   try {
    const j=await apiRaw('/api/bancos/traspasos/'+m.id);
-   caja.innerHTML=j.data.map(o=>`<div class="row"><span class="grow">${esc(o.cuenta)} · •••• ${esc(o.ultimos4)} · ${esc(fechaCorta(o.fecha))} · ${banEuro(o.importe)}<br>${esc(o.concepto)}</span><button type="button" class="btn sm" data-opuesto="${esc(o.id)}">Enlazar</button></div>`).join('')||'<p class="mut">Todavía no aparece el movimiento opuesto en otra cuenta.</p>';
+   caja.innerHTML=j.data.length===1?j.data.map(o=>`<div class="row"><span class="grow">${esc(o.cuenta)} · •••• ${esc(o.ultimos4)} · ${esc(fechaCorta(o.fecha))} · ${banEuro(o.importe)}<br>${esc(o.concepto)}</span><button type="button" class="btn sm" data-opuesto="${esc(o.id)}">Enlazar</button></div>`).join(''):`<p class="mut">${j.data.length?'Hay más de una pareja posible.':'Todavía no aparece el movimiento opuesto en otra cuenta.'}</p>`;
    caja.querySelectorAll('[data-opuesto]').forEach(b=>b.onclick=async()=>{
     if(await confirmModal('¿Has cotejado que son las dos partes del traspaso?'))
      await accion('traspasos',{id:m.id,opuesto:b.dataset.opuesto});
@@ -775,6 +795,36 @@ async function banRevisar(m){
   }catch(error){alerta.textContent=error.message;ninguna.disabled=false;}
   finally{guardando=false;}
  };
+ if(m.fijo){
+  const fijo=box.querySelector('#banGastoFijo');
+  try{
+   const {fijo:datos}=await apiRaw('/api/bancos/propuestas/'+m.id);
+   if(!ov.isConnected)return;
+   fijo.innerHTML=`<h3>${esc(datos.proveedor)} · ${datos.tipo==='variable'?'Importe variable':datos.tipo==='fijo'?'Importe fijo':'Importe por comprobar'}</h3>
+    ${datos.facturas.length?datos.facturas.map(f=>{
+     const diferencia=Math.abs(Number(m.importe))-Math.round(Number(f.total)*100);
+     return `<div class="row"><span class="grow">${verFicha(f.id)} · ${banEuro(Math.round(Number(f.total)*100))}${Number(f.pagado)?' · Ya pagada':` · Diferencia ${banEuro(diferencia)}`}</span>
+     ${!Number(f.pagado)&&!diferencia?`<button class="btn sm" data-fijo-factura="${Number(f.id)}">Usar esta factura</button>`:''}</div>`;
+    }).join(''):`<p>Falta la factura del mes. ${datos.plantilla?'Ya hay un gasto recurrente configurado en Seguimiento.':'Puedes crear una plantilla para verla en Seguimiento.'}</p>
+    ${datos.plantilla?'':'<button class="btn sm" id="banNuevoRecurrente">Crear gasto recurrente</button>'}`}`;
+   for(const b of fijo.querySelectorAll('[data-fijo-factura]'))b.onclick=async()=>{
+    if(await confirmModal('¿Has cotejado el cargo y la factura del mes? Se registrará el pago con la fecha del banco.'))
+     await accion('conciliar',{movimiento_id:Number(m.id),factura_ids:[Number(b.dataset.fijoFactura)],manual:true});
+   };
+   const nuevo=fijo.querySelector('#banNuevoRecurrente');
+   if(nuevo)nuevo.onclick=async()=>{
+    try{
+     const mes=m.fecha.slice(0,7),j=await apiRaw('/api/facturas/seguimiento?mes='+mes);
+     const cuenta=BANCO.config.cuentas.find(c=>String(c.id)===String(m.cuenta_id));
+     const locales=j.locales.filter(l=>l.empresa===m.empresa);
+     if(!locales.length)throw Error('Configura primero un local de este titular en Compras.');
+     ov.remove();editarRecurrente({...j,mes,locales},
+      {proveedor:m.fijo,importe:-Number(m.importe)/100,dia:Number(m.fecha.slice(8)),cuenta:cuenta?.nombre||'',local:m.clasificacion_local});
+    }catch(error){alerta.textContent=error.message;}
+   };
+  }catch(e){fijo.textContent=e.message;}
+  return;
+ }
  if(!buscarFacturas)return;
  const elegidas=new Map(), descartadas=new Set();
  let incluirPagadas=false;
@@ -854,17 +904,6 @@ async function banRevisar(m){
      await accion('conciliar',{movimiento_id:m.id,factura_ids:r.grupos[Number(b.dataset.recibo)].ids});
    });
   }
-  if(m.fijo&&!r.data.length&&!r.grupos?.length&&!r.recurrentes?.length){
-   propuestas.insertAdjacentHTML('beforeend',`<p>${esc(m.fijo)} · Si todavía falta la factura, puedes preparar una plantilla en Seguimiento.</p><button class="btn sm" id="banNuevoRecurrente">Preparar gasto recurrente</button>`);
-   propuestas.querySelector('#banNuevoRecurrente').onclick=async()=>{
-    try{
-     const mes=m.fecha.slice(0,7),j=await apiRaw('/api/facturas/seguimiento?mes='+mes);
-     const cuenta=BANCO.config.cuentas.find(c=>String(c.id)===String(m.cuenta_id));
-     ov.remove();editarRecurrente({...j,mes,locales:j.locales.filter(l=>l.empresa===m.empresa)},
-      {proveedor:m.fijo,importe:-Number(m.importe)/100,dia:Number(m.fecha.slice(8)),cuenta:cuenta?.nombre||''});
-    }catch(error){alerta.textContent=error.message;}
-   };
-  }
   if(r.recurrentes?.length)propuestas.insertAdjacentHTML('beforeend',`<p>Coincide con un gasto recurrente · ${esc(r.recurrentes.join(", "))}. Comprueba si ha llegado la factura.</p>`);
  }catch(e){propuestas.textContent=e.message;}
 }
@@ -888,6 +927,7 @@ function banReglasPanel(){
  };
 }
 function banReglaExplicacion(r){
+ if(r.criterio)return 'Si el concepto contiene «'+r.criterio.patron+'» → '+r.criterio.destino;
  const [tipo,codigo]=r.clave.split(':');
  if(tipo==='cobros-tpv'||tipo==='comisiones-tpv')return 'Si el concepto identifica el TPV '+codigo+' → '+r.nombre;
  if(tipo==='transgourmet')return 'Si el recibo de Transgourmet cuadra exactamente y llega un día hábil después del vencimiento.';
@@ -901,27 +941,38 @@ async function banReglasConciliacion(){
  const box=ov.querySelector('#banReglasRevision'),alerta=ov.querySelector('[role="alert"]');
  async function cargar(){
   const {data}=await apiRaw('/api/bancos/reglas-conciliacion');
-  box.innerHTML=`<p>Las reglas en sombra solo proponen. Se pueden activar tras 20 confirmaciones consecutivas sin correcciones.</p>
+  box.innerHTML=`<p>Las reglas en sombra solo proponen. Las reglas predefinidas pueden activarse tras 20 confirmaciones consecutivas sin correcciones. Las condiciones personalizadas requieren confirmación manual.</p>
    <div class="ban-scroll"><table class="ban-tabla-reglas"><thead><tr><th>Regla</th><th>Estado</th><th>Resultados</th><th>Última aplicación</th><th>Acciones</th></tr></thead><tbody>
    ${data.map((r,i)=>`<tr><td>${esc(r.nombre)}<small class="mut ban-secundario">${esc(banReglaExplicacion(r))}</small>${r.aviso?`<small class="mut ban-secundario">${esc(r.aviso)}</small>`:''}</td>
-   <td>${r.pausada?'Pausada':r.solo_propuesta?'Solo propuesta':r.estado==='automatica'?'Automática':'En sombra'}</td>
+   <td>${r.pausada?'Pausada':r.criterio?'En sombra':r.solo_propuesta?'Solo propuesta':r.estado==='automatica'?'Automática':'En sombra'}</td>
    <td>${Number(r.aciertos)} aciertos
    <small class="mut ban-secundario">Racha de ${Number(r.racha)} · ${Number(r.correcciones)} correcciones · ${Number(r.descartes)} descartes</small></td>
    <td>${r.ultima_aplicacion?esc(fechaCorta(String(r.ultima_aplicacion).slice(0,10))):'—'}</td>
    <td>${r.puede_activar||r.estado==='automatica'?`<button class="btn sm" data-regla-estado="${i}">${r.puede_activar?'Puede pasar a automática':'Volver a sombra'}</button>`:''}
-   <button class="btn sm" data-regla-config="${i}" data-accion="editar">Editar nombre</button>
+   <button class="btn sm" data-regla-config="${i}" data-accion="editar">Editar regla</button>
    <button class="btn sm" data-regla-config="${i}" data-accion="${r.pausada?'reanudar':'pausar'}">${r.pausada?'Reanudar en sombra':'Pausar'}</button>
    <button class="btn sm" data-regla-config="${i}" data-accion="borrar">Borrar</button></td></tr>`).join('')}
    </tbody></table></div>`;
   for(const b of box.querySelectorAll('[data-regla-config]'))b.onclick=async()=>{
    const r=data[Number(b.dataset.reglaConfig)],accion=b.dataset.accion;
-   const enviar=async nombre=>{
-    await apiSend('POST','/api/bancos/reglas-conciliacion/configurar',{clave:r.clave,accion,nombre});
+   const enviar=async (nombre,criterio)=>{
+    await apiSend('POST','/api/bancos/reglas-conciliacion/configurar',{clave:r.clave,accion,nombre,criterio});
     await cargar();
    };
    if(accion==='editar'){
-    const ed=modal('Nombre de la regla',`<label>Nombre<input maxlength="120" value="${esc(r.nombre)}"></label><button class="btn primary">Guardar</button><p role="alert"></p>`);
-    ed.querySelector('.primary').onclick=async()=>{try{await enviar(ed.querySelector('input').value);ed.remove();}catch(e){ed.querySelector('[role="alert"]').textContent=e.message;}};
+    const config=(BANCO.config||await apiRaw('/api/bancos')).clasificacion;
+    const destinos=[...new Set(['Factura de proveedor',...config.salidas,...config.entradas])].filter(x=>!['Por revisar','Pago a proveedor','Otros'].includes(x));
+    const ed=modal('Editar regla',`<p>Regla actual: ${esc(banReglaExplicacion(r))}. Al guardar volverá a sombra con una racha de 0.</p>
+     <form class="ban-form"><label>Nombre<input name="nombre" maxlength="120" value="${esc(r.nombre)}" required></label>
+     <label>Si el concepto contiene<input name="patron" maxlength="120" minlength="3" value="${esc(r.criterio?.patron||'')}" placeholder="Déjalo vacío para conservar la condición actual"></label>
+     <label>Proponer<select name="destino"><option value="">Conservar el destino actual</option>${destinos.map(d=>`<option ${d===r.criterio?.destino?'selected':''}>${esc(d)}</option>`).join('')}</select></label>
+     <button class="btn primary">Guardar</button><p role="alert"></p></form>`);
+    ed.querySelector('form').onsubmit=async e=>{
+     e.preventDefault();e.submitter.disabled=true;
+     const {nombre,patron,destino}=Object.fromEntries(new FormData(e.target));
+     try{await enviar(nombre,patron||destino?{patron,destino}:null);ed.remove();}
+     catch(error){ed.querySelector('[role="alert"]').textContent=error.message;e.submitter.disabled=false;}
+    };
     return;
    }
    if(accion==='borrar'&&!await confirmModal('¿Archivar la regla? Se conserva el historial y se detiene su automatización.'))return;

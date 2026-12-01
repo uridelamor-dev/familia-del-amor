@@ -1,11 +1,11 @@
-import {REGLAS_CONCILIACION_SCHEMA, reglaTpv, reglaFactura, registrarResultadoRegla, corregirReglaDeMovimiento, combinacionExactaUnica, sinAvisosParaAutomatico} from './reglas-conciliacion.js';
+import {REGLAS_CONCILIACION_SCHEMA, reglaTpv, reglaFactura, registrarResultadoRegla, corregirReglaDeMovimiento, combinacionExactaUnica, sinAvisosParaAutomatico, validarCriterioConciliacion, sugerenciaReglaEditada} from './reglas-conciliacion.js';
 import {leerNorma43,leerExtractoPdf,mapaFormatos,detectarPeriodoExtracto} from "./formatos.js";
 import {localesDe} from '../usuarios/locales.js';
 import {randomUUID} from 'node:crypto';
 import {leerCSV,normalizarExtracto,huellasYaImportadas,hash,propuestas,gruposRecibo,propuestasAltaConfianza,proveedorEnConcepto,diasHabilesEntre,grupoElegido,normalizarBusqueda,categorias} from './importacion.js';
 import {instanteMadrid} from '../horarios/tiempo.js';
 import {CLASIFICACION_SCHEMA,categoriasMovimiento,conLocal,conPeriodo,criterioRegla,gastos,
- modelos,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,datosNomina} from './clasificacion.js';
+ modelos,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,tipoFijo,datosNomina} from './clasificacion.js';
 import {canonizarLocal} from '../facturas/local-canonico.js';
 import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 
@@ -57,6 +57,8 @@ const titularesValidos = empresa => `(f.empresa=${empresa} OR EXISTS(
  SELECT 1 FROM facturas_repercusiones r CROSS JOIN LATERAL jsonb_array_elements(r.reparto) p
  WHERE r.compra_id=f.id AND p->>'empresa'=${empresa} AND p->>'puntos'='10000'))`;
 const reglasConcepto = async db => (await db.query('SELECT id,patron,signo,categoria FROM banco_reglas_concepto ORDER BY length(patron) DESC,id')).rows;
+const reglasEditadas = async db => (await db.query(`SELECT clave,criterio FROM banco_reglas_conciliacion
+ WHERE criterio IS NOT NULL AND NOT pausada AND archivada_en IS NULL ORDER BY length(criterio->>'patron') DESC,clave`)).rows;
 const REFERENCIA = movimiento => `(
   length(regexp_replace(upper(COALESCE(f.numero_factura,'')),'[^A-Z0-9]','','g'))>=6
   AND (regexp_replace(upper(COALESCE(${movimiento}.referencia,'')),'[^A-Z0-9]','','g') =
@@ -82,7 +84,8 @@ const candidatosPorCargo = `LEFT JOIN LATERAL (
     WITH candidatos AS (${CANDIDATAS_EXACTAS}) SELECT
       (SELECT count(*)::int FROM candidatos) AS cantidad,
       (${PROPUESTA_CLARA}) AS propuesta
-  ) p ON m.importe<0 AND NOT m.revisado AND NOT m.sin_factura AND m.traspaso_con IS NULL AND x.factura_id IS NULL`;
+  ) p ON m.importe<0 AND NOT m.revisado AND NOT m.sin_factura AND m.traspaso_con IS NULL AND x.factura_id IS NULL
+     AND NULLIF(trim(m.clasificacion_nota),'') IS NULL`;
 const noConciliado = alias => `NOT EXISTS(SELECT 1 FROM banco_conciliaciones b WHERE b.movimiento_id=${alias}.id)
  AND NOT EXISTS(SELECT 1 FROM banco_cargos_resumen r WHERE r.movimiento_id=${alias}.id)`;
 const error=(texto,status=400)=>Object.assign(Error(texto),{status});
@@ -246,19 +249,31 @@ export function registrarBancos(app,{pool,auth}) {
     FROM banco_importaciones WHERE cuenta_id=$1 AND estado='confirmada' AND periodo_fin>=$2::date AND periodo_inicio<=$3::date`,
   [cuenta,desde,finMesExtracto(mes)])).rows;
   const hoy=instanteMadrid(new Date()).fecha;
-  const [reglas,comercios,nominas]=await Promise.all([
-    reglasConcepto(pool),pool.query('SELECT comercio,local FROM banco_comercios_tpv'),
+  const [reglas,editadas,comercios,nominas]=await Promise.all([
+    reglasConcepto(pool),reglasEditadas(pool),pool.query('SELECT comercio,local FROM banco_comercios_tpv'),
     pool.query('SELECT empresa,nombre,local FROM banco_nominas_local')
   ]);
   const localesTpv=new Map(comercios.rows.map(x=>[x.comercio,x.local]));
   const localesNomina=new Map(nominas.rows.map(n=>[JSON.stringify([n.empresa,n.nombre]),n.local]));
-  const buscarOpuesto=data.filter(m=>!m.revisado&&!m.factura_id&&buscarOpuestoPorConcepto(m));
-  const conOpuesto=new Set(buscarOpuesto.length?(await pool.query(`SELECT DISTINCT m.id FROM banco_movimientos m
+  const manuales=new Map(data.map(m=>[String(m.id),sugerenciaReglaEditada(m,editadas)]));
+  const buscarOpuesto=data.filter(m=>!m.revisado&&!m.factura_id&&!m.traspaso_con&&
+   (manuales.get(String(m.id))?.criterio.destino||(buscarOpuestoPorConcepto(m)?traspaso:null))===traspaso);
+  const pares=buscarOpuesto.length?(await pool.query(`SELECT m.id AS movimiento_id,o.id,o.cuenta_id,o.fecha::text AS fecha,
+    o.importe,c.banco,c.ultimos4,COUNT(*) OVER(PARTITION BY m.id) AS candidatos,
+    NOT EXISTS (SELECT 1 FROM banco_movimientos t WHERE t.id<>m.id AND t.cuenta_id<>o.cuenta_id AND t.importe=m.importe
+      AND t.fecha BETWEEN o.fecha-3 AND o.fecha+3 AND NOT t.anulado AND NOT t.revisado
+      AND t.traspaso_con IS NULL AND ${noConciliado('t')}) AS inversa_unica FROM banco_movimientos m
     JOIN banco_movimientos o ON o.cuenta_id<>m.cuenta_id AND o.importe=-m.importe
       AND o.fecha BETWEEN m.fecha-3 AND m.fecha+3
+    JOIN banco_cuentas c ON c.id=o.cuenta_id
     WHERE m.id=ANY($1::bigint[]) AND NOT o.anulado AND o.traspaso_con IS NULL
       AND (NOT o.revisado OR o.categoria='Transferencia entre cuentas')
-      AND ${noConciliado('o')}`,[buscarOpuesto.map(x=>x.id)])).rows.map(x=>String(x.id)):[]);
+      AND ${noConciliado('o')}`,[buscarOpuesto.map(x=>x.id)])).rows:[];
+  const parejas=new Map(pares.filter(p=>Number(p.candidatos)===1&&p.inversa_unica).map(p=>[String(p.movimiento_id),p]));
+  const enlazados=data.filter(m=>m.traspaso_con).map(m=>m.traspaso_con);
+  const vinculados=new Map(enlazados.length?(await pool.query(`SELECT o.id,o.cuenta_id,o.fecha::text AS fecha,
+   o.importe,c.banco,c.ultimos4 FROM banco_movimientos o JOIN banco_cuentas c ON c.id=o.cuenta_id
+   WHERE o.id=ANY($1::bigint[])`,[enlazados])).rows.map(p=>[String(p.id),p]):[]);
   const posiblesTraspasos=new Set(buscarOpuesto.map(x=>String(x.id)));
   for(const m of data){
     m.sugerencia=m.factura_id||m.revisado?null:sugerenciaMovimiento(m,reglas);
@@ -276,12 +291,20 @@ export function registrarBancos(app,{pool,auth}) {
      m.sugerencia.local=localesNomina.get(JSON.stringify([m.empresa,nomina.nombre]))||null;
      m.sugerencia.periodo=nomina.periodo;
     }
-    m.fijo=!m.revisado&&!m.factura_id?proveedorFijo(m):null;
+    m.fijo=!m.factura_id&&!m.traspaso_con?proveedorFijo(m):null;
+    if(m.fijo)m.tipo_fijo=tipoFijo(m.fijo);
+    if(m.traspaso_con)m.pareja=vinculados.get(String(m.traspaso_con))||null;
     if(posiblesTraspasos.has(String(m.id))){
-     m.sugerencia=conOpuesto.has(String(m.id))?{categoria:traspaso}:null;
-     m.transferencia_pendiente=!m.sugerencia;
+     m.pareja=parejas.get(String(m.id))||null;
+     m.sugerencia=m.pareja?{categoria:traspaso}:null;
+     m.transferencia_pendiente=!m.pareja;
     }
-    if(posiblesTraspasos.has(String(m.id))||!sePuedeBuscarFactura(m,reglas))Object.assign(m,{coincidencias:0,coincidencia_exacta:false,propuesta_clara:null});
+    const regla=manuales.get(String(m.id));
+    if(regla&&!m.revisado&&!m.factura_id&&!m.traspaso_con&&regla.criterio.destino!==traspaso){
+     m.sugerencia={categoria:regla.criterio.destino==='Factura de proveedor'?'Pago a proveedor':regla.criterio.destino,regla:regla.clave};
+    }
+    if(posiblesTraspasos.has(String(m.id))||(regla&&regla.criterio.destino!=='Factura de proveedor')||!sePuedeBuscarFactura(m,reglas))
+     Object.assign(m,{coincidencias:0,coincidencia_exacta:false,propuesta_clara:null});
   }
   const resumenCategorias=(await pool.query(`SELECT categoria,clasificacion_local AS local,clasificacion_modelo AS modelo,
     CASE WHEN importe<0 THEN 'salida' ELSE 'entrada' END AS signo,COUNT(*)::int AS movimientos,
@@ -301,16 +324,19 @@ export function registrarBancos(app,{pool,auth}) {
  }));
  async function propuestasDelMes(db,cuenta,mes,contexto){
   if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
-  const [movs,reglas]=await Promise.all([
+  const [movs,reglas,editadas]=await Promise.all([
    db.query(`SELECT m.*,m.fecha::text AS fecha,c.empresa
     FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
     WHERE m.cuenta_id=$1 AND NOT m.anulado AND m.importe<0
       AND m.fecha >= $2::date AND m.fecha < $2::date+interval '1 month'
       AND ${noConciliado('m')}
     ORDER BY m.id`,[cuenta,mes+'-01']),
-   reglasConcepto(db)
+   reglasConcepto(db),reglasEditadas(db)
   ]);
-  const filas=movs.rows.filter(m=>!buscarOpuestoPorConcepto(m)&&sePuedeBuscarFactura(m,reglas));
+  const filas=movs.rows.filter(m=>{
+   const editada=sugerenciaReglaEditada(m,editadas);
+   return !m.clasificacion_nota?.trim()&&!buscarOpuestoPorConcepto(m)&&(!editada||editada.criterio.destino==='Factura de proveedor')&&sePuedeBuscarFactura(m,reglas);
+  });
   if(!filas.length)return [];
   const [facturas,descartes,gruposDescartados]=await Promise.all([
    db.query(`SELECT f.* FROM facturas f WHERE ${titularesValidos('$1')} AND f.total>0
@@ -335,9 +361,16 @@ export function registrarBancos(app,{pool,auth}) {
    {...f,empresa_original:f.empresa,empresa:filas[0].empresa});
   const porFactura=new Map(elegibles.map(f=>[Number(f.id),f]));
   if(contexto)Object.assign(contexto,{elegibles,porFactura});
-  return propuestasAltaConfianza(filas,elegibles).map(p=>{
+  return propuestasAltaConfianza(filas,elegibles).filter(p=>p.ids.every(id=>{
+   const f=porFactura.get(id);
+   return f&&!f.revisar&&!f.pago_revision&&!f.iva_aviso;
+  })).map(p=>{
    const regla=reglaFactura(porMovimiento.get(p.movimiento_id),p.ids.map(id=>porFactura.get(id)),p);
-   return {...p,nivel:'propuesta',regla:regla?.clave||null};
+   const avisos_documentos=p.ids.filter(id=>{
+    const f=porFactura.get(id);
+    return f.lineas_aviso||['dudas','descuadre'].includes(f.lineas_estado);
+   });
+   return {...p,nivel:'propuesta',avisos_documentos,regla:sugerenciaReglaEditada(porMovimiento.get(p.movimiento_id),editadas)?.clave||regla?.clave||null};
   });
  }
  app.get(ruta+'/propuestas-lote',permiso,wrap(async req=>({
@@ -398,7 +431,7 @@ export function registrarBancos(app,{pool,auth}) {
      JOIN banco_importaciones bi ON bi.id=m.importacion_id
      WHERE m.id=$1 AND NOT m.anulado AND NOT m.revisado AND NOT m.sin_factura AND m.traspaso_con IS NULL
       AND ${noConciliado('m')} FOR UPDATE OF m`,[id])).rows[0];
-    if(!m)return;
+    if(!m||m.clasificacion_nota?.trim()||sugerenciaReglaEditada(m,await reglasEditadas(c)))return;
     const mes=m.fecha.slice(0,7),hoy=instanteMadrid(new Date()).fecha;
     if((await c.query('SELECT 1 FROM banco_cierres_conciliacion WHERE cuenta_id=$1 AND mes=$2',[m.cuenta_id,mes])).rows.length)return;
     const tpv=referenciaTpv(m);
@@ -416,7 +449,7 @@ export function registrarBancos(app,{pool,auth}) {
     }
     if(!regla)return;
     const activa=(await c.query(`SELECT clave FROM banco_reglas_conciliacion
-      WHERE clave=$1 AND estado='automatica' AND NOT solo_propuesta AND NOT pausada AND archivada_en IS NULL AND activada_en<=$2 FOR UPDATE`,[regla,m.confirmado_en])).rows[0];
+      WHERE clave=$1 AND estado='automatica' AND criterio IS NULL AND NOT solo_propuesta AND NOT pausada AND archivada_en IS NULL AND activada_en<=$2 FOR UPDATE`,[regla,m.confirmado_en])).rows[0];
     if(!activa)return;
     const hist=(await c.query(`SELECT detalle FROM banco_reglas_conciliacion_eventos
      WHERE regla=$1 AND resultado='acierto' ORDER BY id DESC LIMIT 20`,[regla])).rows.map(r=>r.detalle);
@@ -484,6 +517,19 @@ export function registrarBancos(app,{pool,auth}) {
   if(!m)throw error('Movimiento no encontrado.',404);
   const reglas=await reglasConcepto(pool);
   const sugerencia=sugerenciaMovimiento(m,reglas);
+  const fijo=proveedorFijo(m);
+  if(fijo){
+   const mes=m.fecha.slice(0,7);
+   const {rows}=await pool.query(`SELECT f.id,f.nif,f.local,f.proveedor,f.fecha,f.numero_factura,f.total,f.pagado
+    FROM facturas f WHERE f.empresa=$1 AND f.tipo='factura' AND f.total>0
+    AND COALESCE(NULLIF(f.periodo_facturado,''),left(f.fecha,7))=$2
+    AND ${FACTURA_CONCILIABLE} AND ${NO_DESCARTADA('$3')} ORDER BY f.fecha DESC,f.id DESC`,[m.empresa,mes,m.id]);
+   const facturas=rows.filter(f=>proveedorEnConcepto(m,f));
+   const {rows:plantillas}=await pool.query(`SELECT proveedor,nif,local FROM facturas_recurrentes
+    WHERE empresa=$1 AND desde<=$2 AND (hasta IS NULL OR hasta>$2)`,[m.empresa,mes]);
+   return {fijo:{proveedor:fijo,tipo:tipoFijo(fijo),facturas,
+    plantilla:plantillas.some(p=>proveedorEnConcepto(m,p))},buscar:false};
+  }
   if(!sePuedeBuscarFactura(m,reglas))return {data:[],grupos:[],recurrentes:[],sugerencia,buscar:false};
   const f=(await pool.query(`SELECT f.*, ${RESERVADA} AS reservada FROM facturas f WHERE ${titularesValidos('$1')}
     AND total>0 AND total<=($2::numeric+1)/100 AND COALESCE(tipo,'')<>'albaran'
@@ -740,7 +786,7 @@ export function registrarBancos(app,{pool,auth}) {
   return {};
  })));
  app.get(ruta+'/reglas-conciliacion',permiso,wrap(async()=>({data:(await pool.query(
-  `SELECT r.*, NOT r.solo_propuesta AND NOT r.pausada AND r.estado='sombra' AND r.racha>=20 AS puede_activar,
+  `SELECT r.*, r.criterio IS NULL AND NOT r.solo_propuesta AND NOT r.pausada AND r.estado='sombra' AND r.racha>=20 AS puede_activar,
     (SELECT max(a.creado_en) FROM banco_automaticos a WHERE a.regla=r.clave) AS ultima_aplicacion
     FROM banco_reglas_conciliacion r WHERE r.archivada_en IS NULL ORDER BY r.nombre`)).rows})));
  app.post(ruta+'/reglas-conciliacion/estado',permiso,wrap(async req=>transaccion(pool,async c=>{
@@ -749,7 +795,7 @@ export function registrarBancos(app,{pool,auth}) {
   if(typeof clave!=='string'||typeof activar!=='boolean')throw error('Indica la regla y su modo.');
   const guardada=await c.query(`UPDATE banco_reglas_conciliacion SET estado=$2,
    activada_en=CASE WHEN $2='automatica' THEN now() ELSE activada_en END, aviso=NULL
-   WHERE clave=$1 AND archivada_en IS NULL AND ($2='sombra' OR (estado='sombra' AND racha>=20 AND NOT solo_propuesta AND NOT pausada)) RETURNING clave`,
+   WHERE clave=$1 AND archivada_en IS NULL AND ($2='sombra' OR (criterio IS NULL AND estado='sombra' AND racha>=20 AND NOT solo_propuesta AND NOT pausada)) RETURNING clave`,
    [clave,activar?'automatica':'sombra']);
   if(!guardada.rows.length)throw error('La regla aún no reúne los requisitos para activarse.',409);
   await auditar(c,'modo_regla_conciliacion',clave,req.user.username,{activar});
@@ -760,14 +806,19 @@ export function registrarBancos(app,{pool,auth}) {
   const {clave,accion,nombre}=req.body||{};
   if(typeof clave!=='string'||!['editar','pausar','reanudar','borrar'].includes(accion)||
      accion==='editar'&&(!String(nombre||'').trim()||String(nombre).length>120))throw error('Indica la regla y la acción.');
+  const criterio=accion==='editar'&&req.body.criterio?validarCriterioConciliacion(req.body.criterio):null;
+  if(accion==='editar'&&req.body.criterio&&!criterio)throw error('Indica el texto del concepto y un destino válido.');
   const result=await c.query(`UPDATE banco_reglas_conciliacion SET
    nombre=CASE WHEN $2='editar' THEN $3 ELSE nombre END,
    pausada=CASE WHEN $2 IN ('pausar','borrar') THEN true WHEN $2='reanudar' THEN false ELSE pausada END,
-   estado=CASE WHEN $2 IN ('pausar','borrar') THEN 'sombra' ELSE estado END,
+   estado=CASE WHEN $2 IN ('editar','pausar','borrar') THEN 'sombra' ELSE estado END,
+   racha=CASE WHEN $2='editar' THEN 0 ELSE racha END,
+   activada_en=CASE WHEN $2='editar' THEN NULL ELSE activada_en END,
+   criterio=CASE WHEN $2='editar' AND $4::jsonb IS NOT NULL THEN $4::jsonb ELSE criterio END,
    archivada_en=CASE WHEN $2='borrar' THEN now() ELSE archivada_en END
-   WHERE clave=$1 AND archivada_en IS NULL RETURNING clave`,[clave,accion,String(nombre||'').trim()]);
+   WHERE clave=$1 AND archivada_en IS NULL RETURNING clave`,[clave,accion,String(nombre||'').trim(),criterio&&JSON.stringify(criterio)]);
   if(!result.rows.length)throw error('La regla ya no está disponible.',409);
-  await auditar(c,'configurar_regla_conciliacion',clave,req.user.username,{accion,nombre});
+  await auditar(c,'configurar_regla_conciliacion',clave,req.user.username,{accion,nombre,criterio});
   return {};
  })));
  app.post(ruta+'/nota-revision',permiso,wrap(async req=>transaccion(pool,async c=>{
@@ -810,6 +861,7 @@ export function registrarBancos(app,{pool,auth}) {
   return {data:rows};
  }));
  app.post(ruta+'/traspasos',permiso,wrap(async req=>transaccion(pool,async c=>{
+  await c.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
   const a=entero(req.body?.id), b=entero(req.body?.opuesto);
   if(!a||!b||a===b)throw error('Selecciona el movimiento de la otra cuenta.');
   const fs=(await c.query(`SELECT m.*,m.fecha::text AS fecha FROM banco_movimientos m
@@ -828,13 +880,15 @@ export function registrarBancos(app,{pool,auth}) {
      Math.abs(Date.parse(m.fecha)-Date.parse(o.fecha))>3*86400000||m.traspaso_con||o.traspaso_con||
      fs.some(f=>f.revisado&&!['Transferencia entre cuentas',traspaso].includes(f.categoria)))
     throw error('El importe, fecha o estado de los dos movimientos ha cambiado.',409);
-  await vincularTraspaso(c,a,b);
+  await comprobarCierre(c,[a,b],req);
   const candidatos=(await c.query(`SELECT t.id FROM banco_movimientos t
    WHERE NOT t.anulado AND NOT t.revisado AND t.traspaso_con IS NULL AND (t.id<>$1 AND t.id<>$2)
     AND ((t.importe=-$3::bigint AND t.cuenta_id<>$4 AND t.fecha BETWEEN $5::date-3 AND $5::date+3)
      OR (t.importe=$3::bigint AND t.cuenta_id<>$6 AND t.fecha BETWEEN $7::date-3 AND $7::date+3))
     AND ${noConciliado('t')} LIMIT 1`,[m.id,o.id,m.importe,m.cuenta_id,m.fecha,o.cuenta_id,o.fecha])).rows;
-  if(!candidatos.length)await registrarResultadoRegla(c,{clave:'traspaso',nombre:'Traspaso interno con pareja única'},Math.min(a,b),'acierto',req.user.username,{opuesto:Math.max(a,b),importe:Math.abs(Number(m.importe))});
+  if(candidatos.length)throw error('Hay más de una contrapartida posible. El movimiento sigue por identificar.',409);
+  await vincularTraspaso(c,a,b);
+  await registrarResultadoRegla(c,{clave:'traspaso',nombre:'Traspaso interno con pareja única'},Math.min(a,b),'acierto',req.user.username,{opuesto:Math.max(a,b),importe:Math.abs(Number(m.importe))});
   await auditar(c,'enlazar_traspaso',a,req.user.username,{opuesto:b});return {};
  })));
  app.get(ruta+'/comercios-tpv',permiso,wrap(async()=>({data:(await pool.query(

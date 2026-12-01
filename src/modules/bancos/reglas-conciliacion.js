@@ -1,4 +1,4 @@
-import {proveedorFijo, referenciaTpv} from './clasificacion.js';
+import {categoriasMovimiento, criterioRegla, proveedorFijo, referenciaTpv, traspaso} from './clasificacion.js';
 import {nifValido, esNifPropio} from '../facturas/emisor.js';
 import {diasHabilesEntre, proveedorEnConcepto} from './importacion.js';
 
@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS banco_reglas_conciliacion (
 );
 ALTER TABLE banco_reglas_conciliacion ADD COLUMN IF NOT EXISTS pausada BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE banco_reglas_conciliacion ADD COLUMN IF NOT EXISTS archivada_en TIMESTAMPTZ;
+ALTER TABLE banco_reglas_conciliacion ADD COLUMN IF NOT EXISTS criterio JSONB;
 CREATE TABLE IF NOT EXISTS banco_reglas_conciliacion_eventos (
  id BIGSERIAL PRIMARY KEY, regla TEXT NOT NULL REFERENCES banco_reglas_conciliacion(clave),
  movimiento BIGINT NOT NULL REFERENCES banco_movimientos(id), resultado TEXT NOT NULL,
@@ -46,6 +47,23 @@ INSERT INTO banco_reglas_conciliacion(clave,nombre)
  FROM banco_comercios_tpv CROSS JOIN (VALUES('cobros-tpv','Abono TPV'),('comisiones-tpv','Comisión TPV')) AS tipos(tipo,etiqueta)
 ON CONFLICT DO NOTHING;
 `;
+
+export function validarCriterioConciliacion(entrada) {
+ const patron=criterioRegla(entrada?.patron);
+ const destino=String(entrada?.destino||'');
+ const destinos=new Set(['Factura de proveedor',...categoriasMovimiento(-1),...categoriasMovimiento(1)]);
+ if(patron.length<3||!destinos.has(destino)||['Por revisar','Pago a proveedor','Otros'].includes(destino))return null;
+ return {patron,destino};
+}
+
+export function sugerenciaReglaEditada(m, reglas) {
+ const concepto=criterioRegla(m.concepto);
+ return reglas.find(r=>{
+  const {patron,destino}=r.criterio;
+  return concepto.includes(patron)&&(destino===traspaso||
+   (destino==='Factura de proveedor'?Number(m.importe)<0:categoriasMovimiento(m.importe).includes(destino)));
+ })||null;
+}
 
 const claveProveedor = s => String(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const referencia = /\b(?:FRA\.?|FRAS\.?|FACTURAS?)\s+\d/i;
