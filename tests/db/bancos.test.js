@@ -150,7 +150,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
   (77,'Empresa A','Fruites i Verdures Santiago','A11222788','F-00077',30,'2027-02-10',null,'factura')`);
  const febrero=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
   desde:'2027-02-01',hasta:'2027-02-28',
-  texto:'Fecha;Concepto;Importe\n08/02/2027;TRANSGOURMET IBER;-48,00\n11/02/2027;FRUITES I VERDUR.;-12,00\n12/02/2027;FRUITES VERDURES;-18,00\n14/02/2027;ON 367473113 1302;150,00\n14/02/2027;C. 367473113 1302;-1,20'});
+  texto:'Fecha;Concepto;Importe\n08/02/2027;TRANSGOURMET IBER;-48,00\n11/02/2027;FRUITES I VERDUR.;-12,00\n12/02/2027;FRUITES VERDURES;-18,00\n14/02/2027;ON 367000111 1302;150,00\n14/02/2027;C. 367000111 1302;-1,20'});
  assert.equal((await call('POST','/confirmar',{id:febrero.id})).nuevos,5);
  const movimientosFeb=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-02'})).data;
  const lote=await call('GET','/propuestas-lote',{}, {cuenta:a.id,mes:'2027-02'});
@@ -165,13 +165,19 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/descartar-propuesta',{id:lote.data[0].movimiento_id,factura_ids:[75,76]})).code,200);
  assert.equal((await call('GET','/propuestas-lote',{}, {cuenta:a.id,mes:'2027-02'})).data.length,0);
  assert.equal((await call('POST','/propuestas-lote',confirmar)).code,409);
- const tpv=movimientosFeb.filter(m=>m.sugerencia?.comercio==='367473113');
+ const comercios=(await call('GET','/comercios-tpv')).data;
+ assert.deepEqual(comercios,[
+  {comercio:'0354726853',local:'La Tapeta - Blanes'},
+  {comercio:'367473113',local:'La Tapeta - Lloret'},
+  {comercio:'367798139',local:'La Tapeta - Girona'},
+ ]);
+ const tpv=movimientosFeb.filter(m=>m.sugerencia?.comercio==='367000111');
  assert.equal(tpv.length,2);
  assert.equal((await call('POST','/clasificar-tpv',{ids:tpv.map(m=>m.id)})).code,409);
- assert.equal((await call('POST','/comercios-tpv',{comercio:'367473113',local:'La Tapeta - Girona'})).code,200);
+ assert.equal((await call('POST','/comercios-tpv',{comercio:'367000111',local:'La Tapeta - Girona'})).code,200);
  assert.equal((await call('POST','/clasificar-tpv',{ids:tpv.map(m=>m.id)})).clasificados,2);
  const diario=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-02'})).tpvDiario;
- assert.deepEqual(diario,[{fecha:'2027-02-13',local:'La Tapeta - Girona',abonos:'15000',comisiones:'120'}]);
+ assert.deepEqual(diario,[{fecha:'2027-02-13',local:'La Tapeta - Girona',fecha_venta:true,abonos:'15000',comisiones:'120'}]);
  const cargosResumen=movimientosFeb.filter(m=>m.concepto.startsWith('FRUITES')).map(m=>m.id);
  assert.equal((await call('POST','/conciliar-resumen',{movimientos:cargosResumen,facturas:[77],periodo:'2027-02'})).movimientos,2);
  const unidos=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-02'})).data.filter(m=>m.factura_id===77);
@@ -179,6 +185,15 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.ok(unidos[0].resumen_id);
  assert.equal((await call('POST','/desconciliar',{id:unidos.at(-1).id})).code,200);
  assert.equal((await db.get('SELECT pagado FROM facturas WHERE id=77')).pagado,0);
+ const sabadell=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
+  desde:'2027-03-01',hasta:'2027-03-31',texto:'Fecha;Concepto;Importe\n01/03/2027;ABONO TPV 0354726853 03 LA TAPETA 6360100001;100,00\n01/03/2027;COMISIONES 0354726853 03 LA TAPETA 6360100002;-0,50'});
+ assert.equal((await call('POST','/confirmar',{id:sabadell.id})).nuevos,2);
+ const marzo=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-03'})).data;
+ assert.deepEqual(marzo.map(m=>m.concepto_visible),['Comisión TPV (Blanes)','Abono TPV (Blanes)']);
+ assert.ok(marzo.every(m=>m.concepto.includes('0354726853')&&!m.revisado));
+ assert.equal((await call('POST','/clasificar-tpv',{ids:marzo.map(m=>m.id)})).clasificados,2);
+ assert.deepEqual((await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-03'})).tpvDiario,
+  [{fecha:'2027-03-01',local:'La Tapeta - Blanes',fecha_venta:false,abonos:'10000',comisiones:'50'}]);
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);

@@ -94,10 +94,10 @@ async function banCargar(){
 }
 function banPintarTpvDiario(caja,filas){
  if(!filas.length){caja.innerHTML='';return;}
- caja.innerHTML=`<details class="card ban-card"><summary>TPV por fecha de venta y local</summary>
+ caja.innerHTML=`<details class="card ban-card"><summary>TPV por fecha y local</summary>
   <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Local</th><th>Abonado</th><th>Comisión</th><th>Ágora</th></tr></thead><tbody>
-  ${filas.map((x,i)=>`<tr><td>${esc(fechaCorta(x.fecha))}</td><td>${esc(x.local)}</td><td>${banEuro(x.abonos)}</td><td>${banEuro(x.comisiones)}</td>
-   <td>${x.local?`<button class="btn sm" data-tpv-agora="${i}">Comparar</button>`:'Local sin asignar'}</td></tr>`).join('')}</tbody></table></div></details>`;
+  ${filas.map((x,i)=>`<tr><td>${esc(fechaCorta(x.fecha))}${x.fecha_venta===false?'<small class="mut ban-secundario">Fecha del banco</small>':''}</td><td>${esc(x.local)}</td><td>${banEuro(x.abonos)}</td><td>${banEuro(x.comisiones)}</td>
+   <td>${!x.local?'Local sin asignar':x.fecha_venta===false?'Sin fecha de venta':`<button class="btn sm" data-tpv-agora="${i}">Comparar</button>`}</td></tr>`).join('')}</tbody></table></div></details>`;
  for(const b of caja.querySelectorAll('[data-tpv-agora]'))b.onclick=async()=>{
   const x=filas[Number(b.dataset.tpvAgora)],qs=new URLSearchParams({from:x.fecha,to:x.fecha,locales:x.local});
   b.disabled=true;
@@ -294,8 +294,8 @@ function banRevisarTpv(filas){
  const faltan=filas.filter(m=>!m.sugerencia.local||!m.sugerencia.fecha);
  const ov=modal('Revisar movimientos TPV',`<p>${filas.length} movimientos · ${banEuro(filas.reduce((n,m)=>n+Number(m.importe),0))}</p>
   ${faltan.length?`<p>${faltan.length} movimientos necesitan un local o una fecha de venta legible.</p><button class="btn" id="banAsignarTpv">Asignar comercios</button>`:''}
-  <div class="ban-scroll"><table><thead><tr><th>Concepto</th><th>Fecha de venta</th><th>Local</th><th>Importe</th></tr></thead><tbody>
-  ${filas.map(m=>`<tr><td>${esc(m.concepto)}</td><td>${m.sugerencia.fecha?esc(fechaCorta(m.sugerencia.fecha)):'Revisar'}</td>
+  <div class="ban-scroll"><table><thead><tr><th>Concepto</th><th>Fecha</th><th>Local</th><th>Importe</th></tr></thead><tbody>
+  ${filas.map(m=>`<tr><td>${esc(m.concepto_visible||m.concepto)}</td><td>${m.sugerencia.fecha?esc(fechaCorta(m.sugerencia.fecha)):'Revisar'}${m.sugerencia.fechaVenta===false?'<small class="mut ban-secundario">Fecha del banco</small>':''}</td>
   <td>${esc(m.sugerencia.local||'Sin asignar')}</td><td>${banEuro(m.importe)}</td></tr>`).join('')}</tbody></table></div>
   <p role="alert"></p><button class="btn primary" id="banClasificarTpv" ${faltan.length?'disabled':''}>Clasificar todos</button>`);
  ov.classList.add('ban-modal');
@@ -341,7 +341,7 @@ function banPintar(){
   ${claras.length?`<div class="toolbar"><button class="btn primary" id="banConciliarClaras">Revisar ${claras.length} coincidencias claras</button></div>`:''}
   <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th><th>Acción</th></tr></thead><tbody>${filas.map(m=>{
    const estado=banEstado(m);
-   return `<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto)}</td><td class="ban-num">${banEuro(m.importe)}</td>
+   return `<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto_visible||m.concepto)}</td><td class="ban-num">${banEuro(m.importe)}</td>
     <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}</td>
     <td><button class="btn sm" data-ban="${esc(m.id)}">${estado.accion}</button></td></tr>`;
   }).join('')}</tbody></table></div></div>`:'<p class="mut">No hay movimientos con estos filtros.</p>';
@@ -619,7 +619,7 @@ async function banRevisar(m){
  const buscarFacturas=cargo&&!m.transferencia_pendiente&&!m.sin_factura&&(!m.sugerencia||m.sugerencia.categoria==='Pago a proveedor');
  const opciones=[...((cargo?config?.salidas:config?.entradas)||BANCO.config.categorias)];
  if(m.revisado&&m.categoria&&!opciones.includes(m.categoria))opciones.unshift(m.categoria);
- const ov=modal(cargo?'Revisar cargo':'Clasificar ingreso',`<p>${esc(fechaCorta(m.fecha))} · <b>${banEuro(m.importe)}</b></p><p>${esc(m.concepto)}</p><div id="banPropuestas"></div><p role="alert" id="banRevErr"></p>`);
+ const ov=modal(cargo?'Revisar cargo':'Clasificar ingreso',`<p>${esc(fechaCorta(m.fecha))} · <b>${banEuro(m.importe)}</b></p><p>${esc(m.concepto_visible||m.concepto)}</p>${m.concepto_visible?`<p class="mut">Concepto del banco · ${esc(m.concepto)}</p>`:''}<div id="banPropuestas"></div><p role="alert" id="banRevErr"></p>`);
  ov.classList.add('ban-modal');
  const box=ov.querySelector('#banPropuestas'), alerta=ov.querySelector('#banRevErr');
  let guardando=false;

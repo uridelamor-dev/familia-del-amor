@@ -36,7 +36,14 @@ export function categoriasMovimiento(importe) {
 
 export function referenciaTpv(m) {
  const match=/^\s*(ON|C\.)\s+(\d{5,15})\s+(\d{2})(\d{2})(?:\s|$)/i.exec(String(m.concepto||''));
- if(!match)return null;
+ if(!match){
+  const sabadell=/^\s*(ABONO TPV|COMISIONES)\s+(\d{10})\s+\d{2}\s+.+\s+\d{8,}\s*$/i.exec(String(m.concepto||''));
+  if(!sabadell)return null;
+  const cobro=sabadell[1].toUpperCase()==='ABONO TPV';
+  if((Number(m.importe)>0)!==cobro)return null;
+  return {tipo:cobro?'cobros-tpv':'comisiones-tpv',comercio:sabadell[2],fecha:m.fecha||null,
+   fechaVenta:false,categoria:cobro?ingresos[0]:gastos[0]};
+ }
  const [,tipo,comercio,dia,mes]=match;
  const cobro=tipo.toUpperCase()==='ON';
  if((Number(m.importe)>0)!==cobro)return null;
@@ -45,7 +52,7 @@ export function referenciaTpv(m) {
   const parsed=Date.parse(f);
   return Number.isFinite(parsed)&&new Date(parsed).toISOString().slice(0,10)===f&&Math.abs(parsed-operacion)<=10*86400000;
  });
- return {tipo:cobro?'cobros-tpv':'comisiones-tpv',comercio,fecha:fechas[0]||null,categoria:cobro?ingresos[0]:gastos[0]};
+ return {tipo:cobro?'cobros-tpv':'comisiones-tpv',comercio,fecha:fechas[0]||null,fechaVenta:true,categoria:cobro?ingresos[0]:gastos[0]};
 }
 
 const palabrasTraspaso=/\b(?:TRASPAS[A-Z]*|PRESTAMO DEL AMOR|TRANSFER(?:ENCIA)? INMEDIATA|TRANSF(?:ERENCIA)? A SU FAVOR)\b/;
@@ -110,6 +117,11 @@ ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS clasificacion_comercio TE
 CREATE TABLE IF NOT EXISTS banco_comercios_tpv (
  comercio TEXT PRIMARY KEY,local TEXT NOT NULL,autor TEXT NOT NULL,actualizado TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+INSERT INTO banco_comercios_tpv(comercio,local,autor) VALUES
+ ('0354726853','La Tapeta - Blanes','Dirección · 01/12/2026'),
+ ('367473113','La Tapeta - Lloret','Dirección · 01/12/2026'),
+ ('367798139','La Tapeta - Girona','Dirección · 01/12/2026')
+ ON CONFLICT(comercio) DO NOTHING;
 CREATE TABLE IF NOT EXISTS banco_nominas_local (
  empresa TEXT NOT NULL,nombre TEXT NOT NULL,local TEXT NOT NULL,autor TEXT NOT NULL,
  actualizado TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(empresa,nombre)

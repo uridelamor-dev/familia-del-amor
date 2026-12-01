@@ -251,7 +251,14 @@ export function registrarBancos(app,{pool,auth}) {
   for(const m of data){
     m.sugerencia=m.factura_id||m.revisado?null:sugerenciaMovimiento(m,reglas);
     const tpv=referenciaTpv(m);
-    if(tpv&&!m.revisado&&!m.factura_id)m.sugerencia={...tpv,local:localesTpv.get(tpv.comercio)||null};
+    if(tpv){
+     const local=m.clasificacion_local||localesTpv.get(tpv.comercio)||null;
+     if(!m.revisado&&!m.factura_id)m.sugerencia={...tpv,local};
+     if(local){
+      const nombre=local.replace(/^La Tapeta - /,'');
+      m.concepto_visible=(tpv.tipo==='cobros-tpv'?'Abono TPV':'Comisión TPV')+' ('+nombre+')';
+     }
+    }
     const nomina=datosNomina(m);
     if(nomina&&m.sugerencia?.categoria==='Sueldos y nóminas'){
      m.sugerencia.local=localesNomina.get(JSON.stringify([m.empresa,nomina.nombre]))||null;
@@ -271,6 +278,7 @@ export function registrarBancos(app,{pool,auth}) {
     AND fecha >= $2::date AND fecha < $2::date+interval '1 month'
     GROUP BY categoria,clasificacion_local,clasificacion_modelo,signo ORDER BY categoria,local,modelo,signo`,params)).rows;
   const tpvDiario=(await pool.query(`SELECT clasificacion_fecha::text AS fecha,clasificacion_local AS local,
+    BOOL_AND(concepto ~* '^[[:space:]]*(ON|C[.])[[:space:]]') AS fecha_venta,
     SUM(CASE WHEN importe>0 THEN importe ELSE 0 END)::text AS abonos,
     SUM(CASE WHEN importe<0 THEN -importe ELSE 0 END)::text AS comisiones
     FROM banco_movimientos WHERE cuenta_id=$1 AND NOT anulado AND revisado AND clasificacion_comercio IS NOT NULL
