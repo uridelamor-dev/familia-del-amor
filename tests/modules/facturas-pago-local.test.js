@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {PAGO_LOCAL_SCHEMA, leerPagoLocal, validarPagoLocal, pagoLocalPredeterminado, fechaPrevistaPorRegla} from '../../src/modules/facturas/pago-local.js';
+import {PAGO_LOCAL_SCHEMA, ambitosPagoLocal, claveAmbitoPago, leerPagoLocal, validarPagoLocal, pagoLocalPredeterminado, fechaPrevistaPorRegla} from '../../src/modules/facturas/pago-local.js';
 import {conEsquema, disponible, motivoSalto} from '../helpers/pgtmp.js';
 
 const kiku={proveedor:'Kiku, S.L.U.',nif:'B17111386',empresa:'Pilar Ayllón Torres',local:'Can Mateu - Tordera',fecha:'2026-11-30'};
@@ -28,8 +28,19 @@ test('Cerezo proyecta fin de mes para la SLU y usa la fecha impresa para Pilar',
   assert.equal(fechaPrevistaPorRegla(f,r),null);
   assert.equal(f.vencimiento,'2027-01-16');
   const slu={...f,empresa:'Del Amor Uriel SLU',local:'La Tapeta - Girona'};
-  const reglaSlu=await leerPagoLocal(db.get,slu);
+  const reglaSlu=await leerPagoLocal(db.get,{...slu,local:'GIRONA'});
   assert.equal(reglaSlu.origen,'Decisión de dirección');
   assert.equal(fechaPrevistaPorRegla(slu,reglaSlu),'2026-12-31');
  }finally{await db.fin();}
+});
+test('la ficha une alias de locales y muestra reglas de ámbitos ya guardados',()=>{
+ const empresa='Del Amor Uriel SLU', pilar='Pilar Ayllón Torres';
+ const botiga="Botiga d'en Mateu - Tordera";
+ assert.deepEqual(ambitosPagoLocal([
+  {empresa,local:'Blanes',local_contable:'BLANES'},
+  {empresa,local:'La Tapeta - Blanes'},
+ ],[{empresa:pilar,local:botiga}]),[
+  {empresa,local:'La Tapeta - Blanes'},{empresa:pilar,local:botiga},
+ ]);
+ assert.equal(claveAmbitoPago('cerezo',empresa,'Lloret'),claveAmbitoPago('cerezo',empresa,'La Tapeta - Lloret'));
 });

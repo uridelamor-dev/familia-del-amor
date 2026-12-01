@@ -87,7 +87,7 @@ import { RECORRIDO_SCHEMA, destinatariosSeguimiento, permisoSeguimiento, telefon
 import { PROMOCION_RESULTADOS_SCHEMA } from "./src/modules/campaigns/promocion-resultados.js";
 import { registrarRecorrido } from "./src/modules/campaigns/recorrido-rutas.js";
 import { ENVIOS_SCHEMA, destinatariosCorreo, validarSeleccionCorreo, prepararCorreoResend, confirmarCorreoResend } from "./src/modules/campaigns/email-envios.js";
-import { PAGO_LOCAL_SCHEMA, clavePagoLocal, claveAmbitoPago, validarPagoLocal, condicionesPagoLocal, pagoLocalPredeterminado, leerPagoLocal, reglaPagoLocalVigente, fechaPrevistaPorRegla } from './src/modules/facturas/pago-local.js';
+import { PAGO_LOCAL_SCHEMA, clavePagoLocal, claveAmbitoPago, ambitosPagoLocal, validarPagoLocal, condicionesPagoLocal, pagoLocalPredeterminado, leerPagoLocal, reglaPagoLocalVigente, fechaPrevistaPorRegla } from './src/modules/facturas/pago-local.js';
 import { FICHA_COMERCIAL_SCHEMA, validarFichaComercial } from "./src/modules/facturas/ficha-comercial.js";
 import { puedePropagarUnidad } from "./src/modules/facturas/correccion-unidades.js";
 import { PEDIDOS_OPERATIVA_SCHEMA, prepararPedido, pdfPedido, correoPedido, compararEntregaPedido, pedidoPrueba } from "./src/modules/inventario/pedido-operativa.js";
@@ -7128,12 +7128,12 @@ app.get('/api/facturas/proveedor-pago-local', requireAuth(['direccion','contabil
   if(!proveedor)return res.status(400).json({error:'Indica el proveedor.'});
   const {clave,nif}=await identificarPagoLocal(proveedor);
   const [ambitos,guardadas,historial,reglas]=await Promise.all([
-   dbAll("SELECT DISTINCT empresa, COALESCE(NULLIF(local_contable,''),local) AS local FROM facturas_locales WHERE NULLIF(empresa,'') IS NOT NULL ORDER BY empresa,local"),
+   dbAll("SELECT DISTINCT empresa, local, local_contable FROM facturas_locales WHERE NULLIF(empresa,'') IS NOT NULL ORDER BY empresa,local"),
    dbAll('SELECT empresa,local,datos,version FROM facturas_pago_local WHERE proveedor=?',[clave]),
    dbAll('SELECT empresa,local,autor,anterior,nuevo,fecha FROM facturas_pago_local_historial WHERE proveedor=? ORDER BY id DESC LIMIT 100',[clave]),
    dbAll('SELECT * FROM facturas_pago_reglas WHERE prov_clave=?',[claveProveedor(proveedor)]),
   ]);
-  const filas=ambitos.filter(r=>puedeAccederLocal(req,r.local)).map(({empresa,local})=>{
+  const filas=ambitosPagoLocal(ambitos,guardadas).filter(r=>puedeAccederLocal(req,r.local)).map(({empresa,local})=>{
    const guardada=guardadas.find(r=>r.empresa===empresa&&r.local===local);
    const v=reglas.find(r=>r.empresa===empresa)||reglas.find(r=>!r.empresa)||condicionPagoProveedor(proveedor,empresa);
    const pred=pagoLocalPredeterminado({proveedor,nif,empresa,local,fecha:instanteMadrid(new Date()).fecha},v);
@@ -7148,9 +7148,14 @@ app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion']), async(
   const proveedor=String(req.body.proveedor||'').trim();
   const version=Number(req.body.version);
   if(!proveedor||!Number.isInteger(version)||version<0||
-    !await dbGet("SELECT 1 FROM facturas_locales WHERE empresa=? AND COALESCE(NULLIF(local_contable,''),local)=?",[empresa,local])||
     !puedeAccederLocal(req,local))return res.status(400).json({error:'Selecciona una fila de proveedor, titular y local válida.'});
   const {clave}=await identificarPagoLocal(proveedor);
+  const [configurados,guardados]=await Promise.all([
+    dbAll('SELECT empresa,local,local_contable FROM facturas_locales WHERE empresa=?',[empresa]),
+    dbAll('SELECT empresa,local FROM facturas_pago_local WHERE proveedor=? AND empresa=?',[clave,empresa]),
+  ]);
+  if(!ambitosPagoLocal(configurados,guardados).some(r=>r.local===local))
+    return res.status(400).json({error:'Selecciona una fila de proveedor, titular y local válida.'});
   const datos=validarPagoLocal(req.body);
   datos.origen+=' '+new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeZone:'Europe/Madrid'}).format(new Date());
   const versionGuardada=await transaccionPaginas(async db=>{

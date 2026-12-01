@@ -1,6 +1,7 @@
 import {claveProveedor} from './categorias.js';
 import {reglaPagoDireccion} from './pago-direccion.js';
 import {calcularVencimiento} from './vencimiento.js';
+import {canonizarLocal} from './local-canonico.js';
 
 export const PAGO_LOCAL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS facturas_pago_local (
@@ -27,7 +28,17 @@ const formas = ['sin_determinar','banco','efectivo','recibo','transferencia','ta
 const plazos = ['impreso','recepcion','mensual','dias','fin_mes_siguiente'];
 export const clavePagoLocal = f => /^B60599461$/i.test(f.nif||'')
   ? 'distribuciones del jamon cerezo' : claveProveedor(f.proveedor);
-export const claveAmbitoPago = (clave,empresa,local) => JSON.stringify([clave,empresa,local]);
+const localPago = local => canonizarLocal(local) || local;
+export const claveAmbitoPago = (clave,empresa,local) => JSON.stringify([clave,empresa,localPago(local)]);
+
+export function ambitosPagoLocal(configurados, guardados) {
+  const ambitos = new Map();
+  for (const fila of [...configurados, ...guardados]) {
+    const local = localPago(fila.local_contable || fila.local);
+    ambitos.set(claveAmbitoPago('',fila.empresa,local),{empresa:fila.empresa,local});
+  }
+  return [...ambitos.values()];
+}
 
 export function validarPagoLocal({forma,plazo,numero}) {
   if(!formas.includes(forma)||!plazos.includes(plazo))throw Error('Selecciona una forma y un plazo de pago.');
@@ -62,7 +73,8 @@ export function pagoLocalPredeterminado(f,c) {
 export async function leerPagoLocal(dbGet,f) {
   const k=clavePagoLocal(f);
   if(!k||!f.empresa||!f.local)return null;
-  const row=await dbGet('SELECT datos FROM facturas_pago_local WHERE proveedor=? AND empresa=? AND local=?',[k,f.empresa,f.local]);
+  const local = localPago(f.local);
+  const row=await dbGet('SELECT datos FROM facturas_pago_local WHERE proveedor=? AND empresa=? AND local IN (?,?) ORDER BY (local=?) DESC LIMIT 1',[k,f.empresa,local,f.local,local]);
   return reglaPagoLocalVigente(row?.datos,f);
 }
 export function reglaPagoLocalVigente(datos,f) {
