@@ -31,6 +31,15 @@ function urlOriginal(v) {
     return u.protocol==="https:" && !u.username && !u.password && ["drive.google.com","docs.google.com"].includes(u.hostname)?u.href:null;
   } catch {return null;}
 }
+const cotejoSlu2026 = new Map([
+  [301,'Falta la factura. El original adjunto es un albarán de Grupo Cárnico.'],
+  [321,'Falta la factura. El albarán de SERHS está marcado «No acceptat / No carregat».'],
+  [420,'Falta NIF del emisor. El NIF visible corresponde al comprador.'],
+  [445,'El total impreso se conserva. Base más IVA queda un céntimo por debajo.'],
+  [338,'Vínculo propuesto con el albarán #337, que imprime el mismo número y el total de 405,95 €.'],
+  [255,'Agrupación propuesta con #254. El total ya consta en #254.'],
+  [386,'Agrupación propuesta con #385. El total ya consta en #385.'],
+]);
 
 export function prepararLibroFiscal(documentos) {
   const validos=documentos.filter(f=>!f.reservada && !["duda","duplicado"].includes(f.dup_estado));
@@ -46,6 +55,12 @@ export function prepararLibroFiscal(documentos) {
     if (!orig) avisos.push({id:f.id,proveedor:f.proveedor,numero:f.numero_factura,motivo:"Factura sin enlace al original"});
     if (!iva.length) avisos.push({id:f.id,proveedor:f.proveedor,numero:f.numero_factura,motivo:"Desglose de IVA pendiente de cotejar"});
     if (!normNif(f.nif)) avisos.push({id:f.id,proveedor:f.proveedor,numero:f.numero_factura,motivo:"Factura sin NIF de proveedor"});
+    const nota=f.empresa==='Del Amor Uriel SLU' && /^2026-(?:10|11|12)-/.test(f.fecha) && cotejoSlu2026.get(Number(f.id));
+    if(nota){
+      const previo=avisos.findLast(a=>a.id===f.id);
+      if(previo)previo.motivo=nota;
+      else avisos.push({id:f.id,proveedor:f.proveedor,numero:f.numero_factura,motivo:nota});
+    }
     for (const p of iva) {
       partes.push({id:f.id,numero:f.numero_factura,tipo:Number(p.tipo),base:Number(p.base),cuota:Number(p.cuota)});
       const tipo=Number(p.tipo), fila=acumulados.get(tipo)||{tipo,base:0,cuota:0};

@@ -125,6 +125,12 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}a{colo
 .g12{grid-template-columns:repeat(12,1fr)}.c8{grid-column:span 8}.c4{grid-column:span 4}.c6{grid-column:span 6}.c12{grid-column:span 12}.c5{grid-column:span 5}.c7{grid-column:span 7}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);box-shadow:var(--sh-sm);padding:18px}
 .card.p0{padding:0;overflow:hidden}.card.lift{transition:.15s}.card.lift:hover{transform:translateY(-2px);box-shadow:var(--sh-md);border-color:var(--border2);cursor:pointer}
+.nominas-resultado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-top:16px}
+.nominas-resultado .nominas-aviso{grid-column:1/-1}
+.nominas-resultado h2,#nominas-form h2{font-size:17px;margin:0 0 8px}
+.nominas-resultado .ch{flex-wrap:wrap}
+.nominas-resultado ul{padding-inline-start:20px;margin-block:8px 0}
+.nominas-alertas{color:var(--ink2)}
 .card.hero{background:linear-gradient(150deg,color-mix(in srgb,var(--brand) 9%,var(--surface)),var(--surface))}
 .ch{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.ch h3{margin:0;font-size:14.5px;letter-spacing:-.01em;font-weight:650}
 .link{color:var(--brand);font-weight:600;font-size:12.5px;display:inline-flex;align-items:center;gap:4px;background:none}.link:hover{text-decoration:underline}

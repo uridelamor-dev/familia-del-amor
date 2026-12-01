@@ -20,6 +20,7 @@ export const CATALOGO_MODULOS = [
   { id: "mantenimiento", label: "Mantenimiento", roles: ["direccion", "encargado"], porLocal: true },
   { id: "clientes", label: "Clientes", roles: ["direccion", "marketing"], porLocal: false },
   { id: "rrhh", label: "Equipo", roles: ["direccion", "rrhh", "encargado"], porLocal: true },
+  { id: "nominas", label: "Nóminas", roles: ["direccion", "rrhh", "contabilidad"], porLocal: false },
   // Las tres pestañas de dentro de Equipo, sueltas. Antes «RR. HH.» era una sola casilla que
   // daba las cuatro cosas a la vez, y dar acceso a la ficha de la gente obligaba a dar también
   // la contratación y las respuestas del pulso. Son datos muy distintos:
@@ -166,6 +167,7 @@ export const MODULO_POR_RUTA = [
   // van antes que `/api/rrhh`. Al revés, «pulso» nunca se alcanzaría.
   ["/api/rrhh/pulso", "pulso"],
   ["/api/rrhh/preguntas", "preguntas"],
+  ["/api/rrhh/nominas", "nominas"],
   ["/api/hr/", "contratacion"],
   ["/api/rrhh", "rrhh"],
   ["/api/horarios", "horarios"],

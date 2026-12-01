@@ -1,0 +1,65 @@
+import { before, after, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { conEsquema, disponible, motivoSalto } from '../helpers/pgtmp.js';
+import { crearArchivoNominas, NOMINAS_SCHEMA } from '../../src/modules/rrhh/nominas-archivo.js';
+
+const pagina = `197 004
+EMPRESA                            TRABAJADOR
+Empresa de ejemplo                 Persona de ejemplo
+C.I.F. B70799135
+N.I.F.: 12345678Z
+Período de Liquidación Octubre de 2026
+A. TOTAL DEVENGADO   1.000,00
+B. TOTAL A DEDUCIR     200,00
+LIQUIDO TOTAL A PERCIBIR   800,00
+Coste Total Empresa      1.250,00`;
+const pdf=Buffer.from('%PDF- archivo de prueba');
+const actor='direccion-ejemplo';
+
+describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSalto()}, ()=>{
+  let base, archivo;
+  before(async()=>{
+    base=await conEsquema();
+    await base.raw(NOMINAS_SCHEMA);
+    await base.raw(NOMINAS_SCHEMA);
+    archivo=crearArchivoNominas({pool:{query:base.raw,connect:async()=>({query:base.raw,release(){}})},
+      clave:Buffer.alloc(32,7).toString('base64'),hoy:()=> '2026-12-01',resolverCargo:async()=>80000,
+      leer:async b=>[b.includes('alternativo')?pagina.replace('Persona de ejemplo','Nombre alternativo'):pagina]});
+  });
+  after(()=>base?.fin());
+  test('deduplica el original entre canales, conserva la revisión y protege el contenido',async()=>{
+    const r=await archivo.agregar([{pdf,nombre:'Nomina 102026.pdf'}],{actor,canal:'manual'});
+    assert.equal(r.nuevos.length,1);
+    const repetido=await archivo.agregar([{pdf,nombre:'Otro.pdf'}],{actor:'email:ejemplo',canal:'email'});
+    assert.equal(repetido.nuevos.length,0);
+    assert.match(repetido.avisos[0].motivo,/ya archivado/);
+    const alternativa=await archivo.agregar([{pdf:Buffer.from('%PDF- alternativo'),nombre:'Nomina 102026.pdf'}],{actor,canal:'manual'});
+    assert.equal(alternativa.resultados[0].recibos.length,1);
+    assert.match(alternativa.resultados[0].avisos.join(' '),/versión alternativa/);
+    const filas=(await base.raw('SELECT original,versiones FROM nominas_archivo')).rows;
+    assert.equal(filas.length,2);
+    assert.ok(filas.every(f=>!f.original.includes('%PDF-')&&!f.versiones.includes('12345678Z')));
+    assert.deepEqual(await archivo.original(r.nuevos[0],actor),pdf);
+    const ficha=await archivo.ficha('12345678Z',actor);
+    assert.equal(ficha.recibos.length,1);
+    assert.equal(ficha.historial.length,2);
+    const iban='ES9121000418450200051332';
+    await assert.rejects(archivo.proponerIban('12345678Z',iban.slice(0,-1)+'7',actor),/no supera la validación/);
+    await archivo.proponerIban('12345678Z',iban,actor);
+    const propuesta=(await archivo.ficha('12345678Z',actor)).iban;
+    assert.equal(propuesta.ultimos,null);
+    assert.equal(propuesta.pendiente,iban);
+    const csv='Beneficiario;IBAN;Importe\nPersona de ejemplo;'+iban+';800,00';
+    const sinVigente=await archivo.revisarRemesa({fiscal:'B70799135',periodo:'2026-10',movimiento:9001,csv},actor);
+    assert.equal(sinVigente.porIdentificar,1);
+    await archivo.aprobarIban('12345678Z',propuesta.revision,actor);
+    const vigente=(await archivo.ficha('12345678Z',actor)).iban;
+    assert.equal(vigente.ultimos,iban.slice(-4));
+    const conVigente=await archivo.revisarRemesa({fiscal:'B70799135',periodo:'2026-10',movimiento:9002,csv},actor);
+    assert.equal(conVigente.estado,'propuesta de remesa');
+    await archivo.elegirVersion({nif:'12345678Z',archivoId:alternativa.nuevos[0],pagina:1},actor);
+    assert.equal((await archivo.ficha('12345678Z',actor)).nombre,'Nombre alternativo');
+    await assert.rejects(archivo.cambiarCierre({fiscal:'B70799135',periodo:'2026-10',cerrar:true},actor),/Falta resumen/);
+    assert.equal((await base.raw('SELECT * FROM nominas_control')).rows.length,0);
+  });
+});
