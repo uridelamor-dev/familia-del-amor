@@ -3,6 +3,7 @@ import {leerNorma43,leerExtractoPdf,mapaFormatos,detectarPeriodoExtracto} from "
 import {localesDe} from '../usuarios/locales.js';
 import {randomUUID} from 'node:crypto';
 import {leerCSV,normalizarExtracto,huellasYaImportadas,hash,propuestas,gruposRecibo,propuestasAltaConfianza,proveedorEnConcepto,diasHabilesEntre,grupoElegido,normalizarBusqueda,categorias} from './importacion.js';
+import {estadoPropuestaNomina} from '../rrhh/nominas-banco.js';
 import {instanteMadrid} from '../horarios/tiempo.js';
 import {CLASIFICACION_SCHEMA,categoriasMovimiento,conLocal,conPeriodo,criterioRegla,gastos,
  modelos,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,tipoFijo,datosNomina} from './clasificacion.js';
@@ -100,7 +101,7 @@ async function repetidosEnCuenta(db, cuenta, desde, hasta, movimientos) {
   [cuenta,desde,hasta]);
  return huellasYaImportadas(movimientos,rows);
 }
-export function registrarBancos(app,{pool,auth}) {
+export function registrarBancos(app,{pool,auth,estadoNominas}) {
  const autenticar=auth(['direccion','contabilidad']);
  const permiso=(req,res,next)=>autenticar(req,res,()=>{
   if(localesDe(req.user).length)return res.status(403).json({ok:false,error:'Bancos requiere acceso contable global. Pide a Dirección que revise tus permisos.'});
@@ -276,7 +277,9 @@ export function registrarBancos(app,{pool,auth}) {
    o.importe,c.banco,c.ultimos4 FROM banco_movimientos o JOIN banco_cuentas c ON c.id=o.cuenta_id
    WHERE o.id=ANY($1::bigint[])`,[enlazados])).rows.map(p=>[String(p.id),p]):[]);
   const posiblesTraspasos=new Set(buscarOpuesto.map(x=>String(x.id)));
+  const remesas=await estadoNominas?.(data)||new Map();
   for(const m of data){
+    m.revision_nomina=remesas.get(String(m.id))||estadoPropuestaNomina(m);
     m.sugerencia=m.factura_id||m.revisado?null:sugerenciaMovimiento(m,reglas);
     const tpv=referenciaTpv(m);
     if(tpv){

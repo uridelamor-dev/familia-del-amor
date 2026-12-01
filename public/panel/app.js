@@ -102,6 +102,7 @@ const NAV = [
     ["horarios", "Horarios", "cal", ["direccion", "rrhh", "encargado"]],
     ["fichajes", "Fichajes", "clock", ["direccion", "rrhh", "encargado", "contabilidad"]],
     ["contratacion", "Contratación", "users", ["direccion", "rrhh"]],
+    ["nominas", "Nóminas", "receipt", ["direccion", "rrhh", "contabilidad"]],
   ] },
   { g: "Contabilidad", items: [
     // «Subir factura» es SOLO del encargado: entra, hace la foto y se va. Quien lleva la
@@ -143,14 +144,15 @@ const NAV = [
     ["usuarios", "Usuarios", "cog", ["direccion"]],
   ] },
 ];
-const TITLES = { bancos: "Bancos", conversaciones: "Conversaciones", tienda: "Tienda / Lotes", contratacion: "Contratación", fidelizacion: "Programa de puntos", pulso: "Pulso del equipo", preguntas: "Preguntas del mes", subirfactura: "Subir factura", dashboard: "Dashboard", reservas: "Reservas", comunicados: "Comunicados", mantenimiento: "Incidencias", inventarios: "Inventarios", clientes: "Clientes", reviews: "Reseñas", campanas: "Campañas", promos: "Promociones y puntos", rrhh: "Equipo", horarios: "Horarios", fichajes: "Fichajes", facturas: "Compras", proveedores: "Proveedores", productos: "Productos", analitica: "Analítica de ventas", sara: "Sara", agora: "Ágora (TPV)", whatsapp: "WhatsApp", usuarios: "Usuarios", web: "Web" };
-const VIEW_ROLES = { bancos: ["direccion", "contabilidad"], conversaciones: ["direccion", "marketing"], tienda: ["direccion", "marketing"], subirfactura: ["encargado"], dashboard: ["direccion", "encargado", "contabilidad"], reservas: ["direccion", "encargado"], comunicados: ["direccion", "encargado"], mantenimiento: ["direccion", "encargado"], inventarios: ["direccion", "encargado", "contabilidad"], clientes: ["direccion", "marketing"], fidelizacion: ["direccion", "marketing"], reviews: ["direccion", "encargado", "contabilidad", "marketing"], campanas: ["direccion", "marketing"], promos: ["direccion", "marketing"], rrhh: ["direccion", "rrhh", "encargado"], contratacion: ["direccion", "rrhh"], pulso: ["direccion", "rrhh"], preguntas: ["direccion", "rrhh"], horarios: ["direccion", "rrhh", "encargado"], fichajes: ["direccion", "rrhh", "encargado", "contabilidad"], facturas: ["direccion", "contabilidad"], proveedores: ["direccion", "contabilidad"], productos: ["direccion", "contabilidad"], analitica: ["direccion", "contabilidad"], sara: ["direccion", "marketing"], agora: ["direccion"], whatsapp: ["direccion", "encargado"], usuarios: ["direccion"], web: ["direccion", "marketing"] };
+const TITLES = { nominas: "Nóminas", bancos: "Bancos", conversaciones: "Conversaciones", tienda: "Tienda / Lotes", contratacion: "Contratación", fidelizacion: "Programa de puntos", pulso: "Pulso del equipo", preguntas: "Preguntas del mes", subirfactura: "Subir factura", dashboard: "Dashboard", reservas: "Reservas", comunicados: "Comunicados", mantenimiento: "Incidencias", inventarios: "Inventarios", clientes: "Clientes", reviews: "Reseñas", campanas: "Campañas", promos: "Promociones y puntos", rrhh: "Equipo", horarios: "Horarios", fichajes: "Fichajes", facturas: "Compras", proveedores: "Proveedores", productos: "Productos", analitica: "Analítica de ventas", sara: "Sara", agora: "Ágora (TPV)", whatsapp: "WhatsApp", usuarios: "Usuarios", web: "Web" };
+const VIEW_ROLES = { nominas: ["direccion", "rrhh", "contabilidad"], bancos: ["direccion", "contabilidad"], conversaciones: ["direccion", "marketing"], tienda: ["direccion", "marketing"], subirfactura: ["encargado"], dashboard: ["direccion", "encargado", "contabilidad"], reservas: ["direccion", "encargado"], comunicados: ["direccion", "encargado"], mantenimiento: ["direccion", "encargado"], inventarios: ["direccion", "encargado", "contabilidad"], clientes: ["direccion", "marketing"], fidelizacion: ["direccion", "marketing"], reviews: ["direccion", "encargado", "contabilidad", "marketing"], campanas: ["direccion", "marketing"], promos: ["direccion", "marketing"], rrhh: ["direccion", "rrhh", "encargado"], contratacion: ["direccion", "rrhh"], pulso: ["direccion", "rrhh"], preguntas: ["direccion", "rrhh"], horarios: ["direccion", "rrhh", "encargado"], fichajes: ["direccion", "rrhh", "encargado", "contabilidad"], facturas: ["direccion", "contabilidad"], proveedores: ["direccion", "contabilidad"], productos: ["direccion", "contabilidad"], analitica: ["direccion", "contabilidad"], sara: ["direccion", "marketing"], agora: ["direccion"], whatsapp: ["direccion", "encargado"], usuarios: ["direccion"], web: ["direccion", "marketing"] };
 // Módulos cuyos datos varían por local (espejo de CATALOGO_MODULOS.porLocal del backend).
 const MODULOS_POR_LOCAL = new Set(["subirfactura", "dashboard", "reservas", "mantenimiento", "inventarios", "facturas", "productos", "reviews", "analitica", "rrhh", "contratacion", "pulso", "horarios", "fichajes", "usuarios"]);
 // Módulos que un rol puede ver (su máximo teórico), para el editor de usuarios.
 function modulosDeRolFE(rol) { return Object.keys(VIEW_ROLES).filter((v) => VIEW_ROLES[v].includes(rol) && !["proveedores", "fidelizacion"].includes(v)); }
 // ¿El usuario actual puede entrar a `view`? Respeta rol + allowlist efectiva (USER.modulos del token).
 function puedeVer(view) {
+  if (view === "nominas") return Boolean(USER?.nominas);
   if (!VIEW_ROLES[view]) return true;
   if (!VIEW_ROLES[view].includes(USER.rol)) return false;
   if (USER.rol === "direccion") return true;
@@ -19954,7 +19956,165 @@ async function loadTienda() {
 }
 function loadRRContratacion() { RRTAB="contratacion"; return loadRRHH(); }
 function loadRREquipo() { RRTAB="seguimiento"; return loadRRHH(); }
-const VIEWS = { contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
+function loadNominas() {
+  const root = document.getElementById("view");
+  root.innerHTML = `<div class="ph"><h1>Nóminas</h1><div class="acts"><button id="nominas-remesa" class="btn" type="button" hidden>Subir detalle de remesa</button>${USER.nominas==="direccion"?'<button id="nominas-ficha" class="btn" type="button" hidden>Ficha de trabajador</button>':""}</div></div>
+    <form class="card" id="nominas-form">
+      <h2>Subir nóminas</h2>
+      <p class="mut">Añade los recibos y el resumen del mes para cotejarlos. El análisis se muestra en esta pantalla.</p>
+      <p><label>Archivos PDF <input type="file" name="archivos" multiple accept=".pdf,application/pdf" required></label></p>
+      <button class="btn primary" type="submit">Analizar PDF</button>
+      <button class="btn" name="archivar" type="submit" hidden>Archivar para revisión</button>
+      <p role="status" id="nominas-estado"></p>
+    </form>
+    <div id="nominas-resultado" class="nominas-resultado"></div>`;
+  const form = root.querySelector("#nominas-form");
+  const estado = root.querySelector("#nominas-estado");
+  const resultado = root.querySelector("#nominas-resultado");
+  const formato = new Intl.NumberFormat("es-ES", { style:"currency", currency:"EUR", useGrouping:"always" });
+  const euros = centimos => centimos == null ? "—" : formato.format(centimos / 100);
+  const recibos = n => n === 1 ? "1 recibo" : `${n} recibos`;
+  const detalleAviso = a => a.motivo.replace(/\b20\d{2}-\d{2}\b/g, fechaMesLargo);
+  const cabeceras = {Authorization:"Bearer "+token()};
+  let mesesArchivados=[],archivoDisponible=false;
+  const cargosNomina = {tgss:"Seguridad Social",irpf:"IRPF · modelo 111",embargos:"Embargos"};
+  const pintar = ({avisos,meses}) => {
+    resultado.innerHTML = `${avisos.length ? `<section class="card nominas-aviso"><h2>Por revisar</h2><ul>${avisos.map(a => `<li>${esc([a.archivo && "Archivo " + a.archivo,a.pagina && "pág. " + a.pagina,detalleAviso(a)].filter(Boolean).join(" · "))}</li>`).join("")}</ul></section>` : ""}
+        ${[...meses].sort((a,b) => b.periodo.localeCompare(a.periodo)).map(m => `<section class="card">
+          <div class="ch"><h2>${esc(m.empresa)}</h2><span class="pill">${m.cerrado?"Cerrado":m.avisos.length?"Por revisar":"Documentos cotejados"}</span></div>
+          <p class="mut">${esc(fechaMesLargo(m.periodo))}</p>
+          <p>${m.trabajadores} personas · ${recibos(m.recibos)}</p>
+          <p>Líquido de recibos ${esc(euros(m.liquido))} · Coste ${esc(euros(m.coste))}</p>
+          ${m.liquidoResumen != null && m.liquidoResumen !== m.liquido ? `<p>Líquido del resumen ${esc(euros(m.liquidoResumen))}${m.liquido != null ? ` · Diferencia ${esc(euros(m.liquidoResumen - m.liquido))}` : ""}</p>` : ""}
+          ${m.avisos.length ? `<ul class="nominas-alertas">${m.avisos.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+          ${m.locales.length ? `<ul>${m.locales.map(l => `<li>${esc(l.subcentro || l.local)} · ${recibos(l.recibos)}${l.coste!=null?" · Coste "+esc(euros(l.coste)):""}</li>`).join("")}</ul>` : ""}
+          ${m.obligaciones?`<ul><li>${m.pagosCuadrados?"Pagos cotejados":"Falta cuadre de pagos"}${m.pagado!=null?" · "+esc(euros(m.pagado))+" cotejados":""}</li>
+            ${Object.entries(m.obligaciones).map(([k,v])=>`<li>${esc(cargosNomina[k])} · ${esc(v.estado)}${v.diferencia!=null?" · "+esc(euros(v.diferencia)):""}</li>`).join("")}</ul>`:""}
+          ${archivoDisponible&&USER.nominas==="direccion"&&m.obligaciones?`<button class="btn sm" type="button" data-cierre-nomina="${m.cerrado?"reabrir":"cerrar"}" data-fiscal="${esc(m.fiscal)}" data-periodo="${esc(m.periodo)}">${m.cerrado?"Reabrir mes":"Cerrar mes"}</button>`:""}
+        </section>`).join("")}`;
+  };
+  resultado.onclick=async e=>{
+    const b=e.target.closest("[data-cierre-nomina]");
+    if(!b)return;
+    const cerrar=b.dataset.cierreNomina==="cerrar";
+    if(!await confirmModal(cerrar?"¿Cerrar este mes de Nóminas?":"¿Reabrir este mes de Nóminas?",{ok:cerrar?"Cerrar":"Reabrir"}))return;
+    try{
+      await apiSend("POST","/api/rrhh/nominas/cierre",{fiscal:b.dataset.fiscal,periodo:b.dataset.periodo,cerrar});
+      const r=await apiRaw("/api/rrhh/nominas/meses");pintar(r.data);
+    }catch(error){toast(error.message);}
+  };
+  const ficha = root.querySelector("#nominas-ficha");
+  const remesa = root.querySelector("#nominas-remesa");
+  apiRaw("/api/rrhh/nominas/analizar").then(async j => {
+    if (!j.archivo || !form.isConnected) return;
+    archivoDisponible=true;
+    form.querySelector('[name="archivar"]').hidden = false;
+    if(ficha)ficha.hidden=false;
+    const r=await apiRaw("/api/rrhh/nominas/meses");
+    mesesArchivados=r.data.meses;
+    remesa.hidden=!mesesArchivados.some(m=>m.recibos);
+    if(form.isConnected && !estado.textContent)pintar(r.data);
+  }).catch(e => { if(form.isConnected && e.message!=="noauth")estado.textContent=e.message; });
+  remesa.onclick = () => {
+    const opciones=mesesArchivados.filter(m=>m.recibos);
+    const dialogo=modal("Detalle de remesa",`<form>
+      <p><label>Empresa y mes <select name="grupo">${opciones.map((m,i)=>`<option value="${i}">${esc(m.empresa)} · ${esc(fechaMesLargo(m.periodo))}</option>`).join("")}</select></label></p>
+      <p><label>Número de movimiento en Bancos <input name="movimiento" inputmode="numeric" pattern="[0-9]+" required></label></p>
+      <p><label>CSV, Excel, PDF o Norma 34.14 <input type="file" name="archivo" accept=".csv,.xlsx,.xls,.pdf,.txt,.dat,.aeb" required></label></p>
+      <button class="btn primary">Cotejar remesa</button><p role="status"></p></form>`);
+    const f=dialogo.querySelector("form"),mensaje=f.querySelector("[role=status]");
+    f.onsubmit=async e=>{
+      e.preventDefault();
+      const datos=new FormData(f),archivo=datos.get("archivo"),boton=f.querySelector("button");
+      boton.disabled=true;mensaje.textContent="Cotejando…";
+      try{
+        if(archivo.size>2*1024*1024)throw new Error("El archivo supera 2 MB.");
+        const {fiscal,periodo}=opciones[Number(datos.get("grupo"))];
+        const formato=/\.pdf$/i.test(archivo.name)?"pdf":/\.(?:txt|dat|aeb)$/i.test(archivo.name)?"norma3414":"csv";
+        const original=formato==="pdf"?await new Promise((ok,fallo)=>{
+          const lector=new FileReader();lector.onload=()=>ok(String(lector.result).split(",")[1]);
+          lector.onerror=()=>fallo(new Error("No se pudo leer el PDF."));lector.readAsDataURL(archivo);
+        }):undefined;
+        const csv=/\.xls[x]?$/i.test(archivo.name)?await new Promise((ok,fallo)=>{
+          const worker=new Worker("/panel/bancos-excel-worker.js");
+          const fin=(fn,v)=>{worker.terminate();fn(v);};
+          worker.onerror=()=>fin(fallo,new Error("No se pudo leer el Excel."));
+          worker.onmessage=({data})=>{
+            const hojas=data.hojas?.filter(h=>h.texto.trim())||[];
+            if(data.error||hojas.length!==1)fin(fallo,new Error(data.error||"Elige un Excel con una sola hoja de detalle."));
+            else fin(ok,hojas[0].texto);
+          };
+          archivo.arrayBuffer().then(buffer=>worker.postMessage(buffer,[buffer])).catch(err=>fin(fallo,err));
+        }):formato==="pdf"?undefined:await archivo.text();
+        const {data}=await apiSend("POST","/api/rrhh/nominas/remesa",{fiscal,periodo,movimiento:datos.get("movimiento"),csv,original,formato});
+        mensaje.textContent=`${data.estado} · Diferencia con el cargo ${euros(data.diferencia)} · ${data.porIdentificar} por identificar`;
+      }catch(err){mensaje.textContent=err.message;}finally{boton.disabled=false;}
+    };
+  };
+  if(ficha) ficha.onclick = () => {
+    const dialogo=modal("Ficha de trabajador",`<form><label>NIF <input name="nif" maxlength="9" required></label>
+      <button class="btn primary">Buscar</button></form><div class="nominas-detalle" aria-live="polite"></div>`);
+    const buscador=dialogo.querySelector("form"),detalle=dialogo.querySelector(".nominas-detalle");
+    const mostrar = async nif => {
+      try{
+        const {data}=await apiSend("POST","/api/rrhh/nominas/ficha",{nif});
+        detalle.innerHTML=`<h3>${esc(data.nombre)}</h3><p>${esc(data.nif)}</p>
+          <ul>${data.recibos.map(r=>`<li>${esc(r.empresa)} · ${esc(fechaMesLargo(r.periodo))} · ${esc(r.local||"Sin local")} · ${esc(euros(r.liquido))}</li>`).join("")}</ul>
+          <h4>Originales y versiones</h4>
+          <ul>${data.historial.map(h=>`<li><button class="linkbtn" type="button" data-original="${Number(h.archivoId)}">${esc(fechaMesLargo(h.periodo))} · pág. ${Number(h.pagina)} · ${h.activa?"Actual":"Alternativa"}</button>${h.activa?"":` <button class="btn sm" type="button" data-elegir="${Number(h.archivoId)}" data-pagina="${Number(h.pagina)}">Usar esta versión</button>`}</li>`).join("")}</ul>
+          <p>${data.iban.ultimos?"IBAN vigente · •••• "+esc(data.iban.ultimos):"Sin IBAN validado"}</p>
+          ${data.iban.pendiente?`<p>IBAN propuesto · ${esc(data.iban.pendiente)}</p><button class="btn" type="button" data-aprobar-iban>Aprobar el IBAN comprobado</button>`:""}
+          <form data-iban><label>Proponer IBAN <input name="iban" autocomplete="off" required></label><button class="btn">Guardar propuesta</button></form>`;
+        detalle.querySelectorAll("[data-original]").forEach(b=>b.onclick=async()=>{
+          const r=await fetch("/api/rrhh/nominas/archivo/"+b.dataset.original,{headers:cabeceras});
+          if(!r.ok){toast("No se pudo abrir el original.");return;}
+          const link=document.createElement("a"),url=URL.createObjectURL(await r.blob());
+          link.href=url;link.download="nominas.pdf";link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+        });
+        const guardar=async (ruta,body)=>{
+          try{await apiSend("POST",ruta,body);await mostrar(nif);}catch(e){toast(e.message);}
+        };
+        detalle.querySelectorAll("[data-elegir]").forEach(b=>b.onclick=async()=>{
+          if(await confirmModal("¿Usar esta versión en el cuadre? El original anterior se conserva.",{ok:"Usar versión"}))
+            await guardar("/api/rrhh/nominas/version",{nif,archivoId:b.dataset.elegir,pagina:Number(b.dataset.pagina)});
+        });
+        detalle.querySelector("[data-iban]").onsubmit=e=>{
+          e.preventDefault();return guardar("/api/rrhh/nominas/iban",{nif,iban:new FormData(e.target).get("iban")});
+        };
+        const aprobar=detalle.querySelector("[data-aprobar-iban]");
+        if(aprobar)aprobar.onclick=async()=>{
+          if(await confirmModal("¿Has comprobado este IBAN en el justificante?",{ok:"Aprobar IBAN"}))
+            await guardar("/api/rrhh/nominas/iban/aprobar",{nif,revision:data.iban.revision});
+        };
+      }catch(e){detalle.textContent=e.message;}
+    };
+    buscador.onsubmit=e=>{e.preventDefault();return mostrar(new FormData(buscador).get("nif"));};
+  };
+  form.onsubmit = async evento => {
+    evento.preventDefault();
+    const boton = form.querySelector('button');
+    boton.disabled = true;
+    estado.textContent = "Leyendo los PDF…";
+    resultado.replaceChildren();
+    try {
+      const archivar=evento.submitter?.name==="archivar";
+      const r = await fetch("/api/rrhh/nominas/analizar"+(archivar?"?archivar=1":""), {
+        method:"POST", headers:cabeceras, body:new FormData(form),
+      });
+      if (await fueraDeSesion(r)) return;
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo analizar el envío.");
+      estado.textContent = archivar ? `${j.guardados||0} PDF archivados para revisión.` : j.data.meses.length ? "Análisis completado" : "No se han identificado nóminas en el envío.";
+      if(archivar){mesesArchivados=j.data.meses;remesa.hidden=!mesesArchivados.some(m=>m.recibos);}
+      pintar(j.data);
+    } catch (e) {
+      estado.textContent = e.message;
+    } finally {
+      boton.disabled = false;
+    }
+  };
+}
+const VIEWS = { nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
 /**
  * LA PANTALLA VA EN LA URL. Sin esto, recargar en cualquier sitio te devolvía al Dashboard —y
  * también hacía inútiles el botón de atrás y guardar un enlace a una pantalla concreta.
@@ -20606,9 +20766,15 @@ document.addEventListener("drop", (e) => { const it = e.target.closest("[data-ga
 // ── Arranque ─────────────────────────────────────────────────────────────────
 // Entran todos los roles que tienen algún módulo. `trabajador` no tiene ninguno —no gestiona
 // nada— y por eso no está: su sitio es /trabajadores.html, con su cuadrante y sus fichajes.
-requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh"]).then((user) => {
+requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh"]).then(async (user) => {
   if (!user) return;
   USER = user;
+  if (VIEW_ROLES.nominas.includes(user.rol)) {
+    try {
+      const r=await fetch("/api/rrhh/nominas/analizar",{headers:{Authorization:"Bearer "+token()},signal:AbortSignal.timeout(1500)});
+      if(r.ok)USER.nominas=(await r.json()).perfil;
+    } catch { /* Nóminas se habilita al comprobar el acceso. */ }
+  }
   // El establecimiento con el que se entra: el que se dejó puesto, o Blanes. Va antes de
   // pintar nada porque media pantalla depende de él.
   const amb = ambitoInicial();

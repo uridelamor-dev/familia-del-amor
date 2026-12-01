@@ -37,6 +37,9 @@ import { filtroRevision } from './src/modules/facturas/ambito-revision.js';
 import { resolverDuplicado } from './src/modules/facturas/duplicados-decision.js';
 import { FIRMAS_PANEL_SCHEMA, registrarFirmasPanel } from './src/modules/rrhh/firmas/panel.js';
 import { MASIVOS_SCHEMA, registrarDocumentosMasivos } from './src/modules/rrhh/documentos-masivos.js';
+import { registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
+import { crearArchivoNominas, NOMINAS_SCHEMA } from './src/modules/rrhh/nominas-archivo.js';
+import { correspondeNominas, remitenteNominasAutenticado } from './src/modules/rrhh/nominas-entrada.js';
 import { registrarCalendarioCumpleanos } from './src/modules/rrhh/calendario-cumpleanos.js';
 import { IDENTIDAD_SCHEMA, registrarIdentidad, adjuntarIdentidad, idsIdentidad } from './src/modules/rrhh/documentos-identidad.js';
 import { registrarDirecciones } from './src/modules/rrhh/direcciones.js';
@@ -121,7 +124,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { execSync, execFileSync } from "child_process";
 import zlib from "zlib";
-import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, markAwaitingFollowup, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
+import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, markAwaitingFollowup, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, setEntradaNominasGrupo, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { comprobarRevisionHumana, procesarFactura as procesarFacturaOriginal, procesarFacturaSinLocal as procesarFacturaSinLocalOriginal, asignarFacturaPendiente, combinarArchivosEnPdf, archivarPaginasFactura, guardarLineas, leerIvaOriginal, releerLineasFactura, proveedorConLineas, FacturaDuplicadaError, migrarEstructuraDrive, reconstruirSheetMaestro, resincronizarSheetsFactura, repararTodosLosSheets, reproyectarPendientes, idDeDriveUrl, condicionesDePago, reubicarEnDrive } from "./facturas.js";
 import { indexarHistorialProveedor, sugerirLocalPendiente } from "./src/modules/facturas/asignacion.js";
@@ -717,6 +720,7 @@ app.use(comprimir());
 app.use("/api/tienda", express.json({limit:"2mb"}));
 app.use('/api/la-pepa/email/import', requireAuth(['direccion']), express.json({limit:'2mb'}));
 app.use('/api/bancos', requireAuth(['direccion','contabilidad']), express.json({limit:'3mb'}));
+app.use('/api/rrhh/nominas/remesa', requireAuth(['direccion','rrhh','contabilidad']), express.json({limit:'3mb'}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 // Catálogo con solicitudes comerciales, sin compra directa.
@@ -2091,6 +2095,7 @@ async function initDB() {
     await client.query(CONFIRMACION_SCHEMA);
     await client.query(IDENTIDAD_SCHEMA);
     await client.query(MASIVOS_SCHEMA);
+    await client.query(NOMINAS_SCHEMA);
     await client.query(FIRMAS_PANEL_SCHEMA);
     await client.query(`CREATE TABLE IF NOT EXISTS rrhh_datos_alta (
       worker_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -2859,6 +2864,17 @@ async function pollGmail({ dias = GM_DIAS } = {}) {
           if(attData.data.length > Math.ceil(MAX_DOCUMENTO * 4 / 3) + 4) throw Object.assign(new Error('Supera 20 MB. Divide el adjunto y envíalo en un nuevo correo.'),{permanente:true});
           const buffer = Buffer.from(attData.data.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 
+          if (parte.mimeType === 'application/pdf' && await correspondeNominas({nombre:parte.filename,pdf:buffer})) {
+            if (!archivoNominas || !remitentesNominas.has(senderEmail) || !remitenteNominasAutenticado(headers,senderEmail)) {
+              // Se queda en el buzón. Nunca entra en Compras ni se devuelve al remitente.
+              fallosRecepcion++;
+              continue;
+            }
+            const resultado=await archivoNominas.agregar([{nombre:parte.filename,pdf:buffer}],{actor:'email:'+senderEmail,canal:'email'});
+            if(resultado.nuevos.length || resultado.avisos.some(a=>a.motivo==='PDF ya archivado. No se ha duplicado.')) procesados++;
+            else fallosRecepcion++;
+            continue;
+          }
           if (localConocido) {
             await procesarFactura({
               buffer, mimeType: parte.mimeType,
@@ -5398,6 +5414,29 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
 // Se lee de la BASE, no del token. El token guarda lo que había AL ENTRAR, así que quitarle
 // un módulo a alguien no tenía efecto hasta que volviera a entrar — y quien ya estaba dentro
 // seguía viéndolo todo. Es una consulta por carga de pantalla, no por petición.
+const perfilesNominas = {
+  direccion: (process.env.NOMINAS_DIRECCION || "").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
+  administracion: (process.env.NOMINAS_ADMINISTRACION || "").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
+};
+const archivoNominas = crearArchivoNominas({pool,clave:process.env.NOMINAS_CLAVE_ARCHIVO,hoy:hoyISO,
+ movimientosCuadre:async(db,empresas)=>{
+  const {rows}=await db.query(`SELECT m.id,m.fecha::text AS fecha,m.concepto,m.importe,m.categoria,m.revisado,m.anulado,
+    m.clasificacion_modelo,m.clasificacion_periodo,c.empresa FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
+    WHERE c.empresa=ANY($1::text[]) AND m.revisado AND NOT m.anulado AND m.clasificacion_periodo IS NOT NULL
+      AND m.categoria IN ('Sueldos y nóminas','Seguridad Social','Impuestos y tributos AEAT','Embargos y multas')`,[empresas]);
+  return rows.map(f=>({...f,importe:Number(f.importe)}));
+ },
+ resolverCargo:async(db,id,empresa,periodo)=>{
+  const {rows:[cargo]}=await db.query(`SELECT m.importe FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
+    WHERE m.id=$1 AND c.empresa=$2 AND NOT m.anulado AND m.importe<0 AND m.concepto ~* '^PAG(O)? +N[OÓ]MINAS'
+      AND m.fecha>=($3::date + interval '1 month' - interval '8 days')
+      AND m.fecha<($3::date + interval '1 month' + interval '15 days')`,[id,empresa,periodo+'-01']);
+  return cargo?-Number(cargo.importe):null;
+ },
+});
+const remitentesNominas = new Set((process.env.NOMINAS_REMITENTES||'').toLowerCase().split(',').map(d=>d.trim()).filter(Boolean));
+const grupoNominas = process.env.NOMINAS_WHATSAPP_GRUPO?.trim();
+const miembrosNominas = new Set((process.env.NOMINAS_WHATSAPP_MIEMBROS||'').split(',').map(d=>d.trim()).filter(Boolean));
 app.get("/api/auth/me", requireAuth(), async (req, res) => {
   try {
     const u = await dbGet("SELECT id, username, rol, nombre, local, modulos, locales_extra, pass_temporal, activo, fecha_baja FROM users WHERE id = ?", [req.user.id]);
@@ -10394,6 +10433,14 @@ registrarDocumentosMasivos(app,{
  auth:requireAuth(['direccion','rrhh']),pool,
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:2}}),
  trabajadores:async req=>(await dbAll("SELECT id,nombre,local,dni FROM users WHERE rol IN ('trabajador','encargado') ORDER BY nombre")).filter(w=>rrhhPuedeLocal(req,w.local))
+});
+registrarAnalisisNominas(app, {
+ auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
+ upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:0}}),
+ usuarioActual:async id=>{
+  const usuario=await dbGet("SELECT username,rol,activo,fecha_baja FROM users WHERE id = ?",[id]);
+  return usuario&&marcadoActivo(usuario)&&!bajaEfectiva(usuario,hoyISO())?usuario:null;
+ },
 });
 registrarDirecciones(app,{auth:requireAuth(['direccion','rrhh']),key:GOOGLE_PLACES_API_KEY});
 registrarIdentidad(app,{
@@ -22997,7 +23044,14 @@ app.post("/api/campanas-config", requireAuth(["direccion", "marketing"]), async 
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
-registrarBancos(app,{pool,auth:requireAuth});
+registrarBancos(app,{pool,auth:requireAuth,
+ estadoNominas:archivoNominas?async movimientos=>{
+  const ids=movimientos.filter(m=>/^PAG(O)? +N[OÓ]MINAS/i.test(m.concepto)).map(m=>m.id);
+  if(!ids.length)return new Map();
+  const {rows}=await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]);
+  return new Map(rows.map(r=>[String(r.movimiento),r.estado==='propuesta de remesa'?'Detalle de remesa cotejado · propuesta':'Detalle de remesa por revisar']));
+ }:undefined
+});
 const recordarBancos=crearRecordatorioBancos({pool,enviar:sendMensajeLibre,listo:isReady});
 const atencionWA = crearAtencion({
   pool,enviar:(telefono,texto)=>sendMensajeLibre(telefono,texto,{interno:true}),
@@ -27506,6 +27560,10 @@ const server = app.listen(PORT, async () => {
    * Conserva las pausas manuales. Una petición expresa de hablar con una persona
    * prevalece sobre una consulta automática anterior.
    */
+  setEntradaNominasGrupo(grupoNominas?{
+    grupo:grupoNominas,miembros:archivoNominas?miembrosNominas:new Set(),
+    recibir:({remitente,buffer,nombre})=>archivoNominas.agregar([{nombre,pdf:buffer}],{actor:'whatsapp:'+remitente,canal:'whatsapp'}),
+  }:null);
   setOnPausarIA(async (jid, { motivo, detalle = "", por = "sara" } = {}) => {
     const telefono = jid.replace("@s.whatsapp.net", "").replace("@g.us", "");
     await atencionWA.abrir(jid, motivo || "consulta", detalle);

@@ -541,8 +541,10 @@ let onGroupAttachment = null;
 export function setOnGroupAttachment(fn) { onGroupAttachment = fn; }
 let grupoFacturasPermitido = null;
 export function setGrupoFacturasPermitido(fn) { grupoFacturasPermitido = fn; }
+let entradaNominasGrupo = null;
+export function setEntradaNominasGrupo(config) { entradaNominasGrupo = config; }
 const adjuntosGrupoEnCurso = new Set();
-async function recibirAdjuntoGrupo(msg, diferido = false) {
+async function recibirAdjuntoGrupo(msg, diferido = false, nominas = null) {
   const jid = msg.key?.remoteJid;
   if (!onGroupAttachment || !grupoFacturasPermitido) return;
   if (diferido && !adjuntoGrupoDiferidoVigente(msg)) return;
@@ -552,6 +554,13 @@ async function recibirAdjuntoGrupo(msg, diferido = false) {
   if (adjuntosGrupoEnCurso.has(clave)) return;
   adjuntosGrupoEnCurso.add(clave);
   try {
+    if (nominas?.grupo === jid) {
+      const remitente=msg.key.participant;
+      if (!doc || doc.mimetype!=='application/pdf' || !nominas.miembros.has(remitente))return;
+      const buffer=await downloadMediaMessage(msg,"buffer",{});
+      await nominas.recibir({remitente,buffer,nombre:doc.fileName||"nominas.pdf"});
+      return;
+    }
     if (!(await grupoFacturasPermitido(jid))) return;
     const buffer = await downloadMediaMessage(msg, "buffer", {});
     await onGroupAttachment({
@@ -1372,7 +1381,7 @@ async function connectToWhatsApp() {
     for (const recibido of datos.messages || []) {
       if (!adjuntoGrupoDiferidoVigente(recibido)) continue;
       const msg = {...recibido, message: mensajeNormalizado(recibido.message)};
-      void encolarPorJid("recuperacion-facturas", () => recibirAdjuntoGrupo(msg, true))
+      void encolarPorJid("recuperacion-facturas", () => recibirAdjuntoGrupo(msg, true, entradaNominasGrupo))
         .catch(e => console.error("[WA] Recuperación de facturas:", e.message));
     }
   });
@@ -1423,7 +1432,7 @@ async function connectToWhatsApp() {
 
       // Grupos: solo procesar si hay adjunto y hay handler registrado
       if (jid?.endsWith("@g.us")) {
-        void encolarPorJid("recuperacion-facturas", () => recibirAdjuntoGrupo(msg, type === "append"))
+        void encolarPorJid("recuperacion-facturas", () => recibirAdjuntoGrupo(msg, type === "append", entradaNominasGrupo))
           .catch(e => console.error("[WA] Recepción de facturas:", e.message));
         continue;
       }
