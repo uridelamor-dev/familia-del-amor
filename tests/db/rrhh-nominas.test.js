@@ -24,7 +24,8 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     await base.raw(NOMINAS_SCHEMA);
     archivo=crearArchivoNominas({pool:{query:base.raw,connect:async()=>({query:base.raw,release(){}})},
       clave:Buffer.alloc(32,7).toString('base64'),hoy:()=> '2026-12-01',resolverCargo:async()=>80000,
-      leer:async b=>[b.includes('alternativo')?pagina.replace('Persona de ejemplo','Nombre alternativo'):pagina]});
+      leer:async b=>[b.includes('alternativo')?pagina.replace('Persona de ejemplo','Nombre alternativo'):
+        b.includes('titular ajeno')?pagina.replace('B70799135','B11111111'):pagina]});
   });
   after(()=>base?.fin());
   test('deduplica el original entre canales, conserva la revisión y protege el contenido',async()=>{
@@ -33,6 +34,10 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     const repetido=await archivo.agregar([{pdf,nombre:'Otro.pdf'}],{actor:'email:ejemplo',canal:'email'});
     assert.equal(repetido.nuevos.length,0);
     assert.match(repetido.avisos[0].motivo,/ya archivado/);
+    const repetidoTexto=await archivo.agregar([{pdf:Buffer.from('%PDF- distinto envoltorio'),nombre:'Reenvio.pdf'}],{actor,canal:'whatsapp'});
+    assert.equal(repetidoTexto.nuevos.length,0);
+    assert.match(r.pendientes[0].motivo,/Primera documentación/);
+    await archivo.aceptarPeriodo(r.nuevos[0],actor);
     const alternativa=await archivo.agregar([{pdf:Buffer.from('%PDF- alternativo'),nombre:'Nomina 102026.pdf'}],{actor,canal:'manual'});
     assert.equal(alternativa.resultados[0].recibos.length,1);
     assert.match(alternativa.resultados[0].avisos.join(' '),/versión alternativa/);
@@ -61,5 +66,8 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     assert.equal((await archivo.ficha('12345678Z',actor)).nombre,'Nombre alternativo');
     await assert.rejects(archivo.cambiarCierre({fiscal:'B70799135',periodo:'2026-10',cerrar:true},actor),/Falta resumen/);
     assert.equal((await base.raw('SELECT * FROM nominas_control')).rows.length,0);
+    const ajeno=await archivo.agregar([{pdf:Buffer.from('%PDF- titular ajeno'),nombre:'NOMINES.pdf'}],{actor,canal:'email'});
+    assert.equal(ajeno.resultados.length,1);
+    assert.equal(ajeno.pendientes.find(p=>p.id===ajeno.nuevos[0]).admitePeriodo,false);
   });
 });

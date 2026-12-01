@@ -19978,8 +19978,9 @@ function loadNominas() {
   const cabeceras = {Authorization:"Bearer "+token()};
   let mesesArchivados=[],archivoDisponible=false;
   const cargosNomina = {tgss:"Seguridad Social",irpf:"IRPF · modelo 111",embargos:"Embargos"};
-  const pintar = ({avisos,meses}) => {
-    resultado.innerHTML = `${avisos.length ? `<section class="card nominas-aviso"><h2>Por revisar</h2><ul>${avisos.map(a => `<li>${esc([a.archivo && "Archivo " + a.archivo,a.pagina && "pág. " + a.pagina,detalleAviso(a)].filter(Boolean).join(" · "))}</li>`).join("")}</ul></section>` : ""}
+  const pintar = ({avisos,meses,pendientes=[]}) => {
+    resultado.innerHTML = `${avisos.length || pendientes.length ? `<section class="card nominas-aviso"><h2>Por revisar</h2><ul>${avisos.map(a => `<li>${esc([a.archivo && "Archivo " + a.archivo,a.pagina && "pág. " + a.pagina,detalleAviso(a)].filter(Boolean).join(" · "))}</li>`).join("")}
+    ${pendientes.map(p=>`<li>${esc(p.motivo)} ${esc(p.periodos.map(fechaMesLargo).join(", "))}${p.admitePeriodo?` <button class="btn sm" type="button" data-periodo-nomina="${Number(p.id)}">Revisar periodo</button>`:""}</li>`).join("")}</ul></section>` : ""}
         ${[...meses].sort((a,b) => b.periodo.localeCompare(a.periodo)).map(m => `<section class="card">
           <div class="ch"><h2>${esc(m.empresa)}</h2><span class="pill">${m.cerrado?"Cerrado":m.avisos.length?"Por revisar":"Documentos cotejados"}</span></div>
           <p class="mut">${esc(fechaMesLargo(m.periodo))}</p>
@@ -19994,6 +19995,15 @@ function loadNominas() {
         </section>`).join("")}`;
   };
   resultado.onclick=async e=>{
+    const periodo=e.target.closest("[data-periodo-nomina]");
+    if(periodo){
+      if(!await confirmModal("¿Has comprobado a qué mes pertenece este PDF?",{ok:"Aceptar periodo"}))return;
+      try{
+        await apiSend("POST","/api/rrhh/nominas/periodo",{id:periodo.dataset.periodoNomina});
+        pintar((await apiRaw("/api/rrhh/nominas/meses")).data);
+      }catch(error){toast(error.message);}
+      return;
+    }
     const b=e.target.closest("[data-cierre-nomina]");
     if(!b)return;
     const cerrar=b.dataset.cierreNomina==="cerrar";
@@ -20029,7 +20039,7 @@ function loadNominas() {
       boton.disabled=true;mensaje.textContent="Cotejando…";
       try{
         if(archivo.size>2*1024*1024)throw new Error("El archivo supera 2 MB.");
-        const {fiscal,periodo}=opciones[Number(datos.get("grupo"))];
+        const {empresa,periodo}=opciones[Number(datos.get("grupo"))];
         const formato=/\.pdf$/i.test(archivo.name)?"pdf":/\.(?:txt|dat|aeb)$/i.test(archivo.name)?"norma3414":"csv";
         const original=formato==="pdf"?await new Promise((ok,fallo)=>{
           const lector=new FileReader();lector.onload=()=>ok(String(lector.result).split(",")[1]);
@@ -20046,7 +20056,7 @@ function loadNominas() {
           };
           archivo.arrayBuffer().then(buffer=>worker.postMessage(buffer,[buffer])).catch(err=>fin(fallo,err));
         }):formato==="pdf"?undefined:await archivo.text();
-        const {data}=await apiSend("POST","/api/rrhh/nominas/remesa",{fiscal,periodo,movimiento:datos.get("movimiento"),csv,original,formato});
+        const {data}=await apiSend("POST","/api/rrhh/nominas/remesa",{empresa,periodo,movimiento:datos.get("movimiento"),csv,original,formato});
         mensaje.textContent=`${data.estado} · Diferencia con el cargo ${euros(data.diferencia)} · ${data.porIdentificar} por identificar`;
       }catch(err){mensaje.textContent=err.message;}finally{boton.disabled=false;}
     };
@@ -20061,7 +20071,7 @@ function loadNominas() {
         detalle.innerHTML=`<h3>${esc(data.nombre)}</h3><p>${esc(data.nif)}</p>
           <ul>${data.recibos.map(r=>`<li>${esc(r.empresa)} · ${esc(fechaMesLargo(r.periodo))} · ${esc(r.local||"Sin local")} · ${esc(euros(r.liquido))}</li>`).join("")}</ul>
           <h4>Originales y versiones</h4>
-          <ul>${data.historial.map(h=>`<li><button class="linkbtn" type="button" data-original="${Number(h.archivoId)}">${esc(fechaMesLargo(h.periodo))} · pág. ${Number(h.pagina)} · ${h.activa?"Actual":"Alternativa"}</button>${h.activa?"":` <button class="btn sm" type="button" data-elegir="${Number(h.archivoId)}" data-pagina="${Number(h.pagina)}">Usar esta versión</button>`}</li>`).join("")}</ul>
+          <ul>${data.historial.map(h=>`<li><button class="linkbtn" type="button" data-original="${Number(h.archivoId)}">${esc(fechaMesLargo(h.periodo))} · pág. ${Number(h.pagina)} · ${h.activa?"Actual":"Alternativa"}</button>${h.activa?"":` <button class="btn sm" type="button" data-elegir="${Number(h.archivoId)}" data-pagina="${Number(h.pagina)}">Sustituir versión anterior</button>`}</li>`).join("")}</ul>
           <p>${data.iban.ultimos?"IBAN vigente · •••• "+esc(data.iban.ultimos):"Sin IBAN validado"}</p>
           ${data.iban.pendiente?`<p>IBAN propuesto · ${esc(data.iban.pendiente)}</p><button class="btn" type="button" data-aprobar-iban>Aprobar el IBAN comprobado</button>`:""}
           <form data-iban><label>Proponer IBAN <input name="iban" autocomplete="off" required></label><button class="btn">Guardar propuesta</button></form>`;

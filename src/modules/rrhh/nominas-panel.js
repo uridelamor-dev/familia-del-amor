@@ -12,6 +12,8 @@ export function resumenNominasVisible(analisis, permiso) {
   if (!permiso) return null;
   return {
     avisos: analisis.avisos.map(({ archivo, pagina, motivo }) => ({ archivo, pagina, motivo })),
+    pendientes:(analisis.pendientes||[]).map(({id,motivo,periodos,admitePeriodo})=>
+      permiso==='direccion'?{id,motivo,periodos,admitePeriodo}:{motivo,periodos}),
     meses: analisis.resultados.map(mes => {
       const locales = new Map();
       for (const recibo of mes.recibos) {
@@ -29,7 +31,7 @@ export function resumenNominasVisible(analisis, permiso) {
         aviso.replace(/ para el código \S+/g, '').replace(/ · [\d.,]+\s*€$/u,''),
       ))];
       return {
-        empresa: mes.empresa, fiscal: mes.fiscal, periodo: mes.periodo, trabajadores: mes.trabajadores, cerrado: !!mes.cerrado,
+        empresa: mes.empresa, ...(permiso==='direccion'?{fiscal:mes.fiscal}:{}), periodo: mes.periodo, trabajadores: mes.trabajadores, cerrado: !!mes.cerrado,
         recibos: mes.recibos.length, resumen: mes.resumen.length > 0,
         liquido: permiso === 'direccion' || mes.trabajadores > 1 ? mes.liquido : null,
         liquidoResumen: permiso === 'direccion' ? mes.liquidoResumen : null,
@@ -37,6 +39,7 @@ export function resumenNominasVisible(analisis, permiso) {
         pagosCuadrados: !!mes.pagosCuadrados,
         pagado: permiso === 'direccion' || mes.trabajadores > 1 ? mes.pagado : null,
         obligaciones: mes.obligaciones && Object.fromEntries(Object.entries(mes.obligaciones)
+          .filter(([tipo])=>permiso==='direccion'||tipo!=='embargos')
           .map(([tipo,resultado])=>[tipo,permiso==='direccion'?resultado:{estado:resultado.estado}])),
         locales: [...locales.values()].map(({personas,devengado,liquido,coste,seguridadSocial,...datos}) => ({
           ...datos,trabajadores:personas.size,...(permiso==='direccion'||personas.size>1?{devengado,liquido,coste,seguridadSocial}:{}),
@@ -79,6 +82,10 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   }));
   app.post('/api/rrhh/nominas/version',...protegido(true,async(req,res)=>{
     await archivo.elegirVersion(req.body||{},req.actorNominas);
+    res.json({ok:true});
+  }));
+  app.post('/api/rrhh/nominas/periodo',...protegido(true,async(req,res)=>{
+    await archivo.aceptarPeriodo(req.body?.id,req.actorNominas);
     res.json({ok:true});
   }));
   app.post('/api/rrhh/nominas/iban',...protegido(true,async(req,res)=>{

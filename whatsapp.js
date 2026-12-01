@@ -543,6 +543,15 @@ let grupoFacturasPermitido = null;
 export function setGrupoFacturasPermitido(fn) { grupoFacturasPermitido = fn; }
 let entradaNominasGrupo = null;
 export function setEntradaNominasGrupo(config) { entradaNominasGrupo = config; }
+let grupoNominasVigente={id:null,hasta:0};
+async function grupoDeNominas(jid,grupoConfigurado) {
+  if(grupoConfigurado)return jid===grupoConfigurado;
+  if(grupoNominasVigente.hasta<Date.now()){
+    const grupos=(await getGroups()).filter(g=>g.name.trim().toUpperCase()==='NOMINES');
+    grupoNominasVigente={id:grupos.length===1?grupos[0].id:null,hasta:Date.now()+60_000};
+  }
+  return jid===grupoNominasVigente.id;
+}
 const adjuntosGrupoEnCurso = new Set();
 async function recibirAdjuntoGrupo(msg, diferido = false, nominas = null) {
   const jid = msg.key?.remoteJid;
@@ -554,11 +563,19 @@ async function recibirAdjuntoGrupo(msg, diferido = false, nominas = null) {
   if (adjuntosGrupoEnCurso.has(clave)) return;
   adjuntosGrupoEnCurso.add(clave);
   try {
-    if (nominas?.grupo === jid) {
+    if (nominas && await grupoDeNominas(jid,nominas.grupo)) {
       const remitente=msg.key.participant;
-      if (!doc || doc.mimetype!=='application/pdf' || !nominas.miembros.has(remitente))return;
+      if (!doc || doc.mimetype!=='application/pdf' || !remitente)return;
+      const {participantes}=await sock.groupMetadata(jid).then(g=>({participantes:g.participants||[]}));
+      if(!participantes.some(p=>[p.id,p.lid,p.phoneNumber].includes(remitente)))return;
       const buffer=await downloadMediaMessage(msg,"buffer",{});
-      await nominas.recibir({remitente,buffer,nombre:doc.fileName||"nominas.pdf"});
+      const resultado=await nominas.recibir({remitente,buffer,nombre:doc.fileName||"nominas.pdf"});
+      if(!diferido && resultado){
+        const respuesta=resultado.nuevos.length
+          ?"PDF recibido en Nóminas para revisión."
+          :"PDF ya recibido en Nóminas.";
+        await sendMensajeAGrupo(jid,respuesta);
+      }
       return;
     }
     if (!(await grupoFacturasPermitido(jid))) return;
