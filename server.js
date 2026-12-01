@@ -71,6 +71,7 @@ import {ajustesFiscales} from './src/modules/facturas/ajustes-fiscales.js';
 import {IVA_SCHEMA,validarIva,repasarIva,porcentajeDeIvaValidado} from './src/modules/facturas/iva.js';
 import {DRIVE_SYNC_SCHEMA,configurarBloqueoDrive,marcarNombreDriveProveedor} from './src/modules/facturas/drive-sync.js';
 import {periodoPago, condicionPagoProveedor, reglaPagoEnLista, planPagoEmpresa} from './src/modules/facturas/pago-empresa.js';
+import {reglaPagoDireccion, condicionesPagoDireccion, pagoDireccionAlta} from './src/modules/facturas/pago-direccion.js';
 import {PAGOS_FASE1_SCHEMA, cargoPrevisible, datosPagoManual, documentoDePago} from './src/modules/facturas/pagos-fase1.js';
 import { configurarBloqueoSheets, planAnuales, avisoAnualesUnaVez } from "./src/modules/facturas/sheets-anuales.js";
 import { conocimientoCartas } from "./src/modules/messaging/sara-cartas-conocimiento.js";
@@ -548,9 +549,12 @@ const decidirRepasoHistorico=crearDecisionesHistorico({
   try{await c.query('BEGIN');const resultado=await fn(db);await c.query('COMMIT');return resultado;}
   catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
  },
- prepararFecha:async(db,f,fecha)=>vencimientoFijado(f)?null:calcularVencimiento({fecha,vencimientoLeido:null,condiciones:await condicionesDePago(db.get,f.proveedor,f.empresa)})
+ prepararFecha:async(db,f,fecha)=>vencimientoFijado(f)?null:calcularVencimiento({fecha,vencimientoLeido:null,condiciones:await condicionesCompra(db.get,{...f,fecha})})
 });
 const procesarFactura = o => recepcionFacturas.recibir({...o,canal:o.canal || "WhatsApp"});
+const condicionesCompra = async (dbGet,f) =>
+  condicionesPagoDireccion(reglaPagoDireccion(f)) || condicionesDePago(dbGet,f.proveedor,f.empresa);
+
 const procesarFacturaSinLocal = o => recepcionFacturas.recibir(o);
 
 
@@ -3386,7 +3390,7 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
       sets.push("periodo_origen='manual'");
       if(antes.pago_revision?.startsWith('Factura del día 1 al 5') && req.body.periodo_facturado) sets.push('pago_revision=NULL');
       if(!antes.pagado && req.body.vencimiento===undefined && !vencimientoFijado(antes) && antes.tipo==='factura') {
-        const c=await condicionesDePago(dbGet,req.body.proveedor||antes.proveedor,req.body.empresa||antes.empresa);
+        const c=await condicionesCompra(dbGet,{...antes,...req.body});
         const mes=periodoPago({...antes,...req.body,periodo_origen:'manual'}).mes;
         const v=calcularVencimiento({fecha:c?.modo==='mensual'&&mes?mes+'-15':req.body.fecha||antes.fecha,condiciones:c});
         sets.push('vencimiento=?','vencimiento_origen=?'); vals.push(v.vencimiento,v.origen);
@@ -3484,7 +3488,7 @@ app.post("/api/facturas/:id/fecha", requireAuth(["direccion", "contabilidad"]), 
     let venc = { vencimiento: f.vencimiento, origen: f.vencimiento_origen };
     if (!vencimientoFijado(f)) {
       venc = calcularVencimiento({ fecha, vencimientoLeido: null,
-        condiciones: await condicionesDePago(dbGet, f.proveedor, f.empresa) });
+        condiciones: await condicionesCompra(dbGet,{...f,fecha}) });
     }
     await dbRun(`UPDATE facturas SET fecha = ?, vencimiento = ?, vencimiento_origen = ?, sheet_synced = 0 WHERE id = ?`,
       [fecha, venc.vencimiento, venc.origen, f.id]);
@@ -3713,6 +3717,52 @@ app.patch("/api/facturas/:id/pago", requireAuth(["direccion", "contabilidad"]), 
     console.error('[facturas] pago individual:',e.message);
     res.status(500).json({ok:false,error:"No se pudo actualizar el pago"});
   }
+});
+
+// Dirección puede registrar la regla cotejada con el original sin atribuir una
+// fecha ni un medio a un pago histórico que no conserva ese dato.
+app.patch("/api/facturas/:id/pago-direccion", requireAuth(["direccion"]), async(req,res,next)=>{
+  const id=Number(req.params.id), b=req.body||{};
+  if(!Number.isSafeInteger(id)||id<1||b.originalConfirmado!==true||!b.fecha||!b.numero)
+    return res.status(400).json({ok:false,error:"Identifica y coteja el original antes de aplicar la decisión."});
+  try {
+    const guardado=await transaccionPaginas(async db=>{
+      const f=await db.get(`SELECT f.* FROM facturas f WHERE id=? AND NOT ${RESERVADA_CONCILIACION} FOR UPDATE`,[id]);
+      if(!f||!puedeAccederLocal(req,f.local)||!f.drive_url||f.fecha!==b.fecha||f.numero_factura!==b.numero||
+          !['factura','ticket','albaran'].includes(f.tipo)||['duda','duplicado'].includes(f.dup_estado)||!(Number(f.total)>0))
+        throw Object.assign(Error("La compra o el original han cambiado."),{status:409});
+      if(f.pago_origen==='banco'||f.pago_medio==='tarjeta'||(f.pago_origen==='manual'&&f.pago_justificante))
+        throw Object.assign(Error("La compra ya tiene un pago registrado que hay que conservar."),{status:409});
+      let cambios;
+      if(f.fecha < "2026-11-01") {
+        const medio=b.medio===undefined?f.pago_medio:b.medio;
+        const impresa=typeof b.formaImpresa==='string'?b.formaImpresa.trim().slice(0,160):'';
+        if(medio!=null&&!['efectivo','banco'].includes(medio))throw Object.assign(Error("Medio inválido."),{status:400});
+        const nota=impresa&&medio?"Forma de pago impresa: "+impresa+" · aplicada: "+medio+" por decisión de dirección 01/12/2026"
+          :"Pago anterior a noviembre de 2026 declarado por Dirección el 01/12/2026.";
+        cambios={pagado:1,fecha_pago:f.fecha_pago,pago_medio:medio,pago_origen:"declaracion_direccion",pago_revision:null,pago_nota:nota};
+      } else {
+        const regla=reglaPagoDireccion(f);
+        const tipo=f.tipo==='albaran'&&f.albaran_pago_directo&&!f.conciliado_con?'factura':f.tipo;
+        if(!regla || regla.medio==='banco'&&!Object.hasOwn(b,'vencimientoImpreso') ||
+           b.vencimientoImpreso!=null&&!vencimientoManualValido(b.vencimientoImpreso))
+          throw Object.assign(Error("Indica el vencimiento que figura en el original, o confirma su ausencia."),{status:400});
+        const pago=pagoDireccionAlta({...f,tipo},regla,{impreso:b.formaImpresa,vencimiento:b.vencimientoImpreso});
+        if(!pago||regla.medio==='banco'&&Number(f.pagado)&&f.fecha_pago &&
+            !['regla_contado_titular','empresa'].includes(f.pago_origen))
+          throw Object.assign(Error("La regla no permite cambiar el pago de esta compra."),{status:409});
+        cambios={pagado:pago.pagado,fecha_pago:pago.fecha_pago,pago_medio:regla.medio,pago_origen:"regla_direccion_20261201",
+          pago_revision:null,pago_nota:pago.nota,vencimiento:pago.vencimiento,vencimiento_origen:pago.origen,pago_automatico:0};
+      }
+      const cols=Object.keys(cambios), valores=cols.map(k=>cambios[k]);
+      await db.run(`UPDATE facturas SET ${cols.map(k=>k+'=?').join(',')},sheet_synced=0 WHERE id=?`,[...valores,id]);
+      await db.run("INSERT INTO fic_auditoria(entidad,entidad_id,accion,local,autor,detalle,creado_en) VALUES(?,?,?,?,?,?,?)",
+        ["facturas",id,"pago_direccion_20261201",f.local,req.user.username||req.user.nombre,
+        JSON.stringify({original:f.drive_url,antes:Object.fromEntries(cols.map(k=>[k,f[k]])),despues:cambios}),isoConOffset(Date.now())]);
+      return cambios;
+    });
+    res.json({ok:true,data:guardado});
+  }catch(e){if(e.status||e.code==="P3001")return res.status(e.status||409).json({ok:false,error:e.message});next(e);}
 });
 
 /**
@@ -6843,7 +6893,7 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
     const filas=[];
     for(const f of documentos) {
       if(f.reservada) continue;
-      const c=reglaPagoEnLista(reglas,f.proveedor,f.empresa);
+      const c=condicionesPagoDireccion(reglaPagoDireccion(f)) || reglaPagoEnLista(reglas,f.proveedor,f.empresa);
       f.periodo=periodoPago(f);
       f.prov_clave=claveProveedor(f.proveedor);
       f.recibo=c?.modo==="mensual";
@@ -6950,7 +7000,7 @@ app.put("/api/facturas/proveedor-pago", requireAuth(["direccion", "contabilidad"
     // «Grau Distribucions»), así que se traen las candidatas y se criban aquí. Una consulta,
     // no una por factura.
     const candidatas = await dbAll(
-      `SELECT id, fecha, proveedor, empresa, creado_en, periodo_facturado, periodo_origen FROM facturas
+      `SELECT id, fecha, proveedor, empresa, local, nif, creado_en, periodo_facturado, periodo_origen FROM facturas
         WHERE COALESCE(pagado,0) = 0 AND pago_revision IS NULL AND COALESCE(tipo,'')='factura'
           AND COALESCE(vencimiento_origen,'') NOT IN ('factura','manual','documento')
           AND proveedor IS NOT NULL AND proveedor <> ''`, []);
@@ -6966,7 +7016,7 @@ app.put("/api/facturas/proveedor-pago", requireAuth(["direccion", "contabilidad"
 
     let tocadas = 0;
     for (const f of candidatas) {
-      if (claveProveedor(f.proveedor) !== clave) continue;
+      if (claveProveedor(f.proveedor) !== clave || reglaPagoDireccion(f)) continue;
       const c=await condDe(f.empresa);
       const v=planPagoEmpresa({...f,tipo:'factura'},c?[{...c,prov_clave:clave,empresa:f.empresa}]:[]);
       await dbRun(`UPDATE facturas SET vencimiento=?,vencimiento_origen=?,pago_automatico=?

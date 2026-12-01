@@ -68,7 +68,7 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
     const localesVisibles = configs.filter(c=>puedeAccederLocal(req,c.local) && (!args.length || args[0].includes(c.local)));
     const empresas = [...new Set(localesVisibles.map(c=>c.empresa).filter(Boolean))];
     const bancos = puedeVerBancos(req) && (!args.length || empresas.length)
-      ? await alertasCoberturaBancaria(dbAll,mes,fecha,args.length?empresas:[]) : [];
+      ? await alertasCoberturaBancaria(dbAll,mes,fecha,args.length?empresas:[],{acumular:mes===fecha.slice(0,7)}) : [];
     return {mes,hoy:fecha,recurrentes:previsionesRecurrentes(plantillas.filter(p=>accesible(req,p)),docs.filter(d=>accesible(req,d)),mes,fecha),
       locales:localesVisibles,
       destinos:configs.some(c=>esOficina(c)&&puedeAccederLocal(req,c.local))?destinos(configs):[],

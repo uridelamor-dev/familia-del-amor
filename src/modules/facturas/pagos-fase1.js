@@ -5,6 +5,7 @@ ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_medio TEXT;
 ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_justificante TEXT;
 ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_registrado_por TEXT;
 ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_revision TEXT;
+ALTER TABLE facturas ADD COLUMN IF NOT EXISTS pago_nota TEXT;
 ALTER TABLE facturas ADD COLUMN IF NOT EXISTS albaran_pago_directo BOOLEAN NOT NULL DEFAULT FALSE;
 `;
 
@@ -27,7 +28,7 @@ export function documentoDePago(f) {
 }
 
 export function cargoPrevisible(f, condiciones) {
-  if (!documentoDePago(f) || f.pago_revision || Number(f.pagado) || !(Number(f.total) > 0)) return false;
+  if (condiciones?.modo==='efectivo' || !documentoDePago(f) || f.pago_revision || Number(f.pagado) || !(Number(f.total) > 0)) return false;
   // Al contado con vencimiento particular distinto conserva su condición individual.
   const contado = condiciones?.modo === 'dias' && condiciones.dias != null && Number(condiciones.dias) === 0;
   return !contado || Boolean(f.vencimiento && f.fecha && f.vencimiento !== f.fecha);

@@ -3,7 +3,7 @@ import {localesDe} from '../usuarios/locales.js';
 import {randomUUID} from 'node:crypto';
 import {leerCSV,normalizarExtracto,hash,propuestas,gruposRecibo,grupoElegido,normalizarBusqueda,categorias} from './importacion.js';
 import {instanteMadrid} from '../horarios/tiempo.js';
-import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto,INICIO_HISTORIAL} from './cobertura.js';
+import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto} from './cobertura.js';
 export const BANCOS_SCHEMA=`
 CREATE TABLE IF NOT EXISTS banco_cuentas(id SERIAL PRIMARY KEY,nombre TEXT NOT NULL,empresa TEXT NOT NULL,banco TEXT NOT NULL,ultimos4 TEXT NOT NULL,moneda TEXT NOT NULL DEFAULT 'EUR',mapa JSONB,creado_por TEXT,creado_en TIMESTAMPTZ DEFAULT now(),UNIQUE(empresa,banco,ultimos4));
 CREATE TABLE IF NOT EXISTS banco_importaciones(id UUID PRIMARY KEY,cuenta_id INTEGER NOT NULL REFERENCES banco_cuentas(id),mes TEXT NOT NULL,archivo TEXT NOT NULL,contenido TEXT NOT NULL,hash TEXT NOT NULL,mapa JSONB NOT NULL,estado TEXT NOT NULL DEFAULT 'borrador',nuevos INTEGER DEFAULT 0,duplicados INTEGER DEFAULT 0,completo BOOLEAN NOT NULL DEFAULT false,autor TEXT,creado_en TIMESTAMPTZ DEFAULT now(),confirmado_en TIMESTAMPTZ);
@@ -154,8 +154,8 @@ export function registrarBancos(app,{pool,auth}) {
     WHERE cuenta_id=$1 AND estado IN ('confirmada','anulada') AND
       (mes=$2 OR periodo_inicio<=$3::date AND periodo_fin>=$4::date) ORDER BY confirmado_en DESC`,[cuenta,mes,finMesExtracto(mes),desde])).rows;
   const periodos=(await pool.query(`SELECT periodo_inicio::text AS desde,periodo_fin::text AS hasta
-    FROM banco_importaciones WHERE cuenta_id=$1 AND estado='confirmada' AND periodo_fin>=$2::date`,
-  [cuenta,INICIO_HISTORIAL])).rows;
+    FROM banco_importaciones WHERE cuenta_id=$1 AND estado='confirmada' AND periodo_fin>=$2::date AND periodo_inicio<=$3::date`,
+  [cuenta,desde,finMesExtracto(mes)])).rows;
   const hoy=instanteMadrid(new Date()).fecha;
   return {data,importaciones,cobertura:coberturaExtractos(periodos,desde,[finMesExtracto(mes),hoy].sort()[0])};
  }));

@@ -9895,7 +9895,7 @@ function facPillPago(f) {
   const e = f.estado_pago || { estado: f.pagado ? "pagada" : "sin_fecha", texto: f.pagado ? "Pagada" : "Pendiente" };
   const clase = PILL_PAGO[e.estado] ?? "";
   const titulo = e.pista || (f.vencimiento ? `Vence el ${f.vencimiento}` : "");
-  return `<span class="pill ${clase}"${titulo ? ` title="${esc(titulo)}"` : ""}>${esc(e.texto)}</span>`;
+  return `<span class="pill ${clase}"${titulo ? ` title="${esc(titulo)}"` : ""}>${esc(Number(f.pagado)&&f.pago_medio==="efectivo"?"Pagada en efectivo":e.texto)}</span>`;
 }
 
 /**
@@ -10609,6 +10609,7 @@ function facFicha(id, documento = null) {
     ${f.revisar&&f.revisar!=='[]'?'<p><label><input type="checkbox" id="ficConfirmarAvisos"> Aceptar como correcto: he comprobado estos avisos con el original</label></p><p class="mut">Estos avisos quedarán resueltos para esta factura. Si cambian sus datos, se comprobarán de nuevo. El IVA y las líneas pendientes se revisan por separado.</p>':''}
     <details class="fac-review-options"><summary>Opciones para próximas compras</summary><p><label><input type="checkbox" id="ficRecordarLocal"> Recordar este local para próximas facturas de este CIF y esta empresa</label></p><p class="mut">Solo si todas las compras de este proveedor para esa empresa deben ir al mismo local. Puedes cambiar la regla en «Reglas aprendidas».</p></details><p id="ficGuardarEstado" class="fac-save-state" role="status" aria-live="polite">Los datos generales se guardan con «Guardar cambios». Las líneas se guardan al salir de cada campo.</p>
     ${f.pago_revision?`<p class="fic-nota">${esc(f.pago_revision)}</p>`:""}
+    ${f.pago_nota?`<p class="fic-nota">${esc(f.pago_nota)}</p>`:""}
     ${f.pago_justificante?`<p class="fic-nota">Pago ${esc(f.pago_medio||"")} · ${esc(f.fecha_pago||"")} · ${esc(f.pago_justificante)}${f.pago_registrado_por?` · ${esc(f.pago_registrado_por)}`:""}</p>`:""}
     ${f.tipo==="albaran"?'<button class="btn sm" id="ficIncidencia">Registrar incidencia de entrega</button>':""}
     ${oficina&&["factura","ticket",null].includes(f.tipo)?'<button class="btn sm" id="ficRepercutir">Repartir compra de Oficina</button>':""}
