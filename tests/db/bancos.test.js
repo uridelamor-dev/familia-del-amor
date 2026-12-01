@@ -11,7 +11,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  await db.raw(BANCOS_RECIBOS_SCHEMA);
  await db.raw("CREATE TABLE facturas_recepciones (id int,resultado jsonb,hash text)");
  await db.raw("CREATE TABLE facturas_repercusiones (compra_id int,reparto jsonb)");
- await db.raw("CREATE TABLE facturas_recurrentes (proveedor text,nif text,dia int,cuenta text,centimos bigint,empresa text,desde text,hasta text)");
+ await db.raw("CREATE TABLE facturas_recurrentes (proveedor text,nif text,dia int,cuenta text,centimos bigint,empresa text,local text,desde text,hasta text)");
  await db.raw('CREATE TABLE facturas_locales(local TEXT,empresa TEXT)');
  await db.raw("INSERT INTO facturas_locales VALUES('Girona','Empresa A'),('Lloret','Empresa B')");
  await db.raw('CREATE TABLE facturas(id SERIAL PRIMARY KEY,empresa TEXT,proveedor TEXT,nif TEXT,numero_factura TEXT,total NUMERIC,fecha TEXT,tipo TEXT,dup_estado TEXT,dup_de INTEGER,pagado INTEGER DEFAULT 0,fecha_pago TEXT,pago_origen TEXT,pago_automatico INTEGER DEFAULT 0)');
@@ -246,6 +246,19 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const editada=(await reglasRevision()).data.find(r=>r.clave===regla);
  assert.equal(editada.estado,'sombra');assert.equal(editada.racha,0);assert.equal(editada.puede_activar,false);
  assert.equal((await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-03'})).data.find(m=>m.id===auto.movimiento).sugerencia.categoria,'Ingreso de efectivo');
+ const recurrente=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
+  desde:'2027-04-01',hasta:'2027-04-30',texto:'Fecha;Concepto;Importe\n08/04/2027;GRENKE;-25,00'});
+ assert.equal((await call('POST','/confirmar',{id:recurrente.id})).nuevos,1);
+ const cargoFijo=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-04'})).data[0];
+ const verFijo=()=>call('GET','/propuestas/:id',{}, {},{id:cargoFijo.id});
+ assert.equal(cargoFijo.tipo_fijo,'fijo');
+ assert.deepEqual((await verFijo()).fijo.facturas,[]);
+ await db.raw(`INSERT INTO facturas(id,empresa,proveedor,numero_factura,total,fecha,tipo,periodo_facturado,pagado,pago_origen)
+  VALUES (79,'Empresa A','Grenke S.L.','G-202704',25,'2027-05-04','factura','2027-04',1,'banco')`);
+ const pagada=(await verFijo()).fijo.facturas[0];
+ assert.equal(pagada.id,79);
+ assert.equal(pagada.pagado,1);
+ assert.equal(pagada.disponible,false);
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);

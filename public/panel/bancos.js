@@ -725,7 +725,7 @@ async function banRevisar(m){
   return;
  }
  if(m.traspaso_con){
-  box.innerHTML=`<p>Traspaso enlazado con el movimiento #${esc(m.traspaso_con)}.</p><button class="btn" id="banDesenlazar">Desvincular traspaso</button>`;
+  box.innerHTML=`<p>Traspaso enlazado con el movimiento #${esc(m.traspaso_con)}.</p>${m.pareja?banParejaHtml(m.pareja):''}<button class="btn" id="banDesenlazar">Desvincular traspaso</button>`;
   box.querySelector('#banDesenlazar').onclick=async()=>{
    if(await confirmModal('¿Desvincular ambos movimientos? Volverán a quedar por revisar.'))
     await accion('traspasos',{id:m.id,opuesto:m.traspaso_con,desvincular:true});
@@ -803,8 +803,8 @@ async function banRevisar(m){
    fijo.innerHTML=`<h3>${esc(datos.proveedor)} · ${datos.tipo==='variable'?'Importe variable':datos.tipo==='fijo'?'Importe fijo':'Importe por comprobar'}</h3>
     ${datos.facturas.length?datos.facturas.map(f=>{
      const diferencia=Math.abs(Number(m.importe))-Math.round(Number(f.total)*100);
-     return `<div class="row"><span class="grow">${verFicha(f.id)} · ${banEuro(Math.round(Number(f.total)*100))}${Number(f.pagado)?' · Ya pagada':` · Diferencia ${banEuro(diferencia)}`}</span>
-     ${!Number(f.pagado)&&!diferencia?`<button class="btn sm" data-fijo-factura="${Number(f.id)}">Usar esta factura</button>`:''}</div>`;
+     return `<div class="row"><span class="grow">${verFicha(f.id)} · ${banEuro(Math.round(Number(f.total)*100))}${Number(f.pagado)?' · Ya pagada':!f.disponible?' · Requiere revisión':` · Diferencia ${banEuro(diferencia)}`}</span>
+     ${!Number(f.pagado)&&f.disponible&&!diferencia?`<button class="btn sm" data-fijo-factura="${Number(f.id)}">Usar esta factura</button>`:''}</div>`;
     }).join(''):`<p>Falta la factura del mes. ${datos.plantilla?'Ya hay un gasto recurrente configurado en Seguimiento.':'Puedes crear una plantilla para verla en Seguimiento.'}</p>
     ${datos.plantilla?'':'<button class="btn sm" id="banNuevoRecurrente">Crear gasto recurrente</button>'}`}`;
    for(const b of fijo.querySelectorAll('[data-fijo-factura]'))b.onclick=async()=>{

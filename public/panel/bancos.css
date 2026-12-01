@@ -15,6 +15,6 @@
 .proveedor-pago-local { margin: 0 0 20px; }
 .proveedor-pago-local th { text-align: left; }
 .proveedor-pago-local select { width: 100%; }
-.proveedor-pago-local .pago-local-pendiente{border-color:#b5842b;color:var(--ink);background:#dca64024}
+.proveedor-pago-local .pago-local-pendiente{outline:1px solid #b5842b;outline-offset:-1px}
 .proveedor-pago-local input:not([hidden]) { display: block; width: 6rem; margin-top: 6px; }
 .proveedor-pago-local details { margin-top: 10px; }

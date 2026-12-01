@@ -7,6 +7,7 @@ import {instanteMadrid} from '../horarios/tiempo.js';
 import {CLASIFICACION_SCHEMA,categoriasMovimiento,conLocal,conPeriodo,criterioRegla,gastos,
  modelos,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,tipoFijo,datosNomina} from './clasificacion.js';
 import {canonizarLocal} from '../facturas/local-canonico.js';
+import {periodoPago} from '../facturas/pago-empresa.js';
 import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 
 import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto} from './cobertura.js';
@@ -520,13 +521,17 @@ export function registrarBancos(app,{pool,auth}) {
   const fijo=proveedorFijo(m);
   if(fijo){
    const mes=m.fecha.slice(0,7);
-   const {rows}=await pool.query(`SELECT f.id,f.nif,f.local,f.proveedor,f.fecha,f.numero_factura,f.total,f.pagado
+   const {rows}=await pool.query(`SELECT f.*,
+    (${FACTURA_CONCILIABLE} AND ${NO_DESCARTADA('$3')}) AS disponible
     FROM facturas f WHERE f.empresa=$1 AND f.tipo='factura' AND f.total>0
-    AND COALESCE(NULLIF(f.periodo_facturado,''),left(f.fecha,7))=$2
-    AND ${FACTURA_CONCILIABLE} AND ${NO_DESCARTADA('$3')} ORDER BY f.fecha DESC,f.id DESC`,[m.empresa,mes,m.id]);
-   const facturas=rows.filter(f=>proveedorEnConcepto(m,f));
-   const {rows:plantillas}=await pool.query(`SELECT proveedor,nif,local FROM facturas_recurrentes
-    WHERE empresa=$1 AND desde<=$2 AND (hasta IS NULL OR hasta>$2)`,[m.empresa,mes]);
+    AND (f.periodo_facturado=$2 OR f.fecha>=($2||'-01') AND f.fecha<(($2||'-01')::date+interval '2 months')::date::text)
+    AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado') AND NOT ${RESERVADA}
+    ORDER BY f.fecha DESC,f.id DESC`,[m.empresa,mes,m.id]);
+   const facturas=rows.filter(f=>periodoPago(f).mes===mes&&proveedorEnConcepto(m,f))
+    .map(({id,local,fecha,numero_factura,total,pagado,disponible})=>({id,local,fecha,numero_factura,total,pagado,disponible}));
+   const {rows:plantillas}=await pool.query(`SELECT proveedor,nif FROM facturas_recurrentes
+    WHERE empresa=$1 AND desde<=$2 AND (hasta IS NULL OR hasta>$2)
+    AND ($3::text IS NULL OR local=$3)`,[m.empresa,mes,m.clasificacion_local]);
    return {fijo:{proveedor:fijo,tipo:tipoFijo(fijo),facturas,
     plantilla:plantillas.some(p=>proveedorEnConcepto(m,p))},buscar:false};
   }
