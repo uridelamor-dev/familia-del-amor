@@ -5,7 +5,7 @@ import { leerTextoNominas } from '../../src/modules/rrhh/nominas-pdf.js';
 import { proponerPagosNomina } from '../../src/modules/rrhh/nominas-banco.js';
 import { permisoNominas, registrarAnalisisNominas, resumenNominasVisible } from '../../src/modules/rrhh/nominas-panel.js';
 import { cotejarObligacion, leerDetalleRemesaCSV, leerDetalleRemesaPDF, leerDetalleNorma3414 } from '../../src/modules/rrhh/nominas-remesas.js';
-import { correspondeNominas, remitenteNominasAutenticado } from '../../src/modules/rrhh/nominas-entrada.js';
+import { correspondeNominas } from '../../src/modules/rrhh/nominas-entrada.js';
 
 const reciboA = `197 004
 EMPRESA                            TRABAJADOR
@@ -125,13 +125,10 @@ test('comprueba permisos actuales antes de aceptar el PDF', async () => {
   assert.equal(cuerpo.ok,false);
 });
 
-test('distingue nóminas reconocidas por el contenido, y para el correo requiere dominio autenticado', async()=>{
+test('distingue por el contenido y retiene un PDF con nombre de nómina aunque el texto sea desconocido', async()=>{
   assert.equal(await correspondeNominas({nombre:'archivo.pdf',pdf:Buffer.from('%PDF-')},async()=>[reciboA]),true);
   assert.equal(await correspondeNominas({nombre:'Factura.pdf',pdf:Buffer.from('%PDF-')},async()=>['Factura ordinaria']),false);
-  const cabeceras=[{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=gestoria.example'}];
-  assert.equal(remitenteNominasAutenticado(cabeceras,'rrhh@gestoria.example'),true);
-  assert.equal(remitenteNominasAutenticado(cabeceras,'rrhh@otro.example'),false);
-  assert.equal(remitenteNominasAutenticado([{...cabeceras[0],value:'mx.google.com; dmarc=fail header.from=gestoria.example'}],'rrhh@gestoria.example'),false);
+  assert.equal(await correspondeNominas({nombre:'NOMINES.pdf',pdf:Buffer.from('%PDF-')},async()=>['desconocido']),true);
 });
 
 test('un cuadre exige importes reales y conserva la diferencia de la obligación',()=>{

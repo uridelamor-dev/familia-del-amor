@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS nominas_archivo (
   canal TEXT NOT NULL CHECK (canal IN ('manual','email','whatsapp')),
   actor TEXT NOT NULL, creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE nominas_archivo ADD COLUMN IF NOT EXISTS revision TEXT;
 CREATE TABLE IF NOT EXISTS nominas_control (
   fiscal TEXT NOT NULL, periodo TEXT NOT NULL,
   cerrado_en TIMESTAMPTZ, actor TEXT, PRIMARY KEY(fiscal,periodo)
@@ -91,10 +92,10 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
     } finally { db.release(); }
   }
   async function leerArchivo(db) {
-    const {rows} = await db.query('SELECT id,huella,versiones FROM nominas_archivo ORDER BY id');
+    const {rows} = await db.query('SELECT id,huella,versiones,revision FROM nominas_archivo ORDER BY id');
     const elegidos=(await db.query('SELECT identidad,archivo_id FROM nominas_version_elegida')).rows;
     const elecciones=new Map(elegidos.map(f=>[f.identidad,String(f.archivo_id)]));
-    return rows.map(f=>({id:f.id,elecciones,...JSON.parse(descifrar(f.versiones,'lectura:'+f.huella).toString())}));
+    return rows.map(f=>({id:f.id,revision:f.revision,elecciones,...JSON.parse(descifrar(f.versiones,'lectura:'+f.huella).toString())}));
   }
   async function conCuadre(db,resultado) {
     if(!movimientosCuadre || !resultado.resultados.length)return resultado;
@@ -125,7 +126,7 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
   }
   function estado(archivos) {
     const vistos = new Set(), seleccionados = new Map(), variantes = new Map();
-    for(const archivo of archivos){
+    for(const archivo of archivos.filter(a=>!a.revision||a.revision==='mes_nuevo')){
       const porIdentidad = new Map();
       for (const doc of archivo.documentos) {
         const k=identidad(doc);
@@ -147,12 +148,29 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       }
     }
     const resultado=cotejarNominas([{documentos:[...seleccionados.values()].flat(),avisos:[]}],{mesActual:hoy().slice(0,7)});
+    const motivos={
+      documento:'Formato de nómina o titular sin verificar.',
+      cerrado:'El mes está cerrado. Dirección debe reabrirlo antes de incorporar este PDF.',
+      antiguo:'Documento de hace más de tres meses. Dirección debe revisar el periodo.',
+      mes_nuevo:'Primera documentación del mes. Dirección debe revisar el periodo.',
+    };
+    const pendientes=archivos.filter(a=>a.revision).map(a=>({
+      id:a.id,motivo:motivos[a.revision],
+      periodos:[...new Set(a.documentos.map(d=>d.periodo))],
+      admitePeriodo:a.revision!=='documento',
+    }));
+    for(const archivo of archivos.filter(a=>a.revision==='mes_nuevo')){
+      for(const grupo of resultado.resultados){
+        if(archivo.documentos.some(d=>d.fiscal===grupo.fiscal&&d.periodo===grupo.periodo)&&!grupo.avisos.includes(motivos.mes_nuevo))
+          grupo.avisos.push(motivos.mes_nuevo);
+      }
+    }
     for(const d of variantes.values()){
       const grupo=resultado.resultados.find(x=>x.fiscal===d.fiscal&&x.periodo===d.periodo);
       if(grupo&&!grupo.avisos.includes('Hay una versión alternativa pendiente de revisar.'))
         grupo.avisos.push('Hay una versión alternativa pendiente de revisar.');
     }
-    return resultado;
+    return {...resultado,pendientes};
   }
   async function agregar(archivos, { actor, canal }) {
     if (!archivos.length || archivos.length>10 || archivos.reduce((s,a)=>s+a.pdf.length,0)>50*1024*1024)
@@ -162,16 +180,23 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       const digest=huella('archivo',archivo.pdf);
       const existente=await pool.query('SELECT id FROM nominas_archivo WHERE huella=$1',[digest]);
       if(existente.rowCount){entradas.push({indice,digest});continue;}
-      const paginas=await leer(archivo.pdf);
-      const lectura=leerNominas(paginas,archivo.nombre);
+      if(!Buffer.isBuffer(archivo.pdf)||archivo.pdf.length>20*1024*1024||archivo.pdf.subarray(0,5).toString()!=='%PDF-')
+        throw error('Selecciona un PDF de hasta 20 MB.');
+      const lectura=await leer(archivo.pdf).then(paginas=>leerNominas(paginas,archivo.nombre)).catch(()=>
+        ({documentos:[],avisos:[{motivo:'No se pudo interpretar el PDF de nómina.'}]}));
       entradas.push({indice,digest,lectura,pdf:archivo.pdf});
     }
     return transaccion(async db=>{
       const avisos=[], nuevos=[];
+      const anteriores=await leerArchivo(db);
+      const paginasVistas=new Set(anteriores.flatMap(a=>a.documentos.map(d=>d.huella)));
+      const conocidos=new Set(anteriores.filter(a=>!a.revision).flatMap(a=>a.documentos.map(d=>d.fiscal+':'+d.periodo)));
       for (const {indice,digest,lectura,pdf} of entradas) {
         if(!lectura) {avisos.push({archivo:indice+1,motivo:'PDF ya archivado. No se ha duplicado.'});continue;}
         avisos.push(...lectura.avisos.map(v=>({...v,archivo:indice+1})));
-        if(!lectura.documentos.length || lectura.avisos.length)continue;
+        if(!lectura.avisos.length&&lectura.documentos.length&&lectura.documentos.every(d=>paginasVistas.has(d.huella))){
+          avisos.push({archivo:indice+1,motivo:'PDF ya archivado. No se ha duplicado.'});continue;
+        }
         const grupos=new Set(lectura.documentos.map(d=>d.fiscal+':'+d.periodo));
         let cerrado=false;
         for(const grupo of grupos){
@@ -179,21 +204,33 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
           const control=await db.query('SELECT cerrado_en FROM nominas_control WHERE fiscal=$1 AND periodo=$2',[fiscal,periodo]);
           if(control.rows[0]?.cerrado_en)cerrado=true;
         }
-        if(cerrado){avisos.push({archivo:indice+1,motivo:'El envío incluye un mes cerrado. Dirección debe reabrirlo antes de archivarlo.'});continue;}
-        if(lectura.documentos.some(d=>ordenMes(hoy())-ordenMes(d.periodo)>3)){
-          avisos.push({archivo:indice+1,motivo:'El documento es de hace más de tres meses. Queda pendiente de la revisión de Dirección.'});
-          continue;
-        }
-        const r=await db.query(`INSERT INTO nominas_archivo(huella,versiones,original,canal,actor)
-          VALUES($1,$2,$3,$4,$5) ON CONFLICT(huella) DO NOTHING RETURNING id`,
-        [digest,cifrar(Buffer.from(JSON.stringify(lectura)),'lectura:'+digest),cifrar(pdf,'original:'+digest),canal,actor]);
+        const revision=!lectura.documentos.length||lectura.avisos.length?'documento':cerrado?'cerrado':
+          lectura.documentos.some(d=>ordenMes(hoy())-ordenMes(d.periodo)>3)?'antiguo':
+          [...grupos].some(g=>!conocidos.has(g))?'mes_nuevo':null;
+        const r=await db.query(`INSERT INTO nominas_archivo(huella,versiones,original,canal,actor,revision)
+          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(huella) DO NOTHING RETURNING id`,
+        [digest,cifrar(Buffer.from(JSON.stringify(lectura)),'lectura:'+digest),cifrar(pdf,'original:'+digest),canal,actor,revision]);
         if(!r.rowCount){avisos.push({archivo:indice+1,motivo:'PDF ya archivado. No se ha duplicado.'});continue;}
+        lectura.documentos.forEach(d=>paginasVistas.add(d.huella));
         nuevos.push(r.rows[0].id);
         await registrar(db,actor,'subida:'+canal,String(r.rows[0].id));
       }
       const lecturaEnvio=cotejarNominas(entradas.filter(e=>e.lectura).map(e=>({...e.lectura,avisos:[]})));
       const resultado=estado(await leerArchivo(db));
       return {...await conCuadre(db,resultado), avisos:[...lecturaEnvio.avisos,...avisos], nuevos};
+    });
+  }
+  async function aceptarPeriodo(id,actor) {
+    if(!/^\d{1,15}$/.test(String(id)))throw error('Selecciona un documento pendiente.');
+    return transaccion(async db=>{
+      const archivo=(await leerArchivo(db)).find(a=>String(a.id)===String(id));
+      if(!archivo?.revision||archivo.revision==='documento')throw error('Este PDF requiere comprobar el original o el titular.',409);
+      for(const doc of archivo.documentos){
+        const control=await db.query('SELECT cerrado_en FROM nominas_control WHERE fiscal=$1 AND periodo=$2',[doc.fiscal,doc.periodo]);
+        if(control.rows[0]?.cerrado_en)throw error('Dirección debe reabrir el mes.',409);
+      }
+      await db.query('UPDATE nominas_archivo SET revision=NULL WHERE id=$1',[id]);
+      await registrar(db,actor,'periodo verificado',String(id));
     });
   }
   async function listar(actor) {
@@ -268,7 +305,7 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,'IBAN aprobado',persona);
     });
   }
-  async function revisarRemesa({fiscal,periodo,movimiento,csv,formato,original},actor) {
+  async function revisarRemesa({fiscal,empresa,periodo,movimiento,csv,formato,original},actor) {
     if(!validoMes(periodo)||!/^\d{1,15}$/.test(String(movimiento)))throw error('Indica el mes y el identificador de Bancos.');
     let filas;
     try {
@@ -281,8 +318,9 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       }else filas=leerDetalleRemesaCSV(csv);
     } catch(e) { throw error(e.message); }
     return transaccion(async db=>{
-      const grupo=estado(await leerArchivo(db)).resultados.find(r=>r.fiscal===fiscal&&r.periodo===periodo);
+      const grupo=estado(await leerArchivo(db)).resultados.find(r=>(fiscal?r.fiscal===fiscal:r.empresa===empresa)&&r.periodo===periodo);
       if(!grupo?.recibos.length)throw error('Primero añade los recibos de esa empresa y mes.');
+      fiscal=grupo.fiscal;
       const cargo=await resolverCargo?.(db,movimiento,grupo.empresa,periodo);
       if(!Number.isSafeInteger(cargo)||cargo<=0)throw error('El cargo de remesa no coincide con la empresa o el periodo.');
       const control=await db.query('SELECT cerrado_en FROM nominas_control WHERE fiscal=$1 AND periodo=$2',[fiscal,periodo]);
@@ -321,5 +359,5 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,cerrar?'cierre de mes':'reapertura',fiscal+':'+periodo);
     });
   }
-  return {agregar,listar,ficha,original,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa};
+  return {agregar,listar,ficha,original,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo};
 }

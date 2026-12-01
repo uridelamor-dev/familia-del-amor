@@ -39,7 +39,7 @@ import { FIRMAS_PANEL_SCHEMA, registrarFirmasPanel } from './src/modules/rrhh/fi
 import { MASIVOS_SCHEMA, registrarDocumentosMasivos } from './src/modules/rrhh/documentos-masivos.js';
 import { registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
 import { crearArchivoNominas, NOMINAS_SCHEMA } from './src/modules/rrhh/nominas-archivo.js';
-import { correspondeNominas, remitenteNominasAutenticado } from './src/modules/rrhh/nominas-entrada.js';
+import { correspondeNominas } from './src/modules/rrhh/nominas-entrada.js';
 import { registrarCalendarioCumpleanos } from './src/modules/rrhh/calendario-cumpleanos.js';
 import { IDENTIDAD_SCHEMA, registrarIdentidad, adjuntarIdentidad, idsIdentidad } from './src/modules/rrhh/documentos-identidad.js';
 import { registrarDirecciones } from './src/modules/rrhh/direcciones.js';
@@ -2847,6 +2847,7 @@ async function pollGmail({ dias = GM_DIAS } = {}) {
       }
 
       let procesados = 0, fallosRecepcion = 0;
+      const pdfNominas=[];
       for (const parte of adjuntos) {
         const rechazoOrigen = `gmail:${msgId}:${parte.partId || parte.body.attachmentId || parte.filename}`;
         if(await dbGet('SELECT id FROM facturas_recepciones WHERE clave=?',[claveRechazo(rechazoOrigen)])) continue;
@@ -2865,14 +2866,12 @@ async function pollGmail({ dias = GM_DIAS } = {}) {
           const buffer = Buffer.from(attData.data.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 
           if (parte.mimeType === 'application/pdf' && await correspondeNominas({nombre:parte.filename,pdf:buffer})) {
-            if (!archivoNominas || !remitentesNominas.has(senderEmail) || !remitenteNominasAutenticado(headers,senderEmail)) {
+            if (!archivoNominas) {
               // Se queda en el buzón. Nunca entra en Compras ni se devuelve al remitente.
               fallosRecepcion++;
               continue;
             }
-            const resultado=await archivoNominas.agregar([{nombre:parte.filename,pdf:buffer}],{actor:'email:'+senderEmail,canal:'email'});
-            if(resultado.nuevos.length || resultado.avisos.some(a=>a.motivo==='PDF ya archivado. No se ha duplicado.')) procesados++;
-            else fallosRecepcion++;
+            pdfNominas.push({nombre:parte.filename,pdf:buffer});
             continue;
           }
           if (localConocido) {
@@ -2905,6 +2904,12 @@ async function pollGmail({ dias = GM_DIAS } = {}) {
         }
       }
 
+      if(pdfNominas.length){
+        try {
+          await archivoNominas.agregar(pdfNominas,{actor:'email:'+senderEmail,canal:'email'});
+          procesados+=pdfNominas.length;
+        } catch { fallosRecepcion++; }
+      }
       if (fallosRecepcion) { erroresRecepcion += fallosRecepcion; continue; }
       await dbRun(
         "INSERT INTO facturas_emails_procesados (gmail_id, de_email, asunto, local, adjuntos_procesados) VALUES (?, ?, ?, ?, ?) ON CONFLICT(gmail_id) DO NOTHING",
@@ -5415,8 +5420,8 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
 // un módulo a alguien no tenía efecto hasta que volviera a entrar — y quien ya estaba dentro
 // seguía viéndolo todo. Es una consulta por carga de pantalla, no por petición.
 const perfilesNominas = {
-  direccion: (process.env.NOMINAS_DIRECCION || "").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
-  administracion: (process.env.NOMINAS_ADMINISTRACION || "").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
+  direccion: (process.env.NOMINAS_DIRECCION || "direccion,nerea").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
+  administracion: (process.env.NOMINAS_ADMINISTRACION || "silvia").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
 };
 const archivoNominas = crearArchivoNominas({pool,clave:process.env.NOMINAS_CLAVE_ARCHIVO,hoy:hoyISO,
  movimientosCuadre:async(db,empresas)=>{
@@ -5434,9 +5439,7 @@ const archivoNominas = crearArchivoNominas({pool,clave:process.env.NOMINAS_CLAVE
   return cargo?-Number(cargo.importe):null;
  },
 });
-const remitentesNominas = new Set((process.env.NOMINAS_REMITENTES||'').toLowerCase().split(',').map(d=>d.trim()).filter(Boolean));
 const grupoNominas = process.env.NOMINAS_WHATSAPP_GRUPO?.trim();
-const miembrosNominas = new Set((process.env.NOMINAS_WHATSAPP_MIEMBROS||'').split(',').map(d=>d.trim()).filter(Boolean));
 app.get("/api/auth/me", requireAuth(), async (req, res) => {
   try {
     const u = await dbGet("SELECT id, username, rol, nombre, local, modulos, locales_extra, pass_temporal, activo, fecha_baja FROM users WHERE id = ?", [req.user.id]);
@@ -27560,8 +27563,8 @@ const server = app.listen(PORT, async () => {
    * Conserva las pausas manuales. Una petición expresa de hablar con una persona
    * prevalece sobre una consulta automática anterior.
    */
-  setEntradaNominasGrupo(grupoNominas?{
-    grupo:grupoNominas,miembros:archivoNominas?miembrosNominas:new Set(),
+  setEntradaNominasGrupo(archivoNominas?{
+    grupo:grupoNominas,
     recibir:({remitente,buffer,nombre})=>archivoNominas.agregar([{nombre,pdf:buffer}],{actor:'whatsapp:'+remitente,canal:'whatsapp'}),
   }:null);
   setOnPausarIA(async (jid, { motivo, detalle = "", por = "sara" } = {}) => {
