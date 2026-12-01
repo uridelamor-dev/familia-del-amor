@@ -10,6 +10,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  await db.raw(BANCOS_SCHEMA);
  await db.raw(BANCOS_RECIBOS_SCHEMA);
  await db.raw("CREATE TABLE facturas_recepciones (id int,resultado jsonb,hash text)");
+ await db.raw("CREATE TABLE facturas_repercusiones (compra_id int,reparto jsonb)");
  await db.raw("CREATE TABLE facturas_recurrentes (proveedor text,nif text,dia int,cuenta text,centimos bigint,empresa text,desde text,hasta text)");
  await db.raw('CREATE TABLE facturas_locales(local TEXT,empresa TEXT)');
  await db.raw("INSERT INTO facturas_locales VALUES('Girona','Empresa A'),('Lloret','Empresa B')");
@@ -53,6 +54,8 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/desconciliar',{id:m.id})).code,200);
  assert.equal((await db.raw('SELECT pagado FROM facturas WHERE id=1')).rows[0].pagado,0);
  assert.equal((await call('POST','/clasificar',{id:m.id,categoria:'Transferencia entre cuentas'})).code,200);
+ assert.equal((await call('POST','/conciliar',{movimiento_id:m.id,factura_id:1})).code,409);
+ assert.equal((await call('POST','/clasificar',{id:m.id,categoria:'Por revisar'})).code,200);
  assert.equal((await call('POST','/conciliar',{movimiento_id:m.id,factura_id:1})).code,200);
  assert.equal((await call('POST','/anular-importacion',{id:p.id})).code,409);
  await db.raw("UPDATE facturas SET pago_origen='manual',fecha_pago='2026-10-05' WHERE id=1");
@@ -111,6 +114,71 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await db.get('SELECT vencimiento FROM facturas WHERE id=50')).vencimiento,'2027-01-15');
  assert.equal((await call('POST','/conciliar',{movimiento_id:lindamer.id,factura_ids:[54,55],manual:true})).code,200);
  assert.equal((await db.get('SELECT count(*)::int AS n FROM facturas WHERE id IN (54,55) AND pagado=1')).n,2);
+ const bancoCargos=(await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
+  desde:'2027-01-01',hasta:'2027-01-10',
+  texto:'Fecha;Concepto;Importe\n05/01/2027;COMISIONES DE SERVICIO INFORMACION SABADELL NEGOCIOS;-48,40\n06/01/2027;TRASPASO A OTRA CUENTA;-600,00\n07/01/2027;CONSIGEL CON12345;-31,00'}));
+ await db.raw(`INSERT INTO facturas(id,empresa,proveedor,numero_factura,total,fecha,tipo,pagado) VALUES
+  (57,'Empresa A','IDAX','A5379',48.4,'2026-03-28','factura',1),(58,'Empresa A','Proveedor','PR1123',48.4,'2026-12-01','factura',0)`);
+ assert.equal((await call('POST','/confirmar',{id:bancoCargos.id})).nuevos,3);
+ const enero=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'})).data;
+ const [comision,entreCuentas,descartar]=[4840,60000,3100].map(importe=>enero.find(m=>Number(m.importe)===-importe&&m.fecha>='2027-01-05'));
+ const propuestaComision=await call('GET','/propuestas/:id',{}, {},{id:comision.id});
+ assert.deepEqual(propuestaComision.data,[]);
+ assert.equal(propuestaComision.sugerencia.categoria,'Comisiones y gastos bancarios');
+ assert.equal((await call('POST','/clasificar',{id:comision.id,categoria:propuestaComision.sugerencia.categoria,regla:'COMISIONES DE SERVICIO'})).code,200);
+ assert.equal((await call('GET','/reglas')).data.length,1);
+ assert.equal((await call('POST','/descartar-propuesta',{id:descartar.id,factura_id:52})).code,200);
+ const filtros=await call('GET','/propuestas/:id',{},{},{id:descartar.id});
+ assert.deepEqual(filtros.data.map(f=>f.id),[53]);
+ assert.equal((await call('POST','/descartar-propuesta',{id:descartar.id,ninguna:true})).code,200);
+ assert.equal((await call('GET','/propuestas/:id',{},{},{id:descartar.id})).buscar,false);
+ const otra=await db.get("SELECT id FROM banco_cuentas WHERE empresa='Empresa B' AND banco='CaixaBank'");
+ const opos=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},cuenta_id:otra.id,
+  desde:'2027-01-01',hasta:'2027-01-10',texto:'Fecha;Concepto;Importe\n08/01/2027;TRASPASO DESDE OTRA CUENTA;600,00'});
+ assert.equal((await call('POST','/confirmar',{id:opos.id})).nuevos,1);
+ const opuestos=await call('GET','/traspasos/:id',{},{},{id:entreCuentas.id});
+ assert.equal(opuestos.data.length,1);
+ assert.equal((await call('POST','/traspasos',{id:entreCuentas.id,opuesto:opuestos.data[0].id})).code,200);
+ const categ=await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'});
+ assert.ok(!categ.resumenCategorias.some(x=>x.categoria==='Traspaso interno'));
+ assert.ok(categ.resumenCategorias.some(x=>x.categoria==='Comisiones y gastos bancarios'));
+ assert.equal((await call('POST','/traspasos',{id:entreCuentas.id,opuesto:opuestos.data[0].id,desvincular:true})).code,200);
+ await db.raw("ALTER TABLE facturas ADD COLUMN periodo_facturado TEXT");
+ await db.raw(`INSERT INTO facturas(id,empresa,proveedor,nif,numero_factura,total,fecha,vencimiento,tipo) VALUES
+  (75,'Empresa A','Transgourmet Ibérica','A17371758','T-00075',21,'2027-01-29','2027-02-05','factura'),
+  (76,'Empresa A','Transgourmet Ibérica','ESA17371758','T-00076',27,'2027-01-29','2027-02-05','factura'),
+  (77,'Empresa A','Fruites i Verdures Santiago','A11222788','F-00077',30,'2027-02-10',null,'factura')`);
+ const febrero=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
+  desde:'2027-02-01',hasta:'2027-02-28',
+  texto:'Fecha;Concepto;Importe\n08/02/2027;TRANSGOURMET IBER;-48,00\n11/02/2027;FRUITES I VERDUR.;-12,00\n12/02/2027;FRUITES VERDURES;-18,00\n14/02/2027;ON 367473113 1302;150,00\n14/02/2027;C. 367473113 1302;-1,20'});
+ assert.equal((await call('POST','/confirmar',{id:febrero.id})).nuevos,5);
+ const movimientosFeb=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-02'})).data;
+ const lote=await call('GET','/propuestas-lote',{}, {cuenta:a.id,mes:'2027-02'});
+ assert.equal(lote.code,200);
+ assert.equal(lote.data.length,1);
+ assert.deepEqual(lote.data[0].ids,[75,76]);
+ assert.match(lote.data[0].motivo,/1 día hábil antes/);
+ const confirmar={cuenta:a.id,mes:'2027-02',seleccion:lote.data};
+ assert.equal((await call('POST','/propuestas-lote',confirmar)).conciliados,1);
+ assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM facturas WHERE id IN (75,76) AND pagado=1')).n,2);
+ assert.equal((await call('POST','/desconciliar',{id:lote.data[0].movimiento_id})).code,200);
+ assert.equal((await call('POST','/descartar-propuesta',{id:lote.data[0].movimiento_id,factura_ids:[75,76]})).code,200);
+ assert.equal((await call('GET','/propuestas-lote',{}, {cuenta:a.id,mes:'2027-02'})).data.length,0);
+ assert.equal((await call('POST','/propuestas-lote',confirmar)).code,409);
+ const tpv=movimientosFeb.filter(m=>m.sugerencia?.comercio==='367473113');
+ assert.equal(tpv.length,2);
+ assert.equal((await call('POST','/clasificar-tpv',{ids:tpv.map(m=>m.id)})).code,409);
+ assert.equal((await call('POST','/comercios-tpv',{comercio:'367473113',local:'La Tapeta - Girona'})).code,200);
+ assert.equal((await call('POST','/clasificar-tpv',{ids:tpv.map(m=>m.id)})).clasificados,2);
+ const diario=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-02'})).tpvDiario;
+ assert.deepEqual(diario,[{fecha:'2027-02-13',local:'La Tapeta - Girona',abonos:'15000',comisiones:'120'}]);
+ const cargosResumen=movimientosFeb.filter(m=>m.concepto.startsWith('FRUITES')).map(m=>m.id);
+ assert.equal((await call('POST','/conciliar-resumen',{movimientos:cargosResumen,facturas:[77],periodo:'2027-02'})).movimientos,2);
+ const unidos=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-02'})).data.filter(m=>m.factura_id===77);
+ assert.equal(unidos.length,2);
+ assert.ok(unidos[0].resumen_id);
+ assert.equal((await call('POST','/desconciliar',{id:unidos.at(-1).id})).code,200);
+ assert.equal((await db.get('SELECT pagado FROM facturas WHERE id=77')).pagado,0);
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);

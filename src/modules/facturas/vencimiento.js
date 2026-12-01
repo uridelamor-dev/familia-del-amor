@@ -142,7 +142,8 @@ export function agruparPagos(filas = [], hoy) {
   const grupos = GRUPOS_PAGO.map((g) => ({ ...g, facturas: [], total: 0, n: 0 }));
   const porClave = new Map(grupos.map((g) => [g.clave, g]));
   for (const f of filas) {
-    const e = estadoPago(f, hoy);
+    const cargo = f.fecha_prevision_bancaria;
+    const e = estadoPago(cargo ? { ...f, vencimiento: cargo } : f, hoy);
     if (e.estado === "pagada") continue;
     const g = porClave.get(e.estado);
     if (!g) continue;
@@ -154,7 +155,7 @@ export function agruparPagos(filas = [], hoy) {
   }
   for (const g of grupos) {
     // Dentro de cada grupo, lo que antes vence primero. Sin fecha, la más antigua arriba.
-    g.facturas.sort((a, b) => String(a.vencimiento || a.fecha || "").localeCompare(String(b.vencimiento || b.fecha || "")));
+    g.facturas.sort((a, b) => String(a.fecha_prevision_bancaria || a.vencimiento || a.fecha || "").localeCompare(String(b.fecha_prevision_bancaria || b.vencimiento || b.fecha || "")));
     g.total = Math.round(g.total * 100) / 100;
   }
   return grupos;
@@ -214,7 +215,8 @@ export function agruparRecibos(filas = []) {
     if (!f.vencimiento && !f.recibo && f.pagado) { sueltas.push(f); continue; }
     // La EMPRESA entra en la clave: si dos empresas del grupo le compran al mismo proveedor,
     // son dos recibos contra dos cuentas distintas, no uno.
-    const k = `${String(f.prov_clave || f.proveedor || "").toLowerCase()}|${String(f.empresa || "")}|${f.vencimiento || ""}`;
+    const estimada = f.fecha_prevision_bancaria || null;
+    const k = `${String(f.prov_clave || f.proveedor || "").toLowerCase()}|${String(f.empresa || "")}|${f.vencimiento || ""}|${estimada || ""}`;
     if (!mapa.has(k)) {
       mapa.set(k, {
         // `esRecibo` solo cuando de verdad lo es: un montón de facturas juntas para poder
@@ -222,6 +224,7 @@ export function agruparRecibos(filas = []) {
         esRecibo: !!(f.recibo && f.vencimiento),
         proveedor: f.proveedor, empresa: f.empresa || null, vencimiento: f.vencimiento || null,
         domiciliado: !!f.domiciliado, total: 0, facturas: [],
+        ...(estimada ? { fecha_prevision_bancaria: estimada } : {}),
       });
     }
     const g = mapa.get(k);

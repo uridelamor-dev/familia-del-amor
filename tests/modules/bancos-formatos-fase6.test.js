@@ -22,7 +22,7 @@ test("Norma 43 verifica cuenta, moneda, sumas, saldo y devuelve movimientos firm
 });
 test("un recibo agrupado exige mismo proveedor, vencimiento cercano e importe al céntimo",()=>{
  const m={importe:-30000,fecha:"2026-11-15",concepto:"RECIBO TRANSGOURMET IBERICA",empresa:"A"};
- const f={id:1,empresa:"A",nif:"A17070517",proveedor:"Transgourmet Ibérica S.A.U.",tipo:"factura",vencimiento:"2026-11-15",total:100};
+ const f={id:1,empresa:"A",nif:"A17070517",proveedor:"Transgourmet Ibérica S.A.U.",tipo:"factura",fecha:"2026-10-31",vencimiento:"2026-11-15",total:100};
  assert.deepEqual(gruposRecibo(m,[f,{...f,id:2,total:200}])[0].ids,[1,2]);
  assert.equal(gruposRecibo(m,[f,{...f,id:2,total:200,reservada:true}]).length,0);
  const ticket={...f,total:300,tipo:"ticket",fecha:"2026-11-11"};

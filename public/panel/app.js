@@ -11795,10 +11795,11 @@ function pintarPrevisionPagos(j) {
    if(PREVP.modo==="revision") return !!f.pago_revision || Boolean(f.cobertura_albaranes && !f.cobertura_albaranes.completa);
    if(PREVP.modo==="historico") return Number(f.pagado)&&!f.pago_revision;
    if(!f.en_prevision) return false;
-   if(PREVP.modo==="sinfecha") return !f.vencimiento;
-   return f.vencimiento&&(PREVP.modo==="anteriores"?f.vencimiento<hoy:f.vencimiento>=hoy);
+   const cargo=f.fecha_prevision_bancaria||f.vencimiento;
+   if(PREVP.modo==="sinfecha") return !cargo;
+   return cargo&&(PREVP.modo==="anteriores"?cargo<hoy:cargo>=hoy);
  });
- const fechaDePago=f=>PREVP.modo==='cubiertas'?f.cobertura_albaranes.fecha:PREVP.modo==='historico'?(f.fecha_pago||''):(f.vencimiento||'');
+ const fechaDePago=f=>PREVP.modo==='cubiertas'?f.cobertura_albaranes.fecha:PREVP.modo==='historico'?(f.fecha_pago||''):(f.fecha_prevision_bancaria||f.vencimiento||'');
 
  const grupos=new Map();
  filas.forEach(f=>{const fecha=fechaDePago(f);const k=JSON.stringify([f.empresa,f.proveedor,fecha]);if(!grupos.has(k))grupos.set(k,{proveedor:f.proveedor,empresa:f.empresa,fecha,fs:[],centimos:0});const g=grupos.get(k);g.fs.push(f);g.centimos+=Math.round(Number(f.total||0)*100);});
@@ -11809,6 +11810,7 @@ function pintarPrevisionPagos(j) {
    if(f.cobertura_albaranes?.completa) return "Pagada por albaranes vinculados";
    if(f.cobertura_albaranes) return eur2(f.cobertura_albaranes.importe)+" acreditados en albaranes · comprobar saldo antes de pagar";
    if(Number(f.pagado)) return f.pago_medio?"Pago registrado · "+f.pago_medio:"Pago registrado";
+   if(f.fecha_prevision_bancaria)return "Fecha de cargo según el historial del banco · Vencimiento "+f.vencimiento;
    return f.domiciliado?"Domiciliación prevista":"Pago pendiente";
  };
  const etiquetaImporte={historico:"Registrado",cubiertas:"Cubierto por albaranes",revision:"Importe por verificar"}[PREVP.modo]||"Cargo previsto";
@@ -12048,15 +12050,15 @@ function editorSeguimiento(titulo, campos, guardar, despues) {
   return ov;
 }
 
-function editarRecurrente(j) {
+function editarRecurrente(j, sugerencia = {}) {
   if (!j.locales.length) return toast("Configura el titular y el establecimiento en Compras.");
   editorSeguimiento("Nuevo gasto recurrente",`
     <label>Titular y establecimiento <select name="config" required>${j.locales.map((f,i)=>`<option value="${i}">${esc(f.empresa)} · ${esc(nombreCortoLocal(f.local))}</option>`).join("")}</select></label>
-    <label>Proveedor <input name="proveedor" maxlength="180" required></label>
+    <label>Proveedor <input name="proveedor" value="${esc(sugerencia.proveedor??'')}" maxlength="180" required></label>
     <label>NIF del proveedor <input name="nif" required></label>
-    <label>Importe estimado (€) <input name="importe" type="number" step="0.01" min="0.01" required></label>
-    <label>Día del cargo <input name="dia" type="number" min="1" max="31" required></label>
-    <label>Cuenta o alias de cuenta <input name="cuenta" maxlength="120" required></label>
+    <label>Importe estimado (€) <input name="importe" value="${esc(sugerencia.importe??'')}" type="number" step="0.01" min="0.01" required></label>
+    <label>Día del cargo <input name="dia" value="${esc(sugerencia.dia??'')}" type="number" min="1" max="31" required></label>
+    <label>Cuenta o alias de cuenta <input name="cuenta" value="${esc(sugerencia.cuenta??'')}" maxlength="120" required></label>
     <label>Primer mes <input name="desde" type="month" value="${esc(j.mes)}" required></label>`,
     ({config,importe,...d})=>apiSend("POST","/api/facturas/seguimiento/recurrentes",{...d,...j.locales[Number(config)],centimos:Math.round(Number(importe)*100)}));
 }

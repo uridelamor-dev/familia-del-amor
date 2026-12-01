@@ -47,10 +47,11 @@ export function leerNorma43(texto, ultimos4, { conPeriodo=false }={}) {
 
 export function detectarPeriodoExtracto(texto) {
   const fecha="(\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{4})";
-  const match=new RegExp("periodo[ \\t;:]+(?:del?[ \\t]+)?"+fecha+"[ \\t;]+(?:al?[ \\t;]+)?"+fecha,"i").exec(texto);
+  const match=new RegExp("(?:periodo[ \\t;:]+(?:del?[ \\t]+)?"+fecha+"[ \\t;]+(?:al?[ \\t;]+)?"+fecha+
+    "|\\bdesde[ \\t;:]+"+fecha+"[ \\t;]+hasta[ \\t;:]+"+fecha+")","i").exec(texto);
   if(!match)return null;
   try {
-    const [desde,hasta]=match.slice(1).map(f=>fechaBanco(f,/^\d{4}/.test(f)?"ymd":"dmy"));
+    const [desde,hasta]=match.slice(1).filter(Boolean).map(f=>fechaBanco(f,/^\d{4}/.test(f)?"ymd":"dmy"));
     return desde<=hasta?{desde,hasta}:null;
   } catch { return null; }
 }

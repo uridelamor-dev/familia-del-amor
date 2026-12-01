@@ -160,3 +160,38 @@ test('el buscador conserva la selección y solo permite confirmar un cargo que c
   assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1).body)),{movimiento_id:42,factura_ids:[21,22],manual:true});
  }finally{w.happyDOM.abort();}
 });
+
+test('Subir extracto abre el resumen y espera a Importar',async t=>{
+ let Window;
+ try {({Window}=await import(process.env.TEST_HAPPY_DOM_MODULE||'happy-dom'));} catch {}
+ if(!Window)return t.skip('Configurar TEST_HAPPY_DOM_MODULE');
+ const w=new Window({url:'http://localhost'});
+ try{
+  const calls=[],cuenta={id:1,banco:'Sabadell',ultimos4:'0150',empresa:'Uriel Del Amor Ayllón'};
+  w.TextDecoder=TextDecoder;
+  w.esc=x=>String(x??'');
+  w.fechaCorta=String;
+  w.toast=()=>{};
+  w.modal=(_titulo,html)=>{
+   const ov=w.document.createElement('div');ov.innerHTML=html;w.document.body.append(ov);return ov;
+  };
+  w.apiSend=async (_,url,body)=>{
+   calls.push({url,body});
+   if(url.endsWith('/detectar'))return {confianza:true,cuenta:{estado:'identificada',cuenta}};
+   if(url.endsWith('/previsualizar'))return {id:'extracto',total:3,duplicados:1,desde:'2025-12-31',
+    hasta:'2026-01-03',saldo:{cuadra:true,inicial:1500,final:1950},muestra:[]};
+   return {nuevos:2,duplicados:1};
+  };
+  w.eval(fs.readFileSync(new URL('../public/panel/bancos.js',import.meta.url),'utf8')+
+   "\nBANCO.config={importacionAutomatica:true};loadBancos=async()=>{};banImportar();");
+  const input=w.document.querySelector('input[type="file"]');
+  await input.onchange({target:{files:[{name:'prueba.csv',size:50,arrayBuffer:async()=>new TextEncoder().encode('Fecha;Concepto;Importe').buffer}]}});
+  assert.match(w.document.body.textContent,/Sabadell.*0150/);
+  assert.match(w.document.body.textContent,/31.*12.*2025|2025-12-31/);
+  assert.match(w.document.body.textContent,/1 ya importados/);
+  assert.deepEqual(calls.map(x=>x.url),['/api/bancos/detectar','/api/bancos/previsualizar']);
+  assert.ok(w.document.querySelector('#banEditarAuto'));
+  await w.document.querySelector('#banGuardarAuto').onclick();
+  assert.equal(calls.at(-1).url,'/api/bancos/confirmar');
+ }finally{w.happyDOM.abort();}
+});

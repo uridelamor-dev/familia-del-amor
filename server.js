@@ -58,6 +58,7 @@ import { BANDEJA_SCHEMA, crearArchivoBandeja } from './src/modules/messaging/ban
 import { setArchivoBandeja, setClienteEscribioReciente } from './whatsapp.js';
 import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modules/messaging/horario-silencio.js";
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
+import { cargoPrevistoEn, diasDeCargoAprendidos } from './src/modules/bancos/importacion.js';
 import { BANCOS_SCHEMA, BANCOS_RECIBOS_SCHEMA, registrarBancos, crearRecordatorioBancos } from './src/modules/bancos/servicio.js';
 import { ATENCION_SCHEMA, crearAtencion } from './src/modules/messaging/atencion.js';
 import { registrarConversaciones } from './src/modules/messaging/conversaciones.js';
@@ -6871,7 +6872,7 @@ registrarSeguimientoCompras(app,{
 app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const locales = localesScope(req);
-    const [documentos, reglas] = await Promise.all([
+    const [documentos, reglas, historialBancario] = await Promise.all([
       dbAll(`SELECT id,local,empresa,proveedor,tipo,nif,fecha,creado_en,periodo_facturado,periodo_origen,
         numero_factura,total::float AS total,vencimiento,vencimiento_origen,pagado,pago_automatico,pago_origen,
         fecha_pago,pago_medio,pago_justificante,pago_registrado_por,pago_revision,albaran_pago_directo,conciliado_con,
@@ -6881,6 +6882,12 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
         ) AS reservada FROM facturas WHERE ${SIN_DUDAS} ${locales.length ? "AND local = ANY(?)" : ""}
         ORDER BY vencimiento NULLS LAST,id`, locales.length ? [locales] : []),
       dbAll("SELECT prov_clave,empresa,modo,dias,domiciliado FROM facturas_pago_reglas", []),
+      dbAll(`SELECT b.movimiento_id,f.empresa,f.nif,f.proveedor,f.vencimiento,m.fecha::text AS fecha
+        FROM banco_conciliaciones b JOIN banco_movimientos m ON m.id=b.movimiento_id
+        JOIN facturas f ON f.id=b.factura_id
+        WHERE NOT m.anulado AND m.fecha>=CURRENT_DATE-180 AND f.vencimiento IS NOT NULL
+         AND NOT EXISTS(SELECT 1 FROM banco_cargos_resumen cr WHERE cr.principal_id=m.id)
+         ${locales.length ? 'AND f.local = ANY(?)' : ''}`,locales.length?[locales]:[]),
     ]);
     const hoy = instanteMadrid(new Date()).fecha;
     const entregas = new Map();
@@ -6889,6 +6896,7 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
       if (!entregas.has(a.conciliado_con)) entregas.set(a.conciliado_con, []);
       entregas.get(a.conciliado_con).push(a);
     }
+    const diasAprendidos=diasDeCargoAprendidos(historialBancario);
     const prevision=[];
     const filas=[];
     for(const f of documentos) {
@@ -6902,6 +6910,7 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
       if (cobertura) f.cobertura_albaranes = cobertura;
       f.en_prevision = !cobertura && cargoPrevisible(f,c);
       if(documentoDePago(f)||f.pago_revision||Number(f.pagado)) prevision.push(f);
+      if(f.en_prevision) f.fecha_prevision_bancaria=cargoPrevistoEn(f,diasAprendidos(f));
       if(f.en_prevision) filas.push(f);
     }
 
