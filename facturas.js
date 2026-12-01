@@ -25,7 +25,7 @@ import { normalizarLineas, validarSuma, mensajeValidacion, claveProducto } from 
 import { canonizarLocal, esLocalCanonico, LOCALES } from "./src/modules/facturas/local-canonico.js";
 import { canonico as localCentro } from "./src/modules/locales/centros.js";
 import { claveProveedor, seLeenLineas, nombreCanonico } from "./src/modules/facturas/categorias.js";
-import { buscarParecida, resumenMotivos } from "./src/modules/facturas/duplicados.js";
+import { buscarParecida, resumenMotivos, NUMERO_VERIFICADO_SQL } from "./src/modules/facturas/duplicados.js";
 import { corregirEmisorReceptor, nombresPropios, esNuestra, normNif } from "./src/modules/facturas/emisor.js";
 import { revisarCoherencia, textosDe } from "./src/modules/facturas/coherencia.js";
 import { leerReferenciasAlbaran, referenciasAlbaranValidas } from "./src/modules/facturas/referencias-albaran.js";
@@ -434,9 +434,9 @@ export async function sospecharDuplicado(dbAll, datos, { ventanaDias = 10 } = {}
   try {
     const filas = await dbAll(
       `SELECT id, proveedor, nif, tipo, fecha, numero_factura, base_imponible::float AS base_imponible,
-              total::float AS total, local, drive_url, dup_estado
+              total::float AS total, local, drive_url, dup_estado, ${NUMERO_VERIFICADO_SQL} AS numero_verificado
          FROM facturas
-        WHERE (LOWER(proveedor) = LOWER(?) OR (? <> '' AND REGEXP_REPLACE(REGEXP_REPLACE(UPPER(nif), '[^A-Z0-9]', '', 'g'), '^(NIF)?ES|^NIF', '') = ?))
+        WHERE (LOWER(proveedor) = LOWER(?) OR (? <> '' AND REGEXP_REPLACE(REGEXP_REPLACE(UPPER(nif), '[^A-Z0-9]', '', 'g'), '^(NIFES|ES|NIF)', '') = ?))
           ${f ? "AND fecha BETWEEN (?::date - ?::int)::text AND (?::date + ?::int)::text" : ""}
         ORDER BY id DESC LIMIT 60`,
       f ? [prov, nif, normNif(nif), f, ventanaDias, f, ventanaDias] : [prov, nif, normNif(nif)]);
@@ -882,7 +882,8 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   //    sheet_synced=0: si la proyección a Sheets falla, la cola de reintentos la reproyecta desde la BD.
   // La duda se guarda CON la factura: entra, pero apartada de los totales hasta que alguien
   // decida. No entrar sería decidir que es duplicada, que es justo lo que no se sabe.
-  const enDuda = sospecha && sospecha.veredicto === "duda" ? sospecha : null;
+  const enDuda = sospecha?.veredicto === "duda";
+  const coincidencia = enDuda || sospecha?.veredicto === "informativa" ? sospecha : null;
   // Cuándo hay que pagarla: manda lo que ponga el papel y, si no dice nada, lo pactado con el
   // proveedor. Si no hay ninguna de las dos, se queda sin fecha — y eso se ve en «Pagos».
   const condicion = await condicionesDePago(dbGet, datos.proveedor, empresa);
@@ -903,14 +904,14 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     [local, empresa, datos.tipo, datos.fecha, datos.numero_factura, datos.proveedor,
      datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, sheetId, fileHash, canal,
-     enDuda ? "duda" : null, enDuda ? enDuda.contra.id : null,
-     enDuda ? JSON.stringify(enDuda.motivos) : null,
+     coincidencia?.veredicto ?? null, coincidencia?.contra.id ?? null,
+     coincidencia ? JSON.stringify(coincidencia.motivos) : null,
      coher.avisos.length ? JSON.stringify(textosDe(coher.avisos)) : null,
      venc.vencimiento, venc.origen,
      datos._pistasFecha ? JSON.stringify(datos._pistasFecha) : null,
      /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision, JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes))]
   );
-  if (enDuda) console.warn(`[Facturas] posible duplicado de #${enDuda.contra.id}: ${resumenMotivos(enDuda.motivos)}`);
+  if (enDuda) console.warn(`[Facturas] posible duplicado de #${sospecha.contra.id}: ${resumenMotivos(sospecha.motivos)}`);
   const facturaId = ins?.id;
   if(facturaId) {
     try {

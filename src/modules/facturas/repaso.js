@@ -127,6 +127,7 @@ const mismosTextos = (a, b) => a.length === b.length && a.every((x, i) => x === 
 export function repasarLote(filas = [], { ventanaDias = 10, maxHistorial = 40, hoy = null } = {}) {
   const revisiones = [];
   const sospechas = [];
+  const informativas = [];
   const fechas = [];
 
   // Historial por proveedor, que se va construyendo según se avanza: cuando le toca a una
@@ -191,7 +192,7 @@ export function repasarLote(filas = [], { ventanaDias = 10, maxHistorial = 40, h
     if (!f.dup_estado) {
       const parecida = buscarParecida(f, candidatas, { ventanaDias });
       if (parecida) {
-        sospechas.push({
+        (parecida.veredicto === "informativa" ? informativas : sospechas).push({
           id: f.id, local: f.local, proveedor: f.proveedor, fecha: f.fecha,
           numero_factura: f.numero_factura, total: f.total,
           contraId: parecida.contra.id, contra: parecida.contra,
@@ -205,7 +206,7 @@ export function repasarLote(filas = [], { ventanaDias = 10, maxHistorial = 40, h
     empujar(previasPorNif, nif, f);
   }
 
-  return { revisiones, sospechas, fechas };
+  return { revisiones, sospechas, fechas, informativas };
 }
 
 /** Cuatro números para contarlo en una frase, sin recorrer las listas fuera de aquí. */

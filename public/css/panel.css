@@ -2428,6 +2428,7 @@ summary.dash-live-row:hover{background:rgba(235,252,239,.07)}
 summary .dash-live-name::before{content:"›";display:inline-block;width:11px;color:var(--dash-live-muted)}
 details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .dash-live-count{color:var(--dash-live-muted)}
+.dash-live-note{display:block;color:var(--dash-live-muted);font-size:.72rem;font-weight:400}
 .dash-live-detail{padding:2px 0 7px 11px;font-size:12px;color:var(--dash-live-muted)}
 .dash-live-tickets{list-style:none;margin:4px 0;padding:0}
 .dash-live-tickets li{padding:3px 0}
@@ -2506,3 +2507,7 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .dash-spend-panel .dash-local-breakdown .dash-category-row{grid-template-columns:minmax(0,1fr) auto minmax(35px,auto)}
   .dash-category-meter{display:none}
 }
+
+.cierre-detalle{padding:10px 0;border-bottom:1px solid var(--border)}
+.cierre-detalle summary{cursor:pointer}
+.cierre-detalle summary b{margin-left:.5rem;font-variant-numeric:tabular-nums}

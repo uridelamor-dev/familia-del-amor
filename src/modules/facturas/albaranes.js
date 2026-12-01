@@ -26,6 +26,9 @@ export async function referenciasAlbaran(dbAll,f,lineas){
  return valorarAlbaran(f,lineas,historial);
 }
 export function estadoAlbaran(f){
- if(albaranSinValorar(f)&&f.lineas_estado==='descuadre'&&f.lineas_aviso==='El detalle se leyó, pero la factura no trae base imponible con la que contrastarlo.')return {...f,lineas_estado:'sin_valorar',lineas_aviso:null,sin_valorar:true};
- return {...f,sin_valorar:albaranSinValorar(f)};
+ const sin_valorar=albaranSinValorar(f);
+ if(sin_valorar&&falta(f.cuota_iva)&&f.lineas_estado==='descuadre'){
+  return {...f,lineas_estado:'sin_valorar',lineas_aviso:null,sin_valorar};
+ }
+ return {...f,sin_valorar};
 }

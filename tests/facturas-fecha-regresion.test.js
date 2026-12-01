@@ -156,7 +156,7 @@ describe("el «Repasar» que ya existe encuentra las que están mal guardadas", 
   test("las propuestas no aceptadas salen aparte, para poder ofrecer el botón", () => {
     const rep = readFileSync(new URL("../src/modules/facturas/repaso.js", import.meta.url), "utf8");
     assert.match(rep, /if \(rf\.anioProbable && textosDe\(rf\.avisos\)\.some\(t=>textos\.includes\(t\)\)\) \{/);
-    assert.match(rep, /return \{ revisiones, sospechas, fechas \}/);
+    assert.match(rep, /return \{ revisiones, sospechas, fechas, informativas \}/);
     assert.match(server, /fechasDudosas: r\.fechas\.slice\(0, 25\)/);
   });
 

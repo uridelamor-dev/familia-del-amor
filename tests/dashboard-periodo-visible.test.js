@@ -49,3 +49,14 @@ test('una lectura de ventas parcial se conserva aunque falle la ocupación',()=>
  assert.match(html,/Girona[^]*?—/);
  assert.doesNotMatch(html,/0\.00/);
 });
+test('Locales ahora distingue token pendiente, última lectura y cero en directo',()=>{
+ const html=renderAhora({cobertura:{ocupacion:1,saldo:1,total:3},ocupadas:0,pendienteCentimos:0,porLocal:[
+  {local:'Tribeca',disponible:false,motivo:'sin_token'},
+  {local:'Can Mateu',disponible:false,motivo:'tpv_sin_respuesta',ultimaLectura:'2026-11-30T20:00:00Z'},
+  {local:'Blanes',disponible:true,capacidad:20,ocupadas:0,pendienteCentimos:0,
+   actualizado:'2026-12-01T10:00:00Z',zonas:{mesas:{ocupadas:0,total:20},barra:{},otras:{}},tickets:[]},
+ ]});
+ assert.match(html,/Tribeca[^]*?Falta el token de ocupación/);
+ assert.match(html,/Can Mateu[^]*?El TPV no responde · Última lectura/);
+ assert.match(html,/Blanes[^]*?0 \/ 20[^]*?0\.00/);
+});

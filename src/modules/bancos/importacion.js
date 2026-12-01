@@ -57,9 +57,10 @@ export function normalizarExtracto(texto,mapa) {
  return {movimientos,errores,repetidos:[...ocurrencias.values()].filter(n=>n>1).reduce((a,b)=>a+b,0)};
 }
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const duplicadoPendiente = f => f.dup_de && !['distinta','informativa'].includes(f.dup_estado);
 export function propuestas(m, facturas) {
  if(Number(m.importe)>=0)return [];
- return facturas.filter(f=>f.empresa===m.empresa&&f.tipo!=='albaran'&&!['duda','duplicado'].includes(f.dup_estado)&&!f.reservada&&!f.dup_de&&f.pago_origen!=='banco'&&f.pago_medio!=='efectivo'&&
+ return facturas.filter(f=>f.empresa===m.empresa&&f.tipo!=='albaran'&&!['duda','duplicado'].includes(f.dup_estado)&&!f.reservada&&!duplicadoPendiente(f)&&f.pago_origen!=='banco'&&f.pago_medio!=='efectivo'&&
   (f.tipo!=='ticket'||Math.abs(Date.parse(m.fecha)-Date.parse(f.fecha))<=3*86400000)&&Math.round(Number(f.total)*100)===-Number(m.importe))
  .map(f=>{const texto=norm(m.concepto),numero=norm(f.numero_factura),nif=norm(f.nif),prov=norm(f.proveedor);
  const referencia=numero.length>=4&&texto.includes(numero),proveedor=(nif.length>=8&&texto.includes(nif))||(prov.length>=6&&texto.includes(prov));
@@ -67,12 +68,24 @@ export function propuestas(m, facturas) {
  .sort((a,b)=>b.puntuacion-a.puntuacion).slice(0,10);
 }
 
+export const normalizarBusqueda = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+
+export function grupoElegido(m, facturas) {
+ if(Number(m.importe)>=0 || facturas.length<2) return false;
+ const proveedores=new Set(facturas.map(f=>norm(f.nif)||norm(f.proveedor)));
+ return proveedores.size===1 && !proveedores.has('') && facturas.every(f=>
+  f.empresa===m.empresa && f.tipo==='factura' && Number(f.total)>0 &&
+  !['duda','duplicado'].includes(f.dup_estado) && !f.reservada && !duplicadoPendiente(f) &&
+  f.pago_origen!=='banco' && f.pago_medio!=='efectivo'
+ ) && facturas.reduce((centimos,f)=>centimos+Math.round(Number(f.total)*100),0)===-Number(m.importe);
+}
+
 export function gruposRecibo(m,facturas) {
  const objetivo=-Number(m.importe), texto=norm(m.concepto), fecha=Date.parse(m.fecha);
  if (!(objetivo>0) || !Number.isFinite(fecha)) return [];
  const grupos=new Map();
  for (const f of facturas) {
-  if (f.empresa!==m.empresa || f.tipo!=="factura" || f.dup_estado==="duda" || f.dup_estado==="duplicado" || f.reservada || f.dup_de
+  if (f.empresa!==m.empresa || f.tipo!=="factura" || f.dup_estado==="duda" || f.dup_estado==="duplicado" || f.reservada || duplicadoPendiente(f)
       || !(Number(f.total)>0) || f.pago_origen==="banco" || f.pago_medio==="efectivo") continue;
   const proveedor=norm(f.proveedor).replace(/(?:SLU|SAU|SL|SA)$/,""), nif=norm(f.nif), vence=Date.parse(f.vencimiento);
   const coincide=nif.length>=8&&texto.includes(nif) || proveedor.length>=6&&texto.includes(proveedor);

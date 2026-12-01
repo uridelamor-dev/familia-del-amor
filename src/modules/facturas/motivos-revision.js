@@ -2,6 +2,7 @@ import {esDocumentoPrevioFactura} from './tipo-documento.js';
 export const MOTIVOS_REVISION={
  paginas:{titulo:'Páginas o imagen incompletas',accion:'Comprueba el original completo y sus continuaciones.'},
  proforma:{titulo:'Proforma o presupuesto',accion:'Conserva este documento y comprueba si existe la factura definitiva.'},
+ numero:{titulo:'Número de documento',accion:'Comprueba el número de documento impreso en el original.'},
  identidad:{titulo:'Proveedor o identidad fiscal',accion:'Contrasta emisor y NIF con el membrete, no con el destinatario.'},
  fechas:{titulo:'Fecha o vencimiento',accion:'Comprueba la fecha de emisión y las condiciones confirmadas de pago.'},
  importes:{titulo:'Importes e impuestos',accion:'Revisa el cuadro fiscal: bases, IVA, recargos, retenciones y total.'},
@@ -22,6 +23,7 @@ export function clasificarRevision(f={}) {
   if(esDocumentoPrevioFactura(d))tipos.add('proforma');
   for(const a of avisos){const k=a.campo||a.clave||'';
    if(/proveedor|nif|emisor|receptor/.test(k))tipos.add('identidad');
+   else if(k==='numero_factura')tipos.add('numero');
    else if(/fecha|vencimiento/.test(k))tipos.add('fechas');
    else if(/total|base|iva|recargo|retencion|cargo/.test(k))tipos.add('importes');
    else if(/linea|unidad|producto|detalle/.test(k))tipos.add('detalle');
@@ -31,5 +33,12 @@ export function clasificarRevision(f={}) {
  }
  if(!tipos.size)tipos.add('datos');
  const categorias=Object.keys(MOTIVOS_REVISION).filter(k=>tipos.has(k));
- return {principal:categorias[0],categorias,...MOTIVOS_REVISION[categorias[0]],avisos:[...new Set(avisos.map(a=>a.texto).filter(Boolean))]};
+ const principal=categorias[0];
+ const motivo=MOTIVOS_REVISION[principal];
+ const revisarNif=principal==='identidad' && avisos.some(a=>(a.campo||a.clave)==='nif_proveedor'
+   || /NIF.*(?:emisor|empresa propia)|(?:emisor|empresa propia).*NIF/i.test(a.texto||''));
+ const lineas=[...new Set(avisos.filter(a=>/linea|detalle/.test(a.campo||a.clave||''))
+   .flatMap(a=>Array.from(String(a.texto||'').matchAll(/l[ií]nea\s+([1-9]\d*)\b/gi),m=>Number(m[1]))))].sort((a,b)=>a-b);
+ const accion=revisarNif?'Comprueba el NIF del emisor en el membrete.':motivo.accion;
+ return {principal,categorias,...motivo,accion,lineas,avisos:[...new Set(avisos.map(a=>a.texto).filter(Boolean))]};
 }

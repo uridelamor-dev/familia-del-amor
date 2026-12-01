@@ -8,8 +8,8 @@ const source=readFileSync(new URL('../public/panel/app.js',import.meta.url),'utf
 const tramo=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)+a.length));
 function entorno(){
  const w=new Window({url:'http://localhost'});
- w.document.body.innerHTML='<div id="facAvisos"></div><pre id="resultados"></pre>';
- w.eval(`const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');const facRevisarTxt=()=>[];`+tramo('function facEstructurarRevision(', 'async function facTerminarRevision(')+tramo('function facCamposRevision(', 'function facMarcarRevision(')+tramo('function modal(title,','// Panel lateral.')+fixture);
+ w.document.body.innerHTML='<div id="facRecepciones"></div><div id="facOtrasComprobaciones"></div><pre id="resultados"></pre>';
+ w.eval(`const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');const facRevisarTxt=()=>[];const facRevisionQS=()=>'',facFiltroColaRecepcion=()=>({});`+tramo('function facEstructurarRevision(', 'async function facTerminarRevision(')+tramo('function facCamposRevision(', 'function facMarcarRevision(')+tramo('function modal(title,','// Panel lateral.')+fixture);
  return w;
 }
 test('modal: cuatro entradas conservan estructura, campos, eventos y continuación (29 comprobaciones)',{skip:!Window&&'Configurar TEST_HAPPY_DOM_MODULE para ejecutar DOM'},()=>{
@@ -47,4 +47,35 @@ test('histórico: formulario y propuesta sobreviven al reagrupar, también en so
  else assert.equal(form.querySelectorAll('input[id^="hist-"]').length,0);
  }finally{w.happyDOM.abort();}
  }
+});
+
+test('SERHS #3616 muestra una acción concreta y señala las líneas en la ficha', {skip:!Window&&'Configurar TEST_HAPPY_DOM_MODULE para ejecutar DOM'}, async () => {
+  const w = new Window({url:'http://localhost'});
+  try {
+    w.document.body.innerHTML = '<summary id="facRevisionTitulo"></summary><div id="facRecepciones"></div>'
+      + '<div id="ficha"><label><input id="revConfirmado"></label></div>';
+    const datos = {
+      id: 3616, nombre: 'Albarán SERHS CV326/141487', proveedor: 'SERHS', estado: 'revision',
+      revision: { principal: 'identidad', titulo:'Proveedor o identidad fiscal', accion:'Comprueba el NIF del emisor en el membrete.', lineas:[1, 2] },
+    };
+    w.apiRaw = async () => ({total:1,data:[datos]});
+    w.eval(`const USER={rol:'direccion'}, num=String, esc=String;
+      const facRevisionQS=opciones=>new URLSearchParams(opciones).toString();
+      const facDecimalRevision=Number;`
+      + tramo('function facAgruparRecepciones(', 'async function facPaginas(')
+      + tramo('function facLineasRecepcion(', 'function facResolverRecepcion('));
+    await w.facCargarRecepciones();
+    assert.match(w.document.querySelector('#facRecepciones strong').textContent, /NIF del emisor/);
+    assert.equal(w.document.querySelector('#facRevisionTitulo').textContent,'Pendientes de revisión · 1');
+    w.facLineasRecepcion(w.document.querySelector('#ficha'),
+      [{descripcion:'Primera'},{descripcion:'Segunda'},{descripcion:'Tercera'}], datos.revision.lineas);
+    assert.deepEqual([...w.document.querySelectorAll('#ficha .fac-revision-note')].map(e=>e.textContent),
+      ['Comprueba la línea 1 en el original.','Comprueba la línea 2 en el original.']);
+    w.apiRaw = async () => ({total:0,data:[]});
+    await w.facCargarRecepciones();
+    assert.equal(w.document.querySelector('#facRevisionTitulo').textContent,'Pendientes de revisión · 0');
+    assert.doesNotMatch(w.document.querySelector('#facRecepciones').textContent, /SERHS/);
+  } finally {
+    w.happyDOM.abort();
+  }
 });

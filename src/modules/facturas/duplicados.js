@@ -1,5 +1,6 @@
 import { normNif } from './emisor.js';
 import { nifComprobable } from './contraste-dirigido.js';
+import { numeroDocumentoAusente } from './numero-documento.js';
 
 // Facturas — detectar la misma factura subida dos veces. Lógica PURA.
 //
@@ -15,6 +16,22 @@ import { nifComprobable } from './contraste-dirigido.js';
 
 /** Solo dígitos: «FRA-0012/26» y «12/26» comparten el 001226 → 1226. */
 const soloDigitos = (s) => String(s || "").replace(/\D/g, "").replace(/^0+/, "");
+
+// La referencia guardada debe coincidir con la que se contrastó en recepción.
+export const NUMERO_VERIFICADO_SQL = `EXISTS (
+  SELECT 1 FROM facturas_recepciones r
+   WHERE r.estado = 'registrado'
+     AND (r.resultado->>'facturaId' = facturas.id::text OR r.hash = facturas.file_hash)
+     AND (
+       (r.resultado->'datos'->'_contraste'->>'estado' = 'lectura_validada'
+        AND upper(btrim(r.resultado->'datos'->>'numero_factura')) = upper(btrim(facturas.numero_factura)))
+       OR (r.resultado->'revisionPrevia'->'aprobacion'->>'autor' IS NOT NULL
+           AND upper(btrim(r.resultado->'revisionPrevia'->'aprobacion'->'despues'->>'numero_factura')) = upper(btrim(facturas.numero_factura)))
+     )
+)`;
+
+const numeroVerificado = f => !numeroDocumentoAusente(f.numero_factura)
+  && (f.numero_verificado === true || f._revisionHumana === true || f._contraste?.estado === 'lectura_validada');
 
 const norm = (s) => String(s || "").trim().toLowerCase()
   .normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ");
@@ -64,7 +81,7 @@ export const MISMO_PROVEEDOR = (a, b) => {
  * luego se le enseña a la persona: «mismo proveedor, mismo importe, un día de diferencia y el
  * número difiere en un carácter» se decide en dos segundos; un porcentaje, no.
  *
- *   → { veredicto: "duplicada" | "duda" | "distinta", motivos: [...], puntos }
+ *   → { veredicto: "duplicada" | "duda" | "informativa" | "distinta", motivos: [...], puntos }
  */
 export function comparar(a, b, { ventanaDias = 10, recepcion = false } = {}) {
   const motivos = [];
@@ -115,8 +132,12 @@ export function comparar(a, b, { ventanaDias = 10, recepcion = false } = {}) {
   // es que coincida el dinero.
   if (!impIgual) return { veredicto: "distinta", motivos, puntos };
 
-  // Mismo importe + (mismo día o número casi igual) → que lo mire una persona.
-  if (fechaIgual || fechaCerca || numParecido) return { veredicto: "duda", motivos, puntos };
+  if (fechaIgual || fechaCerca || numParecido) {
+    if (numA && numB && !numIgual && numeroVerificado(a) && numeroVerificado(b)) {
+      return { veredicto: "informativa", motivos: [...motivos, "números contrastados distintos"], puntos };
+    }
+    return { veredicto: "duda", motivos, puntos };
+  }
 
   return { veredicto: "distinta", motivos, puntos };
 }
@@ -128,13 +149,13 @@ export function comparar(a, b, { ventanaDias = 10, recepcion = false } = {}) {
  */
 export function buscarParecida(nueva, candidatas = [], opts = {}) {
   let mejor = null;
+  const prioridad = { duplicada: 3, duda: 2, informativa: 1 };
   for (const c of candidatas) {
     if (nueva.id != null && c.id === nueva.id) continue;
     const r = comparar(nueva, c, opts);
     if (r.veredicto === "distinta") continue;
     // Una certeza gana siempre; entre dudas, la de más puntos.
-    const gana = !mejor
-      || (r.veredicto === "duplicada" && mejor.veredicto !== "duplicada")
+    const gana = !mejor || prioridad[r.veredicto] > prioridad[mejor.veredicto]
       || (r.veredicto === mejor.veredicto && r.puntos > mejor.puntos);
     if (gana) mejor = { ...r, contra: c };
   }

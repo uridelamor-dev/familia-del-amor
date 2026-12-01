@@ -5,6 +5,11 @@ import vm from 'node:vm';
 import { conEsquema, disponible, motivoSalto } from '../helpers/pgtmp.js';
 import { RECEPCION_SCHEMA, crearRecepcion } from '../../src/modules/facturas/recepcion.js';
 import { datosRevision } from '../../src/modules/facturas/validacion-lectura.js';
+import { PAGINAS_SCHEMA, PAGINAS_ELEGIBLES_SQL } from '../../src/modules/facturas/paginas.js';
+import { clasificarRevision } from '../../src/modules/facturas/motivos-revision.js';
+import { sospecharDuplicado } from '../../facturas.js';
+import { repasarLote } from '../../src/modules/facturas/repaso.js';
+import { NUMERO_VERIFICADO_SQL, CUENTA_EN_TOTALES } from '../../src/modules/facturas/duplicados.js';
 
 const source=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
 
@@ -113,4 +118,109 @@ test('réplica de #2521 y #3234: corregir el receptor conserva la defensa sobre 
    assert.deepEqual(f.original,original);
   }
  }finally{await db.fin();}
+});
+
+test('la cola de revisión cuenta solo recepciones que requieren una acción', async t => {
+  if (!await disponible()) return t.skip(motivoSalto());
+  const db = await conEsquema();
+  try {
+    await db.raw(RECEPCION_SCHEMA);
+    await db.raw(PAGINAS_SCHEMA);
+    const casos = [
+      ['revision', {}], ['paginas', {}], ['error', {}],
+      ['pendiente', {}], ['leyendo', {}], ['registrado', {}], ['duplicado', {}],
+      ['revision', { esperaConfirmacion: {} }], ['revision', { nifProvisional: {} }],
+    ];
+    for (const [i, [estado, resultado]] of casos.entries()) {
+      await db.run(
+        `INSERT INTO facturas_recepciones (id,clave,hash,local,canal,nombre,mime,estado,resultado)
+         VALUES (?, ?, ?, 'Girona','Email','original.pdf','application/pdf',?,?::jsonb)`,
+        [i + 1, 'clave-' + i, 'hash-' + i, estado, JSON.stringify(resultado)],
+      );
+    }
+    let listar;
+    const inicio = source.indexOf('app.get("/api/facturas/recepciones",');
+    const fin = source.indexOf('app.post("/api/facturas/recepciones/:id/seguimiento"', inicio);
+    vm.runInNewContext(source.slice(inicio, fin), {
+      app: { get: (_ruta, _auth, f) => { listar = f; } }, requireAuth: () => null,
+      filtroRevision: () => ({ sql: '', params: [] }), localesScope: () => [],
+      dbGet: db.get, dbAll: db.all, PAGINAS_ELEGIBLES_SQL,
+      clasificarRevision, nombreRecepcion: f => f.nombre,
+    });
+    async function consultar(query) {
+      let resultado;
+      await listar({ query }, { json: datos => { resultado = datos; } }, error => { throw error; });
+      return [resultado.total, Array.from(resultado.data, f => Number(f.id))];
+    }
+    assert.deepEqual(await consultar({ accion: '1' }), [3, [3, 2, 1]]);
+    assert.deepEqual(await consultar({ accion: '1', antes: '3' }), [3, [2, 1]]);
+    assert.deepEqual(await consultar({}), [5, [5, 4, 3, 2, 1]]);
+    assert.deepEqual(await consultar({ espera: '1' }), [1, [8]]);
+    assert.deepEqual(await consultar({ nif: '1' }), [1, [9]]);
+    const serhs = {
+      datos: { tipo: 'albaran', proveedor: 'SERHS Distribució i Logística, S.L.', numero_factura: 'CV326/141487' },
+      avisos: [
+        { campo: 'lineas', texto: 'El detalle no coincide con el resumen.' },
+        { campo: 'nif_proveedor', texto: 'El NIF leído pertenece a una empresa propia. Comprueba el NIF del emisor.' },
+        { campo: 'lineas', texto: 'Las lecturas difieren en la línea 1: descripción y formato del envase.' },
+        { campo: 'lineas', texto: 'Las lecturas difieren en la línea 2: descripción.' },
+      ],
+    };
+    await db.run(`INSERT INTO facturas_recepciones (id,clave,hash,local,canal,nombre,mime,estado,resultado)
+      VALUES (3616,'serhs','serhs','Blanes','WhatsApp','albaran.jpg','image/jpeg','revision',?::jsonb)`, [JSON.stringify(serhs)]);
+    let pagina;
+    await listar({ query: { accion: '1' } }, { json: datos => { pagina = datos; } }, error => { throw error; });
+    const aviso = pagina.data.find(f => Number(f.id) === 3616).revision;
+    assert.equal(aviso.accion, 'Comprueba el NIF del emisor en el membrete.');
+    assert.deepEqual(aviso.lineas, [1, 2]);
+    assert.deepEqual(await consultar({ accion: '1' }), [4, [3616, 3, 2, 1]]);
+    await db.run("UPDATE facturas_recepciones SET estado='registrado' WHERE id=3616");
+    assert.deepEqual(await consultar({ accion: '1' }), [3, [3, 2, 1]]);
+
+  } finally {
+    await db.fin();
+  }
+});
+
+test('Grau: referencias contrastadas 338476 y 338689 solo generan información; la copia 338476 sigue detectándose', async t => {
+  if (!await disponible()) return t.skip(motivoSalto());
+  const db = await conEsquema();
+  try {
+    await db.raw(RECEPCION_SCHEMA);
+    await db.raw(`CREATE TABLE facturas (id int PRIMARY KEY, proveedor text, nif text, tipo text,
+      fecha text, numero_factura text, base_imponible numeric, total numeric, local text,
+      drive_url text, dup_estado text, file_hash text)`);
+    const nombre = 'Vins i Licors Grau, S.A.';
+    const documento = { proveedor: nombre, nif: 'A17127630', tipo: 'factura',
+      fecha: '2026-10-26', numero_factura: '338476', base_imponible: 278.70, total: 337.23,
+      _revisionHumana: true };
+    const entrada = () => sospecharDuplicado(db.all, documento);
+    const guardar = async (id, numero, fecha, verificado) => {
+      await db.run(`INSERT INTO facturas VALUES (?,?,'A17127630','factura',?,?,278.70,337.23,'Girona',NULL,NULL,?)`,
+        [id,nombre,fecha,numero,'archivo-'+id]);
+      if (verificado) {
+        const resultado = { datos: { numero_factura: numero, _contraste: { estado: 'lectura_validada' } } };
+        await db.run(`INSERT INTO facturas_recepciones (clave,hash,canal,nombre,mime,estado,resultado)
+          VALUES (?,?,'Email','factura.pdf','application/pdf','registrado',?::jsonb)`,
+          ['recepcion-'+id,'archivo-'+id,JSON.stringify(resultado)]);
+      }
+    };
+    await guardar(892,'338689','2026-10-27',false);
+    assert.equal((await entrada()).veredicto, 'duda');
+    await db.run('DELETE FROM facturas WHERE id=892');
+    await guardar(892,'338689','2026-10-27',true);
+    const coincidencia = await entrada();
+    assert.equal(coincidencia.veredicto, 'informativa');
+    assert.equal(CUENTA_EN_TOTALES(coincidencia.veredicto), true);
+    assert.equal((await sospecharDuplicado(db.all, {...documento,_revisionHumana:false})).veredicto,'duda');
+    await guardar(1012,'338476','2026-10-26',true);
+    const repetida = await entrada();
+    assert.equal(repetida.veredicto, 'duplicada');
+    assert.equal(repetida.contra.id, 1012);
+    const repaso = repasarLote(await db.all(`SELECT *, ${NUMERO_VERIFICADO_SQL} AS numero_verificado FROM facturas ORDER BY id`));
+    assert.deepEqual(repaso.sospechas, []);
+    assert.deepEqual(repaso.informativas.map(f => [f.id,f.contraId]), [[1012,892]]);
+  } finally {
+    await db.fin();
+  }
 });

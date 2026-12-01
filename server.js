@@ -361,7 +361,7 @@ import { gruposDuplicados } from "./src/modules/facturas/proveedores-duplicados.
 import { grupoDeSQL, claveProducto, validarSuma, referenciaTicketConIva, mensajeValidacion } from "./src/modules/facturas/lineas.js";
 import { redondearImporte } from './src/modules/facturas/redondeo.js';
 import { agregarLineaManual } from './src/modules/facturas/alta-linea.js';
-import { buscarParecida, resumenMotivos } from "./src/modules/facturas/duplicados.js";
+import { buscarParecida, resumenMotivos, NUMERO_VERIFICADO_SQL } from "./src/modules/facturas/duplicados.js";
 import { CLAVES as GM, DIAS_ATRAS as GM_DIAS, consultaGmail, explicarError, resumirGmail } from "./src/modules/facturas/gmail-estado.js";
 import { TANDA as REL_TANDA, CADA_HORAS as REL_HORAS, tocaRepasar, estadoTrasFallo,
          resumirRepaso } from "./src/modules/facturas/relectura.js";
@@ -2213,6 +2213,7 @@ async function initDB() {
       "CREATE INDEX IF NOT EXISTS idx_facturas_fecha ON facturas(fecha)",
       "CREATE INDEX IF NOT EXISTS idx_facturas_pagado ON facturas(pagado)",
       "CREATE INDEX IF NOT EXISTS idx_facturas_proveedor ON facturas(proveedor)",
+      "CREATE INDEX IF NOT EXISTS idx_facturas_empresa_total ON facturas(empresa,total) WHERE total>0",
       // Compuestos para las dos consultas que se lanzan al abrir Reservas y Facturas: siempre
       // son «un local + un rango de fechas». Con los índices sueltos, Postgres tenía que leer
       // TODAS las filas del local y cruzarlas; medido sobre 150.000 reservas, 2,47 ms → 0,24 ms.
@@ -3901,14 +3902,17 @@ app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]),
     const verEspera=req.query.espera==='1';
     const nifPendiente = "(estado IN ('revision','paginas') AND resultado->'nifProvisional' IS NOT NULL)";
     const verNif=req.query.nif==='1';
-    const filtroCola=verNif ? nifPendiente : verEspera ? `${enEspera} AND NOT ${nifPendiente}` : `NOT ${enEspera} AND NOT ${nifPendiente}`;
+    const requiereRevision = "estado IN ('revision','paginas','error')";
+    const filtroActivo = `NOT ${enEspera} AND NOT ${nifPendiente}`;
+    const filtroCola = verNif ? nifPendiente : verEspera ? `${enEspera} AND NOT ${nifPendiente}`
+      : req.query.accion === '1' ? `${filtroActivo} AND ${requiereRevision}` : filtroActivo;
     const parejaVigente = `EXISTS (SELECT 1 FROM facturas_recepciones a JOIN facturas_recepciones b ON a.local=b.local
       WHERE a.id=p.primera AND b.id=p.segunda
       AND a.id IN (SELECT id FROM facturas_recepciones WHERE ${PAGINAS_ELEGIBLES_SQL})
       AND b.id IN (SELECT id FROM facturas_recepciones WHERE ${PAGINAS_ELEGIBLES_SQL}))`;
     const filas = await dbAll(`SELECT id,canal,local,nombre,mime,resultado,estado,intentos,error,creado,original IS NOT NULL AS tiene_original,(SELECT p.id FROM facturas_paginas p WHERE p.estado='revision' AND ${parejaVigente} AND facturas_recepciones.id IN (p.primera,p.segunda) ORDER BY p.id DESC LIMIT 1) AS paginas_id FROM facturas_recepciones
       WHERE estado NOT IN ('registrado','duplicado','descartado','sustituido') ${filtro} AND ${filtroCola} ${antes ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT 51`, [...params,...(antes ? [antes] : [])]);
-    const conteo = await dbGet(`SELECT COUNT(*) FILTER (WHERE ${filtroCola}) AS total, COUNT(*) FILTER (WHERE ${filtroCola} AND estado IN ('error','revision','paginas')) AS errores, COUNT(*) FILTER (WHERE ${enEspera}) AS en_espera, COUNT(*) FILTER (WHERE ${nifPendiente}) AS nif_pendientes FROM facturas_recepciones WHERE estado NOT IN ('registrado','duplicado','descartado','sustituido') ${filtro}`,params);
+    const conteo = await dbGet(`SELECT COUNT(*) FILTER (WHERE ${filtroCola}) AS total, COUNT(*) FILTER (WHERE ${filtroCola} AND ${requiereRevision}) AS errores, COUNT(*) FILTER (WHERE ${enEspera}) AS en_espera, COUNT(*) FILTER (WHERE ${nifPendiente}) AS nif_pendientes FROM facturas_recepciones WHERE estado NOT IN ('registrado','duplicado','descartado','sustituido') ${filtro}`,params);
     const propuestas=verEspera || verNif ? [] : await dbAll(`SELECT p.id,p.estado,p.pruebas->>'motivo' AS motivo FROM facturas_paginas p
       WHERE ((p.estado='revision' AND ${parejaVigente}) OR (p.estado='unidas' AND p.creado>NOW()-INTERVAL '7 days'))
       AND EXISTS(SELECT 1 FROM facturas_recepciones WHERE id IN (p.primera,p.segunda) ${filtro}) ORDER BY (p.estado='revision') DESC,p.id DESC LIMIT 50`,params);
@@ -4073,7 +4077,9 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
         f.resultado.avisos=(f.resultado.avisos || []).filter(a=>(a.campo || a.clave)!=='porcentaje_iva');
       }
     }
-    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,nombre:nombreRecepcion(f),locales:localesAccesibles(req)}});
+    const revision = clasificarRevision({...f, resultado: {...f.resultado,
+      datos: f.resultado?.borrador?.datos || f.resultado?.datos}});
+    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,revision,nombre:nombreRecepcion(f),locales:localesAccesibles(req)}});
   } catch(e) {next(e);}
 });
 app.post("/api/facturas/recepciones/:id/pedir-foto", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
@@ -6802,7 +6808,7 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
 // se decida si están repetidas, ni cuentan en los totales ni se pagan.
 registrarCierreMes(app,{
   auth:requireAuth(["direccion","contabilidad"]),dbGet,dbAll,transaccion:transaccionPaginas,
-  puedeAccederLocal,puedeVerBancos:req=>localesDe(req.user).length===0,
+  puedeAccederLocal,puedeVerBancos:req=>localesDe(req.user).length===0 && modulosEfectivos(req.user.rol,req.user.modulos).includes("bancos"),
   hoy:()=>instanteMadrid(new Date()).fecha,
 });
 
@@ -8290,7 +8296,7 @@ const REPASO_COLS = `id, local, tipo, fecha, numero_factura, proveedor, nif,
    lineas_estado, lineas_version, drive_url, empresa, recargo_equivalencia, retencion, otros_cargos,
    -- Para poder repasar también la FECHA hacia atrás: la evidencia del PDF, cuándo llegó el
    -- documento y si el vencimiento se leyó del papel o lo calculamos nosotros.
-   fecha_pistas, creado_en, vencimiento, vencimiento_origen, concepto`;
+   fecha_pistas, creado_en, vencimiento, vencimiento_origen, concepto, ${NUMERO_VERIFICADO_SQL} AS numero_verificado`;
 // Techo de seguridad: el repaso carga las facturas en memoria para compararlas entre sí. Con
 // unos miles va sobrado; poner un límite evita que el día que haya cientos de miles esto se
 // convierta en una petición que tumba el proceso en vez de en una que dice que no puede.
@@ -8330,6 +8336,7 @@ app.get("/api/facturas/repaso", requireAuth(["direccion", "contabilidad"]), asyn
       // una cabeza. Para verlas todas están la pestaña de facturas y la de duplicados.
       revisiones: r.revisiones.slice(0, 25),
       dudas: r.sospechas.slice(0, 25),
+      informativas: r.informativas.slice(0, 25),
       enCurso: _releyendo,
     });
   } catch (e) {

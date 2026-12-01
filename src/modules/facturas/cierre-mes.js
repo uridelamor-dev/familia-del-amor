@@ -1,4 +1,5 @@
 import { finMes, mesValido } from "./seguimiento-compras.js";
+import { alertasCoberturaBancaria } from "../bancos/cobertura.js";
 
 export const CIERRE_MES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS facturas_cierres_mes (
@@ -97,26 +98,27 @@ export function registrarCierreMes(app,{auth,dbGet,dbAll,transaccion,puedeAccede
   app.get(ruta,auth,envolver(async req=>{
     const {empresa,local,mes}=await datos(req,req.query);
     const fin=finMes(mes);
-    const [estado,compras,banco,incidencias,final] = await Promise.all([
+    const [estado,compras,banco,incidencias,final,extractos] = await Promise.all([
       dbGet("SELECT cerrado,autor,actualizado FROM facturas_cierres_mes WHERE empresa=? AND local=? AND mes=?",[empresa,local,mes]),
-      dbAll(`SELECT f.id,f.tipo,f.fecha,f.proveedor,f.numero_factura,f.total::float,f.pagado,f.fecha_pago,
-        f.pago_medio,f.pago_justificante,f.retencion,f.lineas_estado,f.pago_revision,
+      dbAll(`SELECT f.id,f.tipo,f.fecha,f.periodo_facturado,f.proveedor,f.numero_factura,f.total::float,f.base_imponible,f.cuota_iva,f.pagado,f.fecha_pago,
+        f.pago_medio,f.pago_justificante,f.retencion,f.lineas_estado,f.pago_revision,f.albaran_pago_directo,
         EXISTS(SELECT 1 FROM facturas padre WHERE padre.id::text=f.conciliado_con AND padre.tipo='factura'
-          AND COALESCE(padre.dup_estado,'') NOT IN ('duda','duplicado')) AS facturado
+          AND padre.empresa=f.empresa AND padre.local=f.local AND COALESCE(padre.dup_estado,'') NOT IN ('duda','duplicado')) AS facturado
         FROM facturas f WHERE ${filtro} AND (left(f.fecha,7)=? OR f.periodo_facturado=? OR left(f.fecha_pago,7)=?)
         ORDER BY f.fecha,f.id`,[empresa,local,mes,mes,mes]),
-      puedeVerBancos(req) ? dbAll(`SELECT m.id,m.fecha::text,m.importe,m.concepto,c.nombre AS cuenta FROM banco_movimientos m
+      puedeVerBancos(req) ? dbAll(`SELECT m.id,m.fecha::text,m.importe,m.concepto,c.id AS cuenta_id,c.nombre AS cuenta FROM banco_movimientos m
         JOIN banco_cuentas c ON c.id=m.cuenta_id WHERE c.empresa=? AND NOT m.anulado AND m.fecha>=?::date AND m.fecha<=?::date
         AND m.importe<0 AND m.categoria IN ('Por revisar','Pago a proveedor')
         AND NOT EXISTS(SELECT FROM banco_conciliaciones x WHERE x.movimiento_id=m.id) ORDER BY m.fecha,m.id`,[empresa,mes+"-01",fin]) : Promise.resolve([]),
       dbAll(`SELECT id,proveedor,nota,estimado_centimos FROM facturas_incidencias_entrega
         WHERE empresa=? AND local=? AND fecha<=? AND (resuelta_en IS NULL OR resuelta_en>?) ORDER BY fecha`,[empresa,local,fin,fin]),
       dbGet("SELECT fecha,autor FROM inv_cierres_recuento WHERE local=? AND mes=?",[local,mes]),
+      puedeVerBancos(req) ? alertasCoberturaBancaria(dbAll,mes,hoy(),[empresa]) : Promise.resolve([]),
     ]);
-    return {empresa,local,mes,estado,final,incidencias,banco,banco_disponible:puedeVerBancos(req),
-      pendientes:compras.filter(f=>f.tipo==="factura"&&!Number(f.pagado)&&f.fecha?.startsWith(mes)&&f.total>0),
+    return {empresa,local,mes,estado,final,incidencias,banco,extractos,banco_disponible:puedeVerBancos(req),
+      pendientes:compras.filter(f=>(f.tipo==="factura"||(f.tipo==="albaran"&&f.albaran_pago_directo===true&&!f.facturado))&&!Number(f.pagado)&&(f.periodo_facturado||f.fecha?.slice(0,7))===mes&&f.total>0),
       albaranes:compras.filter(f=>f.tipo==="albaran"&&!f.facturado&&f.fecha?.startsWith(mes)),
-      diferencias:compras.filter(f=>f.lineas_estado==="descuadre"&&f.fecha?.startsWith(mes)),
+      diferencias:compras.filter(f=>f.lineas_estado==="descuadre"&&!(f.tipo==="albaran"&&f.total==null&&(f.base_imponible==null&&f.cuota_iva==null))&&f.fecha?.startsWith(mes)),
       caja:compras.filter(f=>Number(f.pagado)&&f.pago_medio==="efectivo"&&f.pago_justificante&&f.fecha_pago?.startsWith(mes)),
     };
   }));

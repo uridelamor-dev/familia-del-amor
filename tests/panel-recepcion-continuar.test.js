@@ -39,3 +39,20 @@ test('sigue por el cursor del lote y pasa páginas sin recepciones listas',async
 test('si falla la consulta de recepción no intenta abrir otro documento',async()=>{
  assert.deepEqual(await continuar([null]),[[null,'actualizar']]);
 });
+
+
+test('guardar y seguir encuentra el siguiente documento en Otras comprobaciones',async()=>{
+ const acciones=[];
+ const ctx=vm.createContext({
+  CURRENT:'facturas',facRefresh:async()=>acciones.push('refrescar'),
+  toast:mensaje=>acciones.push(mensaje),
+  document:{querySelector:()=>null,querySelectorAll:selector=>{
+   assert.equal(selector,'#facOtrasComprobaciones [data-act]');
+   return [{dataset:{act:'fac-revisar',id:'8'},click:()=>acciones.push('abrir 8')}];
+  }}
+ });
+ vm.runInContext(tramo,ctx);
+ await ctx.facTerminarRevision({dataset:{siguiente:'1'},
+  _revisionCola:[{id:'8',accion:'fac-revisar'}],querySelector:()=>null});
+ assert.deepEqual(acciones,['refrescar','abrir 8']);
+});

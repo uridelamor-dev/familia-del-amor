@@ -57,3 +57,24 @@ test('Ágora: lectura acotada al local, caché breve y cobertura real',async()=>
  await leer(['Blanes'],configs);
  assert.equal(consultas.length,6);
 });
+
+test('Ágora: falta de token, pérdida de conexión y un cero confirmado',async()=>{
+ let ts=Date.parse('2026-12-01T10:00:00Z'), offline=false;
+ const leer=crearLecturaOcupacion({ahora:()=>ts,fetchFn:async()=>offline
+  ? {ok:false,status:503}
+  : {ok:true,json:async()=>[]}});
+ const cfg=[{local:'Blanes',host:'https://blanes.example',token:'demo'},
+  {local:'Tribeca',host:'https://tribeca.example',usuario:'demo'}];
+ const vivo=await leer(['Blanes','Tribeca'],cfg);
+ assert.equal(vivo.porLocal[0].pendienteCentimos,0);
+ assert.equal(vivo.porLocal[1].motivo,'sin_token');
+ offline=true;
+ ts+=45000;
+ const caido=await leer(['Blanes','Tribeca'],cfg);
+ assert.equal(caido.pendienteCentimos,null);
+ assert.equal(caido.porLocal[0].motivo,'tpv_sin_respuesta');
+ assert.equal(caido.porLocal[0].ultimaLectura,'2026-12-01T10:00:00.000Z');
+ assert.equal(caido.porLocal[0].pendienteCentimos,undefined);
+ const nuevoToken=await leer(['Blanes'],[{...cfg[0],token:'nuevo'}]);
+ assert.equal(nuevoToken.porLocal[0].ultimaLectura,null);
+});

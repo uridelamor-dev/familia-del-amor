@@ -90,38 +90,48 @@ export function resumirOcupacion(respuesta, maestro) {
 
 export function crearLecturaOcupacion({ fetchFn = fetch, ahora = Date.now } = {}) {
   const cache = new Map();
-  async function leer(cfg) {
-    const base = normHost(cfg.host);
+  async function leer(cfg, base) {
     const opciones = () => ({
       headers: { 'Api-Token': cfg.token, Accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(5000),
     });
     const json = async ruta => {
       const res = await fetchFn(base + ruta, opciones());
-      if (!res.ok) throw new Error('Ágora no disponible');
+      if (!res.ok) throw Object.assign(new Error('Ágora no disponible'), { status:res.status });
       return res.json();
     };
-    const anterior = cache.get(cfg.local);
+    const entrada = cache.get(cfg.local);
+    const anterior = entrada?.base === base && entrada.token === cfg.token ? entrada : null;
     const ts = ahora();
-    if (anterior?.base === base && ts - anterior.ts < 30000) return anterior.lectura;
-    const lectura = Promise.all([
+    if (anterior && ts - anterior.ts < 30000) return anterior.lectura;
+    const actual = { base, token:cfg.token, ts, ultimaLectura:anterior?.ultimaLectura ?? null };
+    const noDisponible = motivo => ({ disponible:false, motivo, ultimaLectura:actual.ultimaLectura });
+    actual.lectura = Promise.all([
       json('/api/export/tickets/'),
       json('/api/export-master/?filter=SaleCenters').catch(() => null),
     ]).then(([tickets, maestro]) => {
       const datos = resumirOcupacion(tickets, maestro);
-      return datos ? { ...datos, actualizado: new Date(ahora()).toISOString() } : null;
-    }).catch(() => null);
-    cache.set(cfg.local, { base, ts, lectura });
-    return lectura;
+      if (!datos) return noDisponible('respuesta_invalida');
+      actual.ultimaLectura = new Date(ahora()).toISOString();
+      return { ...datos, disponible:true, actualizado:actual.ultimaLectura };
+    }).catch(error => noDisponible([401,403].includes(error.status) ? 'token_rechazado' : 'tpv_sin_respuesta'));
+    cache.set(cfg.local, actual);
+    return actual.lectura;
   }
   return async (locales, configs) => {
+    const porConfig = new Map(configs.map(cfg=>[cfg.local,{cfg,base:normHost(cfg.host)}]));
     const hosts = new Map();
-    for (const c of configs) hosts.set(c.host, (hosts.get(c.host) || 0) + 1);
+    for (const {base} of porConfig.values()) hosts.set(base, (hosts.get(base) || 0) + 1);
     const porLocal = await Promise.all(locales.map(async local => {
-      const cfg = configs.find(c => c.local === local);
+      const {cfg,base} = porConfig.get(local) || {};
       // El listado de tickets no ofrece filtro por establecimiento de ACMS.
-      const datos = cfg?.token && !cfg.localId && hosts.get(cfg.host) === 1 ? await leer(cfg) : null;
-      return { local, ...datos, disponible: datos !== null };
+      const motivo = !base ? 'sin_configurar' : !cfg.token ? 'sin_token'
+        : cfg.localId || hosts.get(base)>1 ? 'tpv_compartido' : null;
+      if (motivo) {
+        cache.delete(local);
+        return {local,disponible:false,motivo};
+      }
+      return {local,...await leer(cfg,base)};
     }));
     const ocupacion = porLocal.filter(l => l.disponible);
     const saldos = ocupacion.filter(l => l.pendienteCentimos != null);

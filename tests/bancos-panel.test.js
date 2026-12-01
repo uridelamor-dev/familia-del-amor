@@ -78,3 +78,85 @@ test('asistente pide el intervalo una vez y lo conserva al volver atrás',async(
  assert.equal(datos.mes,undefined);
  assert.match(box.innerHTML,/2026-11-28 – 2026-12-03/);
 });
+
+test('un cargo enlazado desde el cierre abre su cuenta una vez y permite cambiar de titular',async()=>{
+ const nodos=new Map(), rutas=[], abiertos=[];
+ const nodo=id=>{
+  if(!nodos.has(id))nodos.set(id,{innerHTML:'',checked:false});
+  return nodos.get(id);
+ };
+ const location={hash:'#bancos/revisar?cuenta=2&mes=2026-11&movimiento=42'};
+ const ctx=vm.createContext({CURRENT:'bancos',Date,URLSearchParams,location,
+  document:{getElementById:nodo,querySelectorAll:()=>[]},esc:String,fechaCorta:String,
+  escribirUrl:vista=>{location.hash='#'+vista;},toast:()=>{},
+  apiRaw:async ruta=>{
+   rutas.push(ruta);
+   if(ruta==='/api/bancos')return {empresas:['A','B'],cuentas:[
+    {empresa:'A',nombre:'Cuenta A',id:1},{empresa:'B',nombre:'Cuenta B',id:2}],categorias:[]};
+   return {data:[{id:42,fecha:'2026-11-03',importe:-1200,concepto:'Cargo',coincidencia_exacta:true}],importaciones:[]};
+  },
+ });
+ vm.runInContext(fs.readFileSync(new URL('../public/panel/bancos.js',import.meta.url),'utf8'),ctx);
+ ctx.banRevisar=m=>abiertos.push(m.id);
+ await ctx.loadBancos();
+ assert.match(rutas.at(-1),/cuenta=2&mes=2026-11/);
+ assert.deepEqual(abiertos,[42]);
+ assert.match(nodo('banMovimientos').innerHTML,/Ver propuesta/);
+ await nodo('banEmpresa').onchange({target:{value:'A'}});
+ assert.match(rutas.at(-1),/cuenta=1/);
+ assert.deepEqual(abiertos,[42]);
+});
+
+test('cada estado bancario ofrece la acción correspondiente',()=>{
+ const ctx=vm.createContext({Date});
+ vm.runInContext(fs.readFileSync(new URL('../public/panel/bancos.js',import.meta.url),'utf8'),ctx);
+ const cargo={importe:-1200};
+ assert.equal(ctx.banEstado({...cargo,factura_id:7}).accion,'Ver facturas');
+ assert.equal(ctx.banEstado({...cargo,propuesta_clara:{id:8}}).texto,'Coincidencia clara');
+ assert.equal(ctx.banEstado({...cargo,coincidencias:2}).accion,'Comparar facturas');
+ assert.equal(ctx.banEstado(cargo).accion,'Buscar factura');
+ assert.equal(ctx.banEstado({...cargo,revisado:true,categoria:'Pago a proveedor'}).accion,'Buscar factura');
+ assert.equal(ctx.banEstado({importe:1200}).accion,'Clasificar');
+});
+
+test('el buscador conserva la selección y solo permite confirmar un cargo que cuadra',async t=>{
+ let Window;
+ try {({Window}=await import(process.env.TEST_HAPPY_DOM_MODULE||'happy-dom'));} catch {}
+ if(!Window)return t.skip('Configurar TEST_HAPPY_DOM_MODULE');
+ const w=new Window({url:'http://localhost'});
+ try {
+  const calls=[];
+  w.esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+  w.fechaCorta=String;
+  w.modal=(_titulo,html)=>{
+   const ov=w.document.createElement('div');ov.innerHTML=html;w.document.body.append(ov);return ov;
+  };
+  w.confirmModal=async()=>true;
+  w.apiRaw=async url=>{
+   calls.push(url);
+   if(url.includes('/propuestas/'))return {data:[]};
+   return {data:[
+    {id:21,proveedor:'Lindamer',numero_factura:'LIN21',total:'18.00'},
+    {id:22,proveedor:'Lindamer',numero_factura:'LIN22',total:'19.00'},
+   ]};
+  };
+  w.apiSend=async (metodo,url,body)=>{calls.push({metodo,url,body});return {};};
+  w.eval(fs.readFileSync(new URL('../public/panel/bancos.js',import.meta.url),'utf8')+
+   "\nBANCO.config={categorias:['Por revisar']}; banCargar=async()=>{};");
+  await w.banRevisar({id:42,fecha:'2026-09-30',concepto:'IND.LINDAMER',importe:-3700});
+  const buscar=w.document.querySelector('#banBuscar');
+  buscar.querySelector('[name="q"]').value='Lindamer';
+  await buscar.onsubmit({preventDefault(){}});
+  assert.match(calls.at(-1),/buscar-facturas\/42\?q=Lindamer/);
+  const seleccionar=id=>w.document.querySelector('[data-ban-elegir="'+id+'"]').click();
+  seleccionar(21);
+  assert.match(w.document.querySelector('#banSeleccion [role="status"]').textContent,/Faltan/);
+  assert.equal(w.document.querySelector('#banConfirmarSeleccion').disabled,true);
+  seleccionar(22);
+  assert.equal(w.document.querySelector('#banConfirmarSeleccion').disabled,false);
+  assert.equal(calls.filter(c=>typeof c==='object').length,0);
+  await w.document.querySelector('#banConfirmarSeleccion').onclick();
+  assert.equal(calls.at(-1).url,'/api/bancos/conciliar');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1).body)),{movimiento_id:42,factura_ids:[21,22],manual:true});
+ }finally{w.happyDOM.abort();}
+});

@@ -47,9 +47,9 @@ export async function alertasCoberturaBancaria(dbAll, mes, hoy, empresas) {
     ${empresas.length?"WHERE c.empresa=ANY(?)":""} ORDER BY c.nombre,c.id`, [hasta,mes+"-01",...(empresas.length?[empresas]:[])]);
   const porCuenta = new Map();
   for (const fila of cuentas) {
-    if (!porCuenta.has(fila.id)) porCuenta.set(fila.id,{cuenta:fila.nombre,ultimos4:fila.ultimos4,periodos:[]});
+    if (!porCuenta.has(fila.id)) porCuenta.set(fila.id,{cuentaId:fila.id,cuenta:fila.nombre,ultimos4:fila.ultimos4,periodos:[]});
     porCuenta.get(fila.id).periodos.push(fila);
   }
-  return [...porCuenta.values()].flatMap(({cuenta,ultimos4,periodos}) => coberturaExtractos(periodos,mes+"-01",hasta)
-    .filter(p=>!p.cubierto).map(({desde,hasta})=>({cuenta,ultimos4,desde,hasta})));
+  return [...porCuenta.values()].flatMap(({cuentaId,cuenta,ultimos4,periodos}) => coberturaExtractos(periodos,mes+"-01",hasta)
+    .filter(p=>!p.cubierto).map(({desde,hasta})=>({cuentaId,cuenta,ultimos4,desde,hasta})));
 }

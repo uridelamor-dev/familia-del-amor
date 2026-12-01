@@ -58,12 +58,13 @@ describe("Compras: las cifras de arriba contestan la pregunta del día", () => {
     const tabla = vm.runInNewContext(panel.slice(inicio, fin) + ";facTablaHtml", ctx);
     const html = tabla([
       {id:11,tipo:"albaran",fecha:"2026-11-01",total:40,albaran_vinculado:true,conciliado_con:"22"},
-      {id:12,tipo:"albaran",fecha:"2026-11-02",total:null,albaran_vinculado:false,conciliado_con:"99"},
+      {id:347,tipo:"albaran",fecha:"2026-11-02",total:null,base_imponible:null,cuota_iva:null,lineas_estado:"descuadre",albaran_vinculado:false,conciliado_con:"99"},
     ]);
     assert.match(html, /Importe del albarán/);
-    assert.match(html, /Vinculado a factura/);
+    assert.match(html, />Facturado<\/span>/);
     assert.match(html, /data-id="22">Ver factura/);
-    assert.doesNotMatch(html, /data-id="99"|Marcar pagada/);
+    assert.doesNotMatch(html, /data-id="99"|Marcar pagada|Descuadre/);
+    assert.match(html, /Sin valorar/);
     assert.match(html, /<b>—<\/b>[\s\S]*Pendiente de facturar/);
   });
 
@@ -82,6 +83,20 @@ describe("Compras: las cifras de arriba contestan la pregunta del día", () => {
 });
 
 describe("los importes se escriben igual en toda la pantalla", () => {
+  test("Pendientes de revisión se muestra aparte de los avisos y de la bandeja antigua", () => {
+    const render = helper("renderFacturas", "facPendientesHtml", {
+      ...texto, cap: String, FACF: {}, facScope() {}, facKpisHtml: () => "", facChipsHtml: () => "",
+      facEstadisticasHtml: () => "", facPendientesHtml: () => "Entrada antigua",
+      facHeader: () => "", facTablaHtml: () => "", facCalidadHtml: () => "Compra ya contabilizada",
+    });
+    const html = render([], [], null, []);
+    const cola = html.match(/<details[^>]+id="facAvisos">([\s\S]*?)<\/details>/)[1];
+    assert.match(cola, /Pendientes de revisión/);
+    assert.match(cola, /id="facRecepciones"/);
+    assert.doesNotMatch(cola, /facCalidadAvisos|facDups|facPendientes|Compra ya contabilizada|Entrada antigua/);
+    assert.match(html, /Otras comprobaciones[\s\S]*Compra ya contabilizada[\s\S]*Posibles duplicados de compras[\s\S]*Entrada antigua/);
+  });
+
   test("los miles se separan también con cuatro cifras", () => {
     // En español, Intl por defecto NO agrupa «7809», y salía junto a «12.481» como si vinieran
     // de dos sitios distintos. Pasa en la misma tarjeta, así que se nota.
