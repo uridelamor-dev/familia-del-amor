@@ -21,7 +21,7 @@ test('propuestas nunca cruzan empresas, albaranes ni dudosas y no inventan coinc
  const m={empresa:'Empresa A',fecha:'2026-10-01',importe:-1500,concepto:'Pago FAC-1001 Proveedor'};
  const f={id:1,empresa:'Empresa A',fecha:'2026-09-10',total:15,numero_factura:'FAC-1001'};
  assert.equal(propuestas(m,[f])[0].puntuacion,3);
- for(const extra of [{empresa:'Empresa B'},{pagado:1},{fecha:'2026-03-28'},{total:15.01},{tipo:'albaran'},{dup_estado:'duda'},{dup_de:8}])assert.equal(propuestas(m,[{...f,...extra}]).length,0);
+ for(const extra of [{empresa:'Empresa B'},{pagado:1},{fecha:'2026-03-28'},{fecha:'2026-10-02',vencimiento:'2026-10-03'},{total:15.01},{tipo:'albaran'},{dup_estado:'duda'},{dup_de:8}])assert.equal(propuestas(m,[{...f,...extra}]).length,0);
  assert.equal(propuestas({...m,importe:1500},[f]).length,0);
 });
 

@@ -62,7 +62,7 @@ export function buscarOpuestoPorConcepto(m) {
 const fijos=[
  ['Factor Energía','FACTOR ENERGIA'],['Josefina Ordis','JOSEFINA ORDIS'],['Securitas Direct','SECURITAS DIRECT'],
  ['Yoigo','YOIGO'],['A. Adrià Gas','ADRIA GAS'],['Grenke','GRENKE'],['CaixaBank Equipamiento','CAIXABANK EQUIPAMIENTO'],
- ['TPV Solutions','TPV SOLUTIONS'],['Aubrass','AUBRASS'],
+ ['TPV Solutions','TPV SOLUTIONS'],['Aubrass','AUBRASS'],['Replit','REPLIT'],
 ];
 export function proveedorFijo(m){
  const texto=normalizar(m.concepto);
@@ -107,7 +107,7 @@ export function fechaCercaDelCargo(m, f) {
  const cargo=Date.parse(m.fecha), factura=Date.parse(f.fecha), vence=Date.parse(f.vencimiento);
  if(!Number.isFinite(cargo)||!Number.isFinite(factura))return false;
  const dia=86400000, inicio=cargo-90*dia, fin=cargo+30*dia;
- return factura<=fin && (factura>=inicio || vence>=inicio&&vence<=fin);
+ return factura<=cargo && (factura>=inicio || vence>=inicio&&vence<=fin);
 }
 export const CLASIFICACION_SCHEMA = `
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS sin_factura BOOLEAN NOT NULL DEFAULT false;
@@ -138,6 +138,10 @@ CREATE TABLE IF NOT EXISTS banco_grupos_descartados (
  movimiento_id BIGINT NOT NULL REFERENCES banco_movimientos(id),facturas TEXT NOT NULL,
  autor TEXT NOT NULL,creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY (movimiento_id,facturas)
 );
+ALTER TABLE banco_propuestas_descartadas ADD COLUMN IF NOT EXISTS motivo TEXT;
+ALTER TABLE banco_propuestas_descartadas ADD COLUMN IF NOT EXISTS token_deshacer UUID;
+ALTER TABLE banco_grupos_descartados ADD COLUMN IF NOT EXISTS motivo TEXT;
+ALTER TABLE banco_grupos_descartados ADD COLUMN IF NOT EXISTS token_deshacer UUID;
 CREATE TABLE IF NOT EXISTS banco_reglas_concepto (
  id SERIAL PRIMARY KEY,patron TEXT NOT NULL,signo INTEGER NOT NULL DEFAULT 0,categoria TEXT NOT NULL,
  autor TEXT NOT NULL,actualizado TIMESTAMPTZ NOT NULL DEFAULT now(),UNIQUE(patron,signo)
