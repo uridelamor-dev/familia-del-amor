@@ -125,12 +125,33 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}a{colo
 .g12{grid-template-columns:repeat(12,1fr)}.c8{grid-column:span 8}.c4{grid-column:span 4}.c6{grid-column:span 6}.c12{grid-column:span 12}.c5{grid-column:span 5}.c7{grid-column:span 7}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);box-shadow:var(--sh-sm);padding:18px}
 .card.p0{padding:0;overflow:hidden}.card.lift{transition:.15s}.card.lift:hover{transform:translateY(-2px);box-shadow:var(--sh-md);border-color:var(--border2);cursor:pointer}
-.nominas-resultado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-top:16px}
-.nominas-resultado .nominas-aviso{grid-column:1/-1}
-.nominas-resultado h2,#nominas-form h2{font-size:17px;margin:0 0 8px}
+.nominas-resultado{display:flex;flex-direction:column;gap:14px;margin-top:16px}
+.nominas-cabecera{flex-wrap:wrap}
+.nominas-cabecera h1 span{color:var(--ink2);font-size:.65em;font-weight:550;margin-inline-start:8px}
+.nominas-cabecera .acts{align-items:end;justify-content:flex-start;max-width:100%}
+.nominas-cabecera label{display:grid;gap:4px;min-width:0;font-size:12px}
+.nominas-cabecera select,.nominas-bloque input[type=search]{padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink)}
+.nominas-estados,.nominas-cifras{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.nominas-estados button,.nominas-cifras .card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;padding:13px 15px;color:var(--ink)}
+.nominas-estados .seleccionada{border-color:var(--brand);background:var(--brand-soft)}
+.nominas-estados .pill{white-space:normal}
+.nominas-cifras .card>strong{font-size:clamp(18px,2.1vw,27px);line-height:1.15;font-variant-numeric:tabular-nums}
+.nominas-resultado h2{font-size:17px;margin:0}
 .nominas-resultado .ch{flex-wrap:wrap}
-.nominas-resultado ul{padding-inline-start:20px;margin-block:8px 0}
-.nominas-alertas{color:var(--ink2)}
+.nominas-pendientes{padding:0;margin:0;list-style:none}
+.nominas-pendientes li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--border)}
+.nominas-pendientes li:has(>details[open]){flex-wrap:wrap}
+.nominas-pendientes details[open]{width:100%}
+.nominas-tabla{overflow:auto;margin-top:8px}
+.nominas-tabla table{width:100%;border-collapse:collapse;white-space:nowrap}
+.nominas-tabla th,.nominas-tabla td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--border)}
+.nominas-tabla thead{color:var(--ink2);font-size:12px}
+.nominas-tabla td{font-variant-numeric:tabular-nums}
+.nominas-subcentro th{padding-inline-start:26px;font-weight:500}
+.nominas-pdf .fac-viewer-scroll{max-height:65vh}
+.modal:has(.nominas-pdf){width:min(810px,96vw)}
+@media(max-width:960px){.nominas-estados,.nominas-cifras{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:500px){.nominas-cabecera label{max-width:100%}.nominas-estados button,.nominas-cifras .card{padding:10px}}
 .card.hero{background:linear-gradient(150deg,color-mix(in srgb,var(--brand) 9%,var(--surface)),var(--surface))}
 .ch{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.ch h3{margin:0;font-size:14.5px;letter-spacing:-.01em;font-weight:650}
 .link{color:var(--brand);font-weight:600;font-size:12.5px;display:inline-flex;align-items:center;gap:4px;background:none}.link:hover{text-decoration:underline}

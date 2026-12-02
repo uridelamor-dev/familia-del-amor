@@ -19958,43 +19958,109 @@ function loadRRContratacion() { RRTAB="contratacion"; return loadRRHH(); }
 function loadRREquipo() { RRTAB="seguimiento"; return loadRRHH(); }
 function loadNominas() {
   const root = document.getElementById("view");
-  root.innerHTML = `<div class="ph"><h1>Nóminas</h1><div class="acts"><button id="nominas-remesa" class="btn" type="button" hidden>Subir detalle de remesa</button>${USER.nominas==="direccion"?'<button id="nominas-ficha" class="btn" type="button" hidden>Ficha de trabajador</button>':""}</div></div>
-    <form class="card" id="nominas-form">
-      <h2>Subir nóminas</h2>
+  const direccion=USER.nominas==="direccion";
+  root.innerHTML = `<div class="ph nominas-cabecera"><h1>Nóminas <span>Mes</span></h1>
+    <div class="acts"><label>Mes <select id="nominas-mes" aria-label="Mes"></select></label>
+    <label>Empresa <select id="nominas-empresa" aria-label="Empresa"></select></label>
+    <button id="nominas-subir" class="btn primary" type="button">Subir documentos</button></div></div>
+    <p role="status" id="nominas-estado"></p>
+    <div id="nominas-resultado" class="nominas-resultado"></div>`;
+  const formularioSubida=()=>`<form id="nominas-form">
       <p class="mut">Añade los recibos y el resumen del mes para cotejarlos. El análisis se muestra en esta pantalla.</p>
       <p><label>Archivos PDF <input type="file" name="archivos" multiple accept=".pdf,application/pdf" required></label></p>
       <button class="btn primary" type="submit">Analizar PDF</button>
-      <button class="btn" name="archivar" type="submit" hidden>Archivar para revisión</button>
-      <p role="status" id="nominas-estado"></p>
-    </form>
-    <div id="nominas-resultado" class="nominas-resultado"></div>`;
-  const form = root.querySelector("#nominas-form");
+      ${archivoDisponible?'<button class="btn" name="archivar" type="submit">Archivar para revisión</button>':""}
+      <p role="status"></p></form>`;
   const estado = root.querySelector("#nominas-estado");
   const resultado = root.querySelector("#nominas-resultado");
+  const selectorMes=root.querySelector("#nominas-mes"),selectorEmpresa=root.querySelector("#nominas-empresa");
   const formato = new Intl.NumberFormat("es-ES", { style:"currency", currency:"EUR", useGrouping:"always" });
   const euros = centimos => centimos == null ? "—" : formato.format(centimos / 100);
   const recibos = n => n === 1 ? "1 recibo" : `${n} recibos`;
   const detalleAviso = a => a.motivo.replace(/\b20\d{2}-\d{2}\b/g, fechaMesLargo);
   const cabeceras = {Authorization:"Bearer "+token()};
-  let mesesArchivados=[],archivoDisponible=false;
+  let mesesArchivados=[],archivoDisponible=false,datosMes=null;
   const cargosNomina = {tgss:"Seguridad Social",irpf:"IRPF · modelo 111",embargos:"Embargos"};
-  const pintar = ({avisos,meses,pendientes=[]}) => {
-    resultado.innerHTML = `${avisos.length || pendientes.length ? `<section class="card nominas-aviso"><h2>Por revisar</h2><ul>${avisos.map(a => `<li>${esc([a.archivo && "Archivo " + a.archivo,a.pagina && "pág. " + a.pagina,detalleAviso(a)].filter(Boolean).join(" · "))}</li>`).join("")}
-    ${pendientes.map(p=>`<li>${esc(p.motivo)} ${esc(p.periodos.map(fechaMesLargo).join(", "))}${p.admitePeriodo?` <button class="btn sm" type="button" data-periodo-nomina="${Number(p.id)}">Revisar periodo</button>`:""}</li>`).join("")}</ul></section>` : ""}
-        ${[...meses].sort((a,b) => b.periodo.localeCompare(a.periodo)).map(m => `<section class="card">
-          <div class="ch"><h2>${esc(m.empresa)}</h2><span class="pill">${m.cerrado?"Cerrado":m.avisos.length?"Por revisar":"Documentos cotejados"}</span></div>
-          <p class="mut">${esc(fechaMesLargo(m.periodo))}</p>
-          <p>${m.trabajadores} personas · ${recibos(m.recibos)}</p>
-          <p>Líquido de recibos ${esc(euros(m.liquido))} · Coste ${esc(euros(m.coste))}</p>
-          ${m.liquidoResumen != null && m.liquidoResumen !== m.liquido ? `<p>Líquido del resumen ${esc(euros(m.liquidoResumen))}${m.liquido != null ? ` · Diferencia ${esc(euros(m.liquidoResumen - m.liquido))}` : ""}</p>` : ""}
-          ${m.avisos.length ? `<ul class="nominas-alertas">${m.avisos.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
-          ${m.locales.length ? `<ul>${m.locales.map(l => `<li>${esc(l.subcentro || l.local)} · ${recibos(l.recibos)}${l.coste!=null?" · Coste "+esc(euros(l.coste)):""}</li>`).join("")}</ul>` : ""}
-          ${m.obligaciones?`<ul><li>${m.pagosCuadrados?"Pagos cotejados":"Falta cuadre de pagos"}${m.pagado!=null?" · "+esc(euros(m.pagado))+" cotejados":""}</li>
-            ${Object.entries(m.obligaciones).map(([k,v])=>`<li>${esc(cargosNomina[k])} · ${esc(v.estado)}${v.diferencia!=null?" · "+esc(euros(v.diferencia)):""}</li>`).join("")}</ul>`:""}
-          ${archivoDisponible&&USER.nominas==="direccion"&&m.obligaciones?`<button class="btn sm" type="button" data-cierre-nomina="${m.cerrado?"reabrir":"cerrar"}" data-fiscal="${esc(m.fiscal)}" data-periodo="${esc(m.periodo)}">${m.cerrado?"Reabrir mes":"Cerrar mes"}</button>`:""}
-        </section>`).join("")}`;
+  const opt=(valor,texto)=>`<option value="${esc(valor)}">${esc(texto)}</option>`;
+  const pintar = (datos=datosMes) => {
+    datosMes=datos;
+    const {avisos,meses,empresas,pendientes=[]}=datos;
+    const periodoAnterior=selectorMes.value,empresaAnterior=selectorEmpresa.value;
+    const periodos=[...new Set([new Date().toISOString().slice(0,7),...meses.map(m=>m.periodo),...pendientes.flatMap(p=>p.periodos)])].sort().reverse();
+    selectorMes.innerHTML=periodos.map(p=>opt(p,fechaMesLargo(p))).join("");
+    selectorMes.value=periodos.includes(periodoAnterior)?periodoAnterior:[...meses.map(m=>m.periodo)].sort().at(-1)||periodos[0];
+    selectorEmpresa.innerHTML=empresas.map(e=>opt(e,e)).join("");
+    selectorEmpresa.value=empresas.includes(empresaAnterior)?empresaAnterior:empresas[0];
+    const periodo=selectorMes.value,empresa=selectorEmpresa.value;
+    const porEmpresa=new Map(meses.filter(x=>x.periodo===periodo).map(x=>[x.empresa,x]));
+    const m=porEmpresa.get(empresa)||{empresa,periodo,avisos:[],locales:[],recibos:0,trabajadores:0};
+    const titular=`<b>${esc(empresa)}</b>`;
+    const mesTexto=fechaMesLargo(periodo);
+    const tituloEstado=x=>!x?['warn','Faltan documentos']:x.avisos.some(a=>/descuadre|no cuadra|no coinciden|liquidación de vacaciones/i.test(a))?['bad','Descuadre']:
+      !x.resumen||!x.recibos?['warn','Faltan documentos']:['ok','Cuadran los documentos'];
+    const pendientesMes=pendientes.filter(p=>(!p.periodos.length||p.periodos.includes(periodo))&&(!p.empresas?.length||p.empresas.includes(empresa)));
+    const editarPeriodo=p=>p.admitePeriodo?`<button class="btn sm" type="button" data-periodo-nomina="${Number(p.id)}">Confirmar</button>`:"";
+    const subir='<button class="btn sm" type="button" data-abrir-subida>Subir</button>';
+    const bancos='<a class="btn sm" href="#bancos">Ver</a>';
+    const linea=(texto,accion="")=>`<li><span>${texto}</span>${accion}</li>`;
+    const avisoVacaciones=m.avisos.some(a=>/liquidación de vacaciones/i.test(a));
+    const avisosMes=m.avisos.filter(a=>!/primera documentación|^faltan recibos$/i.test(a)&&
+      !(avisoVacaciones&&/total de la empresa no cuadra/i.test(a)));
+    const faltas=[
+      ...avisos.map(a=>linea(esc(detalleAviso(a)))),
+      ...(!m.recibos?[linea(`${titular} · faltan los recibos de ${esc(mesTexto)}.`,subir)]:[]),
+      ...avisosMes.map(a=>linea(`${titular} · ${esc(a)}`,/falta (resumen|recibo)/i.test(a)?subir:"")),
+      ...(pendientesMes.length?[linea(`${titular} · ${pendientesMes.length} PDF por verificar.`,
+        `<details><summary>Ver</summary><ul>${pendientesMes.map(p=>linea(esc(p.motivo),editarPeriodo(p))).join("")}</ul></details>`)]:[]),
+      ...(m.recibos&&!m.pagosCuadrados?[linea(`${titular} · quedan pagos de ${esc(mesTexto)} por cotejar en el banco.`,bancos)]:[]),
+      ...Object.entries(m.obligaciones||{}).filter(([,v])=>!["sin obligación","cuadra como propuesta"].includes(v.estado)).map(([k,v])=>{
+        const importe=k==="irpf"?v.mes:v.esperado;
+        const texto=k==="irpf"&&importe!=null?`El resumen recoge ${esc(euros(importe))} de IRPF este mes${v.meses?.length<3?"; faltan meses para cotejar el modelo 111 completo":"; revisa el cargo del modelo 111"}.`:
+          v.estado==="falta desglose de nómina"?`Faltan datos de ${esc(cargosNomina[k])} en los documentos.`:
+          `Revisa el cargo de ${esc(cargosNomina[k])}${importe!=null?" por "+esc(euros(importe)):""}.`;
+        return linea(`${titular} · ${texto}`,v.estado==="falta desglose de nómina"&&importe==null?subir:bancos);
+      }),
+    ];
+    const filaLocal=(l,nivel=false)=>`<tr${nivel?' class="nominas-subcentro" hidden':''}><th scope="row">${esc(l.nombre||l.local)}
+      ${l.subcentros?.length?` <button type="button" class="linkbtn" data-desglosar aria-expanded="false">${l.subcentros.some(s=>s.nombre==="La Cooperativa")?"incl. La Cooperativa":"Desglose"}</button>`:""}</th>
+      <td>${l.trabajadores}</td>${[l.coste,l.liquido,l.pagado,l.diferencia].map(n=>`<td>${esc(euros(n))}</td>`).join("")}</tr>`;
+    resultado.innerHTML=`
+      <div class="nominas-estados">${empresas.map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
+      <div class="nominas-cifras">${[
+        ["Coste empresa",euros(m.coste),""],
+        ["A pagar",euros(m.liquidoResumen??m.liquido),m.liquidoResumen!=null&&m.liquidoResumen!==m.liquido?"Según resumen de nómina":"Líquido"],
+        ["Pagado por banco",euros(m.enBanco??m.pagado),m.recibos?`${m.recibosCotejados??0} de ${m.recibos} recibos · cotejo propuesto`:""],
+        ["Personas",m.trabajadores,m.cambios?`${m.cambios.altas} altas · ${m.cambios.bajas} bajas`:"Sin mes anterior para comparar"],
+      ].map(([label,valor,nota])=>`<div class="card"><span>${label}</span><strong>${esc(valor)}</strong>${nota?`<small class="mut">${esc(nota)}</small>`:""}</div>`).join("")}</div>
+      <section class="card nominas-bloque"><div class="ch"><h2>Qué falta para cerrar ${esc(mesTexto.toLowerCase())}</h2><div class="acts">
+        ${archivoDisponible&&m.recibos?`<button id="nominas-remesa" class="btn sm" type="button">Subir remesa</button>`:""}
+        ${archivoDisponible&&direccion&&m.obligaciones?`<button class="btn sm" type="button" data-cierre-nomina="${m.cerrado?"reabrir":"cerrar"}" data-fiscal="${esc(m.fiscal)}" data-periodo="${esc(m.periodo)}">${m.cerrado?"Reabrir mes":"Cerrar mes"}</button>`:""}
+      </div></div>${faltas.length?`<ul class="nominas-pendientes">${faltas.join("")}</ul>`:"<p>Al día.</p>"}</section>
+      <section class="card nominas-bloque"><h2>Por local</h2>${m.locales.length?`<div class="nominas-tabla"><table><thead><tr><th>Local</th><th>Personas</th><th>Coste</th><th>Líquido</th><th>Pagado</th><th>Diferencia</th></tr></thead><tbody>${m.locales.map(l=>filaLocal(l)+(l.subcentros||[]).map(s=>filaLocal(s,true)).join("")).join("")}</tbody></table></div>`:"<p class=mut>Sin datos para este mes.</p>"}</section>
+      ${direccion?`<section class="card nominas-bloque"><div class="ch"><h2>Trabajadores</h2><div class="acts"><input type="search" id="nominas-buscar" placeholder="Buscar por nombre" aria-label="Buscar por nombre"><button type="button" class="linkbtn" data-ficha-nif>Buscar por NIF</button></div></div>
+        ${m.equipo?.length?`<div class="nominas-tabla"><table><thead><tr><th>Nombre</th><th>Local</th><th>Días</th><th>Líquido</th><th>Estado de pago</th><th>Recibo</th></tr></thead><tbody>${[...m.equipo].sort((a,b)=>a.nombre.localeCompare(b.nombre,"es")).map(r=>`<tr data-nombre-nomina="${esc(r.nombre)}"><th scope="row"><button class="linkbtn" type="button" data-ficha-nif="${esc(r.nif)}">${esc(r.nombre)}</button></th><td>${esc(r.local||"—")}</td><td>${esc(r.dias.join(" · ")||"—")}</td><td>${esc(euros(r.liquido))}</td><td><span class="pill ${r.estado==="Pagado"?"ok":r.estado==="Sin pago"?"warn":"bad"}">${esc(r.estado)}</span>${r.estado==="Diferencia"?` <small>${esc(euros(r.diferencia))}</small>`:""}</td><td>${r.recibos.map((pdf,i)=>pdf.id?`<button type="button" class="btn sm" data-recibo-id="${Number(pdf.id)}" data-recibo-pagina="${Number(pdf.pagina)}">Recibo${r.recibos.length>1?" "+(i+1):""}</button>`:"").join(" ")}</td></tr>`).join("")}</tbody></table></div>`:"<p class=mut>Sin recibos disponibles.</p>"}</section>`:""}`;
+    const buscador=resultado.querySelector("#nominas-buscar");
+    const textoBuscado=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim();
+    if(buscador)buscador.oninput=()=>resultado.querySelectorAll("[data-nombre-nomina]").forEach(r=>{
+      r.hidden=!textoBuscado(r.dataset.nombreNomina).includes(textoBuscado(buscador.value));
+    });
   };
   resultado.onclick=async e=>{
+    const empresa=e.target.closest("[data-empresa-nomina]");
+    if(empresa){selectorEmpresa.value=empresa.dataset.empresaNomina;pintar();return;}
+    if(e.target.closest("[data-abrir-subida]"))return abrirSubida();
+    if(e.target.closest("#nominas-remesa"))return abrirRemesa();
+    const ficha=e.target.closest("[data-ficha-nif]");
+    if(ficha)return abrirFicha(ficha.dataset.fichaNif);
+    const recibo=e.target.closest("[data-recibo-id]");
+    if(recibo)return abrirRecibo(recibo.dataset.reciboId,recibo.dataset.reciboPagina);
+    const desglose=e.target.closest("[data-desglosar]");
+    if(desglose){
+      const mostrar=desglose.getAttribute("aria-expanded")==="false";
+      desglose.setAttribute("aria-expanded",String(mostrar));
+      for(let fila=desglose.closest("tr").nextElementSibling;fila?.classList.contains("nominas-subcentro");fila=fila.nextElementSibling)fila.hidden=!mostrar;
+      return;
+    }
     const periodo=e.target.closest("[data-periodo-nomina]");
     if(periodo){
       if(!await confirmModal("¿Has comprobado a qué mes pertenece este PDF?",{ok:"Aceptar periodo"}))return;
@@ -20013,19 +20079,21 @@ function loadNominas() {
       const r=await apiRaw("/api/rrhh/nominas/meses");pintar(r.data);
     }catch(error){toast(error.message);}
   };
-  const ficha = root.querySelector("#nominas-ficha");
-  const remesa = root.querySelector("#nominas-remesa");
+  selectorMes.onchange=selectorEmpresa.onchange=()=>{if(datosMes)pintar();};
+  root.querySelector("#nominas-subir").onclick=abrirSubida;
   apiRaw("/api/rrhh/nominas/analizar").then(async j => {
-    if (!j.archivo || !form.isConnected) return;
-    archivoDisponible=true;
-    form.querySelector('[name="archivar"]').hidden = false;
-    if(ficha)ficha.hidden=false;
+    if(!estado.isConnected)return;
+    archivoDisponible=j.archivo;
+    if(!archivoDisponible){
+      estado.textContent="El archivo privado de nóminas aún no está disponible.";
+      return;
+    }
     const r=await apiRaw("/api/rrhh/nominas/meses");
+    if(!estado.isConnected)return;
     mesesArchivados=r.data.meses;
-    remesa.hidden=!mesesArchivados.some(m=>m.recibos);
-    if(form.isConnected && !estado.textContent)pintar(r.data);
-  }).catch(e => { if(form.isConnected && e.message!=="noauth")estado.textContent=e.message; });
-  remesa.onclick = () => {
+    pintar(r.data);
+  }).catch(e => { if(estado.isConnected && e.message!=="noauth")estado.textContent=e.message; });
+  function abrirRemesa(){
     const opciones=mesesArchivados.filter(m=>m.recibos);
     const dialogo=modal("Detalle de remesa",`<form>
       <p><label>Empresa y mes <select name="grupo">${opciones.map((m,i)=>`<option value="${i}">${esc(m.empresa)} · ${esc(fechaMesLargo(m.periodo))}</option>`).join("")}</select></label></p>
@@ -20033,6 +20101,8 @@ function loadNominas() {
       <p><label>CSV, Excel, PDF o Norma 34.14 <input type="file" name="archivo" accept=".csv,.xlsx,.xls,.pdf,.txt,.dat,.aeb" required></label></p>
       <button class="btn primary">Cotejar remesa</button><p role="status"></p></form>`);
     const f=dialogo.querySelector("form"),mensaje=f.querySelector("[role=status]");
+    const indice=opciones.findIndex(m=>m.empresa===selectorEmpresa.value&&m.periodo===selectorMes.value);
+    if(indice>=0)f.elements.grupo.value=indice;
     f.onsubmit=async e=>{
       e.preventDefault();
       const datos=new FormData(f),archivo=datos.get("archivo"),boton=f.querySelector("button");
@@ -20060,8 +20130,8 @@ function loadNominas() {
         mensaje.textContent=`${data.estado} · Diferencia con el cargo ${euros(data.diferencia)} · ${data.porIdentificar} por identificar`;
       }catch(err){mensaje.textContent=err.message;}finally{boton.disabled=false;}
     };
-  };
-  if(ficha) ficha.onclick = () => {
+  }
+  function abrirFicha(nifInicial=""){
     const dialogo=modal("Ficha de trabajador",`<form><label>NIF <input name="nif" maxlength="9" required></label>
       <button class="btn primary">Buscar</button></form><div class="nominas-detalle" aria-live="polite"></div>`);
     const buscador=dialogo.querySelector("form"),detalle=dialogo.querySelector(".nominas-detalle");
@@ -20070,11 +20140,16 @@ function loadNominas() {
         const {data}=await apiSend("POST","/api/rrhh/nominas/ficha",{nif});
         detalle.innerHTML=`<h3>${esc(data.nombre)}</h3><p>${esc(data.nif)}</p>
           <ul>${data.recibos.map(r=>`<li>${esc(r.empresa)} · ${esc(fechaMesLargo(r.periodo))} · ${esc(r.local||"Sin local")} · ${esc(euros(r.liquido))}</li>`).join("")}</ul>
-          <h4>Originales y versiones</h4>
-          <ul>${data.historial.map(h=>`<li><button class="linkbtn" type="button" data-original="${Number(h.archivoId)}">${esc(fechaMesLargo(h.periodo))} · pág. ${Number(h.pagina)} · ${h.activa?"Actual":"Alternativa"}</button>${h.activa?"":` <button class="btn sm" type="button" data-elegir="${Number(h.archivoId)}" data-pagina="${Number(h.pagina)}">Sustituir versión anterior</button>`}</li>`).join("")}</ul>
+          <h4>Recibos y versiones</h4>
+          <ul>${data.historial.map(h=>`<li>${esc(fechaMesLargo(h.periodo))} · ${h.activa?"Actual":"Alternativa"}
+            <button class="btn sm" type="button" data-ficha-recibo="${Number(h.archivoId)}" data-pagina="${Number(h.pagina)}">Recibo</button>
+            ${h.activa?"":` <button class="btn sm" type="button" data-elegir="${Number(h.archivoId)}" data-pagina="${Number(h.pagina)}">Sustituir versión anterior</button>`}</li>`).join("")}</ul>
+          <details><summary>Lotes originales</summary>
+            <ul>${[...new Map(data.historial.map(h=>[h.archivoId,h])).values()].map(h=>`<li><button class="linkbtn" type="button" data-original="${Number(h.archivoId)}">Descargar lote de ${esc(fechaMesLargo(h.periodo))}</button></li>`).join("")}</ul></details>
           <p>${data.iban.ultimos?"IBAN vigente · •••• "+esc(data.iban.ultimos):"Sin IBAN validado"}</p>
           ${data.iban.pendiente?`<p>IBAN propuesto · ${esc(data.iban.pendiente)}</p><button class="btn" type="button" data-aprobar-iban>Aprobar el IBAN comprobado</button>`:""}
           <form data-iban><label>Proponer IBAN <input name="iban" autocomplete="off" required></label><button class="btn">Guardar propuesta</button></form>`;
+        detalle.querySelectorAll("[data-ficha-recibo]").forEach(b=>b.onclick=()=>abrirRecibo(b.dataset.fichaRecibo,b.dataset.pagina));
         detalle.querySelectorAll("[data-original]").forEach(b=>b.onclick=async()=>{
           const r=await fetch("/api/rrhh/nominas/archivo/"+b.dataset.original,{headers:cabeceras});
           if(!r.ok){toast("No se pudo abrir el original.");return;}
@@ -20099,30 +20174,60 @@ function loadNominas() {
       }catch(e){detalle.textContent=e.message;}
     };
     buscador.onsubmit=e=>{e.preventDefault();return mostrar(new FormData(buscador).get("nif"));};
-  };
-  form.onsubmit = async evento => {
-    evento.preventDefault();
-    const boton = form.querySelector('button');
-    boton.disabled = true;
-    estado.textContent = "Leyendo los PDF…";
-    resultado.replaceChildren();
+    if(nifInicial){buscador.elements.nif.value=nifInicial;mostrar(nifInicial);}
+  }
+  async function abrirRecibo(id,pagina){
+    const dialogo=modal("Recibo individual",'<div class="nominas-pdf" aria-live="polite">Cargando recibo…</div>');
+    const caja=dialogo.querySelector(".nominas-pdf");
     try {
-      const archivar=evento.submitter?.name==="archivar";
-      const r = await fetch("/api/rrhh/nominas/analizar"+(archivar?"?archivar=1":""), {
-        method:"POST", headers:cabeceras, body:new FormData(form),
-      });
-      if (await fueraDeSesion(r)) return;
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo analizar el envío.");
-      estado.textContent = archivar ? `${j.guardados||0} PDF archivados para revisión.` : j.data.meses.length ? "Análisis completado" : "No se han identificado nóminas en el envío.";
-      if(archivar){mesesArchivados=j.data.meses;remesa.hidden=!mesesArchivados.some(m=>m.recibos);}
-      pintar(j.data);
-    } catch (e) {
-      estado.textContent = e.message;
-    } finally {
-      boton.disabled = false;
-    }
-  };
+      const r=await fetch(`/api/rrhh/nominas/recibo/${Number(id)}/${Number(pagina)}`,{headers:cabeceras,cache:"no-store"});
+      if(await fueraDeSesion(r))return;
+      if(!r.ok)throw new Error("No se pudo abrir el recibo individual.");
+      const blob=await r.blob();
+      if(!caja.isConnected)return;
+      facVistaDocumento(caja,URL.createObjectURL(blob),"application/pdf");
+      caja.querySelector(".fac-pdf-original")?.setAttribute("aria-label","Recibo individual");
+      const descarga=caja.querySelector("a[download]");
+      if(descarga){descarga.download="recibo.pdf";descarga.textContent="Descargar recibo";}
+    }catch(error){if(caja.isConnected)caja.textContent=error.message;}
+  }
+  function abrirSubida(){
+    const dialogo=modal("Subir documentos",formularioSubida());
+    const form=dialogo.querySelector("form"),mensaje=form.querySelector("[role=status]");
+    form.onsubmit=async evento=>{
+      evento.preventDefault();
+      const botones=form.querySelectorAll("button");
+      botones.forEach(b=>b.disabled=true);
+      mensaje.textContent="Leyendo los PDF…";
+      try{
+        const archivar=evento.submitter?.name==="archivar";
+        const r=await fetch("/api/rrhh/nominas/analizar"+(archivar?"?archivar=1":""),{
+          method:"POST",headers:cabeceras,body:new FormData(form),
+        });
+        if(await fueraDeSesion(r))return;
+        const j=await r.json();
+        if(!r.ok||!j.ok)throw new Error(j.error||"No se pudo analizar el envío.");
+        if(archivar){
+          const {data}=await apiRaw("/api/rrhh/nominas/meses");
+          mesesArchivados=data.meses;
+          pintar(data);
+          mensaje.textContent=`${j.guardados||0} PDF archivados para revisión.`;
+          return;
+        }
+        mensaje.textContent=j.data.meses.length?"Análisis completado.":"No se han identificado nóminas en el envío.";
+        const anterior=form.querySelector(".nominas-analisis");
+        anterior?.remove();
+        const analisis=document.createElement("ul");
+        analisis.className="nominas-analisis";
+        analisis.innerHTML=[
+          ...j.data.meses.map(m=>`<li>${esc(m.empresa)} · ${esc(fechaMesLargo(m.periodo))} · ${recibos(m.recibos)}</li>`),
+          ...j.data.avisos.map(a=>`<li>${esc(detalleAviso(a))}</li>`),
+          ...j.data.meses.flatMap(m=>m.avisos.map(a=>`<li>${esc(m.empresa)} · ${esc(a)}</li>`)),
+        ].join("");
+        mensaje.after(analisis);
+      }catch(error){mensaje.textContent=error.message;}finally{botones.forEach(b=>b.disabled=false);}
+    };
+  }
 }
 const VIEWS = { nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
 /**

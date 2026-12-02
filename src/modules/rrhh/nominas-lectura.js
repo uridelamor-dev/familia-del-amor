@@ -7,6 +7,7 @@ const titulares = new Map([
   ['46533801V',{nombre:'Pilar Ayllón Torres',plantilla:'B',locales:{'08135679481':'Can Mateu','08220882059':"Botiga d'en Mateu"}}],
   ['46535781L',{nombre:'Mateu Del Amor Salinas',plantilla:'B',locales:{'08102037962':'La Tapa Ibérica'}}],
 ]);
+export const empresasNominas=[...titulares.values()].map(t=>t.nombre);
 const meses = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split(' ');
 const mesesCa = 'gener febrer marc abril maig juny juliol agost setembre octubre novembre desembre'.split(' ');
 const plano = (texto) => texto.normalize('NFD').replace(/\p{M}/gu,'');
@@ -67,7 +68,8 @@ function leerRecibo(lineas,formato,h,titular) {
   const contrato=clase?.match(/(?:C[oó]digo cto|Codi contracte)\s*(\d{3})/i)?.[1]||null;
   const it=lineas.filter(l=>/\b(?:incapacidad temporal|incapacitat temporal|malaltia|complement.*\bI\.?T\.?|baixa)\b/i.test(l))
     .map(l=>dinero(l).at(-1)).filter(v=>v!=null);
-  return {nif,nombre,empleado:h.empleado!=null?codigo(h.empleado):null,ccc,contrato,
+  const dias=lineas.find(l=>/total d[ií][ae]s/i.test(l))?.match(/total d[ií][ae]s\s+(\d{1,2})(?!\d)/i)?.[1];
+  return {nif,nombre,empleado:h.empleado!=null?codigo(h.empleado):null,ccc,contrato,dias:dias?Number(dias):null,
     liquido,devengado,deducciones,coste,it,local:a?null:titular.locales[ccc]||null};
 }
 function resumenA(lineas) {
@@ -227,6 +229,7 @@ export function cotejarNominas(lecturas,{mesActual=null}={}) {
           if(filas.length===recibos.length&&diferencia>0&&diferenciaBruta===sum(filas,'vacaciones')){
             const importe=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'}).format(diferencia/100);
             localAvisos.push('Falta recibo de liquidación de vacaciones · '+importe);
+            for(const r of recibos)r.pendienteRecibo=diferencia;
           }else{
             localAvisos.push('Los recibos y el resumen no coinciden para el código '+empleado);
           }

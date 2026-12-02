@@ -24,6 +24,7 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     await base.raw(NOMINAS_SCHEMA);
     archivo=crearArchivoNominas({pool:{query:base.raw,connect:async()=>({query:base.raw,release(){}})},
       clave:Buffer.alloc(32,7).toString('base64'),hoy:()=> '2026-12-01',resolverCargo:async()=>80000,
+      separar:async(_pdf,paginas)=>new Map(paginas.map(n=>[n,Buffer.from('%PDF- recibo aislado')])),
       leer:async b=>[b.includes('alternativo')?pagina.replace('Persona de ejemplo','Nombre alternativo'):
         b.includes('titular ajeno')?pagina.replace('B70799135','B11111111'):pagina]});
   });
@@ -45,6 +46,9 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     assert.equal(filas.length,2);
     assert.ok(filas.every(f=>!f.original.includes('%PDF-')&&!f.versiones.includes('12345678Z')));
     assert.deepEqual(await archivo.original(r.nuevos[0],actor),pdf);
+    assert.deepEqual(await archivo.reciboPdf(r.nuevos[0],1,actor),Buffer.from('%PDF- recibo aislado'));
+    await assert.rejects(archivo.reciboPdf(r.nuevos[0],2,actor),/Recibo no encontrado/);
+    assert.ok(!(await base.raw('SELECT contenido FROM nominas_recibos_pdf LIMIT 1')).rows[0].contenido.includes('%PDF-'));
     const ficha=await archivo.ficha('12345678Z',actor);
     assert.equal(ficha.recibos.length,1);
     assert.equal(ficha.historial.length,2);

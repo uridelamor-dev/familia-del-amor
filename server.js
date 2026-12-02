@@ -5424,11 +5424,17 @@ const perfilesNominas = {
   administracion: (process.env.NOMINAS_ADMINISTRACION || "silvia").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
 };
 const archivoNominas = crearArchivoNominas({pool,clave:process.env.NOMINAS_CLAVE_ARCHIVO,hoy:hoyISO,
- movimientosCuadre:async(db,empresas)=>{
+ movimientosCuadre:async(db,empresas,periodos)=>{
   const {rows}=await db.query(`SELECT m.id,m.fecha::text AS fecha,m.concepto,m.importe,m.categoria,m.revisado,m.anulado,
-    m.clasificacion_modelo,m.clasificacion_periodo,c.empresa FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
-    WHERE c.empresa=ANY($1::text[]) AND m.revisado AND NOT m.anulado AND m.clasificacion_periodo IS NOT NULL
-      AND m.categoria IN ('Sueldos y nóminas','Seguridad Social','Impuestos y tributos AEAT','Embargos y multas')`,[empresas]);
+    m.traspaso_con,m.clasificacion_modelo,m.clasificacion_periodo,c.empresa,
+    EXISTS(SELECT 1 FROM banco_conciliaciones b WHERE b.movimiento_id=m.id) AS factura_id
+    FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
+    WHERE c.empresa=ANY($1::text[]) AND NOT m.anulado AND m.importe<0 AND
+      ((m.revisado AND m.clasificacion_periodo IS NOT NULL
+      AND m.categoria IN ('Sueldos y nóminas','Seguridad Social','Impuestos y tributos AEAT','Embargos y multas'))
+      OR (m.concepto ~* '^TRANSF(ERENCIA|[.])? +A ' AND EXISTS (SELECT 1 FROM unnest($2::date[]) AS p(inicio)
+         WHERE m.fecha BETWEEN p.inicio-7 AND p.inicio+interval '1 month'+interval '7 days')))`,
+  [empresas,[...new Set(periodos)].map(p=>p+'-01')]);
   return rows.map(f=>({...f,importe:Number(f.importe)}));
  },
  resolverCargo:async(db,id,empresa,periodo)=>{
@@ -23048,11 +23054,20 @@ app.post("/api/campanas-config", requireAuth(["direccion", "marketing"]), async 
 });
 
 registrarBancos(app,{pool,auth:requireAuth,
- estadoNominas:archivoNominas?async movimientos=>{
+ estadoNominas:archivoNominas?async (movimientos,usuario)=>{
   const ids=movimientos.filter(m=>/^PAG(O)? +N[OÓ]MINAS/i.test(m.concepto)).map(m=>m.id);
-  if(!ids.length)return new Map();
-  const {rows}=await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]);
-  return new Map(rows.map(r=>[String(r.movimiento),r.estado==='propuesta de remesa'?'Detalle de remesa cotejado · propuesta':'Detalle de remesa por revisar']));
+  const {rows}=ids.length?await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]):{rows:[]};
+  const salida=new Map(rows.map(r=>[String(r.movimiento),r.estado==='propuesta de remesa'?'Detalle de remesa cotejado · propuesta':'Detalle de remesa por revisar']));
+  const candidatas=movimientos.filter(m=>/^TRANSF(?:ERENCIA|\.)? +A /i.test(m.concepto)&&Number(m.importe)<0);
+  if(candidatas.length){
+    const propuestas=await archivoNominas.propuestasBanco(candidatas);
+    const detalle=usuario?.rol==='direccion'&&perfilesNominas.direccion.includes(String(usuario.username||'').toLowerCase());
+    for(const [id,p] of propuestas)if(candidatas.some(m=>String(m.id)===id))salida.set(id,{
+      titulo:p.diferencia===0?'Propuesta de nómina':'Nómina · Pendiente de cotejar',
+      periodo:p.periodo,...(detalle?{nombre:p.nombre,local:p.local,esperado:p.esperado,total:p.total,diferencia:p.diferencia,movimientos:p.ids.length}:{}),
+    });
+  }
+  return salida;
  }:undefined
 });
 const recordarBancos=crearRecordatorioBancos({pool,enviar:sendMensajeLibre,listo:isReady});

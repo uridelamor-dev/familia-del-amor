@@ -100,7 +100,10 @@ export function obligacionesNomina(grupo, grupos, movimientos){
   const ano=grupo.periodo.slice(0,4);
   const meses=[inicio,inicio+1,inicio+2].map(m=>ano+'-'+String(m).padStart(2,'0'));
   const trimestre=meses.map(periodo=>grupos.find(g=>g.fiscal===grupo.fiscal&&g.periodo===periodo));
-  const todas=trimestre.every(g=>g?.resumen.length);
+  const lineasIrpf=trimestre.flatMap(g=>g?.resumen.flatMap(r=>r.trabajadores)||[]);
+  const validoIrpf=lineasIrpf.length&&lineasIrpf.every(l=>Number.isSafeInteger(l.irpf));
+  const todas=validoIrpf&&trimestre.every(g=>g?.resumen.length);
+  const acumulado=validoIrpf?suma(lineasIrpf,'irpf'):null;
   const seg=lineas.length&&lineas.every(l=>Number.isSafeInteger(l.importeTC))?suma(lineas,'importeTC'):
     lineas.length&&lineas.every(l=>Number.isSafeInteger(l.seguridadSocial))&&!grupo.recibos.some(r=>r.it?.some(x=>x>0))
       ? suma(lineas,'seguridadSocial')+suma(lineas,'cuotas'):null;
@@ -110,8 +113,10 @@ export function obligacionesNomina(grupo, grupos, movimientos){
   const mismoTrimestre=mismaEmpresa.filter(m=>m.clasificacion_periodo===ano+'-T'+Math.ceil(inicio/3));
   return {
     tgss:cotejarObligacion({esperado:seg,movimientos:mes.filter(m=>m.categoria==='Seguridad Social'),tolerancia:2}),
-    irpf:cotejarObligacion({esperado:todas?suma(trimestre.flatMap(g=>g.resumen.flatMap(r=>r.trabajadores)),'irpf'):null,
+    irpf:{...cotejarObligacion({esperado:todas?acumulado:null,
       movimientos:mismoTrimestre.filter(m=>String(m.clasificacion_modelo)==='111')}),
+      acumulado,meses:meses.filter((_,i)=>trimestre[i]?.resumen.length),
+      mes:lineas.length&&lineas.every(l=>Number.isSafeInteger(l.irpf))?suma(lineas,'irpf'):null},
     embargos:cotejarObligacion({esperado:cantidadEmbargos,
       movimientos:mes.filter(m=>m.categoria==='Embargos y multas'&&/JUZGADO|EMBARGO|JUTJAT/i.test(m.concepto))}),
   };

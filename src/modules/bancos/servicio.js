@@ -277,9 +277,11 @@ export function registrarBancos(app,{pool,auth,estadoNominas}) {
    o.importe,c.banco,c.ultimos4 FROM banco_movimientos o JOIN banco_cuentas c ON c.id=o.cuenta_id
    WHERE o.id=ANY($1::bigint[])`,[enlazados])).rows.map(p=>[String(p.id),p]):[]);
   const posiblesTraspasos=new Set(buscarOpuesto.map(x=>String(x.id)));
-  const remesas=await estadoNominas?.(data)||new Map();
+  const remesas=await estadoNominas?.(data,req.user)||new Map();
   for(const m of data){
-    m.revision_nomina=remesas.get(String(m.id))||estadoPropuestaNomina(m);
+    const estado=remesas.get(String(m.id));
+    if(estado&&typeof estado==='object')m.nomina_propuesta=estado;
+    m.revision_nomina=m.nomina_propuesta?.titulo||estado||estadoPropuestaNomina(m);
     m.sugerencia=m.factura_id||m.revisado?null:sugerenciaMovimiento(m,reglas);
     const tpv=referenciaTpv(m);
     if(tpv){
@@ -307,7 +309,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas}) {
     if(regla&&!m.revisado&&!m.factura_id&&!m.traspaso_con&&regla.criterio.destino!==traspaso){
      m.sugerencia={categoria:regla.criterio.destino==='Factura de proveedor'?'Pago a proveedor':regla.criterio.destino,regla:regla.clave};
     }
-    if(posiblesTraspasos.has(String(m.id))||(regla&&regla.criterio.destino!=='Factura de proveedor')||!sePuedeBuscarFactura(m,reglas))
+    if(m.revision_nomina||posiblesTraspasos.has(String(m.id))||(regla&&regla.criterio.destino!=='Factura de proveedor')||!sePuedeBuscarFactura(m,reglas))
      Object.assign(m,{coincidencias:0,coincidencia_exacta:false,propuesta_clara:null});
   }
   const resumenCategorias=(await pool.query(`SELECT categoria,clasificacion_local AS local,clasificacion_modelo AS modelo,
@@ -337,9 +339,10 @@ export function registrarBancos(app,{pool,auth,estadoNominas}) {
     ORDER BY m.id`,[cuenta,mes+'-01']),
    reglasConcepto(db),reglasEditadas(db)
   ]);
+  const nominas=await estadoNominas?.(movs.rows)||new Map();
   const filas=movs.rows.filter(m=>{
    const editada=sugerenciaReglaEditada(m,editadas);
-   return !m.clasificacion_nota?.trim()&&!buscarOpuestoPorConcepto(m)&&(!editada||editada.criterio.destino==='Factura de proveedor')&&sePuedeBuscarFactura(m,reglas);
+   return !nominas.has(String(m.id))&&!estadoPropuestaNomina(m)&&!m.clasificacion_nota?.trim()&&!buscarOpuestoPorConcepto(m)&&(!editada||editada.criterio.destino==='Factura de proveedor')&&sePuedeBuscarFactura(m,reglas);
   });
   if(!filas.length)return [];
   const [facturas,descartes,gruposDescartados]=await Promise.all([
@@ -521,6 +524,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas}) {
   if(!m)throw error('Movimiento no encontrado.',404);
   const reglas=await reglasConcepto(pool);
   const sugerencia=sugerenciaMovimiento(m,reglas);
+  if(estadoPropuestaNomina(m)||(await estadoNominas?.([m]))?.has(String(m.id)))return {data:[],grupos:[],recurrentes:[],sugerencia,buscar:false};
   const fijo=proveedorFijo(m);
   if(fijo){
    const mes=m.fecha.slice(0,7);
