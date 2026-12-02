@@ -87,7 +87,7 @@ async function apiSend(method, path, body) {
 async function fueraDeSesion(r) {
   if (r.status !== 401) return false;
   localStorage.removeItem("token");
-  location.href = "/login.html";
+  location.href = loginConRegreso();
   return true;
 }
 
@@ -157,7 +157,7 @@ function puedeVer(view) {
   if (!VIEW_ROLES[view]) return true;
   if (!VIEW_ROLES[view].includes(USER.rol)) return false;
   if (USER.rol === "direccion") return true;
-  if (Array.isArray(USER.modulos) && USER.modulos.length) return USER.modulos.includes(view === "proveedores" ? "facturas" : view);
+  if (Array.isArray(USER.modulos) && USER.modulos.length) return USER.modulos.includes(({proveedores:"facturas",fidelizacion:"promos"})[view]||view);
   return true;
 }
 // Local al que queda fijado el usuario en la interfaz (encargado con local). null = sin restricción.
@@ -513,7 +513,7 @@ function shell(active, bodyHtml) {
               por lo que se usa. Lo que abría sigue existiendo en «Acción rápida», en el
               Dashboard, que es donde tiene nombre propio. */""}
         <div class="spacer"></div>
-        ${['facturas','bancos','proveedores','productos','nominas'].includes(active)&&puedeVer(active)&&(active!=='nominas'||USER.nominas==='direccion')?'<button type="button" class="btn sm" data-act="guia-contexto">? Guía</button>':''}
+        ${active!=='guias'&&puedeVer(active)?'<button type="button" class="btn sm" data-act="guia-contexto">? Guía</button>':''}
         <span id="waPill" class="gstat"><span class="sdot st-off"></span>WhatsApp…</span>
         <button class="iconbtn bell" data-act="avisos-abrir" aria-label="Alertas">${ic("bell")}${AVISOS_SESION===token()&&AVISOS_RR.length ? `<span class="n">${AVISOS_RR.length}</span>` : ""}</button>
         <button class="iconbtn" id="themeBtn" data-act="theme" aria-label="Cambiar tema">${ic(isDark() ? "moon" : "sun")}</button>
@@ -5138,7 +5138,7 @@ async function rrSelWorker(id) {
   const w = RRSEG.workers.find((x) => String(x.id) === String(id)); if (!w) return;
   const carga = (RRSEG.seleccionCarga || 0) + 1, local = localActualFE();
   RRSEG.seleccionCarga = carga;
-  if(String(RRSEG.sel?.id)!==String(id))RRSEG.fichaTab='datos';
+  if(String(RRSEG.sel?.id)!==String(id))RRSEG.fichaTab=vistaDeUrl().sub==="documentos"?"documentos":"datos";
   RRSEG.sel = w; RRSEG.ficha = null; RRSEG.lab = null; RRSEG.notas = [];
   // Una respuesta lenta de la ficha anterior nunca debe sobrescribir la persona actual.
   const [notas, fi, lab] = await Promise.all([
@@ -9234,7 +9234,7 @@ function facCategoriasHtml() {
       <button class="btn sm" data-act="fac-somos" data-prov="${esc(p.proveedor)}" title="Esto no es un proveedor: somos nosotros">No es proveedor</button></td></tr>`;
 
   const sin = j.sinEtiquetar || 0;
-  return `<details class="card fold" style="margin-bottom:16px">
+  return `<details id="provCategoriasDetalles" class="card fold" style="margin-bottom:16px">
     <summary><h3>De qué es cada proveedor</h3><span class="foldr"><span>${sin ? `${num(sin)} sin etiquetar` : "todos etiquetados"}</span><span class="car">${ic("chev", 16)}</span></span></summary>
     <p class="mut" style="margin:0 0 12px;line-height:1.55">Sirve para saber cuánto se va en bebida, en carne o en limpieza,
       que hoy solo se puede ver proveedor a proveedor. Empieza por los de arriba: son los que más gastan.
@@ -12884,7 +12884,7 @@ function dicPintar() {
     </div>`;
 
   pintarConservandoPliegues(caja, `<details class="card fold" style="margin-bottom:14px">
-    <summary><h3>Unificar productos</h3><span class="foldr">
+    <summary id="prodUnificarDetalles"><h3>Unificar productos</h3><span class="foldr">
       <span>${num(cola.length)} sin revisar${DICC.hayMas ? "+" : ""}${DICC.local ? ` en ${esc(nombreCortoLocal(DICC.local))}` : ""}${(() => { const n = cola.filter((x) => x.aviso).length; return n ? ` · ${num(n)} no parece${n === 1 ? "" : "n"} product${n === 1 ? "o" : "os"}` : ""; })()}${c.pct ? ` · ${c.pct} % del gasto ya revisado` : ""}</span>
       <span class="car">${ic("chev", 16)}</span></span></summary>
     <p class="mut" style="margin:0 0 12px;line-height:1.55">El mismo producto se llama de dos maneras según quién
@@ -20076,12 +20076,14 @@ function loadNominas() {
   const detalleAviso = a => a.motivo.replace(/\b20\d{2}-\d{2}\b/g, fechaMesLargo);
   const cabeceras = {Authorization:"Bearer "+token()};
   let mesesArchivados=[],archivoDisponible=false,datosMes=null;
+  let desdeGuia=location.hash.startsWith("#nominas/mes?")?new URLSearchParams(location.hash.split("?")[1]):null;
   const cargosNomina = {tgss:"Seguridad Social",irpf:"IRPF · modelo 111",embargos:"Embargos"};
   const opt=(valor,texto)=>`<option value="${esc(valor)}">${esc(texto)}</option>`;
   const pintar = (datos=datosMes) => {
     datosMes=datos;
     const {avisos,meses,empresas,pendientes=[]}=datos;
-    const periodoAnterior=selectorMes.value,empresaAnterior=selectorEmpresa.value;
+    const periodoAnterior=desdeGuia?.get("mes")||selectorMes.value,empresaAnterior=desdeGuia?.get("empresa")||selectorEmpresa.value;
+    desdeGuia=null;
     const periodos=[...new Set([new Date().toISOString().slice(0,7),...meses.map(m=>m.periodo),...pendientes.flatMap(p=>p.periodos)])].sort().reverse();
     selectorMes.innerHTML=periodos.map(p=>opt(p,fechaMesLargo(p))).join("");
     selectorMes.value=periodos.includes(periodoAnterior)?periodoAnterior:[...meses.map(m=>m.periodo)].sort().at(-1)||periodos[0];
@@ -20327,74 +20329,80 @@ function loadNominas() {
   }
 }
 document.addEventListener('click',e=>{
-  if(e.target.closest('[data-act="guia-contexto"]'))abrirGuiaPanel(CURRENT);
+  if(e.target.closest('[data-act="guia-contexto"]'))abrirGuiaPanel();
 });
-async function abrirGuiaPanel(id, coleccion) {
-  try {
-    const [{textoGuia},j]=await Promise.all([import('./guias.js'),coleccion||apiRaw('/api/guias')]);
-    const guia=j.data.find(g=>g.id===id);
-    if(!guia)return toast('No tienes acceso a esta guía.');
-    const ov=drawer('Guía · '+guia.titulo,'<div class="guia-contenido"></div>');
+function subpantallaGuia() {
+  const sub=vistaDeUrl().sub;
+  if(CURRENT==='rrhh')return RRTAB==='seguimiento'?RRSEG.fichaTab:RRTAB;
+  if(CURRENT==='facturas')return FACTAB;
+  if(CURRENT==='campanas')return CAMP_SECCION;
+  if(CURRENT==='promos')return PROMO.tab;
+  if(CURRENT==='fidelizacion')return FIDV.seccion;
+  return sub;
+}
+async function abrirGuiaPanel() {
+  const vista=CURRENT,sub=subpantallaGuia();
+  try{
+    const {rutaGuiaDePantalla,mostrarGuias}=await import('./guias.js');
+    if(CURRENT!==vista)return;
+    const ruta=rutaGuiaDePantalla(vista,sub);
+    if(!ruta){location.hash='#guias';return;}
+    const ov=drawer('Guía','<div class="guia-contenido"></div>');
     ov.classList.add('guia-drawer');
-    ov.querySelector('.drw-f').remove();
+    ov.querySelector('.drw-f')?.remove();
     const caja=ov.querySelector('.guia-contenido');
-    const pintar=()=>{
-      caja.innerHTML=(guia.editada_en?`<p class="mut">Editada el ${esc(fechaCorta(guia.editada_en))} por ${esc(guia.autor)}</p>`:'')+
-       textoGuia(guia.texto,esc)+(j.editable?'<div class="toolbar"><button type="button" class="btn sm" data-guia-editar>Editar</button><button type="button" class="btn sm" data-guia-historial>Historial</button></div><div data-guia-versiones></div>':'');
-      const ed=caja.querySelector('[data-guia-editar]');
-      if(!ed)return;
-      ed.onclick=()=>{
-       caja.innerHTML=`<form><label class="field">Texto de la guía<textarea name="texto" rows="18" maxlength="20000" required>${esc(guia.texto)}</textarea></label><div class="toolbar"><button class="btn primary">Guardar versión</button><button type="button" class="btn" data-cancelar>Cancelar edición</button></div><p role="alert"></p></form>`;
-       caja.querySelector('[data-cancelar]').onclick=pintar;
-       caja.querySelector('form').onsubmit=async e=>{
-        e.preventDefault();e.submitter.disabled=true;
-        try{const r=await apiSend('PUT','/api/guias/'+id,{version:guia.version,texto:e.currentTarget.elements.texto.value});Object.assign(guia,r.data);pintar();}
-        catch(error){caja.querySelector('[role=alert]').textContent=error.message;e.submitter.disabled=false;}
-       };
-      };
-      caja.querySelector('[data-guia-historial]').onclick=async()=>{
-       const h=caja.querySelector('[data-guia-versiones]');
-       try{const r=await apiRaw('/api/guias/'+id+'/versiones');h.innerHTML=r.data.map(v=>`<details><summary>Versión ${Number(v.version)} · ${esc(v.autor)}${v.editada_en?' · '+esc(fechaCorta(v.editada_en)):''}</summary>${textoGuia(v.texto,esc)}</details>`).join('');}
-       catch(error){h.textContent=error.message;}
-      };
-    };
-    pintar();
+    try{await mostrarGuias({root:caja,api:apiRaw,send:apiSend,esc,token,ruta,contextual:true,cerrar:()=>ov.remove()});}
+    catch(e){caja.textContent=e.message;}
   }catch(e){toast(e.message);}
 }
-async function loadGuias() {
- const vista=document.getElementById('view');
- vista.innerHTML='<header class="ph"><h1>Guías</h1></header><section class="card ban-card"><h2>Qué queda por hacer ahora</h2><div id="guiasPendientes">Cargando pendientes…</div></section><label class="field">Buscar en las guías<input type="search" id="guiasBuscar" placeholder="Buscar por texto"></label><div id="guiasLista" class="guia-lista"></div>';
- const lista=vista.querySelector('#guiasLista'),pendientes=vista.querySelector('#guiasPendientes');
- try{
-  const j=await apiRaw('/api/guias');
-  if(!vista.isConnected)return;
-  const normal=t=>String(t).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-  const buscador=vista.querySelector('#guiasBuscar');
-  const pintar=()=>{
-   const q=normal(buscador.value.trim());
-   const filas=j.data.filter(g=>normal(g.titulo+' '+g.texto).includes(q));
-   lista.innerHTML=filas.map(g=>`<button class="btn guia-tarjeta" data-guia="${esc(g.id)}">${esc(g.titulo)}</button>`).join('')||'<p class="mut">No se han encontrado guías.</p>';
-   lista.querySelectorAll('[data-guia]').forEach(b=>b.onclick=()=>abrirGuiaPanel(b.dataset.guia,j));
+async function pendientesGuias(departamentos) {
+  const lista=departamentos.flatMap(d=>d.capitulos), tareas=[];
+  const poner=(id,departamento,modulo,fn)=>{
+    if(!lista.some(c=>c.pantalla?.split('/')[0]===id))return;
+    tareas.push(Promise.resolve().then(fn).then(filas=>filas.map(f=>({departamento,modulo,...f})))
+      .catch(()=>[{departamento,modulo,href:'#'+id,texto:'No se pudieron consultar los pendientes de '+modulo+'.'}]));
   };
-  buscador.oninput=pintar;pintar();
-  const tiene=id=>j.data.some(g=>g.id===id);
-  const tareas=[];
-  const poner=(id,fn)=>{if(tiene(id))tareas.push(Promise.resolve().then(fn).catch(()=>[{href:'#'+id,texto:'No se pudieron consultar los pendientes de '+TITLES[id]+' en este momento.'}]));};
-  poner('facturas',async()=>{const r=await apiRaw('/api/facturas/recepciones?accion=1');return [{href:'#facturas/facturas',texto:`Compras · ${Number(r.total)} recepciones pendientes de revisión`}];});
-  poner('bancos',async()=>{
-   const a=await apiRaw('/api/bancos');
-   const ano=new Intl.DateTimeFormat('es',{timeZone:'Europe/Madrid',year:'numeric'}).format(new Date());
-   const estados=await Promise.all([ano-1,Number(ano)].map(y=>apiRaw('/api/bancos/estado?mes='+y+'-01')));
-   const cuentas=new Map(a.cuentas.map(c=>[String(c.id),c]));
-   return estados.flatMap(r=>r.data).filter(x=>x.total>x.resueltos&&cuentas.has(String(x.cuenta_id)))
-    .sort((a,b)=>b.mes.localeCompare(a.mes)).map(x=>{const c=cuentas.get(String(x.cuenta_id));return {href:'#bancos/cuenta?'+new URLSearchParams({cuenta:c.id,mes:x.mes}),texto:`${c.banco} •••• ${c.ultimos4} · ${fechaMesLargo(x.mes)} · ${x.total-x.resueltos} pendientes`};});
+  poner('facturas','Contabilidad','Compras',async()=>{
+    const r=await apiRaw('/api/facturas/recepciones?accion=1'), cantidad=Number(r.total);
+    return [{href:'#facturas/facturas?pendientes=1',cantidad,texto:cantidad+' recepciones pendientes de revisión'}];
   });
-  poner('productos',async()=>{const r=await apiRaw('/api/facturas/diccionario');return [{href:'#productos',texto:`Productos · ${r.cola.length}${r.hayMas?'+':''} por unificar`}];});
-  poner('proveedores',async()=>{const r=await apiRaw('/api/facturas/categorias');return [{href:'#proveedores',texto:`Proveedores · ${Number(r.sinEtiquetar)} sin categoría`}];});
-  poner('nominas',async()=>{const r=(await apiRaw('/api/rrhh/nominas/meses')).data;return r.meses.filter(m=>!m.cerrado).flatMap(m=>(m.avisos?.length?m.avisos:['Pendiente de cierre']).map(a=>({href:'#nominas',texto:`${m.empresa} · ${fechaMesLargo(m.periodo)} · ${a}` })));});
-  const avisos=(await Promise.all(tareas)).flat();
-  if(pendientes.isConnected)pendientes.innerHTML=avisos.length?'<ul>'+avisos.map(a=>`<li><a href="${esc(a.href)}">${esc(a.texto)}</a></li>`).join('')+'</ul>':'<p class="mut">Sin pendientes en los módulos disponibles.</p>';
- }catch(error){if(vista.isConnected)pendientes.textContent=error.message;}
+  poner('bancos','Contabilidad','Bancos',async()=>{
+    const a=await apiRaw('/api/bancos');
+    const ano=new Intl.DateTimeFormat('es',{timeZone:'Europe/Madrid',year:'numeric'}).format(new Date());
+    const estados=await Promise.all([ano-1,Number(ano)].map(y=>apiRaw('/api/bancos/estado?mes='+y+'-01')));
+    const cuentas=new Map(a.cuentas.map(c=>[String(c.id),c]));
+    return estados.flatMap(r=>r.data).filter(x=>x.total>x.resueltos&&cuentas.has(String(x.cuenta_id)))
+      .sort((a,b)=>b.mes.localeCompare(a.mes)).map(x=>{
+        const c=cuentas.get(String(x.cuenta_id)),cantidad=x.total-x.resueltos;
+        return {href:'#bancos/cuenta?'+new URLSearchParams({cuenta:c.id,mes:x.mes,pendientes:'1'}),
+          cuenta:c.banco+' •••• '+c.ultimos4+' · '+c.empresa,cantidad,texto:fechaMesLargo(x.mes)+' · '+cantidad+' pendientes'};
+      });
+  });
+  poner('productos','Contabilidad','Productos',async()=>{
+    const q=contAmbitoQS();q.set('solo_total','1');
+    const r=await apiRaw('/api/facturas/diccionario?'+q),cantidad=Number(r.totalPendientes);
+    return [{href:'#productos/unificar',cantidad,texto:cantidad+' por unificar'}];
+  });
+  poner('proveedores','Contabilidad','Proveedores',async()=>{
+    const r=await apiRaw('/api/facturas/categorias'), cantidad=Number(r.sinEtiquetar);
+    return [{href:'#proveedores/categorias',cantidad,texto:cantidad+' proveedores sin categoría'}];
+  });
+  if(USER.nominas)poner('nominas','RR. HH.','Nóminas',async()=>{
+    const r=(await apiRaw('/api/rrhh/nominas/meses')).data;
+    return r.meses.filter(m=>!m.cerrado).flatMap(m=>(m.avisos?.length?m.avisos:['Pendiente de cierre']).map(a=>({
+      href:'#nominas/mes?'+new URLSearchParams({mes:m.periodo,empresa:m.empresa}),
+      cuenta:m.empresa,cantidad:1,texto:fechaMesLargo(m.periodo)+' · '+a
+    })));
+  });
+  return (await Promise.all(tareas)).flat();
+}
+async function loadGuias() {
+  const root=document.getElementById('view'), ruta=location.hash.replace(/^#guias\/?/,'');
+  try{
+    const {mostrarGuias}=await import('./guias.js');
+    if(!root.isConnected)return;
+    await mostrarGuias({root,api:apiRaw,send:apiSend,esc,token,pendientes:pendientesGuias,ruta});
+  }catch(e){if(root.isConnected)root.innerHTML=errorCard(e.message);}
 }
 const VIEWS = { guias: loadGuias, nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
 /**
@@ -20409,7 +20417,7 @@ const VIEWS = { guias: loadGuias, nominas: loadNominas, contratacion: loadRRCont
  * es el mismo problema en pequeño.
  */
 function vistaDeUrl() {
-  const [vista, sub] = String(location.hash || "").replace(/^#\/?/, "").split("/");
+  const [vista, sub] = String(location.hash || "").split("?")[0].replace(/^#\/?/, "").split("/");
   return { vista: VIEWS[vista] ? vista : null, sub: sub || null };
 }
 
@@ -20440,9 +20448,19 @@ function go(view, { desdeUrl = false } = {}) {
     refreshWaPill(); return;
   }
   document.getElementById("root").innerHTML = shell(view, skeleton());
-  refrescarAvisosRR(false);
-  refreshWaPill(view === "whatsapp"); // en la pantalla de Sara sí interesa el estado del momento
-  return VIEWS[view]();
+  if(USER.rol!=="trabajador"){
+    refrescarAvisosRR(false);
+    refreshWaPill(view === "whatsapp");
+  }
+  const vista=document.getElementById("view"), hash=location.hash;
+  return Promise.resolve(VIEWS[view]()).then(resultado=>{
+    if(!vista?.isConnected||location.hash!==hash)return resultado;
+    const destino=hash==="#facturas/facturas?pendientes=1"?"facRevisionTitulo":
+      hash==="#proveedores/categorias"?"provCategoriasDetalles":hash==="#productos/unificar"?"prodUnificarDetalles":null;
+    const el=destino&&document.getElementById(destino);
+    if(el){const bloque=el.closest("details");if(bloque)bloque.open=true;el.scrollIntoView({block:"start"});}
+    return resultado;
+  });
 }
 
 document.addEventListener("change", (e) => {
@@ -21048,7 +21066,8 @@ document.addEventListener("drop", (e) => { const it = e.target.closest("[data-ga
 // ── Arranque ─────────────────────────────────────────────────────────────────
 // Entran todos los roles que tienen algún módulo. `trabajador` no tiene ninguno —no gestiona
 // nada— y por eso no está: su sitio es /trabajadores.html, con su cuadrante y sus fichajes.
-requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh"]).then(async (user) => {
+const enlaceGuiaInicial=/^#guias(?:\/|$)/.test(location.hash);
+requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh", ...(enlaceGuiaInicial?["trabajador"]:[])]).then(async (user) => {
   if (!user) return;
   USER = user;
   if (VIEW_ROLES.nominas.includes(user.rol)) {
@@ -21071,15 +21090,18 @@ requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh"]).the
   marketingRestaurarRuta(inicio, deUrl.sub);
   if (inicio === "facturas" && deUrl.sub) FACTAB = deUrl.sub;
   go(inicio, { desdeUrl: !!deUrl.vista });
-  setTimeout(() => facRepasoUnico(true).catch(() => {}),10000);
-  setTimeout(() => revRepaso(true).catch(() => {}), 3000);
-  facAvisoLibrosAnuales().catch(() => { /* El panel sigue disponible si el aviso no se puede cargar. */ });
+  if(USER.rol!=="trabajador"){
+    setTimeout(() => facRepasoUnico(true).catch(() => {}),10000);
+    setTimeout(() => revRepaso(true).catch(() => {}), 3000);
+    facAvisoLibrosAnuales().catch(() => { /* El panel sigue disponible si el aviso no se puede cargar. */ });
 
-  // AVISO DE QUE ALGUIEN HA ENTRADO: el servidor mira si las ventas del TPV llevan más de 15
-  // minutos sin actualizarse y, si es así, las sincroniza por detrás. Va con `fetch` pelado a
-  // propósito —sin `await`, sin toast, sin `throw`—: la pantalla no puede depender de esto, y
-  // si Ágora está caído no es asunto de quien acaba de entrar a mirar las reservas.
-  fetch("/api/ventas/sync-ping", { method: "POST", headers: { Authorization: "Bearer " + token() } }).catch(() => {});
+    // AVISO DE QUE ALGUIEN HA ENTRADO: el servidor mira si las ventas del TPV llevan más de 15
+    // minutos sin actualizarse y, si es así, las sincroniza por detrás. Va con `fetch` pelado a
+    // propósito —sin `await`, sin toast, sin `throw`—: la pantalla no puede depender de esto, y
+    // si Ágora está caído no es asunto de quien acaba de entrar a mirar las reservas.
+    fetch("/api/ventas/sync-ping", { method: "POST", headers: { Authorization: "Bearer " + token() } }).catch(() => {});
+
+  }
 
   // Cambiar el «#» a mano o con el botón de atrás también navega.
   window.addEventListener("hashchange", () => {
@@ -21090,7 +21112,7 @@ requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh"]).the
       FAC_SEL.clear();
       FACTAB = d.sub;
     }
-    if (d.vista !== CURRENT || ["facturas","campanas","promos","fidelizacion","conversaciones","bancos"].includes(d.vista)) go(d.vista, { desdeUrl: true });
+    if (d.vista !== CURRENT || ["guias","rrhh","nominas","proveedores","productos","facturas","campanas","promos","fidelizacion","conversaciones","bancos"].includes(d.vista)) go(d.vista, { desdeUrl: true });
   });
 }).catch(() => { /* requireRole ya redirige a /login.html */ });
 

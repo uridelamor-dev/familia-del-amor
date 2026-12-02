@@ -40,6 +40,7 @@ async function loadBancos(){
     BANCO.empresa=seleccion.empresa;BANCO.cuenta=seleccion.id;
    }
    if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(datos.get("mes")||"")) BANCO.mes=datos.get("mes");
+   if(datos.get("pendientes")==="1")BANCO.pendientes=true;
   }
   const cuentasVisibles=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   BANCO.datos=[];BANCO.alta=[];BANCO.grupo='';

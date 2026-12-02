@@ -1,5 +1,6 @@
 import { proponerCategoriaPorProductos } from './src/modules/facturas/categorias.js';
 import { GUIAS_SCHEMA, registrarGuias } from './src/modules/guias.js';
+import { GUIAS_DEPARTAMENTOS_SCHEMA, registrarGuiasDepartamentos } from './src/modules/guias-departamentos.js';
 import {registrarVersionPanel} from './src/modules/panel/version.js';
 import { INVENTARIO_TAREAS_SCHEMA, registrarTareasInventario } from "./src/modules/inventario/tareas.js";
 import { rangoTrimestre, prepararLibroFiscal, excelLibroFiscal } from "./src/modules/facturas/libro-fiscal.js";
@@ -1055,6 +1056,7 @@ async function initDB() {
     await client.query(ATENCION_SCHEMA);
     await client.query(BANCOS_SCHEMA);
     await client.query(GUIAS_SCHEMA);
+    await client.query(GUIAS_DEPARTAMENTOS_SCHEMA);
     await client.query(BANCOS_RECIBOS_SCHEMA);
     await client.query("ALTER TABLE whatsapp_messages ALTER COLUMN respuesta DROP NOT NULL");
 
@@ -6616,6 +6618,13 @@ app.get("/api/facturas/diccionario", requireAuth(["direccion", "contabilidad"]),
     // «lo que compro en Blanes» de una sentada, en vez de las siete mezcladas.
     const filtro=await filtroProductosRevision(req);
     const cond=["a.clave IS NULL", "COALESCE(l.clave,'') <> ''",filtro.sql],par=filtro.params;
+    if(req.query.solo_total==='1'){
+      const total=await dbGet(`SELECT COUNT(DISTINCT l.clave)::int AS total
+        FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
+        LEFT JOIN producto_alias a ON a.clave=l.clave
+        WHERE ${cond.join(" AND ")}`,par);
+      return res.json({ok:true,totalPendientes:Number(total?.total||0)});
+    }
     const pendientes = await dbAll(
       `SELECT l.clave, MAX(l.descripcion) AS descripcion, SUM(l.importe)::float AS gasto,
               COUNT(*)::int AS veces, string_agg(DISTINCT f.proveedor, ' · ') AS proveedores
@@ -23196,6 +23205,15 @@ registrarGuias(app,{auth:requireAuth(),db:{all:dbAll},transaccion:transaccionPag
   if(!['direccion','contabilidad'].includes(user.rol))return false;
   if(id==='bancos'&&localesDe(user).length)return false;
   return modulosEfectivos(user.rol,user.modulos).includes(id==='proveedores'?'facturas':id);
+ }});
+
+registrarGuiasDepartamentos(app,{auth:requireAuth(),db:{all:dbAll},transaccion:transaccionPaginas,
+ puedeLeer:(user,id)=>{
+  const nombre=String(user.username||'').toLowerCase();
+  if(id==='nominas-detalle')return user.rol==='direccion'&&perfilesNominas.direccion.includes(nombre);
+  if(id==='nominas')return perfilesNominas.administracion.includes(nombre)&&modulosEfectivos(user.rol,user.modulos).includes(id);
+  if(id==='bancos'&&localesDe(user).length)return false;
+  return modulosEfectivos(user.rol,user.modulos).includes(({proveedores:'facturas',fidelizacion:'promos'})[id]||id);
  }});
 registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesPorLocal,
  estadoNominas:archivoNominas?async (movimientos,usuario)=>{

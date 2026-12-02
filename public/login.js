@@ -18,6 +18,12 @@ const ROLE_REDIRECT = {
   trabajador: "/trabajadores.html",
 };
 
+function destinoLogin(rol) {
+  const regreso=new URLSearchParams(location.search).get("regreso");
+  if(ROLE_REDIRECT[rol]&&/^#guias(?:\/[a-z0-9-]+){0,2}$/.test(regreso||""))return PANEL+regreso;
+  return ROLE_REDIRECT[rol]||"/";
+}
+
 // Si ya hay sesión activa, redirigir directamente
 (async function checkExisting() {
   const token = localStorage.getItem("token");
@@ -28,7 +34,7 @@ const ROLE_REDIRECT = {
     });
     const data = await res.json();
     if (data.ok) {
-      window.location.href = ROLE_REDIRECT[data.user.rol] || "/";
+      window.location.href = destinoLogin(data.user.rol);
     }
   } catch {
     localStorage.removeItem("token");
@@ -64,7 +70,7 @@ form.addEventListener("submit", async (e) => {
     // Se entra al panel siempre. Si la contraseña es la que le dieron, el aviso para
     // cambiarla sale YA DENTRO (auth.js) y se puede posponer: nadie se queda sin trabajar
     // por un formulario.
-    window.location.href = ROLE_REDIRECT[data.rol] || "/";
+    window.location.href = destinoLogin(data.rol);
   } catch {
     errorEl.textContent = "Error de conexión. Inténtalo de nuevo.";
     errorEl.style.display = "block";

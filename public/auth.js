@@ -17,6 +17,14 @@
     if (s) s.remove();
   }
 
+  function loginConRegreso() {
+    if(location.pathname==="/panel/"&&/^#guias(?:\/[a-z0-9-]+){0,2}$/.test(location.hash)){
+      return "/login.html?"+new URLSearchParams({regreso:location.hash});
+    }
+    return "/login.html";
+  }
+  window.loginConRegreso=loginConRegreso;
+
   function getToken() {
     return localStorage.getItem("token");
   }
@@ -28,7 +36,7 @@
     const res = await fetch(url, { ...options, headers });
     if (res.status === 401 || res.status === 403) {
       localStorage.removeItem("token");
-      window.location.href = "/login.html";
+      window.location.href = loginConRegreso();
       throw new Error("No autorizado");
     }
     return res;
@@ -37,7 +45,7 @@
   async function requireRole(roles) {
     const token = getToken();
     if (!token) {
-      window.location.href = "/login.html";
+      window.location.href = loginConRegreso();
       return null;
     }
     try {
@@ -50,7 +58,7 @@
       if (data.token) localStorage.setItem("token", data.token);
       const user = data.user;
       if (roles && roles.length && !roles.includes(user.rol)) {
-        window.location.href = "/login.html";
+        window.location.href = loginConRegreso();
         return null;
       }
       const bar = document.getElementById("userBar");
@@ -61,7 +69,7 @@
       return user;
     } catch {
       localStorage.removeItem("token");
-      window.location.href = "/login.html";
+      window.location.href = loginConRegreso();
       return null;
     }
   }
