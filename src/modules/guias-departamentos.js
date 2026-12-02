@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { departamentosGuias } from './guias-catalogo.js';
+import { crearChatGuias } from './guias-chat.js';
 
 export const GUIAS_DEPARTAMENTOS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS panel_guias_enlaces (
@@ -31,7 +32,7 @@ export function filtrarDepartamentos(departamentos,user,puedeLeer) {
   });
 }
 
-export function registrarGuiasDepartamentos(app,{auth,db,transaccion,puedeLeer}) {
+export function registrarGuiasDepartamentos(app,{auth,db,transaccion,puedeLeer,chat}) {
   const responder=fn=>async(req,res,next)=>{
     res.setHeader('Cache-Control','private, no-store');
     try{await fn(req,res);}catch(e){next(e);}
@@ -61,10 +62,11 @@ export function registrarGuiasDepartamentos(app,{auth,db,transaccion,puedeLeer})
       return {...c,ruta,textoBase,texto:v?.texto??textoBase,version:v?.version??0,autor:v?.autor,editada_en:v?.editada_en};
     })}));
   }
+  if(chat)app.post('/api/guias/chat',auth,responder(crearChatGuias({catalogo,...chat})));
   app.get('/api/guias/departamentos',auth,responder(async(req,res)=>{
     const data=await catalogo(req.user);
     const descarga=rolesEdicion(req.user)||req.user.rol==='marketing'&&data.some(d=>d.id==='marketing'&&marketingCompleto(d));
-    res.json({ok:true,data:data.map(d=>({...d,capitulos:d.capitulos.map(({textoBase,...c})=>c)})),editable:rolesEdicion(req.user),descarga});
+    res.json({ok:true,data:data.map(d=>({...d,capitulos:d.capitulos.map(({textoBase,...c})=>c)})),editable:rolesEdicion(req.user),descarga,chatDisponible:Boolean(chat?.disponible())});
   }));
   app.get('/api/guias/marketing/pdf',auth,responder(async(req,res)=>{
     if(!rolesEdicion(req.user)){

@@ -23208,6 +23208,16 @@ registrarGuias(app,{auth:requireAuth(),db:{all:dbAll},transaccion:transaccionPag
  }});
 
 registrarGuiasDepartamentos(app,{auth:requireAuth(),db:{all:dbAll},transaccion:transaccionPaginas,
+ chat:{
+  disponible:()=>Boolean(process.env.ANTHROPIC_API_KEY),
+  responder:async({system,messages})=>{
+    const cliente=new Anthropic({apiKey:process.env.ANTHROPIC_API_KEY,maxRetries:0,timeout:25000});
+    const respuesta=await cliente.messages.create({
+      model:"claude-haiku-4-5-20251001",max_tokens:1100,system,messages
+    });
+    return extractText(respuesta);
+  }
+ },
  puedeLeer:(user,id)=>{
   const nombre=String(user.username||'').toLowerCase();
   if(id==='nominas-detalle')return user.rol==='direccion'&&perfilesNominas.direccion.includes(nombre);

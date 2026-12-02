@@ -122,6 +122,7 @@ export async function mostrarGuias({root,api,send,esc,token,pendientes,ruta='',c
   root.classList.add('guia-pagina');
   root.innerHTML='<header class="ph guia-cabecera"><div><p>'+enlace('','Guías')+(guia?' / '+enlace(guia.id,guia.titulo):'')+
     '</p><h1>'+esc(c?.titulo||guia?.titulo||'Guías del panel')+'</h1></div><div class="toolbar">'+
+    (j.chatDisponible?'<button type="button" class="btn primary" data-guia-chat-abrir aria-expanded="false">Preguntar a la IA</button>':'')+
     (j.descarga&&id==='marketing'?'<button type="button" class="btn" data-guia-pdf>Descargar PDF · 3 de noviembre</button>':'')+
     (j.editable&&!contextual?'<button type="button" class="btn" data-guia-nuevo>'+(guia?'Nuevo capítulo':'Nueva guía')+'</button>':'')+
     '</div></header>'+
@@ -132,6 +133,7 @@ export async function mostrarGuias({root,api,send,esc,token,pendientes,ruta='',c
     '<label class="field">'+(guia?'Buscar en '+esc(guia.titulo):'Buscar en todas las guías')+'<input type="search" data-guia-buscar></label><div data-guia-indice></div></nav>'+
     (guia?'<article class="card guia-contenido"><div data-guia-cuerpo></div><nav class="guia-pasos" aria-label="Capítulo anterior o siguiente">'+
       (anterior?enlace(anterior.ruta,'← '+anterior.titulo):'<span></span>')+(siguiente?enlace(siguiente.ruta,siguiente.titulo+' →'):'')+'</nav></article>':'')+'</div>';
+  if(j.chatDisponible)conectarChatGuias(root,send,esc,capitulo?.ruta||'',rutasVisibles);
   if(contextual)root.addEventListener('click',e=>{if(e.target.closest('a[href^="#"]'))cerrar();});
   const buscador=root.querySelector('[data-guia-buscar]'), indice=root.querySelector('[data-guia-indice]');
   const pintarIndice=()=>{
@@ -224,5 +226,55 @@ function conectarFormulario(form,guardar){
     e.submitter.disabled=true;
     try{await guardar(Object.fromEntries(new FormData(form)));}
     catch(error){form.querySelector('[role=alert]').textContent=error.message;e.submitter.disabled=false;}
+  };
+}
+
+
+function conectarChatGuias(root,send,esc,ruta,rutasVisibles) {
+  const abrir=root.querySelector('[data-guia-chat-abrir]');
+  const crear=tag=>root.ownerDocument.createElement(tag);
+  const panel=crear('section');
+  panel.className='card guia-chat';
+  panel.hidden=true;
+  panel.innerHTML=`<h2>Asistente de Guías</h2>
+    <p class="mut">Pregunta cómo usar el panel. El asistente consulta los capítulos a los que tienes acceso. Evita incluir datos personales.</p>
+    <div class="guia-chat-hilo" role="log" aria-label="Conversación de Guías"></div>
+    <form>
+      <label class="field">Tu pregunta<textarea name="pregunta" rows="2" maxlength="700" required placeholder="¿Cómo programo una campaña?"></textarea></label>
+      <div class="toolbar"><button type="submit" class="btn primary">Preguntar</button></div>
+      <p class="mut" role="status"></p>
+    </form>`;
+  root.querySelector('.guia-cabecera').after(panel);
+  const form=panel.querySelector('form'), campo=form.elements.pregunta, estado=form.querySelector('[role=status]');
+  const hilo=panel.querySelector('[role=log]'), anteriores=[];
+  abrir.onclick=()=>{
+    panel.hidden=!panel.hidden;
+    abrir.setAttribute('aria-expanded',String(!panel.hidden));
+    if(!panel.hidden)campo.focus();
+  };
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const pregunta=campo.value.trim();
+    if(pregunta.length<2){estado.textContent='Escribe una pregunta.';return;}
+    const boton=e.submitter;
+    boton.disabled=true;campo.readOnly=true;
+    estado.textContent='Consultando las guías…';
+    try{
+      const r=await send('POST','/api/guias/chat',{pregunta,anteriores:anteriores.slice(-3),ruta});
+      if(!root.isConnected)return;
+      anteriores.push(pregunta);
+      if(anteriores.length>3)anteriores.shift();
+      const fuentes=(r.fuentes||[]).filter(f=>rutasVisibles.has(hrefGuia(f.ruta)));
+      const turno=crear('article');
+      turno.innerHTML='<p class="guia-chat-pregunta"><strong>Tú</strong> '+esc(pregunta)+'</p>'+
+        '<div class="guia-chat-respuesta"><strong>Asistente</strong>'+textoGuia(r.respuesta,esc,()=>false)+
+        (fuentes.length?'<p class="mut">Capítulos consultados</p><ul>'+fuentes.map(f=>'<li><a href="'+
+          esc(hrefGuia(f.ruta))+'">'+esc(f.titulo)+'</a></li>').join('')+'</ul>':'')+'</div>';
+      hilo.append(turno);
+      hilo.scrollTop=hilo.scrollHeight;
+      campo.value='';
+      estado.textContent='';
+    }catch(error){if(root.isConnected)estado.textContent=error.message;}
+    finally{boton.disabled=false;campo.readOnly=false;if(root.isConnected&&!panel.hidden)campo.focus();}
   };
 }

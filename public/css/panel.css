@@ -2592,3 +2592,15 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .guia-pasos a{max-width:48%}
   .guia-pendiente details{margin-left:.5rem}
 }
+
+.guia-chat:not([hidden]){display:grid;gap:.65rem}
+.guia-chat{padding:1rem;margin-block:0 1rem}
+.guia-chat h2,.guia-chat p{margin-block:0 .4rem}
+.guia-chat-hilo{max-height:min(45vh,25rem);overflow:auto;overscroll-behavior:contain}
+.guia-chat-hilo:empty{display:none}
+.guia-chat-hilo article{display:grid;gap:.65rem;margin-block:.6rem 1rem;overflow-wrap:anywhere}
+.guia-chat-pregunta,.guia-chat-respuesta{padding:.75rem;border-radius:.75rem}
+.guia-chat-pregunta{justify-self:end;max-width:90%;background:var(--surface2,var(--border))}
+.guia-chat-respuesta{border:1px solid var(--border)}
+.guia-chat-respuesta p,.guia-chat-respuesta ul,.guia-chat-respuesta ol{margin-block:.5rem}
+.guia-chat form textarea{width:100%;min-width:0;resize:vertical}
