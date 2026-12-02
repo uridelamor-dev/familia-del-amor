@@ -2,6 +2,9 @@ import {claveProveedor} from './categorias.js';
 import {reglaPagoDireccion} from './pago-direccion.js';
 import {calcularVencimiento} from './vencimiento.js';
 import {canonizarLocal} from './local-canonico.js';
+import {cargoPrevistoEn} from '../bancos/importacion.js';
+import {proveedorFijo} from '../bancos/clasificacion.js';
+import {normNif} from './emisor.js';
 
 export const PAGO_LOCAL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS facturas_pago_local (
@@ -25,7 +28,7 @@ FROM (VALUES
 ON CONFLICT DO NOTHING;`;
 
 const formas = ['sin_determinar','banco','efectivo','recibo','transferencia','tarjeta'];
-const plazos = ['impreso','recepcion','mensual','dias','fin_mes_siguiente'];
+const plazos = ['impreso','impreso_mas_habil','recepcion','mensual','dias','fin_mes_siguiente'];
 export const clavePagoLocal = f => /^B60599461$/i.test(f.nif||'')
   ? 'distribuciones del jamon cerezo' : claveProveedor(f.proveedor);
 const localPago = local => canonizarLocal(local) || local;
@@ -73,13 +76,45 @@ export function condicionesPagoLocal(datos) {
   return {modo:'impreso',domiciliado};
 }
 
-export function pagoLocalPredeterminado(f,c) {
-  const d=reglaPagoDireccion(f);
+export function pagoLocalAcordado(f) {
+  const empresa=claveProveedor(f.empresa);
+  const proveedor=clavePagoLocal(f);
+  const origen='Decisión de dirección 01/12/2026';
+  if(!proveedor)return null;
+  if(empresa==='del amor uriel'){
+    if(normNif(f.nif)==='B17111386'||/^kiku\b/.test(proveedor))
+      return {forma:'sin_determinar',plazo:'impreso',origen:'Por confirmar · excepción de Kiku'};
+    if(/\b(transgourmet|gros *mercat)\b/.test(proveedor))
+      return {forma:'recibo',plazo:'impreso_mas_habil',origen};
+    if(/\bcerezo\b/.test(proveedor))return {forma:'recibo',plazo:'fin_mes_siguiente',origen};
+    if(f.categorias?.some(c=>c==='Suministros'||c==='Alquileres')||proveedorFijo({concepto:f.proveedor,importe:-1}))
+      return {forma:'sin_determinar',plazo:'impreso',origen};
+    return {forma:'recibo',plazo:'mensual',numero:/\beurocompte\b|\bvirutas? branco\b/.test(proveedor)?20:15,origen};
+  }
+  if(empresa==='uriel del amor ayllon')return {forma:'sin_determinar',plazo:'impreso',origen};
+  const d=reglaPagoDireccion({...f,local:localPago(f.local)},{resto:f.local==='*'});
   if(d)return {forma:d.medio,plazo:d.medio==='efectivo'?'recepcion':d.mensual?'mensual':'impreso',
-    ...(d.mensual?{numero:15}:{}),origen:'Decisión de dirección 01/12/2026'};
+    ...(d.mensual?{numero:15}:{}),origen};
+  return null;
+}
+
+export function pagoLocalPredeterminado(f,c) {
+  const acordado=pagoLocalAcordado(f);
+  if(acordado)return acordado.forma==='sin_determinar'&&Number(c?.domiciliado)&&!acordado.origen.startsWith('Por confirmar')
+    ?{...acordado,forma:'recibo',origen:acordado.origen+' · recibo guardado en la ficha'}:acordado;
+  if(['pilar ayllon torres','mateu del amor salinas'].includes(claveProveedor(f.empresa)))
+    return {forma:'sin_determinar',plazo:'impreso',origen:'Por confirmar · titular, local o NIF sin verificar'};
   if(c)return {forma:Number(c.domiciliado)?'recibo':'sin_determinar',plazo:c.modo==='mensual'?'mensual':Number(c.dias)===0?'recepcion':'dias',
     numero:c.modo==='mensual'?c.dia_pago:c.dias,origen:c.actualizado_por?'Regla guardada del proveedor':'Por defecto'};
   return {forma:'sin_determinar',plazo:'impreso',origen:'Leído de la factura'};
+}
+
+export async function leerPagoLocalAcordado(dbGet,f) {
+  if(!f.proveedor||!f.fecha||f.fecha<'2026-11-01')return null;
+  const categoria=claveProveedor(f.empresa)==='del amor uriel'
+    ?await dbGet('SELECT array_agg(DISTINCT categoria) AS categorias FROM facturas_proveedor_cats WHERE prov_clave=?',[claveProveedor(f.proveedor)])
+    :null;
+  return pagoLocalAcordado({...f,categorias:categoria?.categorias});
 }
 
 export async function leerPagoLocal(dbGet,f) {
@@ -97,6 +132,8 @@ export function reglaPagoLocalVigente(datos,f) {
 }
 export function fechaPrevistaPorRegla(f,datos) {
   if(!datos||!f.fecha||datos.plazo==='impreso')return null;
+  if(f.vencimiento_origen==='manual')return null;
+  if(datos.plazo==='impreso_mas_habil')return f.vencimiento_origen==='factura'||f.vencimiento_origen==='documento'?cargoPrevistoEn(f,1):null;
   const fecha=datos.plazo==='mensual'&&f.periodo?.mes?f.periodo.mes+'-15':f.fecha;
   return calcularVencimiento({fecha,condiciones:condicionesPagoLocal(datos)}).vencimiento;
 }

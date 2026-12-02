@@ -2,11 +2,21 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { proponerConciliacion, buscarCombinacion, resumenConciliacion, estadoConciliada } from "../../src/modules/facturas/conciliacion.js";
+import {proponerConciliacion, propuestasParaAlbaranes, buscarCombinacion, resumenConciliacion, estadoConciliada } from "../../src/modules/facturas/conciliacion.js";
 
 const P = { proveedor: "Grau Distribucions", nif: "B17972860" };
 const alb = (total, fecha, n) => ({ ...P, id: n, tipo: "albaran", numero_factura: "ALB-" + n, fecha, total });
 const FAC = { ...P, id: 100, tipo: "factura", numero_factura: "F-1", fecha: "2026-07-31", total: 1240 };
+
+test("Seguimiento prioriza una referencia impresa aunque el OCR haya pegado la etiqueta de fecha",()=>{
+  const a={...alb(25,"2026-07-05",2),numero_factura:"2617374"};
+  const f={...FAC,total:30,referencias_albaranes:["2617374-DATA","16-07-2026CANTIDAD"]};
+  const otra={...FAC,id:101,total:25};
+  const propuestas=propuestasParaAlbaranes([f,otra],[a],()=>new Set());
+  assert.deepEqual(propuestas.get(a.id).map(p=>p.id),[f.id]);
+  assert.deepEqual(proponerConciliacion(f,[a]).referencias,["2617374"]);
+  assert.equal(propuestasParaAlbaranes([f],[a],()=>new Set([String(a.id)])).size,0);
+});
 
 describe("el caso normal: una factura que agrupa varios albaranes", () => {
   const albaranes = [alb(400, "2026-07-05", 1), alb(500, "2026-07-12", 2), alb(340, "2026-07-25", 3)];

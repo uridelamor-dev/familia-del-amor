@@ -16,6 +16,20 @@ test('la forma y el plazo se validan de manera independiente',()=>{
  assert.equal(fechaPrevistaPorRegla({...kiku,fecha:'2027-01-19'},{plazo:'fin_mes_siguiente',forma:'recibo'}),'2027-02-28');
  assert.equal(fechaPrevistaPorRegla(kiku,{plazo:'impreso',forma:'banco'}),null);
 });
+test('reglas de dirección de la SLU, Oficina y excepciones de proveedor',()=>{
+ const slu={...kiku,empresa:'Del Amor Uriel SLU',local:'La Tapeta - Blanes'};
+ assert.equal(pagoLocalPredeterminado(slu).forma,'sin_determinar');
+ assert.equal(pagoLocalPredeterminado({...slu,proveedor:'Distribuciones Grau',nif:null}).numero,15);
+ assert.equal(pagoLocalPredeterminado({...slu,proveedor:'Virutas Branco, SL',nif:null}).numero,20);
+ assert.equal(pagoLocalPredeterminado({...slu,proveedor:'Eurocompte Lloret',nif:null}).numero,20);
+ assert.equal(pagoLocalPredeterminado({...slu,proveedor:'Aigües',nif:null,categorias:['Suministros']}).plazo,'impreso');
+ const trans={...slu,proveedor:'Gros Mercat',nif:null,vencimiento:'2026-11-27',vencimiento_origen:'factura'};
+ const regla=pagoLocalPredeterminado(trans);
+ assert.equal(regla.plazo,'impreso_mas_habil');
+ assert.equal(fechaPrevistaPorRegla(trans,regla),'2026-11-30');
+ assert.equal(fechaPrevistaPorRegla({...trans,vencimiento_origen:'proveedor'},regla),null);
+ assert.equal(pagoLocalPredeterminado({...trans,empresa:'Uriel Del Amor Ayllon',local:'Oficina'}).plazo,'impreso');
+});
 test('Cerezo proyecta fin de mes para la SLU y usa la fecha impresa para Pilar',async t=>{
  if(!await disponible())return t.skip(motivoSalto());
  const db=await conEsquema();

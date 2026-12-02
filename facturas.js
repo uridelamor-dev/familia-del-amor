@@ -16,7 +16,7 @@ import {guardarIvaLeido} from './src/modules/facturas/iva.js';
 import {sincronizarArchivo,reintentarArchivos} from './src/modules/facturas/drive-sync.js';
 import {esAdjuntoDecorativo,tipoInformativo} from './src/modules/facturas/clasificacion.js';
 import {condicionPagoProveedor, periodoPago} from './src/modules/facturas/pago-empresa.js';
-import {leerPagoLocal, condicionesPagoLocal} from './src/modules/facturas/pago-local.js';
+import {leerPagoLocal, leerPagoLocalAcordado, condicionesPagoLocal} from './src/modules/facturas/pago-local.js';
 import {reglaPagoDireccion, condicionesPagoDireccion, pagoDireccionAlta} from './src/modules/facturas/pago-direccion.js';
 import { carpetaDocumento, carpetaDrive, claveCarpetaDrive, empresaDrive, nombreArchivo, moverVerificado, ALIAS_NOMBRE_DRIVE, extensionArchivoDrive, renombrarArchivoDrive, idArchivoDrive } from "./src/modules/facturas/archivo-drive.js";
 import { sincronizarAnuales as sincronizarAnualesBase, archivarHistoricos } from "./src/modules/facturas/sheets-anuales.js";
@@ -897,7 +897,9 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const pagoDireccion=pagoDireccionAlta(compraPago,reglaDireccion,{
     impreso:datos.forma_pago_impresa,vencimiento:datos.vencimiento,
   });
-  const condicion = condicionesPagoLocal(reglaLocal) || (pagoDireccion ? condicionesPagoDireccion(reglaDireccion) : await condicionesDePago(dbGet, datos.proveedor, empresa));
+  const acordada=!reglaLocal&&!pagoDireccion?await leerPagoLocalAcordado(dbGet,compraPago):null;
+  const condicion = condicionesPagoLocal(reglaLocal) || (pagoDireccion ? condicionesPagoDireccion(reglaDireccion) :
+    condicionesPagoLocal(acordada) || await condicionesDePago(dbGet, datos.proveedor, empresa));
   const periodo = periodoPago({...datos,empresa,creado_en:new Date().toISOString()});
   const mes = periodo.mes;
   const pagoRevision = !pagoDireccion && datos.tipo==='factura' && condicion?.modo==='mensual' &&

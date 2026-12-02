@@ -9314,7 +9314,7 @@ async function proveedorUnir(origen, ficha) {
 }
 
 const formasPagoLocal={sin_determinar:'Pendiente de confirmar',banco:'Banco',efectivo:'Efectivo',recibo:'Recibo bancario',transferencia:'Transferencia',tarjeta:'Tarjeta'};
-const plazosPagoLocal={impreso:'Fecha impresa en la factura',recepcion:'Al recibir',mensual:'Día del mes siguiente',dias:'Días desde la factura',fin_mes_siguiente:'Último día del mes siguiente'};
+const plazosPagoLocal={impreso:'Fecha impresa en la factura',impreso_mas_habil:'1 día hábil tras el vencimiento impreso',recepcion:'Al recibir',mensual:'Día del mes siguiente',dias:'Días desde la factura',fin_mes_siguiente:'Último día del mes siguiente'};
 function describirPagoLocal(d){
  if(!d)return 'Por defecto';
  return formasPagoLocal[d.forma]+' · '+((d.plazo==='mensual'||d.plazo==='dias')?d.numero+' ':'')+plazosPagoLocal[d.plazo];
@@ -11965,7 +11965,10 @@ async function loadSeguimientoCompras() {
   try {
     const j = await apiRaw(seguimientoUrl("",{mes:SEGUIMIENTO_MES}));
     if (!vigente()) return;
-    const alertaFila = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura||"#"+f.id)}<div class="t2">${esc(nombreCortoLocal(f.local))} · ${esc(fechaCorta(f.fecha))}</div></div><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${f.id}">Ver albarán</button></div>`;
+    const alertaFila = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura||"#"+f.id)}<div class="t2">${esc(nombreCortoLocal(f.local))} · ${esc(fechaCorta(f.fecha))}</div>
+      ${f.propuestas?.length>1?'<p class="mut">Hay varias facturas candidatas. Revisa los originales.</p>':""}
+      ${f.propuestas?.map(p=>`<p><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${Number(p.id)}">Factura #${Number(p.id)}${p.numero?" · "+esc(p.numero):""}</button> <small class="mut">${esc(p.motivo)}</small></p>`).join("")||'<p class="mut">Sin factura con referencia o importe coincidente.</p>'}
+      </div><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${f.id}">Ver albarán</button></div>`;
     const nip = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${num(f.cantidad)} documentos</div>${f.documentos.map(id=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${id}">#${id}</button>`).join("")}
       ${(f.recepciones||[]).map(id=>`<button class="linkbtn" data-act="fac-recepcion-revision" data-id="${id}">Recepción #${id}</button>`).join("")}</div>`;
     const repercusiones = j.repercusiones.flatMap(r=>(r.partes||[]).map(p=>({...p,compra_id:r.compra_id,proveedor:r.proveedor,numero:r.numero_factura})));
@@ -12496,6 +12499,7 @@ async function refrescarConciliacion() {
         <span class="pill ${est[0]}" style="flex:none">${est[1]}</span>
       </div>
       <p class="dupmot">${descripcion}</p>
+      ${["parcial","sin-albaranes","cuadra"].includes(p.estado)&&p.motivos?.length?`<p class="dupmot">${esc(p.motivos.slice(0,2).join(" · "))}</p>`:""}
       ${f.abonos_vinculados?.length ? `<p class="dupmot">Abonos vinculados · ${f.abonos_vinculados.map(a=>
         `${esc(a.numero || "#"+a.id)} (${esc(eur2(a.total))})`).join(" · ")}</p>` : ""}
       ${avisos.length ? `<ul class="dupmot">${avisos.map(aviso => `<li>${esc(aviso)}</li>`).join("")}</ul>` : ""}
@@ -20037,12 +20041,13 @@ function loadNominas() {
         ${archivoDisponible&&direccion&&m.obligaciones?`<button class="btn sm" type="button" data-cierre-nomina="${m.cerrado?"reabrir":"cerrar"}" data-fiscal="${esc(m.fiscal)}" data-periodo="${esc(m.periodo)}">${m.cerrado?"Reabrir mes":"Cerrar mes"}</button>`:""}
       </div></div>${faltas.length?`<ul class="nominas-pendientes">${faltas.join("")}</ul>`:"<p>Al día.</p>"}</section>
       <section class="card nominas-bloque"><h2>Por local</h2>${m.locales.length?`<div class="nominas-tabla"><table><thead><tr><th>Local</th><th>Personas</th><th>Coste</th><th>Líquido</th><th>Pagado</th><th>Diferencia</th></tr></thead><tbody>${m.locales.map(l=>filaLocal(l)+(l.subcentros||[]).map(s=>filaLocal(s,true)).join("")).join("")}</tbody></table></div>`:"<p class=mut>Sin datos para este mes.</p>"}</section>
-      ${direccion?`<section class="card nominas-bloque"><div class="ch"><h2>Trabajadores</h2><div class="acts"><input type="search" id="nominas-buscar" placeholder="Buscar por nombre" aria-label="Buscar por nombre"><button type="button" class="linkbtn" data-ficha-nif>Buscar por NIF</button></div></div>
+      ${direccion?`<section class="card nominas-bloque"><div class="ch"><h2>Trabajadores</h2><div class="acts"><label for="nominas-buscar">Buscar trabajador</label><input type="search" id="nominas-buscar" placeholder="Nombre, apellidos o NIF"><button type="button" class="linkbtn" data-ficha-nif>Buscar ficha por NIF</button></div></div>
         ${m.equipo?.length?`<div class="nominas-tabla"><table><thead><tr><th>Nombre</th><th>Local</th><th>Días</th><th>Líquido</th><th>Estado de pago</th><th>Recibo</th></tr></thead><tbody>${[...m.equipo].sort((a,b)=>a.nombre.localeCompare(b.nombre,"es")).map(r=>`<tr data-nombre-nomina="${esc(r.nombre)}"><th scope="row"><button class="linkbtn" type="button" data-ficha-nif="${esc(r.nif)}">${esc(r.nombre)}</button></th><td>${esc(r.local||"—")}</td><td>${esc(r.dias.join(" · ")||"—")}</td><td>${esc(euros(r.liquido))}</td><td><span class="pill ${r.estado==="Pagado"?"ok":r.estado==="Sin pago"?"warn":"bad"}">${esc(r.estado)}</span>${r.estado==="Diferencia"?` <small>${esc(euros(r.diferencia))}</small>`:""}</td><td>${r.recibos.map((pdf,i)=>pdf.id?`<button type="button" class="btn sm" data-recibo-id="${Number(pdf.id)}" data-recibo-pagina="${Number(pdf.pagina)}">Recibo${r.recibos.length>1?" "+(i+1):""}</button>`:"").join(" ")}</td></tr>`).join("")}</tbody></table></div>`:"<p class=mut>Sin recibos disponibles.</p>"}</section>`:""}`;
     const buscador=resultado.querySelector("#nominas-buscar");
     const textoBuscado=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim();
     if(buscador)buscador.oninput=()=>resultado.querySelectorAll("[data-nombre-nomina]").forEach(r=>{
-      r.hidden=!textoBuscado(r.dataset.nombreNomina).includes(textoBuscado(buscador.value));
+      const datos=textoBuscado(r.dataset.nombreNomina+" "+(r.querySelector("[data-ficha-nif]")?.dataset.fichaNif||""));
+      r.hidden=!textoBuscado(buscador.value).split(/\s+/).every(p=>datos.includes(p));
     });
   };
   resultado.onclick=async e=>{

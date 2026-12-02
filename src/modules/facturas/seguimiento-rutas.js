@@ -4,6 +4,8 @@ import {
 } from "./seguimiento-compras.js";
 import { claveProveedor } from "./categorias.js";
 import { alertasCoberturaBancaria } from "../bancos/cobertura.js";
+import {propuestasParaAlbaranes} from "./conciliacion.js";
+import {descartadosDe,indiceDescartes} from "./descartes.js";
 
 const reservado = `EXISTS (SELECT FROM facturas_recepciones r WHERE r.id IN (3147,3025)
   AND (r.resultado->>'facturaId'=f.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=f.file_hash)))`;
@@ -40,7 +42,7 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
     const anterior = diasDespues(fecha.slice(0,7)+"-01",-1).slice(0,7);
     const [documentos,plantillas,incidencias,configs,repartos,provisionales] = await Promise.all([
       dbAll(`SELECT id,local,empresa,fecha,fecha_pago,creado_en,periodo_facturado,periodo_origen,proveedor,nif,
-        numero_factura,tipo,total,conciliado_con,dup_estado FROM facturas f
+        numero_factura,tipo,total,conciliado_con,dup_estado,referencias_albaranes,concepto,sin_albaran_por FROM facturas f
         WHERE NOT ${reservado} AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado')${sql}`,args),
       dbAll("SELECT * FROM facturas_recurrentes WHERE desde<=?"+sql,[mes>anterior?mes:anterior,...args]),
       dbAll("SELECT * FROM facturas_incidencias_entrega WHERE TRUE"+sql+" ORDER BY id DESC",args),
@@ -52,6 +54,12 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
         AND resultado->'nifProvisional' IS NOT NULL${sql}`,args),
     ]);
     const docs = documentos.filter(d=>accesible(req,d));
+    const avisosAlbaranes=alertasEntrega(docs,fecha);
+    const descartes=indiceDescartes(avisosAlbaranes.length?await dbAll(
+      'SELECT factura_id,albaran_id FROM facturas_conciliacion_descartes WHERE factura_id=ANY(?)',
+      [docs.filter(f=>f.tipo==='factura'||!f.tipo).map(f=>f.id)]):[]);
+    const propuestas=avisosAlbaranes.length
+      ?propuestasParaAlbaranes(docs,docs.filter(f=>f.tipo==='albaran'),id=>descartadosDe(descartes,id)):new Map();
     const incs = incidencias.filter(i=>accesible(req,i));
     const porCompra = new Map();
     function registrarSinNif(f, clase) {
@@ -73,7 +81,7 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
       locales:localesVisibles,
       destinos:configs.some(c=>esOficina(c)&&puedeAccederLocal(req,c.local))?destinos(configs):[],
       incidencias:incs.map(i=>estadoIncidencia(i,facturasPorId,fecha)),
-      alertas:{albaranes:alertasEntrega(docs,fecha).sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(({id,fecha,proveedor,local,numero_factura})=>({id,fecha,proveedor,local,numero_factura})),
+      alertas:{albaranes:avisosAlbaranes.sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(({id,fecha,proveedor,local,numero_factura})=>({id,fecha,proveedor,local,numero_factura,propuestas:propuestas.get(id)||[]})),
         bancos,sinNif:[...porCompra.values()],recurrentes:previsionesRecurrentes(plantillas.filter(p=>accesible(req,p)),docs,anterior,fecha).filter(f=>f.estado==="sin_factura")},
       repercusiones:repartos.filter(r=>accesible(req,r)&&esOficina(r)).filter(r=>String(r.fecha||"").startsWith(mes)).map(r=>({...r,...cantidadesRepercutidas(r.total,r.reparto)})),
     };
