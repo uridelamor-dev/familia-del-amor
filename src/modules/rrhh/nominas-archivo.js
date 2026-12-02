@@ -148,10 +148,12 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
         const p=cotejos.get(String(m.id));
         if(p?.periodo===grupo.periodo&&!pagos.has(p.nif))observados.set(p.nif,p.total);
       }
-      const efectivo=new Map([...observados,...pagos]);
+      const porPersona=new Map([...observados,...pagos]);
+      // Una coincidencia de nombre por sí sola puede ser un anticipo u otro tipo de pago.
+      const cotejados=new Map([...pagos,...[...observados].filter(([nif,total])=>total===esperados.get(nif))]);
       return {...grupo,obligaciones,pagosCuadrados,pagado,
-        porPersona:efectivo, enBanco:[...efectivo.values()].reduce((s,n)=>s+n,0),
-        recibosCotejados:grupo.recibos.filter(r=>efectivo.has(r.nif)&&efectivo.get(r.nif)===esperados.get(r.nif)).length};
+        porPersona,cotejados,enBanco:[...cotejados.values()].reduce((s,n)=>s+n,0),
+        recibosCotejados:grupo.recibos.filter(r=>cotejados.has(r.nif)&&cotejados.get(r.nif)===esperados.get(r.nif)).length};
     })};
   }
   function estado(archivos) {
