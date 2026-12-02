@@ -24,6 +24,7 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     await base.raw(NOMINAS_SCHEMA);
     archivo=crearArchivoNominas({pool:{query:base.raw,connect:async()=>({query:base.raw,release(){}})},
       clave:Buffer.alloc(32,7).toString('base64'),hoy:()=> '2026-12-01',resolverCargo:async()=>80000,
+      movimientosCuadre:async()=>[{id:77,fecha:'2026-10-30',empresa:'Del Amor Uriel SLU',importe:-90000,concepto:'TRANSFERENCIA A PERSONA DE EJEMPLO'}],
       separar:async(_pdf,paginas)=>new Map(paginas.map(n=>[n,Buffer.from('%PDF- recibo aislado')])),
       leer:async b=>[b.includes('alternativo')?pagina.replace('Persona de ejemplo','Nombre alternativo'):
         b.includes('titular ajeno')?pagina.replace('B70799135','B11111111'):pagina]});
@@ -39,6 +40,10 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     assert.equal(repetidoTexto.nuevos.length,0);
     assert.match(r.pendientes[0].motivo,/Primera documentación/);
     await archivo.aceptarPeriodo(r.nuevos[0],actor);
+    const mes=(await archivo.listar(actor)).resultados[0];
+    assert.equal(mes.porPersona.get('12345678Z'),90000);
+    assert.equal(mes.enBanco,0);
+    assert.equal(mes.recibosCotejados,0);
     const alternativa=await archivo.agregar([{pdf:Buffer.from('%PDF- alternativo'),nombre:'Nomina 102026.pdf'}],{actor,canal:'manual'});
     assert.equal(alternativa.resultados[0].recibos.length,1);
     assert.match(alternativa.resultados[0].avisos.join(' '),/versión alternativa/);

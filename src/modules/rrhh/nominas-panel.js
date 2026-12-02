@@ -53,9 +53,9 @@ export function resumenNominasVisible(analisis, permiso) {
       const resumenLocal=(local,filas,detalle)=>{
         const personas=new Set(filas.flatMap(f=>[...f.personas]));
         const ver=permiso==='direccion'||personas.size>1&&detalle;
-        const gasto=mes.porPersona&&[...personas].every(nif=>porPersona.get(nif).every(r=>
+        const gasto=mes.cotejados&&[...personas].every(nif=>porPersona.get(nif).every(r=>
           r.local===local&&(filas.length>1||r.subcentro===filas[0].subcentro||!r.subcentro&&!filas[0].subcentro)));
-        const pagado=gasto?[...personas].reduce((s,nif)=>s+(mes.porPersona.get(nif)||0),0):null;
+        const pagado=gasto?[...personas].reduce((s,nif)=>s+(mes.cotejados.get(nif)||0),0):null;
         const liquido=sumar(filas,'liquido');
         return {local,trabajadores:personas.size,recibos:sumar(filas,'recibos'),...(ver?{
           devengado:sumar(filas,'devengado'),liquido,coste:sumar(filas,'coste'),seguridadSocial:sumar(filas,'seguridadSocial'),
