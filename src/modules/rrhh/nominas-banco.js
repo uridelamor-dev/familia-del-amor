@@ -24,6 +24,44 @@ export function estadoPropuestaNomina(m) {
   if(!concepto && Number(m.importe)!==-152502)return null;
   return estado;
 }
+export function identificarTransferenciasNomina(grupos,movimientos) {
+  const normalizarMes=(fecha,anterior)=>{
+    const [ano,mes]=fecha.split('-').map(Number);
+    return new Date(Date.UTC(ano,mes-(anterior?2:1),1)).toISOString().slice(0,7);
+  };
+  const propuestas=new Map(), pagos=new Map();
+  for(const m of movimientos){
+    const match=normalizar(m.concepto).match(/^(?:TRANSFERENCIA|TRANSF) A (?:FAVOR DE )?(.+)$/);
+    if(!match||!/^\d{4}-\d{2}-\d{2}$/.test(m.fecha||'')||!Number.isSafeInteger(Number(m.importe))||
+      Number(m.importe)>=0||m.anulado||m.factura_id||m.traspaso_con||
+      (m.revisado&&m.categoria!=='Sueldos y nóminas'))continue;
+    const periodo=/^\d{4}-\d{2}$/.test(m.clasificacion_periodo||'')?m.clasificacion_periodo:
+      normalizarMes(m.fecha,Number(m.fecha.slice(8,10))<=7);
+    const fichas=new Map();
+    const candidatas=grupos.filter(g=>g.empresa===m.empresa&&g.periodo<=normalizarMes(m.fecha,false))
+      .sort((a,b)=>a.periodo.localeCompare(b.periodo));
+    for(const g of candidatas)for(const r of g.recibos)if(r.nif&&r.nombre)fichas.set(r.nif,r);
+    const palabras=new Set(palabrasNombre(match[1]));
+    const exactas=[...fichas.values()].filter(r=>normalizar(r.nombre)===match[1]);
+    const candidatasNombre=exactas.length?exactas:[...fichas.values()]
+      .filter(r=>palabrasNombre(normalizar(r.nombre)).filter(p=>palabras.has(p)).length>=2);
+    if(candidatasNombre.length!==1)continue;
+    const ficha=candidatasNombre[0], grupo=candidatas.find(g=>g.periodo===periodo);
+    const recibos=grupo?.recibos.filter(r=>r.nif===ficha.nif)||[];
+    const esperado=recibos.length&&recibos.every(r=>Number.isSafeInteger(r.liquido))
+      ?recibos.reduce((sum,r)=>sum+r.liquido,0):null;
+    const clave=[m.empresa,periodo,ficha.nif].join('|');
+    let acumulado=pagos.get(clave);
+    if(!acumulado){
+      acumulado={nif:ficha.nif,nombre:ficha.nombre,local:recibos[0]?.local||ficha.local||null,periodo,esperado,total:0,ids:[]};
+      pagos.set(clave,acumulado);
+    }
+    acumulado.total-=Number(m.importe);
+    acumulado.ids.push(String(m.id));
+    propuestas.set(String(m.id),acumulado);
+  }
+  return new Map([...propuestas].map(([id,p])=>[id,{...p,diferencia:p.esperado==null?null:p.total-p.esperado}]));
+}
 
 export function proponerPagosNomina(nomina, movimientos, aliasVerificados = new Map()) {
   const [ano, mes] = nomina.periodo.split('-').map(Number);

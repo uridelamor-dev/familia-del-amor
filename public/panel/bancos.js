@@ -118,6 +118,7 @@ function banEstado(m, propuesta) {
  if(m.automatico_id)return {texto:'Automático',clase:'ok',accion:'Revisar automático'};
  if(m.traspaso_con)return {texto:'Traspaso interno',clase:'ok',accion:'Ver traspaso'};
  if(m.factura_id)return {texto:'Conciliado',clase:'ok',accion:'Ver facturas'};
+ if(m.revision_nomina)return {texto:m.revision_nomina,clase:'warn',accion:'Ver propuesta'};
  if(m.fijo)return {texto:m.tipo_fijo==='variable'?'Gasto recurrente · importe variable':m.tipo_fijo==='fijo'?'Gasto recurrente · importe fijo':'Gasto recurrente · importe por comprobar',clase:'warn',accion:'Clasificar'};
  if(propuesta)return {texto:'Alta confianza',clase:'ok',accion:'Ver propuesta'};
  if(m.pareja)return {texto:'Traspaso interno propuesto',clase:'warn',accion:'Ver traspaso'};
@@ -175,6 +176,7 @@ const banGrupos = [
 ];
 function banGrupo(m,altas){
  if(m.revisado||m.factura_id)return '';
+ if(m.revision_nomina)return 'nominas';
  if(m.sugerencia?.tipo?.endsWith('-tpv'))return m.sugerencia.tipo;
  if(altas.has(Number(m.id)))return 'alta';
  if(m.sugerencia?.categoria==='Sueldos y nóminas')return 'nominas';
@@ -410,8 +412,10 @@ function banPintar(){
   ${claras.length?`<div class="toolbar"><button class="btn primary" id="banConciliarClaras">Revisar ${claras.length} coincidencias claras</button></div>`:''}
   <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th><th>Acción</th></tr></thead><tbody>${filas.map(m=>{
    const p=propuestas.get(Number(m.id)),estado=banEstado(m,p);
+   const n=m.nomina_propuesta;
+   const notaNomina=n?.nombre?[n.nombre,n.local,n.diferencia?'Diferencia '+banEuro(n.diferencia):null].filter(Boolean).join(' · '):'';
    return `<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto_visible||m.concepto)}</td><td class="ban-num">${banEuro(m.importe)}</td>
-    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${m.revision_nomina?`<small class="mut ban-secundario">${esc(m.revision_nomina)}</small>`:''}${p?`<small class="ban-secundario">Propuesta: ${p.ids.map(id=>'#'+Number(id)).join(' + ')} · ${banEuro(p.diferencia)} de diferencia</small>`:m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.pareja?banParejaHtml(m.pareja):''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
+    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${notaNomina?`<small class="mut ban-secundario">${esc(notaNomina)}</small>`:''}${p?`<small class="ban-secundario">Propuesta: ${p.ids.map(id=>'#'+Number(id)).join(' + ')} · ${banEuro(p.diferencia)} de diferencia</small>`:m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.pareja?banParejaHtml(m.pareja):''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
     <td><button class="btn sm" data-ban="${esc(m.id)}">${estado.accion}</button></td></tr>`;
   }).join('')}</tbody></table></div></div>`:'<p class="mut">No hay movimientos con estos filtros.</p>';
  if(claras.length)document.getElementById('banConciliarClaras').onclick=()=>banConciliarClaras(claras);
@@ -689,6 +693,15 @@ async function banPlantillas(){
 }
 async function banRevisar(m){
  if(!m)return;
+ if(m.revision_nomina&&!m.factura_id&&!m.traspaso_con&&!m.automatico_id){
+  const p=m.nomina_propuesta||{};
+  return modal('Propuesta de nómina',`<p><b>${esc(m.revision_nomina)}</b></p>
+   <p>${esc([p.nombre,p.local,p.periodo&&fechaMesLargo(p.periodo)].filter(Boolean).join(' · ')||m.concepto)}</p>
+   <p>Movimiento ${esc(fechaCorta(m.fecha))} · ${esc(banEuro(m.importe))}</p>
+   ${p.esperado!=null?`<p>Líquido del recibo ${esc(banEuro(p.esperado))} · Pagos localizados ${esc(banEuro(p.total))}${p.movimientos>1?' en '+p.movimientos+' transferencias':''}</p><p>Diferencia ${esc(banEuro(p.diferencia))}</p>`:
+     p.nombre?'<p>Falta el recibo del periodo para cotejar el importe.</p>':''}
+   <a class="btn" href="#nominas">Ver Nóminas</a>`);
+ }
  const cargo=Number(m.importe)<0, config=BANCO.config.clasificacion;
  const buscarFacturas=cargo&&!m.fijo&&!m.transferencia_pendiente&&!m.sin_factura&&(!m.sugerencia||m.sugerencia.categoria==='Pago a proveedor');
  const opciones=[...((cargo?config?.salidas:config?.entradas)||BANCO.config.categorias)];

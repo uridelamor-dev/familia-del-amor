@@ -1,4 +1,5 @@
 import { analizarPDFNominas } from './nominas-pdf.js';
+import { empresasNominas } from './nominas-lectura.js';
 
 export function permisoNominas(usuario, { direccion = [], administracion = [] } = {}) {
   const nombre = String(usuario?.username || '').trim().toLowerCase();
@@ -11,11 +12,13 @@ export function permisoNominas(usuario, { direccion = [], administracion = [] } 
 export function resumenNominasVisible(analisis, permiso) {
   if (!permiso) return null;
   return {
+    empresas:empresasNominas,
     avisos: analisis.avisos.map(({ archivo, pagina, motivo }) => ({ archivo, pagina, motivo })),
-    pendientes:(analisis.pendientes||[]).map(({id,motivo,periodos,admitePeriodo})=>
-      permiso==='direccion'?{id,motivo,periodos,admitePeriodo}:{motivo,periodos}),
+    pendientes:(analisis.pendientes||[]).map(({id,motivo,periodos,admitePeriodo,empresas})=>
+      permiso==='direccion'?{id,motivo,periodos,admitePeriodo,empresas}:{motivo,periodos,empresas}),
     meses: analisis.resultados.map(mes => {
       const locales = new Map();
+      const porPersona=new Map();
       for (const recibo of mes.recibos) {
         const local = recibo.local || 'Local sin asignar';
         const subcentro = recibo.subcentro || null;
@@ -24,26 +27,67 @@ export function resumenNominasVisible(analisis, permiso) {
         datos.recibos++;
         for(const campo of ['devengado','liquido','coste','seguridadSocial'])
           datos[campo]=datos[campo]==null||recibo[campo]==null?null:datos[campo]+recibo[campo];
-        if (recibo.nif) datos.personas.add(recibo.nif);
+        if (recibo.nif) {
+          datos.personas.add(recibo.nif);
+          const recibos=porPersona.get(recibo.nif)||[];
+          recibos.push(recibo);
+          porPersona.set(recibo.nif,recibos);
+        }
         locales.set(clave, datos);
       }
       const avisos = permiso === 'direccion' ? mes.avisos : [...new Set(mes.avisos.map(aviso =>
         aviso.replace(/ para el código \S+/g, '').replace(/ · [\d.,]+\s*€$/u,''),
       ))];
+      const anterior=new Date(mes.periodo+'-01T12:00:00Z');
+      anterior.setUTCMonth(anterior.getUTCMonth()-1);
+      const previa=analisis.resultados.find(m=>m.empresa===mes.empresa&&m.periodo===anterior.toISOString().slice(0,7));
+      const antes=new Set(previa?.recibos.map(r=>r.nif).filter(Boolean));
+      const cambios=previa?.recibos.length?{altas:[...porPersona.keys()].filter(nif=>!antes.has(nif)).length,
+        bajas:[...antes].filter(nif=>!porPersona.has(nif)).length}:null;
+      const gruposLocales=new Map();
+      for(const datos of locales.values()){
+        const grupo=gruposLocales.get(datos.local)||[];
+        grupo.push(datos);gruposLocales.set(datos.local,grupo);
+      }
+      const sumar=(filas,campo)=>filas.every(f=>Number.isSafeInteger(f[campo]))?filas.reduce((s,f)=>s+f[campo],0):null;
+      const resumenLocal=(local,filas,detalle)=>{
+        const personas=new Set(filas.flatMap(f=>[...f.personas]));
+        const ver=permiso==='direccion'||personas.size>1&&detalle;
+        const gasto=mes.porPersona&&[...personas].every(nif=>porPersona.get(nif).every(r=>
+          r.local===local&&(filas.length>1||r.subcentro===filas[0].subcentro||!r.subcentro&&!filas[0].subcentro)));
+        const pagado=gasto?[...personas].reduce((s,nif)=>s+(mes.porPersona.get(nif)||0),0):null;
+        const liquido=sumar(filas,'liquido');
+        return {local,trabajadores:personas.size,recibos:sumar(filas,'recibos'),...(ver?{
+          devengado:sumar(filas,'devengado'),liquido,coste:sumar(filas,'coste'),seguridadSocial:sumar(filas,'seguridadSocial'),
+          pagado,diferencia:liquido!=null&&pagado!=null?pagado-liquido:null,
+        }:{})};
+      };
+      const visibleEmpresa=permiso==='direccion'||mes.trabajadores>1;
+      const recuentos=[...gruposLocales.values()].map(filas=>new Set(filas.flatMap(f=>[...f.personas])).size);
+      const mostrarTotalesLocal=recuentos.length===1||recuentos.filter(n=>n<2).length!==1;
       return {
         empresa: mes.empresa, ...(permiso==='direccion'?{fiscal:mes.fiscal}:{}), periodo: mes.periodo, trabajadores: mes.trabajadores, cerrado: !!mes.cerrado,
         recibos: mes.recibos.length, resumen: mes.resumen.length > 0,
         liquido: permiso === 'direccion' || mes.trabajadores > 1 ? mes.liquido : null,
         liquidoResumen: permiso === 'direccion' ? mes.liquidoResumen : null,
         coste: permiso === 'direccion' || mes.trabajadores > 1 ? mes.coste : null, avisos,
-        pagosCuadrados: !!mes.pagosCuadrados,
-        pagado: permiso === 'direccion' || mes.trabajadores > 1 ? mes.pagado : null,
+        pagosCuadrados: !!mes.pagosCuadrados, cambios,
+        pagado: visibleEmpresa ? mes.pagado : null, enBanco:visibleEmpresa?mes.enBanco:null,
+        recibosCotejados:mes.recibosCotejados,
         obligaciones: mes.obligaciones && Object.fromEntries(Object.entries(mes.obligaciones)
           .filter(([tipo])=>permiso==='direccion'||tipo!=='embargos')
-          .map(([tipo,resultado])=>[tipo,permiso==='direccion'?resultado:{estado:resultado.estado}])),
-        locales: [...locales.values()].map(({personas,devengado,liquido,coste,seguridadSocial,...datos}) => ({
-          ...datos,trabajadores:personas.size,...(permiso==='direccion'||personas.size>1?{devengado,liquido,coste,seguridadSocial}:{}),
+          .map(([tipo,resultado])=>[tipo,permiso==='direccion'||tipo==='irpf'&&visibleEmpresa?resultado:{estado:resultado.estado}])),
+        locales:[...gruposLocales].map(([local,filas])=>({...resumenLocal(local,filas,mostrarTotalesLocal),
+          subcentros:filas.some(f=>f.subcentro)?filas.map(f=>({...resumenLocal(local,[f],mostrarTotalesLocal&&filas.every(x=>x.personas.size>1)),nombre:f.subcentro||local})):[],
         })),
+        ...(permiso==='direccion'?{equipo:[...porPersona].map(([nif,recibos])=>{
+          const r=recibos[0],liquido=sumar(recibos,'liquido'),observado=mes.porPersona?.get(nif);
+          const estado=r.pendienteRecibo?'Falta recibo':observado==null?'Sin pago':observado===liquido?'Pagado':'Diferencia';
+          return {nif,nombre:r.nombre,local:r.subcentro||r.local,liquido,estado,dias:recibos.map(x=>x.dias).filter(d=>d!=null),
+            diferencia:observado!=null&&liquido!=null?observado-liquido:null,
+            recibos:recibos.map(x=>({id:x.archivoId,pagina:x.pagina})),
+          };
+        })}:{}),
       };
     }),
   };
@@ -70,7 +114,7 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   }];
   app.get(ruta, auth, comprobar, (req, res) => res.json({ ok:true, perfil:req.permisoNominas, archivo:!!archivo }));
   app.get('/api/rrhh/nominas/meses',...protegido(false,async(req,res)=>{
-    res.json({ok:true,data:resumenNominasVisible(await archivo.listar(req.actorNominas),req.permisoNominas)});
+    res.json({ok:true,data:resumenNominasVisible(await archivo.listar(req.actorNominas,req.permisoNominas==='direccion'),req.permisoNominas)});
   }));
   app.post('/api/rrhh/nominas/ficha',...protegido(true,async(req,res)=>{
     res.json({ok:true,data:await archivo.ficha(String(req.body?.nif||'').trim().toUpperCase(),req.actorNominas)});
@@ -79,6 +123,13 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
     if(!/^\d{1,15}$/.test(req.params.id))return res.status(404).json({ok:false,error:'Archivo no encontrado.'});
     const pdf=await archivo.original(req.params.id,req.actorNominas);
     res.attachment('nominas.pdf').type('application/pdf').send(pdf);
+  }));
+  app.get('/api/rrhh/nominas/recibo/:id/:pagina',...protegido(true,async(req,res)=>{
+    const {id,pagina}=req.params;
+    if(!/^\d{1,15}$/.test(id)||!/^\d{1,3}$/.test(pagina)||Number(pagina)<1||Number(pagina)>150)
+      return res.status(404).json({ok:false,error:'Recibo no encontrado.'});
+    const pdf=await archivo.reciboPdf(id,Number(pagina),req.actorNominas);
+    res.set('Content-Disposition','inline; filename="recibo.pdf"').type('application/pdf').send(pdf);
   }));
   app.post('/api/rrhh/nominas/version',...protegido(true,async(req,res)=>{
     await archivo.elegirVersion(req.body||{},req.actorNominas);

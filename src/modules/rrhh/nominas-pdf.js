@@ -1,9 +1,38 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { PDFDocument } from 'pdf-lib';
 import { leerNominas, cotejarNominas } from './nominas-lectura.js';
 
 const limiteArchivo = 15 * 1024 * 1024;
 const limiteTexto = 8 * 1024 * 1024;
+
+export async function dividirRecibos(pdf, paginas, ejecutable='pdftocairo') {
+  const salida=new Map();
+  if(!paginas.length)return salida;
+  for(const pagina of paginas){
+    if(!Number.isInteger(pagina)||pagina<1||pagina>150)throw Error('Página de recibo no válida.');
+    // Render a fresh PDF so links, attachments and metadata cannot carry over other receipts.
+    const bytes=await new Promise((ok,fallo)=>{
+      const n=String(pagina);
+      const hijo=spawn(ejecutable,['-pdf','-f',n,'-l',n,'-','-'],{stdio:['pipe','pipe','ignore']});
+      const bloques=[];
+      let total=0;
+      const cancelar=()=>{hijo.kill('SIGKILL');fallo(Error('No se pudo aislar el recibo.'));};
+      const reloj=setTimeout(cancelar,15_000);
+      hijo.stdout.on('data',b=>{total+=b.length;if(total>limiteArchivo)cancelar();else bloques.push(b);});
+      hijo.stdin.on('error',()=>{});
+      hijo.on('error',()=>{clearTimeout(reloj);fallo(Error('El separador de PDF no está disponible.'));});
+      hijo.on('close',codigo=>{
+        clearTimeout(reloj);
+        if(codigo===0)ok(Buffer.concat(bloques));else fallo(Error('No se pudo separar el recibo.'));
+      });
+      hijo.stdin.end(pdf);
+    });
+    if((await PDFDocument.load(bytes)).getPageCount()!==1)throw Error('El recibo separado debe tener una sola página.');
+    salida.set(pagina,bytes);
+  }
+  return salida;
+}
 
 export async function leerTextoNominas(pdf, ejecutable = 'pdftotext') {
   if (!Buffer.isBuffer(pdf) || pdf.length > limiteArchivo || pdf.subarray(0, 5).toString() !== '%PDF-') {
