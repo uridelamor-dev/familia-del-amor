@@ -83,7 +83,8 @@ export function resumenNominasVisible(analisis, permiso) {
         ...(permiso==='direccion'?{equipo:[...porPersona].map(([nif,recibos])=>{
           const r=recibos[0],liquido=sumar(recibos,'liquido'),observado=mes.porPersona?.get(nif);
           const estado=r.pendienteRecibo?'Falta recibo':observado==null?'Sin pago':observado===liquido?'Pagado':'Diferencia';
-          return {nif,nombre:r.nombre,local:r.subcentro||r.local,liquido,estado,dias:recibos.map(x=>x.dias).filter(d=>d!=null),
+          const local=r.subcentro==='La Cooperativa'?[r.local,r.subcentro].filter(Boolean).join(' · '):r.subcentro||r.local;
+          return {nif,nombre:r.nombre,local,liquido,estado,dias:recibos.map(x=>x.dias).filter(d=>d!=null),
             diferencia:observado!=null&&liquido!=null?observado-liquido:null,
             recibos:recibos.map(x=>({id:x.archivoId,pagina:x.pagina})),
           };

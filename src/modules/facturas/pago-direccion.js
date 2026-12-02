@@ -26,9 +26,10 @@ const conocidosPorNif = new Map([
  ['B55291504','joric seleccio'],['B60599461','distribuciones del jamon cerezo'],['B55089411','tpv solutions'],
 ]);
 
-export function reglaPagoDireccion(f) {
+export function reglaPagoDireccion(f,{resto=false}={}) {
  const titular = claveProveedor(f.empresa), local = claveProveedor(f.local);
- if (!locales.get(titular)?.has(local) || String(f.fecha||'') < desde) return null;
+ const localesDelTitular=locales.get(titular);
+ if (!localesDelTitular || (!(resto&&f.local==='*')&&!localesDelTitular.has(local)) || String(f.fecha||'') < desde) return null;
  const nif = normNif(f.nif), nombre = claveProveedor(f.proveedor);
  if (!nombre || !nifValido(nif) || esNifPropio(nif)) return null;
  const clave = conocidosPorNif.get(nif) || nombre;

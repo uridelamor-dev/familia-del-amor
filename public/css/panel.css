@@ -145,6 +145,7 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}a{colo
 .nominas-tabla{overflow:auto;margin-top:8px}
 .nominas-tabla table{width:100%;border-collapse:collapse;white-space:nowrap}
 .nominas-tabla th,.nominas-tabla td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--border)}
+.nominas-tabla tr[hidden]{display:none}
 .nominas-tabla thead{color:var(--ink2);font-size:12px}
 .nominas-tabla td{font-variant-numeric:tabular-nums}
 .nominas-subcentro th{padding-inline-start:26px;font-weight:500}

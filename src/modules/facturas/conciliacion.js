@@ -16,7 +16,7 @@
 // ninguna: se paga una factura creyendo que está comprobada.
 
 import { MISMO_PROVEEDOR } from "./duplicados.js";
-import { claveReferenciaAlbaran, leerReferenciasAlbaran, referenciasAlbaranValidas } from "./referencias-albaran.js";
+import { claveReferenciaAlbaran, referenciasParaCotejo } from "./referencias-albaran.js";
 import { sinDescartados } from "./descartes.js";
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -104,7 +104,7 @@ export function albaranCompatible(factura, a, ventanaDias = 45) {
 }
 
 export function cotejarReferencias(factura, albaranes, descartados = null) {
-  const referencias = referenciasAlbaranValidas(factura.referencias_albaranes ?? leerReferenciasAlbaran(factura.concepto));
+  const referencias = referenciasParaCotejo(factura);
   if (!referencias.length) return null;
 
   const coincidencias = [], faltantes = [], ambiguas = [], noDisponibles = [];
@@ -118,6 +118,33 @@ export function cotejarReferencias(factura, albaranes, descartados = null) {
     else coincidencias.push(filas[0]);
   }
   return { referencias, coincidencias, faltantes, ambiguas, noDisponibles };
+}
+
+export function propuestasParaAlbaranes(facturas, albaranes, descartadosDeFactura) {
+  const porAlbaran=new Map();
+  for(const f of facturas){
+    if((f.tipo||'factura')!=='factura'||f.sin_albaran_por||!(Number(f.total)>0))continue;
+    const descartados=descartadosDeFactura(f.id);
+    const propuesta=proponerConciliacion(f,albaranes,{descartados});
+    const referencia=Boolean(propuesta.referencias);
+    const fuerza=referencia?2:propuesta.estado==='cuadra'?1:0;
+    // Una coincidencia de importe no basta para completar una factura que ya tiene vínculos.
+    if(f.conciliado_con&&!referencia)continue;
+    for(const a of propuesta.albaranes){
+      if(a.conciliado_con||!a.fecha||!f.fecha)continue;
+      const posibles=porAlbaran.get(a.id)||[];
+      posibles.push({id:f.id,numero:f.numero_factura,fecha:f.fecha,total:f.total,
+        fuerza,motivo:referencia?`La factura cita el albarán ${a.numero_factura}`:
+          fuerza?'Mismo proveedor, titular y local · fecha compatible e importe coincidente':
+            'Mismo proveedor, titular y local · fecha compatible. Comprueba los importes y el original.'});
+      porAlbaran.set(a.id,posibles);
+    }
+  }
+  for(const [id,opciones] of porAlbaran){
+    const fuerza=Math.max(...opciones.map(p=>p.fuerza));
+    porAlbaran.set(id,opciones.filter(p=>p.fuerza===fuerza));
+  }
+  return porAlbaran;
 }
 
 export function proponerConciliacion(factura, albaranes, { ventanaDias = 45, tolerancia = 2, descartados = null } = {}) {

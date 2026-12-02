@@ -17,3 +17,11 @@ export function leerReferenciasAlbaran(texto) {
   const patron = /\balbara(?:n)?\b(?:[ \t]+[:#]?[ \t]*|[:#][ \t]*)(?:(?:n[.º°][ \t]*|num(?:ero)?\.?[ \t]+)[:#]?[ \t]*)?([A-Z0-9]+(?:[ \t]*[./‐‑‒–—-][ \t]*[A-Z0-9]+)*)/gi;
   return referenciasAlbaranValidas([...normalizado.matchAll(patron)].map(m => m[1]));
 }
+
+export function referenciasParaCotejo(factura) {
+  const valores=referenciasAlbaranValidas(factura.referencias_albaranes ?? leerReferenciasAlbaran(factura.concepto));
+  // El OCR puede pegar una etiqueta de la columna contigua al número.
+  return referenciasAlbaranValidas(valores
+    .filter(v=>!/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?:CANTIDAD|QUANTITAT)$/.test(v))
+    .map(v=>v.replace(/^(\d{6,})[.\/-](?:DATA|FECHA|VENCE)$/,'$1')));
+}

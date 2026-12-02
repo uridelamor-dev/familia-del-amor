@@ -91,7 +91,7 @@ import { RECORRIDO_SCHEMA, destinatariosSeguimiento, permisoSeguimiento, telefon
 import { PROMOCION_RESULTADOS_SCHEMA } from "./src/modules/campaigns/promocion-resultados.js";
 import { registrarRecorrido } from "./src/modules/campaigns/recorrido-rutas.js";
 import { ENVIOS_SCHEMA, destinatariosCorreo, validarSeleccionCorreo, prepararCorreoResend, confirmarCorreoResend } from "./src/modules/campaigns/email-envios.js";
-import { PAGO_LOCAL_SCHEMA, clavePagoLocal, claveAmbitoPago, ambitosPagoLocal, validarPagoLocal, condicionesPagoLocal, pagoLocalPredeterminado, leerPagoLocal, reglaPagoLocalVigente, fechaPrevistaPorRegla } from './src/modules/facturas/pago-local.js';
+import { PAGO_LOCAL_SCHEMA, clavePagoLocal, claveAmbitoPago, ambitosPagoLocal, validarPagoLocal, condicionesPagoLocal, pagoLocalAcordado, pagoLocalPredeterminado, leerPagoLocal, leerPagoLocalAcordado, reglaPagoLocalVigente, fechaPrevistaPorRegla } from './src/modules/facturas/pago-local.js';
 import { FICHA_COMERCIAL_SCHEMA, validarFichaComercial } from "./src/modules/facturas/ficha-comercial.js";
 import { puedePropagarUnidad } from "./src/modules/facturas/correccion-unidades.js";
 import { PEDIDOS_OPERATIVA_SCHEMA, prepararPedido, pdfPedido, correoPedido, compararEntregaPedido, pedidoPrueba } from "./src/modules/inventario/pedido-operativa.js";
@@ -377,7 +377,7 @@ import { TANDA as REL_TANDA, CADA_HORAS as REL_HORAS, tocaRepasar, estadoTrasFal
 const REL = { ultimo: "lineas_ultimo_repaso", leidas: "lineas_ultimo_leidas",
   quedan: "lineas_ultimo_quedan", rendidas: "lineas_ultimo_rendidas" };
 import { compararPreciosConciliados, coberturaAlbaranesPagados, esCompraDirecta, mismoAmbitoCompra, sonAbonoYFactura } from "./src/modules/facturas/conciliacion-detalle.js";
-import { leerReferenciasAlbaran, referenciasAlbaranValidas } from "./src/modules/facturas/referencias-albaran.js";
+import { referenciasAlbaranValidas, referenciasParaCotejo } from "./src/modules/facturas/referencias-albaran.js";
 import { proponerConciliacion, resumenConciliacion, estadoConciliada } from "./src/modules/facturas/conciliacion.js";
 import { MISMO_PROVEEDOR as MISMO_PROV } from "./src/modules/facturas/duplicados.js";
 import { paginasAusentes } from './src/modules/facturas/contraste-detalle.js';
@@ -559,7 +559,8 @@ const decidirRepasoHistorico=crearDecisionesHistorico({
 });
 const procesarFactura = o => recepcionFacturas.recibir({...o,canal:o.canal || "WhatsApp"});
 const condicionesCompra = async (dbGet,f) =>
-  condicionesPagoLocal(await leerPagoLocal(dbGet,f)) || condicionesPagoDireccion(reglaPagoDireccion(f)) || condicionesDePago(dbGet,f.proveedor,f.empresa);
+  condicionesPagoLocal(await leerPagoLocal(dbGet,f)) || condicionesPagoDireccion(reglaPagoDireccion(f)) ||
+  condicionesPagoLocal(await leerPagoLocalAcordado(dbGet,f)) || condicionesDePago(dbGet,f.proveedor,f.empresa);
 
 const procesarFacturaSinLocal = o => recepcionFacturas.recibir(o);
 
@@ -6937,7 +6938,7 @@ registrarSeguimientoCompras(app,{
 app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const locales = localesScope(req);
-    const [documentos, reglas, historialBancario, reglasLocales] = await Promise.all([
+    const [documentos, reglas, historialBancario, reglasLocales,categoriasPago] = await Promise.all([
       dbAll(`SELECT id,local,empresa,proveedor,tipo,nif,fecha,creado_en,periodo_facturado,periodo_origen,
         numero_factura,total::float AS total,vencimiento,vencimiento_origen,pagado,pago_automatico,pago_origen,
         fecha_pago,pago_medio,pago_justificante,pago_registrado_por,pago_revision,albaran_pago_directo,conciliado_con,
@@ -6954,7 +6955,9 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
          AND NOT EXISTS(SELECT 1 FROM banco_cargos_resumen cr WHERE cr.principal_id=m.id)
          ${locales.length ? 'AND f.local = ANY(?)' : ''}`,locales.length?[locales]:[]),
       dbAll('SELECT proveedor,empresa,local,datos FROM facturas_pago_local'),
+      dbAll('SELECT prov_clave AS proveedor,categoria,subcategoria FROM facturas_proveedor_cats'),
     ]);
+    const categoriasPorProveedor=indiceCategorias(categoriasPago);
     const pagosLocales=new Map(reglasLocales.map(r=>[claveAmbitoPago(r.proveedor,r.empresa,r.local),r.datos]));
     const hoy = instanteMadrid(new Date()).fecha;
     const entregas = new Map();
@@ -6972,20 +6975,24 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
       const direccion=reglaPagoDireccion(f);
       const reglaLocal=reglaPagoLocalVigente(pagosLocales.get(claveAmbitoPago(proveedor,f.empresa,f.local)),f)
         ||(!direccion&&reglaPagoLocalVigente(pagosLocales.get(claveAmbitoPago(proveedor,f.empresa,'*')),f));
-      const c=condicionesPagoLocal(reglaLocal) || condicionesPagoDireccion(direccion) || reglaPagoEnLista(reglas,f.proveedor,f.empresa);
+      const acordada=f.fecha>='2026-11-01'
+        ?pagoLocalAcordado({...f,categorias:categoriasDe(f.proveedor,categoriasPorProveedor).map(c=>c.categoria)}):null;
+      const regla=reglaLocal||acordada;
+      const c=condicionesPagoLocal(regla) || condicionesPagoDireccion(direccion) || reglaPagoEnLista(reglas,f.proveedor,f.empresa);
       f.periodo=periodoPago(f);
       f.prov_clave=claveProveedor(f.proveedor);
       f.recibo=c?.modo==="mensual";
       f.domiciliado=Boolean(Number(c?.domiciliado))||Boolean(Number(f.pago_automatico));
       const cobertura = coberturaAlbaranesPagados(f, entregas.get(String(f.id)) || [], hoy);
       if (cobertura) f.cobertura_albaranes = cobertura;
-      f.en_prevision = !cobertura && reglaLocal?.forma!=="efectivo" && cargoPrevisible(f,c);
+      f.en_prevision = !cobertura && regla?.forma!=="efectivo" && cargoPrevisible(f,c);
       if(documentoDePago(f)||f.pago_revision||Number(f.pagado)) prevision.push(f);
       if(f.en_prevision) {
-        const fechaRegla=fechaPrevistaPorRegla(f,reglaLocal);
-        const corrimiento=/transgourmet/.test(f.prov_clave)&&f.empresa==='Del Amor Uriel SLU'?1:diasAprendidos(f);
+        if(['impreso','impreso_mas_habil'].includes(regla?.plazo)&&!vencimientoFijado(f))f.vencimiento=null;
+        const fechaRegla=fechaPrevistaPorRegla(f,regla);
+        const corrimiento=regla?0:diasAprendidos(f);
         f.fecha_prevision_bancaria=fechaRegla||cargoPrevistoEn(f,corrimiento);
-        f.origen_prevision=fechaRegla?reglaLocal.origen:
+        f.origen_prevision=fechaRegla?regla.origen:
           f.fecha_prevision_bancaria&&f.fecha_prevision_bancaria!==f.vencimiento?'Desfase de cargo bancario':
           f.vencimiento_origen==='factura'?'Fecha impresa en la factura':
           f.vencimiento_origen==='manual'?'Fecha fijada a mano':f.vencimiento?'Regla del proveedor':'Sin fecha acreditada';
@@ -7184,17 +7191,18 @@ app.get('/api/facturas/proveedor-pago-local', requireAuth(['direccion','contabil
   const proveedor=String(req.query.proveedor||'').trim();
   if(!proveedor)return res.status(400).json({error:'Indica el proveedor.'});
   const {clave,nif}=await identificarPagoLocal(proveedor);
-  const [ambitos,guardadas,historial,reglas]=await Promise.all([
+  const [ambitos,guardadas,historial,reglas,categorias]=await Promise.all([
    dbAll("SELECT DISTINCT empresa, local, local_contable FROM facturas_locales WHERE NULLIF(empresa,'') IS NOT NULL ORDER BY empresa,local"),
    dbAll('SELECT empresa,local,datos,version FROM facturas_pago_local WHERE proveedor=?',[clave]),
    dbAll('SELECT empresa,local,autor,anterior,nuevo,fecha FROM facturas_pago_local_historial WHERE proveedor=? ORDER BY id DESC LIMIT 100',[clave]),
    dbAll('SELECT * FROM facturas_pago_reglas WHERE prov_clave=?',[claveProveedor(proveedor)]),
+   dbAll('SELECT categoria FROM facturas_proveedor_cats WHERE prov_clave=?',[claveProveedor(proveedor)]),
   ]);
   const filas=ambitosPagoLocal(ambitos,guardadas).filter(r=>puedeVerAmbitoPago(req,r.local)).map(({empresa,local})=>{
    const guardada=guardadas.find(r=>r.empresa===empresa&&r.local===local);
    const resto=guardadas.find(r=>r.empresa===empresa&&r.local==='*');
    const v=reglas.find(r=>r.empresa===empresa)||reglas.find(r=>!r.empresa)||condicionPagoProveedor(proveedor,empresa);
-   const pred=pagoLocalPredeterminado({proveedor,nif,empresa,local,fecha:instanteMadrid(new Date()).fecha},v);
+   const pred=pagoLocalPredeterminado({proveedor,nif,empresa,local,fecha:instanteMadrid(new Date()).fecha,categorias:categorias.map(c=>c.categoria)},v);
    return {empresa,local,datos:guardada?.datos||(local!=='*'&&resto&&pred.origen!=='Decisión de dirección 01/12/2026'?
     {...resto.datos,origen:'Regla del resto de locales'}:pred),version:guardada?.version||0};
   });
@@ -7522,7 +7530,7 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
          FROM facturas f ${where} ORDER BY fecha DESC NULLS LAST LIMIT 1500`, par);
 
     const facturas = docs.filter(d => (d.tipo || "factura") !== "albaran");
-    const refs = [...new Set(facturas.flatMap(f => referenciasAlbaranValidas(f.referencias_albaranes ?? leerReferenciasAlbaran(f.concepto))))];
+    const refs = [...new Set(facturas.flatMap(referenciasParaCotejo))];
     const padres = facturas.filter(f => f.conciliado_con).map(f => String(f.id));
     // Los albaranes se comparan contra un margen MÁS ANCHO que el periodo pedido: la factura
     // de agosto recoge entregas de julio, y si solo se miraran las de agosto no cuadraría nunca.
