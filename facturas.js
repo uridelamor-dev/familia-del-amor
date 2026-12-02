@@ -38,7 +38,7 @@ import { calcularVencimiento } from "./src/modules/facturas/vencimiento.js";
 import { precioReferencia, revisarPrecios, clavePrecio } from "./src/modules/facturas/precio-referencia.js";
 import { extraerJson } from "./src/modules/facturas/json-cortado.js";
 import { createHash } from "crypto";
-import { centrosPorDireccionEntrega, indexarHistorialProveedor, sugerirLocalPendiente } from "./src/modules/facturas/asignacion.js";
+import { centrosPorEntregaDocumento, indexarHistorialProveedor, sugerirLocalPendiente } from "./src/modules/facturas/asignacion.js";
 
 // Serializa el procesamiento de un MISMO archivo (por hash) para evitar duplicados por carrera:
 // dos peticiones casi simultáneas del mismo documento pasaban ambas la comprobación de duplicado
@@ -97,6 +97,7 @@ markdown, con esta estructura exacta
   "nif_receptor": "string",
   "local_receptor": "string",
   "direccion_entrega": "dirección literal identificada expresamente como entrega, o null",
+  "pedido_por": "local literal en el recuadro Pedido por o Demanat per, o null",
   "concepto": "string",
   "base_imponible": number,
   "porcentaje_iva": number,
@@ -182,7 +183,7 @@ calculamos nosotros. Nunca la deduzcas. «Efectivo» es el medio de pago, no una
 
 En "local_receptor" pon el LOCAL o establecimiento CONCRETO del cliente si aparece: normalmente entre paréntesis tras el nombre del cliente (p. ej. "(TAPETA LLORET)"), o en la dirección de entrega, la referencia o el pie. Copia el texto tal cual (p. ej. "TAPETA LLORET", "Can Mateu Tordera"). Si no aparece ningún local concreto, pon null.
 En "periodo_facturado" recoge el mes del periodo facturado SOLO cuando aparece expresamente en el documento. No uses la fecha de llegada ni supongas el mes anterior. Si abarca varios meses o es ambiguo, devuelve null.
-En "direccion_entrega" copia solo calle y número de una dirección expresamente indicada para la entrega. Si solo aparece el domicilio fiscal, de facturación o del proveedor, devuelve null.
+En "direccion_entrega" copia solo calle y número de una dirección expresamente indicada para la entrega. Si solo aparece el domicilio fiscal, de facturación o del proveedor, devuelve null. En "pedido_por" copia el establecimiento de Pedido por o Demanat per. En Comerç de Peix Ros el bloque Razón social puede decir LA TAPETA (BLANES) para todos los locales: ese bloque no identifica el local de entrega. La Cooperativa corresponde a Blanes.
 
 IMPORTANTE: distingue el NOMBRE COMERCIAL DEL ESTABLECIMIENTO de la RAZÓN SOCIAL y de la DIRECCIÓN FISCAL. Busca también las etiquetas "Nombre Cliente", "Cliente", "Centro", "Punto de venta" y "Dirección entrega" en todas las páginas. "Nombre Fiscal: DEL AMOR URIEL S.L.U.; Nombre Cliente: LA TAPETA (BLANES); Dir. Facturación: PERE QUART 13, TORDERA" significa nombre_receptor="DEL AMOR URIEL S.L.U." y local_receptor="LA TAPETA (BLANES)". Tordera es aquí el domicilio fiscal: NO lo añadas a local_receptor ni lo conviertas en el local. Aunque esa dirección fiscal se repita bajo Dirección entrega, conserva el nombre explícito LA TAPETA (BLANES). Copia el establecimiento literalmente; no deduzcas un local a partir del domicilio fiscal, del proveedor, ni de un CIF compartido. Si aparecen DOS establecimientos concretos diferentes como destinatarios de esta factura, recoge ambos en local_receptor para revisión; no elijas uno.
 
@@ -824,11 +825,11 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const datos = await leerDocumento(buffer, mimeType);
   if (esAdjuntoDecorativo(datos)) return {descartado:true,motivo:"Adjunto corporativo sin información de compra"};
   if (canal === 'WhatsApp' && !datos._revisionHumana) {
-    const entrega = centrosPorDireccionEntrega(datos.direccion_entrega);
+    const entrega = centrosPorEntregaDocumento(datos);
     if (entrega.length && (entrega.length !== 1 || entrega[0] !== local)) {
       throw new RevisionDocumento(datos, [{
         campo: 'local',
-        texto: `La dirección de entrega indica ${entrega.join(' y ')}. El grupo de WhatsApp corresponde a ${local}. Comprueba el local antes de confirmar.`,
+        texto: `La entrega o «Pedido por» indica ${entrega.join(' y ')}. El grupo de WhatsApp corresponde a ${local}. Comprueba el local antes de confirmar.`,
       }]);
     }
   }
@@ -1209,7 +1210,7 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
   let empresa = "Sin empresa asignada";
   let localAutodetectado = null;
   let localesMatch = [];
-  const entrega = centrosPorDireccionEntrega(datos.direccion_entrega);
+  const entrega = centrosPorEntregaDocumento(datos);
 
   if (datos.nif_receptor) {
     const nifNorm = normalizarNif(datos.nif_receptor);
@@ -1243,17 +1244,19 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
         campo:'local',
         texto: entrega.length > 1
           ? `La dirección de entrega apunta a varios locales (${entrega.join(' y ')}). Comprueba a qué local corresponde el documento.`
-          : `La dirección de entrega indica ${centro}, pero no coincide con ${nifContradiceEntrega ? 'los locales del NIF receptor' : 'la regla guardada de Contabilidad'}. Comprueba el local antes de confirmar.`,
+          : `La entrega o «Pedido por» indica ${centro}, pero no coincide con ${nifContradiceEntrega ? 'los locales del NIF receptor' : 'la regla guardada de Contabilidad'}. Comprueba el local antes de confirmar.`,
       }]);
     }
     localAutodetectado = centro;
+  } else if (/comer[cç]\s+de\s+peix\s+ros/i.test(String(datos.proveedor||''))) {
+    localAutodetectado = null;
   } else if (aprendido) {
     localAutodetectado = aprendido;
   }
 
   // 3-bis. Si el CIF no bastó, intentar por empresa receptora única o proveedor habitual
   // (mismos criterios "muy claros" que hacía el usuario a mano). Solo autoasigna con confianza ALTA.
-  if (!localAutodetectado) {
+  if (!localAutodetectado && !/comer[cç]\s+de\s+peix\s+ros/i.test(String(datos.proveedor||''))) {
     try {
       const locales = await dbAll("SELECT local, empresa, cif, local_contable FROM facturas_locales", []);
       const hist = indexarHistorialProveedor(await dbAll("SELECT proveedor, local FROM facturas WHERE proveedor IS NOT NULL", []));

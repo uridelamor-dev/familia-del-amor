@@ -9,13 +9,15 @@ export const ingresos = [
  'Devoluciones de proveedores','Subvenciones','Préstamo recibido','Aportación de socio o titular',
 ];
 export const traspaso = 'Traspaso interno';
-export const modelos = ['303','111','115','130','200','Otros'];
+export const MODELO_PENDIENTE = 'Pendiente';
+export const REPARTIR_NOMINAS = 'repartir-nominas';
+export const modelos = ['303','111','115','130','200','Otros',MODELO_PENDIENTE];
 export const conLocal = new Set([gastos[2],gastos[3],gastos[7],gastos[9],gastos[11],ingresos[0],ingresos[1],ingresos[2]]);
 export const conPeriodo = new Set([gastos[2],gastos[3],gastos[4],gastos[5],gastos[6],gastos[7],gastos[8],gastos[9],ingresos[0],ingresos[1]]);
 const normalizar = s => String(s||'').normalize('NFD').replace(/\p{M}/gu,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
 const reglasCargo = [
  [gastos[0],/\b(COMISION[A-Z]*|MANTENIMIENTO|CUSTODIA|SERV\s*APERT[A-Z]*|DESCUB[A-Z]*|LIQUIDACION CTA CTO)\b/],
- [gastos[4],/\b(CUOTA[A-Z]* (?:DE )?AUTONOMO[A-Z]*|RETA)\b/],
+ [gastos[4],/\b(CUOTA[A-Z]* (?:DE )?AUTONOMO[A-Z]*|R ?E AUTONOMOS|RETA)\b/],
  [gastos[3],/\b(TGSS|SEG\s*SOCIAL|SEGURIDAD SOCIAL)\b/],
  [gastos[5],/\b(AEAT|AGENCIA TRIBUTARIA|MODELO\s+(?:303|111|115|130|200)|TRIBUTOS)\b/],
  [gastos[2],/\bNOMINA[A-Z]*\b/],
@@ -85,6 +87,26 @@ export function datosNomina(m){
  return nombre?{nombre,periodo:ano+'-'+String(mes).padStart(2,'0')}:null;
 }
 
+export function periodoClasificacion(categoria, fecha) {
+ const [ano,mes,dia]=String(fecha||'').split('-').map(Number);
+ if(!ano||!mes||!dia)return null;
+ if(categoria===gastos[3])return new Date(Date.UTC(ano,mes-2,1)).toISOString().slice(0,7);
+ if(categoria===gastos[5]&&dia===20&&[1,4,7,10].includes(mes))
+  return mes===1 ? (ano-1)+'-T4' : ano+'-T'+((mes-1)/3);
+ return null;
+}
+export function repartirPorCoste(importe, costes) {
+ const total = costes.reduce((suma,x)=>suma+x.coste,0);
+ if(!total || !Number.isSafeInteger(importe))return [];
+ const objetivo=Math.abs(importe);
+ const filas=costes.map(({local,coste})=>{
+  const cuota=BigInt(objetivo)*BigInt(coste);
+  return {local,importe:Number(cuota/BigInt(total)),resto:cuota%BigInt(total)};
+ }).sort((a,b)=>a.resto===b.resto?a.local.localeCompare(b.local):a.resto>b.resto?-1:1);
+ const faltan=objetivo-filas.reduce((s,x)=>s+x.importe,0);
+ return filas.map(({local,importe:parte},i)=>({local,importe:(parte+Number(i<faltan))*Math.sign(importe)}));
+}
+
 export function sugerenciaMovimiento(m, reglas=[]) {
  const tpv=referenciaTpv(m);
  if(tpv)return tpv;
@@ -92,7 +114,8 @@ export function sugerenciaMovimiento(m, reglas=[]) {
  const regla=reglas.find(r=>(r.signo===signo||r.signo===0)&&r.patron&&texto.includes(r.patron));
  const categoria=regla?.categoria || (/\bTRASPAS[A-Z]*\b/.test(texto) ? traspaso
   : (signo<0?reglasCargo:reglasIngreso).find(([,re])=>re.test(texto))?.[0]);
- return categoria?{categoria,modelo:categoria===gastos[5]?texto.match(/\b(303|111|115|130|200)\b/)?.[1]||null:null}:null;
+ return categoria?{categoria,modelo:categoria===gastos[5]?texto.match(/\b(303|111|115|130|200)\b/)?.[1]||null:null,
+  ...(periodoClasificacion(categoria,m.fecha)?{periodo:periodoClasificacion(categoria,m.fecha)}:{})}:null;
 }
 export function criterioRegla(texto) {
  return normalizar(texto).slice(0,120);
@@ -112,6 +135,7 @@ export function fechaCercaDelCargo(m, f) {
 export const CLASIFICACION_SCHEMA = `
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS sin_factura BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS clasificacion_local TEXT;
+ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS clasificacion_reparto JSONB;
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS clasificacion_periodo TEXT;
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS clasificacion_modelo TEXT;
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS clasificacion_nota TEXT;

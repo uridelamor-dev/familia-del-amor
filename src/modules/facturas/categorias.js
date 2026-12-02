@@ -31,7 +31,7 @@ import { repartirImporte } from './reparto.js';
  */
 export const CATALOGO = [
   { nombre: "Bebidas", subs: ["Refrescos", "Aguas", "Zumos", "Cervezas", "Vinos y cavas", "Licores y destilados", "Cafés e infusiones"] },
-  { nombre: "Carne y aves", subs: ["Ternera", "Cerdo", "Pollo y aves", "Cordero y caza"] },
+  { nombre: "Carne y aves", subs: ["Ternera", "Cerdo", "Pollo y aves", "Cordero y caza", "Huevos"] },
   { nombre: "Embutidos y quesos", subs: ["Embutido", "Jamón", "Quesos"] },
   { nombre: "Pescado y marisco", subs: ["Pescado fresco", "Marisco", "Salazones y ahumados"] },
   { nombre: "Fruta y verdura", subs: [] },
@@ -303,4 +303,24 @@ export function gastoPorCategoria(filas = [], indice = new Map(), { cuadrarCenti
     repartido: red(repartido),
     total: red(total),
   };
+}
+
+// Solo productos explícitos; el saldo de líneas ambiguas no vota por una categoría.
+export function proponerCategoriaPorProductos(lineas) {
+  const prioridades=[
+    [/\b(?:huevo[s]?|ou[s]?)\b/i,'Carne y aves','Huevos'],
+    [/\b(?:jam[oó]n|pernil)\b/i,'Embutidos y quesos','Jamón'],
+    [/\b(?:queso[s]?|formatge[s]?)\b/i,'Embutidos y quesos','Quesos'],
+  ];
+  const resultados=new Map();
+  for(const {descripcion,documentos} of lineas){
+    const resultado=prioridades.find(([re])=>re.test(descripcion));
+    if(!resultado)continue;
+    const [,categoria,subcategoria]=resultado;
+    const p=resultados.get(subcategoria)||{categoria,subcategoria,indicios:0,ejemplo:descripcion};
+    p.indicios+=Number(documentos)||1;
+    resultados.set(subcategoria,p);
+  }
+  const [a,b]=[...resultados.values()].sort((x,y)=>y.indicios-x.indicios);
+  return a&&(!b||a.indicios>b.indicios)?a:null;
 }

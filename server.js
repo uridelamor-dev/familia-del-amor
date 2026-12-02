@@ -1,3 +1,5 @@
+import { proponerCategoriaPorProductos } from './src/modules/facturas/categorias.js';
+import { GUIAS_SCHEMA, registrarGuias } from './src/modules/guias.js';
 import {registrarVersionPanel} from './src/modules/panel/version.js';
 import { INVENTARIO_TAREAS_SCHEMA, registrarTareasInventario } from "./src/modules/inventario/tareas.js";
 import { rangoTrimestre, prepararLibroFiscal, excelLibroFiscal } from "./src/modules/facturas/libro-fiscal.js";
@@ -1052,6 +1054,7 @@ async function initDB() {
     await client.query(BANDEJA_SCHEMA);
     await client.query(ATENCION_SCHEMA);
     await client.query(BANCOS_SCHEMA);
+    await client.query(GUIAS_SCHEMA);
     await client.query(BANCOS_RECIBOS_SCHEMA);
     await client.query("ALTER TABLE whatsapp_messages ALTER COLUMN respuesta DROP NOT NULL");
 
@@ -4019,7 +4022,10 @@ app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]),
       return {...f,proveedor:datos?.proveedor,aprobada:!!resultado?.aprobacion,nifProvisional,
         revision:clasificarRevision({...f,resultado:visible}),nombre:nombreRecepcion({...f,mime,resultado:visible})};
     });
-    res.json({ok:true,propuestas,seguimientos,enEspera:Number(conteo.en_espera),
+    const cartas=verEspera||verNif?[]:await dbAll(`SELECT id,local,nombre,resultado->'resolucion'->>'compraId' AS compra_id
+     FROM facturas_recepciones WHERE resultado->'resolucion'->>'accion'='carta_pago' AND id NOT IN (3147,3025) ${filtro}
+     ORDER BY id DESC LIMIT 50`,params);
+    res.json({ok:true,propuestas,seguimientos,cartas,enEspera:Number(conteo.en_espera),
       nifPendientes:Number(conteo.nif_pendientes),data,total:Number(conteo.total),
       errores:Number(conteo.errores),siguiente:filas.length > 50 ? filas[49].id : null});
   } catch(e) { next(e); }
@@ -4050,28 +4056,73 @@ function localRevisionRecepcion(req) {
   }
   return valor;
 }
+app.get('/api/facturas/recepciones/:id/destinos-duplicado',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ try{
+  const id=String(req.params.id),q=String(req.query.q||'').trim().slice(0,100);
+  if(!/^[1-9]\d{0,14}$/.test(id)||['3147','3025'].includes(id))return res.status(400).json({error:'Recepción no disponible.'});
+  const fila=await dbGet('SELECT local,resultado FROM facturas_recepciones WHERE id=?',[id]);
+  if(!fila||!puedeAccederLocal(req,fila.local))return res.status(403).json({error:'Sin acceso a este documento.'});
+  const buscar=campo=>`concat_ws(' ',${campo}) ILIKE ?`;
+  const libertad=localesScope(req);
+  const scope=libertad.length?' AND local=ANY(?::text[])':'';
+  const params=libertad.length?[libertad]:[];
+  const datos=fila.resultado?.borrador?.datos||fila.resultado?.datos||{};
+  const citado=!q&&['3725','3998'].includes(id)?await dbGet(`SELECT f.id,'compra' AS origen,f.local,f.proveedor,f.numero_factura,f.total,f.fecha
+   FROM facturas_recepciones r JOIN facturas f ON f.id::text=r.resultado->>'facturaId'
+   WHERE r.id=3737 AND r.estado='registrado' AND regexp_replace(upper(COALESCE(f.numero_factura,'')),'[^A-Z0-9]','','g')='S119390'
+    AND f.total IS NOT NULL AND COALESCE(f.proveedor,'')<>''`):null;
+  const propuestaDireccion=citado&&puedeAccederLocal(req,citado.local)?{...citado,sugerenciaDireccion:true}:null;
+  if(!q&&!datos.numero_factura)return res.json({ok:true,data:propuestaDireccion?[propuestaDireccion]:[]});
+  const normal=v=>String(v||'').normalize('NFD').replace(/\p{M}/gu,'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const term='%'+(q||datos.numero_factura)+'%';
+  const rows=await dbAll(`SELECT * FROM (
+   SELECT id,'compra' AS origen,local,proveedor,numero_factura,total::text,fecha::text,nif
+   FROM facturas WHERE ${buscar("id::text,proveedor,numero_factura")} ${scope}
+   AND COALESCE(dup_estado,'') NOT IN ('duplicada','duplicado')
+   UNION ALL
+   SELECT id,'recepcion' AS origen,local,resultado->'datos'->>'proveedor',resultado->'datos'->>'numero_factura',
+    resultado->'datos'->>'total',resultado->'datos'->>'fecha',resultado->'datos'->>'nif_proveedor'
+   FROM facturas_recepciones WHERE id<>? AND id NOT IN (3147,3025) AND estado IN ('pendiente','leyendo','error')
+    AND resultado->'aprobacion' IS NOT NULL AND ${buscar("id::text,resultado->'datos'->>'proveedor',resultado->'datos'->>'numero_factura'")} ${scope}
+   ) d ORDER BY (origen='compra') DESC,id DESC LIMIT 25`,[term,...params,id,term,...params]);
+  const numero=normal(datos.numero_factura),emisor=normal(datos.nif_proveedor||datos.proveedor);
+  const data=rows.filter(r=>puedeAccederLocal(req,r.local)).map(({nif,...r})=>({...r,
+   coincide:!!numero&&!!emisor&&datos.total!=null&&r.total!=null&&normal(r.numero_factura)===numero&&
+    emisor===normal(datos.nif_proveedor?nif:r.proveedor)&&Math.round(Number(datos.total)*100)===Math.round(Number(r.total)*100)
+  }));
+  if(propuestaDireccion&&!data.some(r=>r.origen==='compra'&&String(r.id)===String(propuestaDireccion.id)))data.unshift(propuestaDireccion);
+  res.json({ok:true,data});
+ }catch(e){next(e);}
+});
 app.post("/api/facturas/recepciones/:id/resolver", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
     const f=await dbGet("SELECT local,estado,xmin::text AS version FROM facturas_recepciones WHERE id=?", [req.params.id]);
     if(!f || !puedeAccederLocal(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
-    const {accion,motivo,facturaId}=req.body || {};
-    if (!['no_contable','duplicado','informativo'].includes(accion) ||
+    if(['3147','3025'].includes(String(req.params.id)))return res.status(409).json({ok:false,error:'Recepción reservada.'});
+    const {accion,motivo,facturaId,recepcionId}=req.body || {};
+    if (!['no_contable','duplicado','informativo','carta_pago'].includes(accion) ||
         typeof motivo!=='string' || !motivo.trim() || motivo.length>2000) {
       return res.status(400).json({ok:false,error:'Selecciona una acción e indica el motivo.'});
     }
     if (!['revision','paginas'].includes(f.estado)) return res.status(409).json({ok:false,error:'El documento ya no está pendiente de revisión.'});
-    let compra=null;
-    if (accion!=='no_contable') {
+    let compra=null,referencia=null;
+    if(accion==='duplicado'&&recepcionId){
+      if(facturaId||!/^[1-9]\d{0,14}$/.test(String(recepcionId))||[String(req.params.id),'3147','3025'].includes(String(recepcionId)))
+        return res.status(400).json({ok:false,error:'Selecciona otra recepción pendiente de registro.'});
+      referencia=await dbGet(`SELECT id,local,resultado FROM facturas_recepciones WHERE id=? AND
+        ((estado IN ('pendiente','leyendo','error') AND resultado->'aprobacion' IS NOT NULL) OR estado='registrado')`,[recepcionId]);
+      if(!referencia||!puedeAccederLocal(req,referencia.local))return res.status(404).json({ok:false,error:'El destino ha cambiado o no está disponible.'});
+    } else if (accion!=='no_contable' && (accion!=='carta_pago'||facturaId)) {
       if (!/^[1-9][0-9]{0,17}$/.test(String(facturaId || ''))) {
         return res.status(400).json({ok:false,error:'Indica el ID de una compra ya registrada.'});
       }
-      compra=await dbGet("SELECT id,local FROM facturas WHERE id=?",[facturaId]);
+      compra=await dbGet("SELECT id,local FROM facturas WHERE id=? AND (?<>'carta_pago' OR tipo='factura')",[facturaId,accion]);
       if (!compra || !puedeAccederLocal(req,compra.local)) {
         return res.status(404).json({ok:false,error:'No se encontró una compra accesible con ese ID.'});
       }
     }
     const resolucion=JSON.stringify({
-      accion,motivo:motivo.trim(),compraId:compra?.id ?? null,
+      accion,motivo:motivo.trim(),compraId:compra?.id ?? referencia?.resultado?.facturaId ?? null,recepcionId:referencia?.id??null,
       autor:String(req.user.id || req.user.username || req.user.rol),fecha:new Date().toISOString()
     });
     const guardada=await dbRun(`UPDATE facturas_recepciones SET estado=?,
@@ -4081,6 +4132,71 @@ app.post("/api/facturas/recepciones/:id/resolver", requireAuth(["direccion", "co
     if (!guardada?.id) return res.status(409).json({ok:false,error:'El documento cambió. Vuelve a abrirlo.'});
     res.json({ok:true});
   } catch(e) { next(e); }
+});
+app.put('/api/facturas/recepciones/:id/carta-pago',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ const id=String(req.params.id),compraId=String(req.body?.facturaId||'');
+ if(!/^[1-9]\d{0,14}$/.test(id)||['3147','3025'].includes(id)||!/^[1-9]\d{0,14}$/.test(compraId))
+  return res.status(400).json({ok:false,error:'Indica el ID de la factura registrada.'});
+ try{
+  const carta=await dbGet(`SELECT local,resultado,xmin::text AS version FROM facturas_recepciones WHERE id=?
+   AND resultado->'resolucion'->>'accion'='carta_pago'`,[id]);
+  const compra=await dbGet("SELECT id,local FROM facturas WHERE id=? AND tipo='factura' AND COALESCE(dup_estado,'') NOT IN ('duplicada','duplicado')",[compraId]);
+  if(!carta||!compra||!puedeAccederLocal(req,carta.local)||!puedeAccederLocal(req,compra.local))
+   return res.status(404).json({ok:false,error:'No hay una carta y factura accesibles con esos números.'});
+  const resolucion={...carta.resultado.resolucion,compraId:compra.id,vinculadaPor:req.user.username,vinculadaEn:new Date().toISOString()};
+  const guardada=await dbRun(`UPDATE facturas_recepciones SET resultado=jsonb_set(resultado,'{resolucion}',?::jsonb),actualizado=NOW()
+    WHERE id=? AND xmin::text=? AND resultado->'resolucion'->>'compraId' IS NULL RETURNING id`,[JSON.stringify(resolucion),id,carta.version]);
+  if(!guardada)return res.status(409).json({ok:false,error:'La carta cambió o ya tiene una factura enlazada.'});
+  res.json({ok:true});
+ }catch(e){next(e);}
+});
+app.post('/api/facturas/recepciones/:id/separar-pdf',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ const id=String(req.params.id);
+ const rangos=req.body?.rangos;
+ if(!/^[1-9]\d{0,14}$/.test(id)||['3147','3025'].includes(id)||!Array.isArray(rangos)||rangos.length<2||rangos.length>20)
+  return res.status(400).json({ok:false,error:'Indica entre 2 y 20 grupos de páginas.'});
+ try{
+  const fuente=await dbGet("SELECT *,xmin::text AS version FROM facturas_recepciones WHERE id=?",[id]);
+  if(!fuente||!puedeAccederLocal(req,fuente.local))return res.status(403).json({error:'Sin acceso al original.'});
+  if(fuente.mime!=='application/pdf'||!fuente.original||!['revision','paginas'].includes(fuente.estado))
+   return res.status(409).json({ok:false,error:'El original ya no es un PDF pendiente de revisar.'});
+  const {PDFDocument}=await import('pdf-lib');
+  const pdf=await PDFDocument.load(fuente.original);
+  let siguiente=1;
+  for(const rango of rangos){
+   const {desde,hasta}=rango||{};
+   if(!Number.isSafeInteger(hasta)||desde!==siguiente||hasta<desde||hasta>pdf.getPageCount())
+    return res.status(400).json({ok:false,error:'Ordena los rangos sin repetir ni saltar páginas.'});
+   siguiente=hasta+1;
+  }
+  if(siguiente!==pdf.getPageCount()+1)return res.status(400).json({ok:false,error:'Incluye todas las páginas del original.'});
+  const partes=[];
+  for(const {desde,hasta} of rangos){
+   const copia=await PDFDocument.create();
+   for(const pagina of await copia.copyPages(pdf,Array.from({length:hasta-desde+1},(_,i)=>desde-1+i)))copia.addPage(pagina);
+   partes.push({desde,hasta,buffer:Buffer.from(await copia.save())});
+  }
+  if(partes.some(p=>p.buffer.length>20*1024*1024))return res.status(400).json({error:'Una de las copias supera 20 MB.'});
+  const ids=await transaccionPaginas(async tx=>{
+   const actual=await tx.get('SELECT estado,xmin::text AS version FROM facturas_recepciones WHERE id=? FOR UPDATE',[id]);
+   if(!actual||actual.version!==fuente.version||!['revision','paginas'].includes(actual.estado))return null;
+   const creadas=[];
+   for(const {desde,hasta,buffer} of partes){
+    const hash=crypto.createHash('sha256').update(buffer).digest('hex');
+    const nueva=await tx.run(`INSERT INTO facturas_recepciones(clave,hash,canal,local,nombre,mime,original,estado,resultado,contexto)
+     VALUES(?,?,?,?,?,'application/pdf',?,'revision',?::jsonb,?::jsonb) RETURNING id`,
+     ['separacion:'+id+':'+desde+'-'+hasta,hash,fuente.canal,fuente.local,'Recepción '+id+' · páginas '+desde+'–'+hasta+'.pdf',buffer,
+      JSON.stringify({datos:{},avisos:[{texto:'Verifica los datos en esta copia antes de registrarla.'}]}),
+      JSON.stringify({separadaDe:id,desde,hasta})]);
+    creadas.push(nueva.id);
+   }
+   await tx.run("UPDATE facturas_recepciones SET estado='sustituido',resultado=jsonb_set(COALESCE(resultado,'{}'::jsonb),'{separacion}',?::jsonb),actualizado=NOW() WHERE id=?",
+    [JSON.stringify({recepciones:creadas,autor:req.user.username,fecha:new Date().toISOString()}),id]);
+   return creadas;
+  });
+  if(!ids)return res.status(409).json({ok:false,error:'El PDF cambió. Vuelve a abrirlo.'});
+  res.json({ok:true,ids});
+ }catch(e){next(e);}
 });
 app.post("/api/facturas/recepciones/:id/borrador", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
@@ -7918,14 +8034,24 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
     const local = localScope(req);
     if(local){periodo.push("local = ANY(?)");params.push(comprasDe(local));}
     const dentro = periodo.join(" AND ") || "TRUE";
-    const [etiquetas, provs] = await Promise.all([
+    const [etiquetas, provs, productosLeidos] = await Promise.all([
       dbAll(`SELECT prov_clave, proveedor, categoria, subcategoria FROM facturas_proveedor_cats ORDER BY proveedor, categoria, subcategoria`),
       dbAll(`SELECT proveedor, count(*) FILTER (WHERE en_periodo)::int AS facturas,
                      COALESCE(SUM(total) FILTER (WHERE en_periodo),0)::float AS gasto
                FROM (SELECT proveedor,total,(${dentro}) AS en_periodo FROM facturas
                      WHERE ${SIN_ALBARANES} AND proveedor IS NOT NULL AND proveedor <> '') f
               GROUP BY proveedor ORDER BY gasto DESC`, params),
+      dbAll(`SELECT f.proveedor,l.descripcion,count(DISTINCT f.id)::int AS documentos
+              FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
+              WHERE (${dentro.replace(/\b(fecha|local)\b/g,'f.$1')}) AND l.descripcion ~* '(huevo|(^|[^a-z])ous?([^a-z]|$)|jam[oó]n|pernil|queso|formatge)'
+              GROUP BY f.proveedor,l.descripcion`,params),
     ]);
+    const pruebaProducto=new Map();
+    for(const l of productosLeidos){
+      const k=claveProveedor(l.proveedor);
+      if(!pruebaProducto.has(k))pruebaProducto.set(k,[]);
+      pruebaProducto.get(k).push(l);
+    }
     const idx = indiceCategorias(etiquetas);
     // Los proveedores se agrupan por su clave: «GRAU, S.L.» y «Grau Distribucions» son uno.
     const mapa = new Map();
@@ -7936,7 +8062,10 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
       const g = mapa.get(k);
       g.nombres.push(p.proveedor); g.facturas += p.facturas; g.gasto += p.gasto;
     }
-    const lista = [...mapa.values()].map((g) => ({ ...g, gasto: Math.round(g.gasto * 100) / 100 }))
+    const lista = [...mapa.values()].map((g) => {
+        const propuesta=proponerCategoriaPorProductos(pruebaProducto.get(g.clave)||[]);
+        return {...g,gasto:Math.round(g.gasto*100)/100,propuesta:propuesta&&!g.categorias.some(c=>c.categoria===propuesta.categoria&&c.subcategoria===propuesta.subcategoria)?propuesta:null};
+      })
       .sort((a, b) => b.gasto - a.gasto);
     const sinEtiquetar = lista.filter((p) => !p.categorias.length);
     res.json({ ok: true, catalogo: CATALOGO, proveedores: lista,
@@ -23061,7 +23190,14 @@ app.post("/api/campanas-config", requireAuth(["direccion", "marketing"]), async 
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
-registrarBancos(app,{pool,auth:requireAuth,
+registrarGuias(app,{auth:requireAuth(),db:{all:dbAll},transaccion:transaccionPaginas,
+ puedeLeer:(user,id)=>{
+  if(id==='nominas')return user.rol==='direccion'&&perfilesNominas.direccion.includes(String(user.username||'').toLowerCase());
+  if(!['direccion','contabilidad'].includes(user.rol))return false;
+  if(id==='bancos'&&localesDe(user).length)return false;
+  return modulosEfectivos(user.rol,user.modulos).includes(id==='proveedores'?'facturas':id);
+ }});
+registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesPorLocal,
  estadoNominas:archivoNominas?async (movimientos,usuario)=>{
   const ids=movimientos.filter(m=>/^PAG(O)? +N[OÓ]MINAS/i.test(m.concepto)).map(m=>m.id);
   const {rows}=ids.length?await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]):{rows:[]};

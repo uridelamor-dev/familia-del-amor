@@ -77,20 +77,25 @@ async function banCargar(){
  if(!BANCO.cuenta){document.getElementById('banMovimientos').innerHTML='<div class="card ban-card">Selecciona el titular fiscal y añade una de sus cuentas para empezar. Nunca pedimos claves del banco.</div>';return;}
  if(!BANCO.mes)return;
  const lectura=++BANCO.lectura,version=BANCO.version,cuenta=BANCO.cuenta,mes=BANCO.mes;
- BANCO.datos=[];document.getElementById('banResumen').innerHTML='';document.getElementById('banMovimientos').innerHTML='<p class="mut">Cargando movimientos…</p>';document.getElementById('banHistorial').innerHTML='';
+ const mismaVista=BANCO.vistaCargada===cuenta+'|'+mes;
+ if(!mismaVista){BANCO.datos=[];BANCO.alta=[];document.getElementById('banResumen').innerHTML='';document.getElementById('banMovimientos').innerHTML='<p class="mut">Cargando movimientos…</p>';document.getElementById('banHistorial').innerHTML='';}
  try{
  const query='?cuenta='+cuenta+'&mes='+encodeURIComponent(mes);
- const [r,propuestas]=await Promise.all([apiRaw('/api/bancos/movimientos'+query),
-  BANCO.config.conciliacionPorBloques?apiRaw('/api/bancos/propuestas-lote'+query).catch(e=>({data:[],error:e.message})):null]);
- if(CURRENT!=='bancos'||lectura!==BANCO.lectura||version!==BANCO.version||cuenta!==BANCO.cuenta||mes!==BANCO.mes)return;
- BANCO.datos=r.data;BANCO.alta=propuestas?.data||[];
- if(propuestas)banBloques(propuestas.error,r.cierre);
+ const esActual=()=>CURRENT==='bancos'&&lectura===BANCO.lectura&&version===BANCO.version&&cuenta===BANCO.cuenta&&mes===BANCO.mes;
+ const lote=BANCO.config.conciliacionPorBloques?apiRaw('/api/bancos/propuestas-lote'+query).catch(e=>({data:[],error:e.message})):Promise.resolve(null);
+ const r=await apiRaw('/api/bancos/movimientos'+query);
+ if(!esActual())return;
+ BANCO.datos=r.data;BANCO.alta=[];BANCO.vistaCargada=cuenta+'|'+mes;
+ lote.then(propuestas=>{if(!esActual()||!propuestas)return;BANCO.alta=propuestas.data||[];banBloques(propuestas.error,r.cierre);banPintar();});
  banPintar();
+ const pendientes=r.data.filter(m=>m.categoria==='Impuestos y tributos AEAT'&&m.clasificacion_modelo==='Pendiente');
+ if(pendientes.length)document.getElementById('banCategoriasResumen').innerHTML=`<section class="card ban-card"><h3>Impuestos con modelo pendiente</h3>${pendientes.map(m=>`<div class="row"><span class="grow">${esc(fechaCorta(m.fecha))} · ${esc(m.concepto)} · ${esc(m.clasificacion_periodo)} · ${banEuro(m.importe)}</span><button type="button" class="btn sm" data-modelo-pendiente="${Number(m.id)}">Revisar</button></div>`).join('')}</section>`;
+ document.querySelectorAll('[data-modelo-pendiente]').forEach(b=>b.onclick=()=>banRevisar(r.data.find(m=>String(m.id)===b.dataset.modeloPendiente)));
  const diario=document.getElementById('banTpvDiario');
  if(diario)banPintarTpvDiario(diario,r.tpvDiario||[]);
- if(r.resumenCategorias?.length)document.getElementById('banCategoriasResumen').innerHTML=`<details class="card ban-card">
+ if(r.resumenCategorias?.length)document.getElementById('banCategoriasResumen').insertAdjacentHTML('beforeend',`<details class="card ban-card">
   <summary>Resumen del mes por categoría y local</summary>${r.resumenCategorias.map(g=>`<div class="row"><span class="grow">${esc(g.categoria)}
-  ${g.local?' · '+esc(g.local):''}${g.modelo?' · Modelo '+esc(g.modelo):''} · ${g.movimientos} movimientos</span><b>${banEuro(g.importe)}</b></div>`).join('')}</details>`;
+  ${g.local?' · '+esc(g.local):''}${g.modelo?' · Modelo '+esc(g.modelo):''} · ${g.movimientos} movimientos</span><b>${banEuro(g.importe)}</b></div>`).join('')}</details>`);
  document.getElementById('banCobertura').innerHTML=`<section class="card ban-card"><h3>Cobertura del mes</h3>${(r.cobertura||[]).map(p=>`<div class="row"><span class="pill ${p.cubierto?'ok':''}" ${p.cubierto?'':'style="color:var(--danger)"'}>${p.cubierto?'Cubierto':'Falta extracto'}</span><span>${esc(fechaCorta(p.desde))} – ${esc(fechaCorta(p.hasta))}</span></div>`).join('')||'<p class="mut">Sin días que comprobar en este mes. El historial comienza el 1/11/2026.</p>'}</section>`;
  document.getElementById('banHistorial').innerHTML=r.importaciones.map(i=>`<p>${esc(i.archivo)} · ${i.desde?esc(fechaCorta(i.desde))+' – '+esc(fechaCorta(i.hasta)):'Sin periodo acreditado'} · ${Number(i.nuevos)} nuevos · ${Number(i.duplicados)} coincidencias omitidas · ${esc(i.estado)} ${i.estado==='confirmada'?`<button class="btn sm" data-anular-importacion="${i.id}">Anular importación</button>`:''}</p>`).join('')||'<p>Sin extractos confirmados para este mes.</p>';
  document.querySelectorAll('[data-anular-importacion]').forEach(b=>b.onclick=async()=>{if(!await confirmModal('¿Anular los movimientos nuevos de esta importación? Se conservará el historial. Si hay facturas conciliadas, primero deberás desvincularlas.'))return;b.disabled=true;try{await apiSend('POST','/api/bancos/anular-importacion',{id:b.dataset.anularImportacion});await banCargar();}catch(e){toast(e.message);b.disabled=false;}});
@@ -98,17 +103,19 @@ async function banCargar(){
 }
 async function banEstadoCuentas(){
  const caja=document.getElementById('banEstadoCuentas'),mes=BANCO.mes;
+ const ano=BANCO.anoEstado||Number(mes?.slice(0,4));
  if(!caja||!mes)return;
  try{
-  const {data}=await apiRaw('/api/bancos/estado?mes='+encodeURIComponent(mes));
-  if(!caja.isConnected||mes!==BANCO.mes)return;
-  const meses=[-2,-1,0,1].map(n=>{const d=new Date(mes+'-01T12:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7);});
+  const {data}=await apiRaw('/api/bancos/estado?mes='+ano+'-01');
+  if(!caja.isConnected||mes!==BANCO.mes||ano!==(BANCO.anoEstado||Number(mes.slice(0,4))))return;
+  const meses=Array.from({length:12},(_,i)=>ano+'-'+String(i+1).padStart(2,'0'));
   const celdas=new Map(data.map(r=>[r.cuenta_id+'|'+r.mes,r]));
-  caja.innerHTML=`<section class="card ban-card"><h3>Estado de conciliación</h3><div class="ban-scroll"><table><thead><tr><th>Cuenta</th>
+  caja.innerHTML=`<section class="card ban-card"><h3>Estado de conciliación</h3><div class="toolbar"><button type="button" class="btn sm" data-ban-ano="-1" aria-label="Año anterior">‹</button><b>${ano}</b><button type="button" class="btn sm" data-ban-ano="1" aria-label="Año siguiente">›</button></div><div class="ban-scroll"><table><thead><tr><th>Cuenta</th>
    ${meses.map(p=>`<th>${esc(fechaMesLargo(p))}</th>`).join('')}</tr></thead><tbody>${BANCO.config.cuentas.map(c=>`<tr><th>${esc(c.banco)} •••• ${esc(c.ultimos4)}<small class="ban-secundario">${esc(c.empresa)}</small></th>
    ${meses.map(p=>{const x=celdas.get(c.id+'|'+p); const nombre=x?`${Math.round(100*x.resueltos/x.total)} % · ${x.total-x.resueltos} pendientes`:'Sin movimientos';
     const url='#bancos/cuenta?'+new URLSearchParams({cuenta:c.id,mes:p});
     return `<td><a class="linkbtn" href="${esc(url)}">${nombre}</a></td>`;}).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+  caja.querySelectorAll('[data-ban-ano]').forEach(b=>b.onclick=()=>{BANCO.anoEstado=Math.max(2000,Math.min(2099,ano+Number(b.dataset.banAno)));banEstadoCuentas();});
  }catch(e){if(caja.isConnected)caja.textContent=e.message;}
 }
 function banPintarTpvDiario(caja,filas){
@@ -480,7 +487,7 @@ function banPintar(){
    const notaNomina=n?.nombre?[n.nombre,n.local,n.diferencia?'Diferencia '+banEuro(n.diferencia):null].filter(Boolean).join(' · '):'';
    const fechaVenta=m.fecha_venta_tpv?.slice(0,7)<m.fecha.slice(0,7)?`<small class="ban-secundario">Liquidado el ${esc(fechaCorta(m.fecha))}. Ventas del ${esc(fechaCorta(m.fecha_venta_tpv))}.</small>`:'';
    return `<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto_visible||m.concepto)}${fechaVenta}</td><td class="ban-num">${banEuro(m.importe)}</td>
-    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${notaNomina?`<small class="mut ban-secundario">${esc(notaNomina)}</small>`:''}${p?`<small class="ban-secundario">Propuesta: ${p.ids.map(id=>'#'+Number(id)).join(' + ')} · ${banEuro(p.diferencia)} de diferencia</small>`:m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.pareja?banParejaHtml(m.pareja):''}${m.entre_empresas?`<small class="ban-secundario">${esc(m.empresa)} ↔ ${esc(m.entre_empresas.pareja.empresa)}</small>`:''}${m.regla_sombra?`<small class="mut ban-secundario">En sombra · ${esc(m.regla_sombra)}</small>`:''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
+    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${notaNomina?`<small class="mut ban-secundario">${esc(notaNomina)}</small>`:''}${p?`<small class="ban-secundario">Propuesta: ${p.ids.map(id=>'#'+Number(id)).join(' + ')} · ${banEuro(p.diferencia)} de diferencia</small>`:m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.pareja?banParejaHtml(m.pareja):''}${m.entre_empresas?`<small class="ban-secundario">${esc(m.empresa)} ↔ ${esc(m.entre_empresas.pareja?.empresa||m.entre_empresas.destino)}</small>`:''}${m.regla_sombra?`<small class="mut ban-secundario">En sombra · ${esc(m.regla_sombra)}</small>`:''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
     <td><button class="btn sm" data-ban="${esc(m.id)}">${estado.accion}</button></td></tr>`;
   }).join('')}</tbody></table></div></div>`:'<p class="mut">No hay movimientos con estos filtros.</p>';
  if(claras.length)document.getElementById('banConciliarClaras').onclick=()=>banConciliarClaras(claras);
@@ -761,7 +768,7 @@ async function banRevisar(m){
  if(m.entre_empresas){
   const p=m.entre_empresas;
   return modal('Entre empresas del grupo',`<p>${esc(m.empresa)} · ${banEuro(m.importe)}</p>
-   <p>${esc(p.pareja.empresa)} · ${banEuro(p.pareja.importe)}</p>${banParejaHtml(p.pareja)}
+   <p>${esc(p.pareja?.empresa||p.destino)}${p.pareja?' · '+banEuro(p.pareja.importe):''}</p>${p.pareja?banParejaHtml(p.pareja):'<p>Sin contrapartida localizada en los extractos.</p>'}
    <p>Subtipo pendiente de identificar. Comprueba si es ${esc(p.subtipos.join(', ').toLowerCase())}.</p>`);
  }
  if(m.pareja&&!m.traspaso_con)return banConfirmarParejas([m]);
@@ -832,9 +839,9 @@ async function banRevisar(m){
   <h3>Clasificación del movimiento</h3>
   <form class="ban-form" id="banClasificar"><label>Tipo de movimiento<select name="categoria">${opciones.map(c=>`<option ${c===categoria?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
   ${config?`<div class="ban-periodo">
-   <label>Local<select name="local"><option value="">Selecciona el local</option>${locales.map(l=>`<option ${l===(m.clasificacion_local||m.sugerencia?.local)?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
+   <label>Local<select name="local"><option value="">Selecciona el local</option><option value="repartir-nominas" ${m.clasificacion_reparto?.length?'selected':''}>Varios locales / repartir según nóminas del periodo</option>${locales.map(l=>`<option ${l===(m.clasificacion_local||m.sugerencia?.local)?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
    <label>Periodo (AAAA-MM o AAAA-Tn)<input name="periodo" placeholder="2026-11" value="${esc(m.clasificacion_periodo||m.sugerencia?.periodo||m.fecha.slice(0,7))}"></label>
-   <label>Modelo AEAT<select name="modelo"><option value="">Selecciona el modelo</option>${config.modelos.map(x=>`<option ${x===(m.clasificacion_modelo||m.sugerencia?.modelo)?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
+   <label>Modelo AEAT<select name="modelo"><option value="">Selecciona el modelo</option>${config.modelos.map(x=>`<option value="${esc(x)}" ${x===(m.clasificacion_modelo||m.sugerencia?.modelo)?'selected':''}>${esc(x==='Pendiente'?'Modelo pendiente':x)}</option>`).join('')}</select></label>
    <label>Nota<input name="nota" maxlength="300" value="${esc(m.clasificacion_nota||'')}"></label></div>
    <label><input type="checkbox" name="aplicarRegla"> Aplicar siempre a conceptos como este · solo sugerir</label><label hidden>Texto que se repite<input disabled name="regla" value="${esc(m.concepto.slice(0,120))}" maxlength="120"></label>`:''}
   <button class="btn primary" type="submit">Guardar clasificación</button><div data-ban-contrapartidas></div></form>`;
@@ -846,6 +853,10 @@ async function banRevisar(m){
     local:config.conLocal.includes(cat)||!!m.sugerencia?.comercio,periodo:config.conPeriodo.includes(cat),
     modelo:cat==='Impuestos y tributos AEAT',nota:cat==='Otros',
    };
+   const reparto=form.elements.local.querySelector('[value="repartir-nominas"]');
+   reparto.hidden=reparto.disabled=cat!=='Seguridad Social';
+   if(reparto.disabled&&reparto.selected)form.elements.local.value='';
+   if(usar.modelo&&!form.elements.modelo.value)form.elements.modelo.value='Pendiente';
    form.elements.regla.disabled=!form.elements.aplicarRegla.checked;
    form.elements.regla.required=form.elements.aplicarRegla.checked;
    form.elements.regla.closest('label').hidden=form.elements.regla.disabled;

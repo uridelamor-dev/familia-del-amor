@@ -277,6 +277,13 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
     if(actor)await registrar(pool,actor,'consulta mes');
     return {...resultado,resultados:resultado.resultados.map(g=>({...g,cerrado:rows.some(r=>r.fiscal===g.fiscal&&r.periodo===g.periodo)}))};
   }
+  async function costesPorLocal(empresa,periodo) {
+    const grupo=estado(await leerArchivo(pool)).resultados.find(g=>g.empresa===empresa&&g.periodo===periodo);
+    if(!grupo?.recibos?.length||grupo.recibos.some(r=>!r.local||!Number.isSafeInteger(r.coste)||r.coste<0))return [];
+    const locales=new Map();
+    for(const r of grupo.recibos)locales.set(r.local,(locales.get(r.local)||0)+r.coste);
+    return [...locales].filter(([,coste])=>coste>0).map(([local,coste])=>({local,coste}));
+  }
   async function propuestasBanco(movimientos) {
     const resultado=estado(await leerArchivo(pool)).resultados;
     const empresas=[...new Set(movimientos.map(m=>m.empresa))];
@@ -429,5 +436,5 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,cerrar?'cierre de mes':'reapertura',fiscal+':'+periodo);
     });
   }
-  return {agregar,listar,ficha,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco};
+  return {agregar,listar,ficha,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,costesPorLocal};
 }

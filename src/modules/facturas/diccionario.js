@@ -31,7 +31,7 @@ import { distancia } from "./duplicados.js";
 
 const PALABRAS_RUIDO = new Set([
   "caja", "cajas", "ud", "uds", "unidad", "unidades", "pack", "packs", "bolsa", "bolsas",
-  "bote", "botes", "lata", "latas", "botella", "botellas", "paquete", "paquetes", "estuche",
+  "bote", "botes", "lata", "latas", "botella", "botellas", "paquete", "paquetes", "estuche", "ret",
   "bandeja", "granel", "aprox", "s", "de", "la", "el", "con", "sin", "y",
 ]);
 
@@ -49,6 +49,7 @@ export function esqueleto(descripcion) {
     .toLowerCase()
     .normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(RE_MEDIDA, " ")
+    .replace(/\bret\s+c\d{1,3}\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
     .split(" ")
     .filter((p) => p && !PALABRAS_RUIDO.has(p) && !/^\d+$/.test(p))
@@ -129,9 +130,28 @@ export function proponer(descripcion, productos = [], { minimo = MINIMO_PROPUEST
   return mejor;
 }
 
+function formatosIncompatibles(a, b) {
+  const canon = texto => String(texto || '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  const izquierda = canon(a), derecha = canon(b);
+  const barril = /\b(?:barril(?:es)?|keg)\b/;
+  const botella = /\b(?:botell(?:a|as|in)|ret|latas?)\b/;
+  if ((barril.test(izquierda) && botella.test(derecha)) || (barril.test(derecha) && botella.test(izquierda))) return true;
+  const capacidad = texto => medidas(texto).flatMap(valor => {
+    const m=valor.match(/^([\d.]+)(ml|cl|l)$/);
+    return m ? [Math.round(Number(m[1])*({ml:1,cl:10,l:1000})[m[2]])] : [];
+  });
+  const va=capacidad(a), vb=capacidad(b);
+  if (va.length && vb.length && !va.some(v=>vb.includes(v))) return true;
+  const variante = /\b(?:voll|free|tostad[ao]|estrella|zero|sin alcohol)\b/g;
+  const marcas = texto => [...new Set(texto.match(variante) || [])].sort().join(' ');
+  return marcas(izquierda) !== marcas(derecha);
+}
+
 /** Names and confirmed aliases improve suggestions, never merge automatically. */
 export function puntuacionProducto(descripcion, producto) {
-  return Math.max(parecido(descripcion, producto.nombre), ...(producto.formas || []).map(f => parecido(descripcion, f.descripcion)));
+  if (formatosIncompatibles(descripcion, producto.nombre)) return 0;
+  return Math.max(parecido(descripcion, producto.nombre), ...(producto.formas || [])
+    .filter(f=>!formatosIncompatibles(descripcion,f.descripcion)).map(f => parecido(descripcion, f.descripcion)));
 }
 export function ordenarCandidatos(descripcion, proveedores, productos = []) {
   const normal = v => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();

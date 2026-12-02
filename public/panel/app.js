@@ -140,11 +140,12 @@ const NAV = [
     ["whatsapp", "WhatsApp", "chat", ["direccion", "encargado"]],
   ] },
   { g: "Sistema", items: [
+    ["guias", "Guías", "receipt"],
     ["agora", "Ágora (TPV)", "plug", ["direccion"]],
     ["usuarios", "Usuarios", "cog", ["direccion"]],
   ] },
 ];
-const TITLES = { nominas: "Nóminas", bancos: "Bancos", conversaciones: "Conversaciones", tienda: "Tienda / Lotes", contratacion: "Contratación", fidelizacion: "Programa de puntos", pulso: "Pulso del equipo", preguntas: "Preguntas del mes", subirfactura: "Subir factura", dashboard: "Dashboard", reservas: "Reservas", comunicados: "Comunicados", mantenimiento: "Incidencias", inventarios: "Inventarios", clientes: "Clientes", reviews: "Reseñas", campanas: "Campañas", promos: "Promociones y puntos", rrhh: "Equipo", horarios: "Horarios", fichajes: "Fichajes", facturas: "Compras", proveedores: "Proveedores", productos: "Productos", analitica: "Analítica de ventas", sara: "Sara", agora: "Ágora (TPV)", whatsapp: "WhatsApp", usuarios: "Usuarios", web: "Web" };
+const TITLES = { guias: "Guías", nominas: "Nóminas", bancos: "Bancos", conversaciones: "Conversaciones", tienda: "Tienda / Lotes", contratacion: "Contratación", fidelizacion: "Programa de puntos", pulso: "Pulso del equipo", preguntas: "Preguntas del mes", subirfactura: "Subir factura", dashboard: "Dashboard", reservas: "Reservas", comunicados: "Comunicados", mantenimiento: "Incidencias", inventarios: "Inventarios", clientes: "Clientes", reviews: "Reseñas", campanas: "Campañas", promos: "Promociones y puntos", rrhh: "Equipo", horarios: "Horarios", fichajes: "Fichajes", facturas: "Compras", proveedores: "Proveedores", productos: "Productos", analitica: "Analítica de ventas", sara: "Sara", agora: "Ágora (TPV)", whatsapp: "WhatsApp", usuarios: "Usuarios", web: "Web" };
 const VIEW_ROLES = { nominas: ["direccion", "rrhh", "contabilidad"], bancos: ["direccion", "contabilidad"], conversaciones: ["direccion", "marketing"], tienda: ["direccion", "marketing"], subirfactura: ["encargado"], dashboard: ["direccion", "encargado", "contabilidad"], reservas: ["direccion", "encargado"], comunicados: ["direccion", "encargado"], mantenimiento: ["direccion", "encargado"], inventarios: ["direccion", "encargado", "contabilidad"], clientes: ["direccion", "marketing"], fidelizacion: ["direccion", "marketing"], reviews: ["direccion", "encargado", "contabilidad", "marketing"], campanas: ["direccion", "marketing"], promos: ["direccion", "marketing"], rrhh: ["direccion", "rrhh", "encargado"], contratacion: ["direccion", "rrhh"], pulso: ["direccion", "rrhh"], preguntas: ["direccion", "rrhh"], horarios: ["direccion", "rrhh", "encargado"], fichajes: ["direccion", "rrhh", "encargado", "contabilidad"], facturas: ["direccion", "contabilidad"], proveedores: ["direccion", "contabilidad"], productos: ["direccion", "contabilidad"], analitica: ["direccion", "contabilidad"], sara: ["direccion", "marketing"], agora: ["direccion"], whatsapp: ["direccion", "encargado"], usuarios: ["direccion"], web: ["direccion", "marketing"] };
 // Módulos cuyos datos varían por local (espejo de CATALOGO_MODULOS.porLocal del backend).
 const MODULOS_POR_LOCAL = new Set(["subirfactura", "dashboard", "reservas", "mantenimiento", "inventarios", "facturas", "productos", "reviews", "analitica", "rrhh", "contratacion", "pulso", "horarios", "fichajes", "usuarios"]);
@@ -512,6 +513,7 @@ function shell(active, bodyHtml) {
               por lo que se usa. Lo que abría sigue existiendo en «Acción rápida», en el
               Dashboard, que es donde tiene nombre propio. */""}
         <div class="spacer"></div>
+        ${['facturas','bancos','proveedores','productos','nominas'].includes(active)&&puedeVer(active)&&(active!=='nominas'||USER.nominas==='direccion')?'<button type="button" class="btn sm" data-act="guia-contexto">? Guía</button>':''}
         <span id="waPill" class="gstat"><span class="sdot st-off"></span>WhatsApp…</span>
         <button class="iconbtn bell" data-act="avisos-abrir" aria-label="Alertas">${ic("bell")}${AVISOS_SESION===token()&&AVISOS_RR.length ? `<span class="n">${AVISOS_RR.length}</span>` : ""}</button>
         <button class="iconbtn" id="themeBtn" data-act="theme" aria-label="Cambiar tema">${ic(isDark() ? "moon" : "sun")}</button>
@@ -9225,6 +9227,7 @@ function facCategoriasHtml() {
     <td>${p.categorias.length
       ? p.categorias.map((c) => `<button type="button" class="pill cat prov-category" data-act="fac-cat-editar" data-prov="${esc(p.proveedor)}" aria-label="Cambiar categoría de ${esc(p.proveedor)}: ${esc(parTxt(c))}" style="--cat:var(--cat-${esc(colorCategoriaFE(c.categoria))})">${esc(parTxt(c))}</button>`).join(" ")
       : `<button type="button" class="pill cont-field-missing prov-category" data-act="fac-cat-editar" data-prov="${esc(p.proveedor)}">Asignar categoría</button>`}
+      ${p.propuesta?`<div class="t2">Propuesta · ${esc(parTxt(p.propuesta))} · ${esc(p.propuesta.ejemplo)}</div>`:''}
       ${p.categorias.length && !p.categorias.some((c) => !CATS_SIN_LINEAS.has(c.categoria))
         ? '<div class="t2">gasto estructural · no se lee el detalle</div>' : ""}</td>
     <td class="r">
@@ -10475,12 +10478,24 @@ async function facSelExport() {
   } catch { toast("No se pudo exportar"); }
 }
 /** El documento de una factura, en grande, dentro de su ficha. */
-function facVistaDocumento(caja,url,mime) {
+function facVistaDocumento(caja,url,mime,{paginaTotales}={}) {
  if(!caja)return;
  if(!mime.startsWith('image/')&&mime!=='application/pdf'){globalThis.URL?.revokeObjectURL(url);caja.textContent='Vista previa no disponible. Descarga el original para revisarlo.';return;}
  caja.classList.remove('fic-ph');caja.classList.add('fac-viewer');
- caja.innerHTML=`<div class="fac-viewer-tools" role="group" aria-label="Tamaño de la vista previa"><button type="button" class="btn sm" data-zoom="menos" aria-label="Reducir documento">−</button><output aria-live="polite">100 %</output><button type="button" class="btn sm" data-zoom="mas" aria-label="Ampliar documento">+</button><button type="button" class="btn sm" data-zoom="normal">100 %</button><button type="button" class="btn sm" data-zoom="ajustar">Ajustar</button></div><div class="fac-viewer-scroll" tabindex="0" aria-label="Documento; desplázate para ver las zonas ampliadas"><div class="fac-viewer-space"><div class="fac-viewer-page">${mime.startsWith('image/')?`<img src="${url}" alt="Original de la compra">`:`<div class="fac-pdf-original" aria-label="Original de la compra">Cargando PDF…</div>`}</div></div></div>`;
+ caja.innerHTML=`<div class="fac-viewer-tools" role="group" aria-label="Tamaño de la vista previa"><button type="button" class="btn sm" data-zoom="menos" aria-label="Reducir documento">−</button><output aria-live="polite">100 %</output><button type="button" class="btn sm" data-zoom="mas" aria-label="Ampliar documento">+</button><button type="button" class="btn sm" data-zoom="normal">100 %</button><button type="button" class="btn sm" data-zoom="ajustar">Ajustar</button><button type="button" class="btn sm" data-original-full>Pantalla completa</button></div><div class="fac-viewer-scroll" tabindex="0" aria-label="Documento; desplázate para ver las zonas ampliadas"><div class="fac-viewer-space"><div class="fac-viewer-page">${mime.startsWith('image/')?`<img src="${url}" alt="Original de la compra">`:`<div class="fac-pdf-original" aria-label="Original de la compra">Cargando PDF…</div>`}</div></div></div>`;
  const scroll=caja.querySelector('.fac-viewer-scroll'),space=caja.querySelector('.fac-viewer-space'),page=caja.querySelector('.fac-viewer-page'),media=page.firstElementChild;
+ const full=caja.querySelector('[data-original-full]');
+ full.onclick=async()=>{
+  try{
+   if(document.fullscreenElement===caja)await document.exitFullscreen();
+   else if(caja.requestFullscreen&&!caja.classList.contains('fac-viewer-pantalla'))await caja.requestFullscreen();
+   else caja.classList.toggle('fac-viewer-pantalla');
+  }catch{caja.classList.toggle('fac-viewer-pantalla');}
+  rotular();
+ };
+ const rotular=()=>{full.textContent=document.fullscreenElement===caja||caja.classList.contains('fac-viewer-pantalla')?'Salir de pantalla completa':'Pantalla completa';};
+ full.addEventListener('click',()=>queueMicrotask(rotular));
+ caja.addEventListener('fullscreenchange',rotular);
  let zoom=1,visor,giro=0;
  const dibujar=()=>{
   const w=scroll.clientWidth;
@@ -10525,7 +10540,7 @@ function facVistaDocumento(caja,url,mime) {
     const [{visorPdf},respuesta]=await Promise.all([import('/panel/pdf-firma.js'),fetch(url)]);
     const bytes=await respuesta.arrayBuffer();
     if(!caja.isConnected)return;
-    visor=await visorPdf(media,bytes);
+    visor=await visorPdf(media,bytes,{totales:true,paginaTotales});
     if(!caja.isConnected)visor.destroy();
    }catch{if(caja.isConnected)media.textContent='No se pudo mostrar el PDF. Ábrelo en otra pestaña o descarga el original.';}
   })();
@@ -11319,9 +11334,29 @@ async function facCargarRecepciones(antes = null, navegacion = "primera") {
   const propuestasActivas = propuestas.filter(p => p.estado === 'revision');
   const mensaje = filas.length ? `Página ${num(numeroPagina)} · ${num(filas.length)} documentos`
     : antes ? 'No quedan documentos en esta página.' : 'No hay documentos pendientes en esta cola.';
+  const cartas=pagina.cartas||[];
   caja.innerHTML = `<p class="mut">${mensaje}</p>
+    ${cartas.length?`<details class="card ban-card"><summary>Cartas de pago y recibos · ${cartas.length}</summary>${cartas.map(c=>`<div class="row"><span class="grow">${esc(c.nombre||'Carta #'+c.id)} · ${c.compra_id?'Factura #'+esc(c.compra_id):'Pendiente de vincular'}</span><button type="button" class="btn sm" data-act="fac-recepcion-original" data-id="${Number(c.id)}" data-nombre="${esc(c.nombre||'Carta de pago')}">Original</button>${c.compra_id?'':`<button type="button" class="btn sm" data-vincular-carta="${Number(c.id)}">Vincular factura</button>`}</div>`).join('')}</details>`:''}
     ${propuestasActivas.map(p => `<div class="row fac-review-row"><div class="grow"><div class="t1">Posibles páginas del mismo documento</div><div class="t2">${esc(p.motivo || 'Comprueba los originales juntos')}</div></div><button class="btn sm" data-act="fac-paginas" data-id="${esc(p.id)}">Revisar páginas</button></div>`).join('')}
     <div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span> · ${Number(f.intentos || 0)} intentos</div><div class="t2"><strong>${esc(f.nifProvisional ? 'Pide el NIF del proveedor.' : FAC_RECEPCIONES_ESPERA ? 'Comprueba si ya llegó la confirmación.' : f.aprobada && f.estado==='error' ? 'Reintenta el registro.' : f.revision?.accion || 'Comprueba los datos con el original.')}</strong></div></div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${/whatsapp/i.test(f.canal||"") && f.tiene_original!==false && !["3147","3025"].includes(String(f.id))?`<button class="btn sm" data-act="fac-incidencia-recepcion" data-id="${esc(f.id)}" data-proveedor="${esc(f.proveedor||"")}">Incidencia</button>`:""}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">Revisar datos</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px">${filas.length ? '<button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button>' : ""}<button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
+  caja.querySelectorAll('[data-vincular-carta]').forEach(b=>b.onclick=()=>{
+   const ov=modal('Vincular carta de pago',`<form><label class="field">ID de factura <input name="id" required inputmode="numeric" pattern="[0-9]+"></label><p role="status"></p><button type="button" class="btn" data-comprobar>Comprobar factura</button><button type="submit" class="btn primary" disabled>Vincular</button></form>`);
+   const form=ov.querySelector('form'),entrada=form.elements.id,estado=form.querySelector('p'),guardar=form.querySelector('[type=submit]');
+   entrada.oninput=()=>{guardar.disabled=true;estado.textContent='';};
+   form.querySelector('[data-comprobar]').onclick=async()=>{
+    const destino=entrada.value.trim();
+    if(!/^\d+$/.test(destino))return;
+    try{const r=await apiRaw('/api/facturas/documento/'+destino);if(entrada.value.trim()!==destino)return;
+     estado.textContent=[r.data.proveedor,r.data.numero_factura,r.data.local,eur2(r.data.total)].filter(Boolean).join(' · ');
+     guardar.disabled=false;
+    }catch(error){estado.textContent=error.message;}
+   };
+   form.onsubmit=async e=>{
+    e.preventDefault();guardar.disabled=true;
+    try{await apiSend('PUT','/api/facturas/recepciones/'+b.dataset.vincularCarta+'/carta-pago',{facturaId:entrada.value.trim()});ov.remove();await facCargarRecepciones();}
+    catch(error){estado.textContent=error.message;guardar.disabled=false;}
+   };
+  });
   return pagina;
 }
 async function facPaginas(id){
@@ -11396,10 +11431,10 @@ function facLineasRecepcion(ov,lineas=[],pendientes=[]) {
  const leer=()=>[...lista.children].map(row=>Object.fromEntries(campos.map(([k,_label,type])=>{const v=row.querySelector(`[data-linea="${k}"]`).value;return [k,v===''?null:type==='number'?facDecimalRevision(v):v];})));
  const inicial=JSON.stringify(leer());return ()=>{const actuales=leer();return JSON.stringify(actuales)===inicial?null:actuales;};
 }
-function facResolverRecepcion(id, revision, {duplicado=false}={}) {
+function facResolverRecepcion(id, revision, {duplicado=false,cartaPago=false}={}) {
   const ov=modal('Resolver recepción · #'+id,`<form>
-    <label class="field">Acción<select id="res-accion"><option value="no_contable">No es un documento de compra</option><option value="duplicado">Duplicado de una compra</option><option value="informativo">Albarán o abono sin total documentado</option></select></label>
-    <div id="res-enlace" hidden><label class="field">ID de compra registrada<input id="res-compra" inputmode="numeric"></label>
+    <label class="field">Acción<select id="res-accion"><option value="no_contable">No es un documento de compra</option><option value="duplicado">Duplicado de una compra</option><option value="informativo">Albarán o abono sin total documentado</option><option value="carta_pago">Carta de pago o recibo</option></select></label>
+    <div id="res-enlace" hidden><label class="field">Buscar por proveedor, número o ID<input id="res-busqueda" type="search"></label><button class="btn sm" type="button" id="res-buscar">Buscar</button><div id="res-resultados"></div><label class="field">ID de compra registrada<input id="res-compra" inputmode="numeric"></label>
     <button class="btn" type="button" id="res-ver">Comprobar compra</button><p id="res-destino" role="status"></p></div>
     <label class="field">Motivo<textarea id="res-motivo" required maxlength="2000"></textarea></label>
     <p class="mut">El original quedará guardado en recepción. Esta acción no añade ningún importe a Compras.</p>
@@ -11408,11 +11443,27 @@ function facResolverRecepcion(id, revision, {duplicado=false}={}) {
   const campo=(nombre)=>ov.querySelector('#res-'+nombre);
   const accion=campo('accion'), compra=campo('compra'), error=campo('error');
   let verificada=null;
-  accion.onchange=()=>{campo('enlace').hidden=accion.value==='no_contable';};
+  accion.onchange=()=>{
+   campo('enlace').hidden=accion.value==='no_contable';
+   campo('busqueda').parentElement.hidden=campo('buscar').hidden=accion.value!=='duplicado';
+   campo('resultados').hidden=accion.value!=='duplicado';
+  };
+  campo('buscar').onclick=async()=>{
+   try{
+    const j=await apiRaw('/api/facturas/recepciones/'+encodeURIComponent(id)+'/destinos-duplicado?'+new URLSearchParams({q:campo('busqueda').value}));
+    const resultados=campo('resultados');
+    resultados.innerHTML=j.data.map((f,i)=>`<div class="row"><span class="grow">${esc([f.proveedor,f.numero_factura,f.local,f.total==null?'':eur2(f.total),f.origen==='recepcion'?'Pendiente de registro':'Compra #'+f.id].filter(Boolean).join(' · '))}${f.coincide?'<b> · Coinciden emisor, número e importe</b>':f.sugerenciaDireccion?'<b> · Señalada por Dirección. Coteja el original.</b>':''}</span><button type="button" class="btn sm" data-destino="${i}">Elegir</button></div>`).join('')||'<p class="mut">Sin coincidencias.</p>';
+    resultados.querySelectorAll('[data-destino]').forEach(b=>b.onclick=()=>{
+     const f=j.data[Number(b.dataset.destino)];compra.value=String(f.id);verificada={id:String(f.id),origen:f.origen};campo('destino').textContent=(f.origen==='recepcion'?'Recepción ':'Compra ')+'#'+f.id+' · '+f.proveedor+' · '+(f.numero_factura||'');
+    });
+   }catch(e){error.textContent=e.message;}
+  };
+  if(cartaPago){accion.value='carta_pago';accion.onchange();}
   if (duplicado) {
     accion.value='duplicado';
     accion.disabled=true;
     accion.onchange();
+    campo('buscar').click();
   }
   compra.oninput=()=>{verificada=null;campo('destino').textContent='';};
   campo('ver').onclick=async()=>{
@@ -11429,20 +11480,20 @@ function facResolverRecepcion(id, revision, {duplicado=false}={}) {
       if(compra.value.trim()!==idCompra) return;
       const f=r.data;
       campo('destino').textContent=[f.proveedor,f.numero_factura,f.local,f.fecha,f.total==null?'Importe no indicado':eur2(f.total)].filter(Boolean).join(' · ');
-      verificada=idCompra;
+      verificada={id:idCompra,origen:"compra"};
     } catch(e) { error.textContent=e.message; }
   };
   ov.querySelector('form').onsubmit=async e=>{
     e.preventDefault();
     const tipo=accion.value;
-    if (tipo!=='no_contable' && (!verificada || verificada!==compra.value.trim())) {
+    if (tipo!=='no_contable' && (tipo!=='carta_pago'||compra.value.trim()) && (!verificada || verificada.id!==compra.value.trim())) {
       error.textContent='Comprueba la compra antes de vincularla.';
       return;
     }
     e.submitter.disabled=true;
     try {
       await apiSend('POST','/api/facturas/recepciones/'+encodeURIComponent(id)+'/resolver',
-        {accion:tipo,motivo:campo('motivo').value,facturaId:verificada});
+        {accion:tipo,motivo:campo('motivo').value,...(verificada?.origen==='recepcion'?{recepcionId:verificada.id}:{facturaId:verificada?.id})});
       ov.remove();
       toast('Recepción resuelta');
       await facTerminarRevision(revision);
@@ -11470,8 +11521,8 @@ async function facRevisionRecepcion(id) {
       error.style.flexBasis = '100%';
       pie.prepend(error);
     }
-    ov.querySelector('.modal').style.width='min(1050px, 96vw)';
-    ov.querySelector('.modal').style.maxWidth='1050px';
+    ov.querySelector('.modal').style.width='min(1440px, 96vw)';
+    ov.querySelector('.modal').style.maxWidth='1440px';
     ov.querySelector('.grid').classList.add('fac-revision-grid');
     ov.insertAdjacentHTML('beforeend','<style>.fac-revision-grid .field{width:100%;margin-bottom:12px}.fac-revision-grid .field input,.fac-revision-grid .field textarea,.fac-revision-grid .field select{width:100%}@media(max-width:700px){.fac-revision-grid{grid-template-columns:1fr!important}}</style>');
     ov.querySelector('#revForm').insertAdjacentHTML('beforeend',`<details class="fac-review-reasons"><summary>Mejorar futuras lecturas (opcional)</summary><p class="mut">Solo se recordará con NIF confirmado y sin avisos pendientes. Es una pista de formato, nunca un precio ni un tamaño de envase.</p><label>Columna importe <select id="revFormatoImportes"><option value="sin_indicacion">Sin indicación</option><option value="neto">Ya incluye el descuento</option><option value="bruto">Bruto y neto separados</option></select></label><label>Unidades <select id="revFormatoUnidades"><option value="sin_indicacion">Sin indicación</option><option value="peso_unidad">Distingue peso y unidades</option><option value="envases">Factura cajas o envases</option></select></label><p><label><input type="checkbox" id="revFalsoAviso"> Los datos leídos ya eran correctos; era un falso aviso (sin cambios).</label></p></details>`);
@@ -11487,6 +11538,24 @@ async function facRevisionRecepcion(id) {
     }
     if (f.mime === 'application/pdf' && !['3147','3025'].includes(String(id))) {
       const separar = document.createElement('details');
+      const dividir=document.createElement('details');
+      dividir.innerHTML='<summary>Separar en documentos</summary><form><p>Indica todas las páginas por grupos. Cada grupo crea una copia independiente para revisión.</p><label>Rangos <input name="rangos" placeholder="1–2, 3–4" required></label> <button class="btn sm" type="submit">Crear recepciones</button><p role="alert"></p></form>';
+      ov.querySelector('#revDescargar').after(dividir);
+      dividir.querySelector('form').onsubmit=async e=>{
+       e.preventDefault();
+       const form=e.currentTarget, aviso=form.querySelector('[role=alert]');
+       const rangos=form.elements.rangos.value.split(',').map(s=>{
+        const m=s.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
+        return m?{desde:Number(m[1]),hasta:Number(m[2]||m[1])}:null;
+       });
+       if(rangos.length<2||rangos.some(r=>!r)){aviso.textContent='Introduce dos o más grupos como 1–2, 3–4.';return;}
+       if(!await confirmModal('¿Crear una recepción por cada rango? Se conserva el PDF completo.'))return;
+       e.submitter.disabled=true;
+       try{
+        const r=await apiSend('POST','/api/facturas/recepciones/'+encodeURIComponent(id)+'/separar-pdf',{rangos});
+        toast('Recepciones creadas: '+r.ids.map(n=>'#'+n).join(', '));await facTerminarRevision(ov);
+       }catch(error){aviso.textContent=error.message;e.submitter.disabled=false;}
+      };
       separar.innerHTML = '<summary>Descargar páginas del PDF</summary><form><p>Si el PDF contiene facturas distintas, guarda una copia con las páginas de cada factura y súbelas por separado.</p><label>Desde <input name="desde" type="number" min="1" step="1" required></label> <label>Hasta <input name="hasta" type="number" min="1" step="1" required></label> <button class="btn sm" type="submit">Descargar copia</button></form>';
       ov.querySelector('#revDescargar').after(separar);
       separar.querySelector('form').onsubmit = e => {
@@ -11495,6 +11564,19 @@ async function facRevisionRecepcion(id) {
         facOriginalRecepcion(id,`recepcion-${id}-paginas-${paginas.desde}-${paginas.hasta}.pdf`,{descargar:true,paginas});
       };
     }
+    if(!['3147','3025'].includes(String(id))){
+     apiRaw('/api/facturas/recepciones/'+encodeURIComponent(id)+'/destinos-duplicado')
+      .then(({data})=>{
+       const coincidencias=data.filter(x=>x.coincide||x.sugerenciaDireccion);
+       if(!ov.isConnected||!coincidencias.length)return;
+       const aviso=document.createElement('p');aviso.className='fac-revision-note';
+       aviso.textContent=(coincidencias.some(x=>x.coincide)?'Posible duplicado por emisor, número y total: ':'Posible duplicado señalado por Dirección: ')+coincidencias.map(x=>(x.origen==='recepcion'?'recepción #':'compra #')+x.id).join(', ')+'. Revisa «Duplicado de una compra».';
+       ov.querySelector('.fac-review-heading').append(aviso);
+      }).catch(()=>{});
+    }
+    const carta=document.createElement('button');carta.type='button';carta.className='btn sm';carta.textContent='Carta de pago o recibo';
+    carta.onclick=()=>facResolverRecepcion(id,ov,{cartaPago:true});
+    ov.querySelector('#revDescargar').after(carta);
     const espera=!!f.resultado?.esperaConfirmacion;
     const reservar=document.createElement('button');
     reservar.type='button';reservar.className='btn';
@@ -11749,7 +11831,7 @@ async function facRevisionRecepcion(id) {
       if(!ov.isConnected)return;
       const mime=blob.type.split(';')[0];
       if(!mime.startsWith('image/')&&mime!=='application/pdf')throw new Error('Vista previa no disponible');
-      facVistaDocumento(caja,URL.createObjectURL(blob),mime);
+      facVistaDocumento(caja,URL.createObjectURL(blob),mime,{paginaTotales:(Array.isArray(d.zonas)?d.zonas:[]).find(z=>z.tipo==='totales')?.pagina});
     } catch {
       if(ov.isConnected)caja.textContent='No se ha podido mostrar el original. Descárgalo para revisarlo.';
     }
@@ -20244,7 +20326,77 @@ function loadNominas() {
     };
   }
 }
-const VIEWS = { nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-act="guia-contexto"]'))abrirGuiaPanel(CURRENT);
+});
+async function abrirGuiaPanel(id, coleccion) {
+  try {
+    const [{textoGuia},j]=await Promise.all([import('./guias.js'),coleccion||apiRaw('/api/guias')]);
+    const guia=j.data.find(g=>g.id===id);
+    if(!guia)return toast('No tienes acceso a esta guía.');
+    const ov=drawer('Guía · '+guia.titulo,'<div class="guia-contenido"></div>');
+    ov.classList.add('guia-drawer');
+    ov.querySelector('.drw-f').remove();
+    const caja=ov.querySelector('.guia-contenido');
+    const pintar=()=>{
+      caja.innerHTML=(guia.editada_en?`<p class="mut">Editada el ${esc(fechaCorta(guia.editada_en))} por ${esc(guia.autor)}</p>`:'')+
+       textoGuia(guia.texto,esc)+(j.editable?'<div class="toolbar"><button type="button" class="btn sm" data-guia-editar>Editar</button><button type="button" class="btn sm" data-guia-historial>Historial</button></div><div data-guia-versiones></div>':'');
+      const ed=caja.querySelector('[data-guia-editar]');
+      if(!ed)return;
+      ed.onclick=()=>{
+       caja.innerHTML=`<form><label class="field">Texto de la guía<textarea name="texto" rows="18" maxlength="20000" required>${esc(guia.texto)}</textarea></label><div class="toolbar"><button class="btn primary">Guardar versión</button><button type="button" class="btn" data-cancelar>Cancelar edición</button></div><p role="alert"></p></form>`;
+       caja.querySelector('[data-cancelar]').onclick=pintar;
+       caja.querySelector('form').onsubmit=async e=>{
+        e.preventDefault();e.submitter.disabled=true;
+        try{const r=await apiSend('PUT','/api/guias/'+id,{version:guia.version,texto:e.currentTarget.elements.texto.value});Object.assign(guia,r.data);pintar();}
+        catch(error){caja.querySelector('[role=alert]').textContent=error.message;e.submitter.disabled=false;}
+       };
+      };
+      caja.querySelector('[data-guia-historial]').onclick=async()=>{
+       const h=caja.querySelector('[data-guia-versiones]');
+       try{const r=await apiRaw('/api/guias/'+id+'/versiones');h.innerHTML=r.data.map(v=>`<details><summary>Versión ${Number(v.version)} · ${esc(v.autor)}${v.editada_en?' · '+esc(fechaCorta(v.editada_en)):''}</summary>${textoGuia(v.texto,esc)}</details>`).join('');}
+       catch(error){h.textContent=error.message;}
+      };
+    };
+    pintar();
+  }catch(e){toast(e.message);}
+}
+async function loadGuias() {
+ const vista=document.getElementById('view');
+ vista.innerHTML='<header class="ph"><h1>Guías</h1></header><section class="card ban-card"><h2>Qué queda por hacer ahora</h2><div id="guiasPendientes">Cargando pendientes…</div></section><label class="field">Buscar en las guías<input type="search" id="guiasBuscar" placeholder="Buscar por texto"></label><div id="guiasLista" class="guia-lista"></div>';
+ const lista=vista.querySelector('#guiasLista'),pendientes=vista.querySelector('#guiasPendientes');
+ try{
+  const j=await apiRaw('/api/guias');
+  if(!vista.isConnected)return;
+  const normal=t=>String(t).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  const buscador=vista.querySelector('#guiasBuscar');
+  const pintar=()=>{
+   const q=normal(buscador.value.trim());
+   const filas=j.data.filter(g=>normal(g.titulo+' '+g.texto).includes(q));
+   lista.innerHTML=filas.map(g=>`<button class="btn guia-tarjeta" data-guia="${esc(g.id)}">${esc(g.titulo)}</button>`).join('')||'<p class="mut">No se han encontrado guías.</p>';
+   lista.querySelectorAll('[data-guia]').forEach(b=>b.onclick=()=>abrirGuiaPanel(b.dataset.guia,j));
+  };
+  buscador.oninput=pintar;pintar();
+  const tiene=id=>j.data.some(g=>g.id===id);
+  const tareas=[];
+  const poner=(id,fn)=>{if(tiene(id))tareas.push(Promise.resolve().then(fn).catch(()=>[{href:'#'+id,texto:'No se pudieron consultar los pendientes de '+TITLES[id]+' en este momento.'}]));};
+  poner('facturas',async()=>{const r=await apiRaw('/api/facturas/recepciones?accion=1');return [{href:'#facturas/facturas',texto:`Compras · ${Number(r.total)} recepciones pendientes de revisión`}];});
+  poner('bancos',async()=>{
+   const a=await apiRaw('/api/bancos');
+   const ano=new Intl.DateTimeFormat('es',{timeZone:'Europe/Madrid',year:'numeric'}).format(new Date());
+   const estados=await Promise.all([ano-1,Number(ano)].map(y=>apiRaw('/api/bancos/estado?mes='+y+'-01')));
+   const cuentas=new Map(a.cuentas.map(c=>[String(c.id),c]));
+   return estados.flatMap(r=>r.data).filter(x=>x.total>x.resueltos&&cuentas.has(String(x.cuenta_id)))
+    .sort((a,b)=>b.mes.localeCompare(a.mes)).map(x=>{const c=cuentas.get(String(x.cuenta_id));return {href:'#bancos/cuenta?'+new URLSearchParams({cuenta:c.id,mes:x.mes}),texto:`${c.banco} •••• ${c.ultimos4} · ${fechaMesLargo(x.mes)} · ${x.total-x.resueltos} pendientes`};});
+  });
+  poner('productos',async()=>{const r=await apiRaw('/api/facturas/diccionario');return [{href:'#productos',texto:`Productos · ${r.cola.length}${r.hayMas?'+':''} por unificar`}];});
+  poner('proveedores',async()=>{const r=await apiRaw('/api/facturas/categorias');return [{href:'#proveedores',texto:`Proveedores · ${Number(r.sinEtiquetar)} sin categoría`}];});
+  poner('nominas',async()=>{const r=(await apiRaw('/api/rrhh/nominas/meses')).data;return r.meses.filter(m=>!m.cerrado).flatMap(m=>(m.avisos?.length?m.avisos:['Pendiente de cierre']).map(a=>({href:'#nominas',texto:`${m.empresa} · ${fechaMesLargo(m.periodo)} · ${a}` })));});
+  const avisos=(await Promise.all(tareas)).flat();
+  if(pendientes.isConnected)pendientes.innerHTML=avisos.length?'<ul>'+avisos.map(a=>`<li><a href="${esc(a.href)}">${esc(a.texto)}</a></li>`).join('')+'</ul>':'<p class="mut">Sin pendientes en los módulos disponibles.</p>';
+ }catch(error){if(vista.isConnected)pendientes.textContent=error.message;}
+}
+const VIEWS = { guias: loadGuias, nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
 /**
  * LA PANTALLA VA EN LA URL. Sin esto, recargar en cualquier sitio te devolvía al Dashboard —y
  * también hacía inútiles el botón de atrás y guardar un enlace a una pantalla concreta.

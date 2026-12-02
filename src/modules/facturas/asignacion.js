@@ -1,3 +1,4 @@
+import { canonizarLocal } from './local-canonico.js';
 import { DIRECCIONES_RESERVA } from '../reservas/direcciones.js';
 import { canonico as localCentro } from '../locales/centros.js';
 
@@ -131,4 +132,10 @@ export function centrosPorDireccionEntrega(direccion) {
     return portal && texto.includes(` ${calle} ${portal} `);
   }).map(([local]) => localCentro(local, 'compras'));
   return [...new Set(centros)].sort();
+}
+
+export function centrosPorEntregaDocumento(datos) {
+  const direcciones=centrosPorDireccionEntrega(datos?.direccion_entrega);
+  const pedido=canonizarLocal(datos?.pedido_por);
+  return [...new Set([...direcciones,...(pedido?[pedido]:[])])].sort();
 }

@@ -1,8 +1,17 @@
 const meses = 'ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE DICIEMBRE'.split(' ');
 const normalizar = valor => String(valor ?? '').normalize('NFD').replace(/\p{M}/gu, '').toUpperCase()
   .replace(/[^A-Z0-9]+/g, ' ').trim();
-const palabrasCompartidas = new Set(['DEL','LAS','LOS','MARIA','JOSE','SAN','SANTA']);
-const palabrasNombre = texto => [...new Set(texto.split(' ').filter(p => p.length >= 3 && !palabrasCompartidas.has(p)))];
+const identidadNombre = valor => normalizar(valor).split(' ').sort().join(' ');
+export const beneficiarioTransferencia = concepto =>
+ normalizar(concepto).match(/^(?:TRANSFERENCIA|TRANSF) A (?:FAVOR DE )?(.+)$/)?.[1] || null;
+export function destinoTitularGrupo(movimiento, titulares) {
+ const beneficiario = beneficiarioTransferencia(movimiento.concepto);
+ if (!beneficiario || Number(movimiento.importe) >= 0) return null;
+ const candidatos = [...new Set(titulares)].filter(nombre => identidadNombre(nombre) !== identidadNombre(movimiento.empresa));
+ if (beneficiario === 'DEL AMOR URIEL LA CAIXA' && normalizar(movimiento.empresa) === 'DEL AMOR URIEL SLU')
+  return candidatos.find(nombre => normalizar(nombre) === 'URIEL DEL AMOR AYLLON') || null;
+ return candidatos.find(nombre => identidadNombre(nombre) === identidadNombre(beneficiario)) || null;
+}
 
 const cotejoOctubre = new Map([
   [625,[4,'2026-11-02','NOMINA OCTUBRE LO','Propuesta de nómina · octubre 2026']],
@@ -31,8 +40,8 @@ export function identificarTransferenciasNomina(grupos,movimientos) {
   };
   const propuestas=new Map(), pagos=new Map();
   for(const m of movimientos){
-    const match=normalizar(m.concepto).match(/^(?:TRANSFERENCIA|TRANSF) A (?:FAVOR DE )?(.+)$/);
-    if(!match||!/^\d{4}-\d{2}-\d{2}$/.test(m.fecha||'')||!Number.isSafeInteger(Number(m.importe))||
+    const beneficiario=beneficiarioTransferencia(m.concepto);
+    if(!beneficiario||!/^\d{4}-\d{2}-\d{2}$/.test(m.fecha||'')||!Number.isSafeInteger(Number(m.importe))||
       Number(m.importe)>=0||m.anulado||m.factura_id||m.traspaso_con||
       (m.revisado&&m.categoria!=='Sueldos y nóminas'))continue;
     const periodo=/^\d{4}-\d{2}$/.test(m.clasificacion_periodo||'')?m.clasificacion_periodo:
@@ -41,10 +50,7 @@ export function identificarTransferenciasNomina(grupos,movimientos) {
     const candidatas=grupos.filter(g=>g.empresa===m.empresa&&g.periodo<=normalizarMes(m.fecha,false))
       .sort((a,b)=>a.periodo.localeCompare(b.periodo));
     for(const g of candidatas)for(const r of g.recibos)if(r.nif&&r.nombre)fichas.set(r.nif,r);
-    const palabras=new Set(palabrasNombre(match[1]));
-    const exactas=[...fichas.values()].filter(r=>normalizar(r.nombre)===match[1]);
-    const candidatasNombre=exactas.length?exactas:[...fichas.values()]
-      .filter(r=>palabrasNombre(normalizar(r.nombre)).filter(p=>palabras.has(p)).length>=2);
+    const candidatasNombre=[...fichas.values()].filter(r=>identidadNombre(r.nombre)===identidadNombre(beneficiario));
     if(candidatasNombre.length!==1)continue;
     const ficha=candidatasNombre[0], grupo=candidatas.find(g=>g.periodo===periodo);
     const recibos=grupo?.recibos.filter(r=>r.nif===ficha.nif)||[];
@@ -87,9 +93,9 @@ export function proponerPagosNomina(nomina, movimientos, aliasVerificados = new 
       continue;
     }
     const individual = concepto.match(/^NOMINA (\S+) (.+)$/);
-    const transferencia = /\b(?:TRANSF|TRANSFERENCIA|TRANSFER)\b/.test(concepto);
+    const transferencia = beneficiarioTransferencia(concepto);
     if (individual ? individual[1] !== meses[mes - 1] : !transferencia) continue;
-    const identificador = individual?.[2] || concepto;
+    const identificador = individual?.[2] || transferencia;
     const otro = pagos.get(identificador) || [];
     otro.push(movimiento);
     pagos.set(identificador, otro);
@@ -100,9 +106,8 @@ export function proponerPagosNomina(nomina, movimientos, aliasVerificados = new 
     const total = filas.reduce((suma, m) => suma - Number(m.importe), 0);
     const exactos = [...porNif.values()].filter(r => r.liquido === total);
     const alias = aliasVerificados.get(identificador);
-    const palabrasConcepto = new Set(palabrasNombre(identificador));
     const identificados = alias ? [porNif.get(alias)].filter(Boolean) : [...porNif.values()].filter(r =>
-      r.nombre.length > 4 && (r.nombre === identificador || palabrasNombre(r.nombre).filter(p => palabrasConcepto.has(p)).length >= 2),
+      r.nombre.length > 4 && identidadNombre(r.nombre) === identidadNombre(identificador),
     );
     if (!identificados.length && !/^NOMINA\b/i.test(normalizar(filas[0].concepto))) continue;
     if (identificados.length === 1 && identificados[0].liquido === total) {

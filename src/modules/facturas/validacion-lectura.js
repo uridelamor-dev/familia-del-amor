@@ -1,4 +1,4 @@
-import { centrosPorDireccionEntrega } from './asignacion.js';
+import { centrosPorEntregaDocumento } from './asignacion.js';
 import { comprobarCobertura } from './contraste-detalle.js';
 import { vencimientoManualValido } from './vencimiento.js';
 import { numeroDocumentoAusente } from './numero-documento.js';
@@ -72,8 +72,8 @@ export function controlesLectura(d = {}) {
 }
 export function compararLecturas(a,b) {
   const diferentes = [];
-  const entregaA = centrosPorDireccionEntrega(a.direccion_entrega);
-  const entregaB = centrosPorDireccionEntrega(b.direccion_entrega);
+  const entregaA = centrosPorEntregaDocumento(a);
+  const entregaB = centrosPorEntregaDocumento(b);
   if (entregaA.join('|') !== entregaB.join('|')) {
     diferentes.push({campo:'local',texto:'Las lecturas difieren en el local que indica la dirección de entrega.'});
   }
