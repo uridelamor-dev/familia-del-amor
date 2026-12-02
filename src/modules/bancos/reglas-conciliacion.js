@@ -42,6 +42,14 @@ INSERT INTO banco_reglas_conciliacion(clave,nombre,solo_propuesta) VALUES
  ('fijo:securitas-direct','Securitas Direct · factura del mes',false),
  ('fijo:yoigo','Yoigo · factura del mes',false)
 ON CONFLICT DO NOTHING;
+INSERT INTO banco_reglas_conciliacion(clave,nombre,solo_propuesta,criterio) VALUES
+ ('sombra:fruites','Fruites i Verdures · comprobar factura resumen',true,'{"patron":"FRUITES I VERDURE","destino":"Factura de proveedor"}'::jsonb),
+ ('sombra:fruites-abreviado','Fruites i Verdures · abreviatura del extracto',true,'{"patron":"FRUITES VERDURES","destino":"Factura de proveedor"}'::jsonb),
+ ('sombra:replit','Replit · software recurrente, buscar factura del mes',true,'{"patron":"REPLIT","destino":"Factura de proveedor"}'::jsonb),
+ ('sombra:condis','Condis Express · cotejar ticket del mismo día',true,'{"patron":"CONDIS EXPRESS","destino":"Factura de proveedor"}'::jsonb),
+ ('sombra:transgourmet','Transgourmet Iber · cotejar recibos o facturas',true,'{"patron":"TRANSGOURMET IBER","destino":"Factura de proveedor"}'::jsonb),
+ ('sombra:grau','Vins i Licors Grau · abreviatura del extracto',true,'{"patron":"VINS I LICORS GR","destino":"Factura de proveedor"}'::jsonb)
+ON CONFLICT DO NOTHING;
 INSERT INTO banco_reglas_conciliacion(clave,nombre)
  SELECT tipo||':'||comercio,etiqueta||' ('||local||')'
  FROM banco_comercios_tpv CROSS JOIN (VALUES('cobros-tpv','Abono TPV'),('comisiones-tpv','Comisión TPV')) AS tipos(tipo,etiqueta)

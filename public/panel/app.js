@@ -11972,7 +11972,17 @@ async function loadSeguimientoCompras() {
     const nip = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${num(f.cantidad)} documentos</div>${f.documentos.map(id=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${id}">#${id}</button>`).join("")}
       ${(f.recepciones||[]).map(id=>`<button class="linkbtn" data-act="fac-recepcion-revision" data-id="${id}">Recepción #${id}</button>`).join("")}</div>`;
     const repercusiones = j.repercusiones.flatMap(r=>(r.partes||[]).map(p=>({...p,compra_id:r.compra_id,proveedor:r.proveedor,numero:r.numero_factura})));
-    caja.innerHTML = `<div id="banAutomaticosSeguimiento"></div><section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
+    const paraDireccion=USER.rol==='direccion'?`<section class="card"><h3>Decisiones de Dirección · revisión del 2 de diciembre</h3>
+      <div class="row"><div class="grow"><b>SERHS · compra #108</b><p>El total impreso de 158,34 € está tachado. Al lado figura 166,70 € manuscrito y «Pagado». Recomendación: acredita el ajuste de 8,36 € antes de cambiar el registro.</p></div>
+      <button class="btn sm" data-act="fac-compra-seguimiento" data-id="108">Ver compra y original</button></div>
+      <div class="row"><div class="grow"><b>TPV Solutions · recepción #4069</b><p>El original indica Mateu Del Amor Salinas y Camí Ral, 6, Tordera. Coincide con la dirección de La Tapa Ibérica, pero el detalle de la suscripción no nombra el local. Verifica qué terminales cubre.</p></div>
+      <button class="btn sm" data-act="fac-recepcion-original" data-id="4069">Ver original</button></div>
+      <div class="row"><div class="grow"><b>TPV Solutions · recepción #4070</b><p>El original indica Del Amor Uriel SLU y la dirección fiscal de Tordera. No identifica Blanes, Lloret ni Girona. Recomendación: comprueba los terminales y el reparto.</p></div>
+      <button class="btn sm" data-act="fac-recepcion-original" data-id="4070">Ver original</button></div>
+      <div class="row"><div class="grow"><b>Comercial Blanenca Prolac · borrador #4002</b><p>NIF B17576356, La Tapa Ibérica, base 354,13 €, IVA 35,41 € y total 389,54 €. Cita los albaranes 805262, 805637, 805945 y 806243. Queda revisar las líneas y decidir los vínculos.</p></div>
+      <button class="btn sm" data-act="fac-recepcion-original" data-id="4002">Ver original</button></div>
+      </section>`:'';
+    caja.innerHTML = `<div id="banAutomaticosSeguimiento"></div>${paraDireccion}<section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
       ${recurrentesHtml(j.recurrentes)}</section>
       <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
       ${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">Sin incidencias de entrega.</p>'}</section>

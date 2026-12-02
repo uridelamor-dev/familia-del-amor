@@ -81,7 +81,8 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
       locales:localesVisibles,
       destinos:configs.some(c=>esOficina(c)&&puedeAccederLocal(req,c.local))?destinos(configs):[],
       incidencias:incs.map(i=>estadoIncidencia(i,facturasPorId,fecha)),
-      alertas:{albaranes:avisosAlbaranes.sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(({id,fecha,proveedor,local,numero_factura})=>({id,fecha,proveedor,local,numero_factura,propuestas:propuestas.get(id)||[]})),
+      alertas:{albaranes:avisosAlbaranes.sort((a,b)=>(propuestas.get(b.id)?.[0]?.fuerza??-1)-(propuestas.get(a.id)?.[0]?.fuerza??-1)||a.fecha.localeCompare(b.fecha))
+        .map(({id,fecha,proveedor,local,numero_factura})=>({id,fecha,proveedor,local,numero_factura,propuestas:propuestas.get(id)||[]})),
         bancos,sinNif:[...porCompra.values()],recurrentes:previsionesRecurrentes(plantillas.filter(p=>accesible(req,p)),docs,anterior,fecha).filter(f=>f.estado==="sin_factura")},
       repercusiones:repartos.filter(r=>accesible(req,r)&&esOficina(r)).filter(r=>String(r.fecha||"").startsWith(mes)).map(r=>({...r,...cantidadesRepercutidas(r.total,r.reparto)})),
     };

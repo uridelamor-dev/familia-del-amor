@@ -165,6 +165,7 @@ const comerciosAbreviados = [
 ];
 export function proveedorEnConcepto(m,f) {
  const texto=norm(m.concepto),nif=nifProveedor(f.nif),nombre=palabrasProveedor(f.proveedor);
+ if(f.tipo==='ticket'&&/^CONDIS(?:EXPRESS|580BLANES)$/.test(texto)&&/^CONDIS/.test(norm(f.proveedor)))return true;
  if(nif.length>=8&&texto.includes(nif))return true;
  if(comerciosAbreviados.some(([banco,proveedor])=>banco.test(texto)&&proveedor.test(norm(f.proveedor))))return true;
  const nucleo=norm(nombre.join('')).replace(/(?:SLU|SAU|SL|SA)$/,'');

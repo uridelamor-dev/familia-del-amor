@@ -127,15 +127,24 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal(propuestaComision.sugerencia.categoria,'Comisiones y gastos bancarios');
  assert.equal((await call('POST','/clasificar',{id:comision.id,categoria:propuestaComision.sugerencia.categoria,regla:'COMISIONES DE SERVICIO'})).code,200);
  assert.equal((await call('GET','/reglas')).data.length,1);
- assert.equal((await call('POST','/descartar-propuesta',{id:descartar.id,factura_id:52})).code,200);
+ const descarte=await call('POST','/descartar-propuesta',{id:descartar.id,factura_id:52,motivo:'Vence después del cargo'});
+ assert.equal(descarte.code,200);
+ assert.equal((await db.get('SELECT motivo FROM banco_propuestas_descartadas WHERE factura_id=52')).motivo,'Vence después del cargo');
  const filtros=await call('GET','/propuestas/:id',{},{},{id:descartar.id});
  assert.deepEqual(filtros.data.map(f=>f.id),[53]);
+ assert.equal((await call('POST','/deshacer-descarte',{token:descarte.token})).code,200);
+ assert.equal((await db.get('SELECT count(*)::int AS n FROM banco_propuestas_descartadas WHERE factura_id=52')).n,0);
  assert.equal((await call('POST','/descartar-propuesta',{id:descartar.id,ninguna:true})).code,200);
  assert.equal((await call('GET','/propuestas/:id',{},{},{id:descartar.id})).buscar,false);
  const otra=await db.get("SELECT id FROM banco_cuentas WHERE empresa='Empresa B' AND banco='CaixaBank'");
  const opos=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},cuenta_id:otra.id,
   desde:'2027-01-01',hasta:'2027-01-10',texto:'Fecha;Concepto;Importe\n08/01/2027;TRASPASO DESDE OTRA CUENTA;600,00'});
  assert.equal((await call('POST','/confirmar',{id:opos.id})).nuevos,1);
+ const distinto=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'})).data.find(m=>m.id===entreCuentas.id);
+ assert.equal(distinto.pareja,null);
+ assert.equal(distinto.entre_empresas.pareja.empresa,'Empresa B');
+ assert.equal((await call('POST','/traspasos',{id:entreCuentas.id,opuesto:distinto.entre_empresas.pareja.id})).code,409);
+ await db.raw("UPDATE banco_cuentas SET empresa='Empresa A' WHERE id=$1",[otra.id]);
  const opuestos=await call('GET','/traspasos/:id',{},{},{id:entreCuentas.id});
  assert.equal(opuestos.data.length,1);
  const pareja=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'})).data.find(m=>m.id===entreCuentas.id).pareja;
@@ -150,7 +159,9 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal(ambiguo.transferencia_pendiente,true);
  assert.equal((await call('POST','/traspasos',{id:entreCuentas.id,opuesto:pareja.id})).code,409);
  assert.equal((await call('POST','/anular-importacion',{id:repetidoTraspaso.id})).code,200);
- assert.equal((await call('POST','/traspasos',{id:entreCuentas.id,opuesto:opuestos.data[0].id})).code,200);
+ assert.equal((await call('POST','/traspasos',{parejas:[{id:entreCuentas.id,opuesto:opuestos.data[0].id}]})).code,200);
+ const estadoMes=(await call('GET','/estado',{}, {mes:'2027-01'})).data.find(c=>c.cuenta_id===a.id&&c.mes==='2027-01');
+ assert.ok(estadoMes.total>=estadoMes.resueltos&&estadoMes.resueltos>0);
  const categ=await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-01'});
  assert.ok(!categ.resumenCategorias.some(x=>x.categoria==='Traspaso interno'));
  assert.ok(categ.resumenCategorias.some(x=>x.categoria==='Comisiones y gastos bancarios'));
@@ -255,6 +266,8 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.deepEqual((await verFijo()).fijo.facturas,[]);
  await db.raw(`INSERT INTO facturas(id,empresa,proveedor,numero_factura,total,fecha,tipo,periodo_facturado,pagado,pago_origen)
   VALUES (79,'Empresa A','Grenke S.L.','G-202704',25,'2027-05-04','factura','2027-04',1,'banco')`);
+ assert.deepEqual((await verFijo()).fijo.facturas,[]);
+ await db.raw("UPDATE facturas SET fecha='2027-04-04' WHERE id=79");
  const pagada=(await verFijo()).fijo.facturas[0];
  assert.equal(pagada.id,79);
  assert.equal(pagada.pagado,1);
