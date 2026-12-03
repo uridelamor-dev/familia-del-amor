@@ -1,6 +1,6 @@
 import {REGLAS_CONCILIACION_SCHEMA, reglaTpv, reglaFactura, registrarResultadoRegla, corregirReglaDeMovimiento, combinacionExactaUnica, sinAvisosParaAutomatico, validarCriterioConciliacion, sugerenciaReglaEditada} from './reglas-conciliacion.js';
 import {leerNorma43,leerExtractoPdf,mapaFormatos,detectarPeriodoExtracto} from "./formatos.js";
-import {localesDe} from '../usuarios/locales.js';
+import {puedeAccederBancos} from '../usuarios/contabilidad-global.js';
 import {randomUUID} from 'node:crypto';
 import {leerCSV,normalizarExtracto,huellasYaImportadas,hash,propuestas,gruposRecibo,propuestasAltaConfianza,proveedorEnConcepto,diasHabilesEntre,grupoElegido,normalizarBusqueda,categorias} from './importacion.js';
 import {estadoPropuestaNomina,destinoTitularGrupo} from '../rrhh/nominas-banco.js';
@@ -109,7 +109,7 @@ async function repetidosEnCuenta(db, cuenta, desde, hasta, movimientos) {
 export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
  const autenticar=auth(['direccion','contabilidad']);
  const permiso=(req,res,next)=>autenticar(req,res,()=>{
-  if(localesDe(req.user).length)return res.status(403).json({ok:false,error:'Bancos requiere acceso contable global. Pide a Dirección que revise tus permisos.'});
+  if(req.user.rol!=='direccion'&&!puedeAccederBancos(req.user))return res.status(403).json({ok:false,error:'Bancos requiere acceso contable global. Pide a Dirección que revise tus permisos.'});
   return next();
  });
  const wrap=fn=>async(req,res)=>{try{res.json({ok:true,...await fn(req)});}catch(e){if(e.code==='40001'||e.code==='23505')return res.status(409).json({ok:false,error:'Los datos cambiaron. Actualiza y vuelve a comprobar las coincidencias.'});if(e.code==='P3001')return res.status(409).json({ok:false,error:e.message});console.error('[Bancos]',e.message);res.status(e.status||500).json({ok:false,error:e.status?e.message:'No se pudo completar la operación. No repitas sin actualizar el panel.'});}};

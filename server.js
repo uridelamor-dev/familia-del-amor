@@ -162,7 +162,7 @@ import { extraerScripts, extraerRutasApi, clasificarRutas, extraerClrTypes, clas
 import { getInforme, listaInformes, calcularTotales } from "./src/integrations/agora/reports.js";
 import { CATALOGO_MODULOS, modulosDeRol, modulosEfectivos, sanearModulos, moduloDeRuta } from "./src/modules/usuarios/permisos.js";
 import { localesDe, localPermitido, localesPermitidos, puedeLocal, sanearLocalesExtra, parseLocales } from "./src/modules/usuarios/locales.js";
-import { contabilidadGlobal } from "./src/modules/usuarios/contabilidad-global.js";
+import { contabilidadGlobal, puedeAccederBancos } from "./src/modules/usuarios/contabilidad-global.js";
 // Centros: dos barras que son un mismo negocio (Blanes + Cooperativa). Traduce el local
 // UNA vez, en los helpers de ámbito, y las ~190 consultas con `local = ?` operan solas sobre
 // el centro sin tocar ninguna. src/modules/locales/centros.js explica qué se junta y qué no.
@@ -7050,13 +7050,13 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
 // se decida si están repetidas, ni cuentan en los totales ni se pagan.
 registrarCierreMes(app,{
   auth:requireAuth(["direccion","contabilidad"]),dbGet,dbAll,transaccion:transaccionPaginas,
-  puedeAccederLocal,puedeVerBancos:req=>localesDe(req.user).length===0 && modulosEfectivos(req.user.rol,req.user.modulos).includes("bancos"),
+  puedeAccederLocal,puedeVerBancos:req=>puedeAccederBancos(req.user),
   hoy:()=>instanteMadrid(new Date()).fecha,
 });
 
 registrarSeguimientoCompras(app,{
   requireAuth,dbGet,dbAll,transaccion:transaccionPaginas,localesScope,puedeAccederLocal,
-  puedeVerBancos:req=>localesDe(req.user).length===0 && modulosEfectivos(req.user.rol,req.user.modulos).includes("bancos"),
+  puedeVerBancos:req=>puedeAccederBancos(req.user),
   hoy:()=>instanteMadrid(new Date()).fecha,
 });
 
@@ -23203,7 +23203,7 @@ registrarGuias(app,{auth:requireAuth(),db:{all:dbAll},transaccion:transaccionPag
  puedeLeer:(user,id)=>{
   if(id==='nominas')return user.rol==='direccion'&&perfilesNominas.direccion.includes(String(user.username||'').toLowerCase());
   if(!['direccion','contabilidad'].includes(user.rol))return false;
-  if(id==='bancos'&&localesDe(user).length)return false;
+  if(id==='bancos')return puedeAccederBancos(user);
   return modulosEfectivos(user.rol,user.modulos).includes(id==='proveedores'?'facturas':id);
  }});
 
@@ -23222,7 +23222,7 @@ registrarGuiasDepartamentos(app,{auth:requireAuth(),db:{all:dbAll},transaccion:t
   const nombre=String(user.username||'').toLowerCase();
   if(id==='nominas-detalle')return user.rol==='direccion'&&perfilesNominas.direccion.includes(nombre);
   if(id==='nominas')return perfilesNominas.administracion.includes(nombre)&&modulosEfectivos(user.rol,user.modulos).includes(id);
-  if(id==='bancos'&&localesDe(user).length)return false;
+  if(id==='bancos')return puedeAccederBancos(user);
   return modulosEfectivos(user.rol,user.modulos).includes(({proveedores:'facturas',fidelizacion:'promos'})[id]||id);
  }});
 registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesPorLocal,

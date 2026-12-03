@@ -1,3 +1,4 @@
+import { LOCALES } from '../../src/modules/facturas/local-canonico.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
@@ -296,10 +297,21 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  }finally{await db.fin();}
 });
 
-test('bancos exige contabilidad global también en peticiones directas',()=>{
- let permiso;registrarBancos({get:(p,a)=>{permiso=a;},post:()=>{}},{pool:{},auth:()=>((req,res,next)=>next())});
- let status,permitido=false;const res={status(n){status=n;return this;},json(){}};
- permiso({user:{rol:'contabilidad',locales:['Girona']}},res,()=>{permitido=true;});
- assert.equal(status,403);assert.equal(permitido,false);
- permiso({user:{rol:'contabilidad'}},res,()=>{permitido=true;});assert.equal(permitido,true);
+test('Bancos permite a Silvia entrar con todos sus locales y conserva las demás restricciones',()=>{
+ let permiso;
+ registrarBancos({get:(_ruta,middleware)=>{permiso=middleware;},post:()=>{}},{pool:{},auth:()=>((req,res,next)=>next())});
+ const comprobar=(user,esperado)=>{
+  let status;
+  const res={status(n){status=n;return this;},json(){}};
+  permiso({user},res,()=>{status=200;});
+  assert.equal(status,esperado);
+ };
+ const silvia={username:'Silvia',rol:'contabilidad',local:'Oficina',locales:LOCALES.filter(local=>local!=='Oficina'),modulos:['bancos']};
+ comprobar(silvia,200);
+ comprobar({...silvia,username:'otra-contable'},403);
+ comprobar({...silvia,locales:['La Tapeta - Girona']},403);
+ comprobar({...silvia,modulos:['facturas']},403);
+ comprobar({...silvia,rol:'encargado'},403);
+ comprobar({rol:'contabilidad'},200);
+ comprobar({rol:'direccion'},200);
 });
