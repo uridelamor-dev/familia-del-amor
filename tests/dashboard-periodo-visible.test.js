@@ -60,3 +60,23 @@ test('Locales ahora distingue token pendiente, última lectura y cero en directo
  assert.match(html,/Can Mateu[^]*?El TPV no responde · Última lectura/);
  assert.match(html,/Blanes[^]*?0 \/ 20[^]*?0\.00/);
 });
+
+
+test('Girona conserva su ocupación y distingue el subtotal parcial del total general',()=>{
+ const html=renderAhora({cobertura:{ocupacion:1,saldo:0,total:1},ocupadas:2,pendienteCentimos:null,porLocal:[
+  {local:'Girona',disponible:true,capacidad:111,ocupadas:2,pendienteCentimos:null,saldoVerificadoCentimos:5310,
+   ticketsSinSaldo:1,zonas:{mesas:{ocupadas:2,total:111},barra:{},otras:{}},tickets:[]},
+ ]});
+ assert.match(html,/Girona[^]*?1 ticket sin saldo verificado[^]*?2 \/ 111[^]*?53\.10 <small>parcial<\/small>/);
+ assert.match(html,/—<\/strong><span>Pendiente de cobrar/);
+});
+
+test('el directo respeta Girona para Contabilidad global y conserva el aislamiento por local',()=>{
+ const server=readFileSync(new URL('../server.js',import.meta.url),'utf8');
+ const env={localesScope:req=>req.scope||[],localesDe:user=>user.locales||[],localesAccesibles:req=>req.user.locales||[],
+  INV_LOCALES:['Blanes','Girona','Oficina'],LOCALES_SIN_PUBLICO:new Set(['Oficina']),fuentesVentas:l=>[l]};
+ vm.runInNewContext(server.slice(server.indexOf('function localesDashboardEnDirecto('),server.indexOf("app.get('/api/dashboard/locales-ahora'")),env);
+ assert.deepEqual(Array.from(env.localesDashboardEnDirecto({user:{rol:'contabilidad'},query:{local:'Girona'}})),['Girona']);
+ assert.deepEqual(Array.from(env.localesDashboardEnDirecto({user:{rol:'contabilidad'},query:{}})),['Blanes','Girona']);
+ assert.deepEqual(Array.from(env.localesDashboardEnDirecto({user:{rol:'contabilidad',locales:['Blanes']},query:{local:'Girona'},scope:['Blanes']})),['Blanes']);
+});

@@ -78,3 +78,15 @@ test('Ágora: falta de token, pérdida de conexión y un cero confirmado',async(
  const nuevoToken=await leer(['Blanes'],[{...cfg[0],token:'nuevo'}]);
  assert.equal(nuevoToken.porLocal[0].ultimaLectura,null);
 });
+
+
+test('una ubicación con saldo dudoso no oculta los importes comprobados de las demás',()=>{
+ const desconocido=ticket('B',1,'M2',40,[{Amount:8}]);
+ const datos=resumirOcupacion([parcial,desconocido],maestro);
+ assert.equal(datos.ocupadas,2);
+ assert.equal(datos.pendienteCentimos,null);
+ assert.equal(datos.saldoVerificadoCentimos,3000);
+ assert.equal(datos.ticketsSinSaldo,1);
+ assert.equal(datos.porCentro[0].saldoVerificadoCentimos,3000);
+ assert.equal(resumirOcupacion([desconocido],maestro).saldoVerificadoCentimos,null);
+});

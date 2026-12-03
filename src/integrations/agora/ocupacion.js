@@ -77,14 +77,22 @@ export function resumirOcupacion(respuesta, maestro) {
   const zonas = Object.fromEntries(['mesas', 'barra', 'otras'].map(zona => [zona, {
     ocupadas: cuenta(ocupadas, zona), total: ubicaciones.size ? cuenta(ubicaciones, zona) : null,
   }]));
-  const total = filas => filas.every(t=>t.pendienteCentimos !== null)
-    ? filas.reduce((importe, t)=>importe + t.pendienteCentimos,0) : null;
+  const saldos = filas => {
+    const verificados = filas.filter(t => t.pendienteCentimos !== null);
+    const ticketsSinSaldo = filas.length - verificados.length;
+    const subtotal = verificados.reduce((importe, t) => importe + t.pendienteCentimos, 0);
+    return {
+      pendienteCentimos: ticketsSinSaldo ? null : subtotal,
+      saldoVerificadoCentimos: verificados.length ? subtotal : null,
+      ticketsSinSaldo,
+    };
+  };
   const porCentro = [...centrosActivos.values()].map(c=>({
-    nombre:c.nombre, ocupadas:c.ubicaciones.size, pendienteCentimos:total(c.tickets),
+    nombre:c.nombre, ocupadas:c.ubicaciones.size, ...saldos(c.tickets),
   }));
   return {
     ocupadas: ocupadas.size, capacidad: ubicaciones.size && [...ocupadas.keys()].every(k => ubicaciones.has(k)) ? ubicaciones.size : null,
-    zonas, tickets, porCentro, pendienteCentimos:total(tickets),
+    zonas, tickets, porCentro, ...saldos(tickets),
   };
 }
 

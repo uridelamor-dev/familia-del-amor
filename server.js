@@ -9578,11 +9578,20 @@ app.get("/api/agora/ventas-vivo", requireAuth(["direccion", "contabilidad"]), as
 });
 
 const leerOcupacionDashboard = crearLecturaOcupacion();
+function localesDashboardEnDirecto(req) {
+  const scope = localesScope(req);
+  const asignados = localesDe(req.user);
+  let centros = scope.length ? scope : localesAccesibles(req);
+  if (!scope.length && !asignados.length) {
+    const pedidos = String(req.query.locales || req.query.local || '').split(',').map(local => local.trim());
+    const validos = INV_LOCALES.filter(local => pedidos.includes(local));
+    centros = validos.length ? validos : INV_LOCALES;
+  }
+  return [...new Set(centros.filter(local => !LOCALES_SIN_PUBLICO.has(local)).flatMap(local => fuentesVentas(local)))];
+}
 app.get('/api/dashboard/locales-ahora', requireAuth(['direccion','encargado','contabilidad']), async (req,res,next) => {
   try {
-    const scope = localesScope(req);
-    const centros = scope.length ? scope : localesAccesibles(req);
-    const locales = [...new Set(centros.filter(l=>!LOCALES_SIN_PUBLICO.has(l)).flatMap(l=>fuentesVentas(l)))];
+    const locales = localesDashboardEnDirecto(req);
     res.setHeader('Cache-Control','no-store');
     res.json({ok:true,data:await leerOcupacionDashboard(locales,await loadAgoraConfigsActive())});
   } catch (error) { next(error); }
@@ -9591,9 +9600,7 @@ app.get('/api/dashboard/locales-ahora', requireAuth(['direccion','encargado','co
 // Resumen diario independiente del periodo elegido en los gráficos.
 app.get("/api/dashboard/hoy", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res, next) => {
   try {
-    const scope = localesScope(req);
-    const centros = scope.length ? scope : localesAccesibles(req);
-    const locales = [...new Set(centros.filter(l => !LOCALES_SIN_PUBLICO.has(l)).flatMap(l => fuentesVentas(l)))];
+    const locales = localesDashboardEnDirecto(req);
     res.setHeader("Cache-Control", "no-store");
     const hoy = hoyISO();
     const instantanea = resumenHoy(await instantaneaVentasDashboard(hoy), { hoy, locales });

@@ -1356,6 +1356,8 @@ function graficoVentasDashboard(per, mensaje) {
 function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) {
   const enlace = '<a href="https://my.agorapos.com/#/occupancy" target="_blank" rel="noopener">Ver en My Ágora</a>';
   const saldo = importe => importe == null ? '—' : eur2(importe / 100);
+  const saldoLocal = datos => datos.pendienteCentimos == null && datos.saldoVerificadoCentimos != null
+    ? `${saldo(datos.saldoVerificadoCentimos)} <small>parcial</small>` : saldo(datos.pendienteCentimos);
   const motivos = {
     sin_configurar:'TPV sin configurar',sin_token:'Falta el token de ocupación',
     tpv_compartido:'El TPV comparte varios locales',token_rechazado:'Ágora no acepta el token',
@@ -1381,17 +1383,20 @@ function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) 
   const lista = filas.map((local,i)=>{
     const clase = i >= 3 ? 'dash-live-extra' : '';
     const ocupadas = local.disponible ? num(local.ocupadas) + (local.capacidad == null ? '' : ' / ' + num(local.capacidad)) : '—';
+    const avisoSaldo = local.ticketsSinSaldo
+      ? `${num(local.ticketsSinSaldo)} ${local.ticketsSinSaldo === 1 ? 'ticket sin saldo verificado' : 'tickets sin saldo verificado'}`
+      : local.pendienteCentimos == null ? 'Saldo sin verificar' : '';
     const nota = local.disponible
-      ? [local.actualizado && 'Sala '+hora(local.actualizado),local.pendienteCentimos==null && 'Saldo sin verificar'].filter(Boolean).join(' · ')
+      ? [local.actualizado && 'Sala '+hora(local.actualizado),avisoSaldo].filter(Boolean).join(' · ')
       : [datos===undefined?'Consultando sala…':motivos[local.motivo]||'Sin datos en directo',
          local.ultimaLectura && 'Última lectura '+fechaHora(local.ultimaLectura)].filter(Boolean).join(' · ');
     const resumen = `<span class="dash-live-name">${esc(nombreCortoLocal(local.local))}${nota?`<small class="dash-live-note">${esc(nota)}</small>`:''}</span>
       <span class="dash-live-count tnum">${ocupadas}</span><span class="tnum">${importe(local.ventas)}</span>
-      <strong class="dash-live-amount tnum">${saldo(local.pendienteCentimos)}</strong>`;
+      <strong class="dash-live-amount tnum">${saldoLocal(local)}</strong>`;
     if (!local.disponible) return `<div class="dash-live-row ${clase}">${resumen}</div>`;
     const centros = local.porCentro?.filter(centro=>centro.nombre) || [];
     const resumenCentros = centros.length > 1 ? `<ul class="dash-live-tickets dash-live-centros">${centros.map(centro=>`<li>
-      <span>${esc(centro.nombre)} · ${num(centro.ocupadas)} ocupadas</span><b>${saldo(centro.pendienteCentimos)}</b></li>`).join('')}</ul>` : '';
+      <span>${esc(centro.nombre)} · ${num(centro.ocupadas)} ocupadas</span><b>${saldoLocal(centro)}</b></li>`).join('')}</ul>` : '';
     const detalle = local.tickets.length ? `<ul class="dash-live-tickets">${local.tickets.map(ticket=>`<li>
       <span>${esc([ticket.centro,ticket.ubicacion].filter(Boolean).join(' · ') || 'Sin ubicación asignada')}</span>
       <b>${saldo(ticket.pendienteCentimos)}</b></li>`).join('')}</ul>` : '<p>Sin tickets abiertos.</p>';
