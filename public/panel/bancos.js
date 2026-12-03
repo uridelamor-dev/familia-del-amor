@@ -1,5 +1,5 @@
 /* Bancos: importación guiada. Los datos quedan en la base privada, nunca en uploads públicos. */
-let BANCO={empresa:'',cuenta:'',cuentaManual:'',mes:'',config:null,datos:[],version:0,lectura:0,pendientes:false,busqueda:'',grupo:'',alta:[]};
+let BANCO={empresa:'',cuenta:'',cuentaManual:'',mes:'',config:null,datos:[],version:0,lectura:0,pendientes:false,avisosFactura:[],busqueda:'',grupo:'',alta:[]};
 const banLocales=['La Tapeta - Blanes','La Tapeta - Lloret','La Tapeta - Girona','Can Mateu - Tordera',"Botiga d'en Mateu - Tordera",'Tribeca - Palafolls','La Tapa Ibérica - Tordera','Oficina'];
 const banEuro=n=>((Number(n)||0)/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'});
 const banTextoBusqueda=texto=>String(texto||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -51,10 +51,31 @@ async function loadBancos(){
   }
   const cuentasVisibles=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   BANCO.datos=[];BANCO.alta=[];BANCO.grupo='';
-  view.innerHTML=`<div class="ph"><div class="eyebrow">Contabilidad</div><h1>Bancos</h1><p class="sub">Sube un extracto y revisa qué cobros y pagos están justificados.</p></div>
-   <div class="toolbar"><button class="btn primary" id="banSubir">Subir extracto</button><button class="btn" id="banCuentaNueva">Añadir cuenta</button><button class="btn" id="banReglasPrincipal">Reglas</button></div>
-   <div id="banEstadoCuentas"></div><div class="card ban-card"><div class="toolbar"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label><label><input type="checkbox" id="banPend" ${BANCO.pendientes?'checked':''}> Solo pendientes</label><label><input type="checkbox" id="banCoincidencias"> Solo cargos con posible factura</label></div><p class="mut">Las propuestas se revisan antes de vincular el cargo y confirmar el pago.</p><div id="banResumen"></div></div>
-   <div id="banCobertura"></div><div id="banBloques"></div><div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
+  view.innerHTML=`<div class="ph ban-cabecera"><div><div class="eyebrow">Contabilidad</div><h1>Bancos</h1></div>
+   <button class="btn primary" id="banSubir">Subir extracto</button></div>
+   <section class="card ban-card ban-panel-control" aria-label="Cuenta y movimientos">
+    <div class="ban-filtros-principales"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label></div>
+    <div id="banResumen" role="status"></div><div id="banCobertura"></div>
+    <div class="ban-accesos">
+     <details id="banPendientesPanel" class="ban-desplegable" hidden><summary>Pendientes <span class="ban-contador" id="banPendientesTotal"></span></summary>
+      <div class="ban-desplegable-cuerpo">
+       <div class="toolbar ban-filtros-secundarios"><label><input type="checkbox" id="banPend" ${BANCO.pendientes?'checked':''}> Solo movimientos por revisar</label><label><input type="checkbox" id="banCoincidencias"> Solo cargos con posible factura</label></div>
+       <div id="banCoincidenciasClaras"></div><div id="banBloques"></div><div id="banFacturasPendientes"></div><div id="banModelosPendientes"></div>
+      </div>
+     </details>
+     <details id="banEstadoPanel" class="ban-desplegable"><summary>Ver estado de todas las cuentas</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo"></div></details>
+    </div>
+   </section>
+   <div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banCuentaNueva">Añadir cuenta</button><button class="btn sm" id="banReglasPrincipal">Reglas</button><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
+  const estadoPanel=document.getElementById('banEstadoPanel');
+  estadoPanel.ontoggle=()=>estadoPanel.open?banEstadoCuentas():undefined;
+  document.getElementById('banResumen').onclick=e=>{
+   if(!e.target.closest('[data-ban-limpiar]'))return;
+   BANCO.grupo='';BANCO.estadoFiltro='';
+   for(const id of ['banPend','banCoincidencias'])document.getElementById(id).checked=false;
+   for(const id of ['banGrupo','banEstadoFiltro']){const el=document.getElementById(id);if(el)el.value='';}
+   banPintar();
+  };
   document.getElementById('banEmpresa').onchange=async e=>{BANCO.empresa=e.target.value;BANCO.cuenta='';BANCO.cuentaManual='';await loadBancos();};
   document.getElementById('banReglasPrincipal').onclick=banReglasPanel;
   document.getElementById('banCuentaNueva').onclick=()=>banCrearCuenta();
@@ -80,13 +101,18 @@ async function loadBancos(){
  }catch(e){if(CURRENT==='bancos')view.innerHTML=`<p role="alert">${esc(e.message)}</p>`;}
 }
 async function banCargar(){
- banEstadoCuentas();
+ if(document.getElementById('banEstadoPanel').open)banEstadoCuentas();
  document.getElementById('banCobertura').innerHTML='';
  document.getElementById('banCategoriasResumen').innerHTML='';
  if(!BANCO.cuenta){document.getElementById('banMovimientos').innerHTML='<div class="card ban-card">Selecciona el titular fiscal y añade una de sus cuentas para empezar. Nunca pedimos claves del banco.</div>';return;}
  if(!BANCO.mes)return;
  const lectura=++BANCO.lectura,version=BANCO.version,cuenta=BANCO.cuenta,mes=BANCO.mes;
  const mismaVista=BANCO.vistaCargada===cuenta+'|'+mes;
+ if(!mismaVista){
+  BANCO.avisosFactura=[];
+  const panel=document.getElementById('banPendientesPanel');panel.open=false;panel.hidden=true;
+  for(const id of ['banBloques','banFacturasPendientes','banModelosPendientes'])document.getElementById(id).innerHTML='';
+ }
  if(!mismaVista){BANCO.datos=[];BANCO.alta=[];document.getElementById('banResumen').innerHTML='';document.getElementById('banMovimientos').innerHTML='<p class="mut">Cargando movimientos…</p>';document.getElementById('banHistorial').innerHTML='';}
  try{
  const query='?cuenta='+cuenta+'&mes='+encodeURIComponent(mes);
@@ -95,20 +121,41 @@ async function banCargar(){
  const r=await apiRaw('/api/bancos/movimientos'+query);
  if(!esActual())return;
  BANCO.datos=r.data;BANCO.alta=[];BANCO.vistaCargada=cuenta+'|'+mes;
- lote.then(propuestas=>{if(!esActual()||!propuestas)return;BANCO.alta=propuestas.data||[];banBloques(propuestas.error,r.cierre);banPintar();});
+ if(BANCO.config.conciliacionPorBloques)banBloques(null,r.cierre);
  banPintar();
+ lote.then(propuestas=>{if(!esActual()||!propuestas)return;BANCO.alta=propuestas.data||[];banBloques(propuestas.error,r.cierre);banPintar();});
+ banMostrarAvisosFactura(query,esActual);
+
  const pendientes=r.data.filter(m=>m.categoria==='Impuestos y tributos AEAT'&&m.clasificacion_modelo==='Pendiente');
- if(pendientes.length)document.getElementById('banCategoriasResumen').innerHTML=`<section class="card ban-card"><h3>Impuestos con modelo pendiente</h3>${pendientes.map(m=>`<div class="row"><span class="grow">${esc(fechaCorta(m.fecha))} · ${esc(m.concepto)} · ${esc(m.clasificacion_periodo)} · ${banEuro(m.importe)}</span><button type="button" class="btn sm" data-modelo-pendiente="${Number(m.id)}">Revisar</button></div>`).join('')}</section>`;
+ document.getElementById('banModelosPendientes').innerHTML=pendientes.length?`<section><h3>Impuestos con modelo pendiente</h3>${pendientes.map(m=>`<div class="row"><span class="grow">${esc(fechaCorta(m.fecha))} · ${esc(m.concepto)} · ${esc(m.clasificacion_periodo)} · ${banEuro(m.importe)}</span><button type="button" class="btn sm" data-modelo-pendiente="${Number(m.id)}">Revisar</button></div>`).join('')}</section>`:'';
  document.querySelectorAll('[data-modelo-pendiente]').forEach(b=>b.onclick=()=>banRevisar(r.data.find(m=>String(m.id)===b.dataset.modeloPendiente)));
  const diario=document.getElementById('banTpvDiario');
  if(diario)banPintarTpvDiario(diario,r.tpvDiario||[]);
  if(r.resumenCategorias?.length)document.getElementById('banCategoriasResumen').insertAdjacentHTML('beforeend',`<details class="card ban-card">
   <summary>Resumen del mes por categoría y local</summary>${r.resumenCategorias.map(g=>`<div class="row"><span class="grow">${esc(g.categoria)}
   ${g.local?' · '+esc(g.local):''}${g.modelo?' · Modelo '+esc(g.modelo):''} · ${g.movimientos} movimientos</span><b>${banEuro(g.importe)}</b></div>`).join('')}</details>`);
- document.getElementById('banCobertura').innerHTML=`<section class="card ban-card"><h3>Cobertura del mes</h3>${(r.cobertura||[]).map(p=>`<div class="row"><span class="pill ${p.cubierto?'ok':''}" ${p.cubierto?'':'style="color:var(--danger)"'}>${p.cubierto?'Cubierto':'Falta extracto'}</span><span>${esc(fechaCorta(p.desde))} – ${esc(fechaCorta(p.hasta))}</span></div>`).join('')||'<p class="mut">Sin días que comprobar en este mes. El historial comienza el 1/11/2026.</p>'}</section>`;
+ const huecos=(r.cobertura||[]).filter(p=>!p.cubierto);
+ document.getElementById('banCobertura').innerHTML=huecos.length?`<div class="ban-alerta-extracto">
+  <strong>Falta extracto</strong><span>${huecos.map(p=>esc(fechaCorta(p.desde))+' – '+esc(fechaCorta(p.hasta))).join(' · ')}</span></div>`:'';
  document.getElementById('banHistorial').innerHTML=r.importaciones.map(i=>`<p>${esc(i.archivo)} · ${i.desde?esc(fechaCorta(i.desde))+' – '+esc(fechaCorta(i.hasta)):'Sin periodo acreditado'} · ${Number(i.nuevos)} nuevos · ${Number(i.duplicados)} coincidencias omitidas · ${esc(i.estado)} ${i.estado==='confirmada'?`<button class="btn sm" data-anular-importacion="${i.id}">Anular importación</button>`:''}</p>`).join('')||'<p>Sin extractos confirmados para este mes.</p>';
  document.querySelectorAll('[data-anular-importacion]').forEach(b=>b.onclick=async()=>{if(!await confirmModal('¿Anular los movimientos nuevos de esta importación? Se conservará el historial. Si hay facturas conciliadas, primero deberás desvincularlas.'))return;b.disabled=true;try{await apiSend('POST','/api/bancos/anular-importacion',{id:b.dataset.anularImportacion});await banCargar();}catch(e){toast(e.message);b.disabled=false;}});
  }catch(e){toast(e.message);}
+}
+async function banMostrarAvisosFactura(query,esActual){
+ const caja=document.getElementById('banFacturasPendientes');
+ if(!BANCO.config.tiposFacturaPendiente)return;
+ try{
+  const {data}=await apiRaw('/api/bancos/facturas-por-reclamar'+query);
+  if(!esActual())return;
+  BANCO.avisosFactura=data;
+  banActualizarContadorPendientes();
+  caja.innerHTML=data.length?`<section><h3>Facturas pendientes</h3>${data.map(f=>{
+   const url='#bancos/revisar?'+new URLSearchParams({cuenta:f.cuenta_id,mes:f.fecha.slice(0,7),movimiento:f.movimiento_id});
+   return `<div class="row"><span class="grow"><b>${esc(f.proveedor)}</b> · ${esc(f.tipo)}
+    <small class="ban-secundario">${esc(fechaMesLargo(f.periodo))} · ${f.estado==='reclamada'?'Ya reclamada':'Por reclamar'} · ${banEuro(f.importe)}</small></span>
+    <a class="btn sm" href="${esc(url)}">Ver cargo</a></div>`;
+  }).join('')}</section>`:'';
+ }catch(e){if(esActual())caja.textContent=e.message;}
 }
 async function banEstadoCuentas(){
  const caja=document.getElementById('banEstadoCuentas'),mes=BANCO.mes;
@@ -119,11 +166,11 @@ async function banEstadoCuentas(){
   if(!caja.isConnected||mes!==BANCO.mes||ano!==(BANCO.anoEstado||Number(mes.slice(0,4))))return;
   const meses=Array.from({length:12},(_,i)=>ano+'-'+String(i+1).padStart(2,'0'));
   const celdas=new Map(data.map(r=>[r.cuenta_id+'|'+r.mes,r]));
-  caja.innerHTML=`<section class="card ban-card"><h3>Estado de conciliación</h3><div class="toolbar"><button type="button" class="btn sm" data-ban-ano="-1" aria-label="Año anterior">‹</button><b>${ano}</b><button type="button" class="btn sm" data-ban-ano="1" aria-label="Año siguiente">›</button></div><div class="ban-scroll"><table><thead><tr><th>Cuenta</th>
+  caja.innerHTML=`<section class="ban-matriz" aria-label="Estado de conciliación"><div class="toolbar"><button type="button" class="btn sm" data-ban-ano="-1" aria-label="Año anterior">‹</button><b>${ano}</b><button type="button" class="btn sm" data-ban-ano="1" aria-label="Año siguiente">›</button></div><div class="ban-scroll"><table><thead><tr><th>Cuenta</th>
    ${meses.map(p=>`<th>${esc(fechaMesLargo(p))}</th>`).join('')}</tr></thead><tbody>${BANCO.config.cuentas.map(c=>`<tr><th>${esc(c.banco)} •••• ${esc(c.ultimos4)}<small class="ban-secundario">${esc(c.empresa)}</small></th>
    ${meses.map(p=>{const x=celdas.get(c.id+'|'+p); const nombre=x?`${Math.round(100*x.resueltos/x.total)} % · ${x.total-x.resueltos} pendientes`:'Sin movimientos';
     const url='#bancos/cuenta?'+new URLSearchParams({cuenta:c.id,mes:p});
-    return `<td><a class="linkbtn" href="${esc(url)}">${nombre}</a></td>`;}).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+    return `<td><a class="ban-enlace" href="${esc(url)}">${nombre}</a></td>`;}).join('')}</tr>`).join('')}</tbody></table></div></section>`;
   caja.querySelectorAll('[data-ban-ano]').forEach(b=>b.onclick=()=>{BANCO.anoEstado=Math.max(2000,Math.min(2099,ano+Number(b.dataset.banAno)));banEstadoCuentas();});
  }catch(e){if(caja.isConnected)caja.textContent=e.message;}
 }
@@ -208,8 +255,15 @@ const banGrupos = [
  ['nominas','Nóminas'],['fijos','Gastos fijos'],['traspasos','Traspasos'],['efectivo','Ingresos de efectivo'],
  ['entre-empresas','Entre empresas del grupo'],['sin-identificar','Transferencias por identificar'],['anticipos','Anticipos por clasificar'],['otras-sugerencias','Otras sugerencias'],['resto','Resto por revisar'],
 ];
+const banMovimientoResuelto=m=>Boolean(m.factura_id||m.traspaso_con||m.revisado&&m.categoria!=='Pago a proveedor');
+function banActualizarContadorPendientes(){
+ const pendientes=new Set(BANCO.datos.filter(m=>!banMovimientoResuelto(m)||
+  m.categoria==='Impuestos y tributos AEAT'&&m.clasificacion_modelo==='Pendiente').map(m=>String(m.id)));
+ for(const f of BANCO.avisosFactura)pendientes.add(String(f.movimiento_id));
+ document.getElementById('banPendientesTotal').textContent=String(pendientes.size);
+}
 function banGrupo(m,altas){
- if(m.revisado||m.factura_id)return '';
+ if(banMovimientoResuelto(m))return '';
  if(m.entre_empresas)return 'entre-empresas';
  if(m.revision_nomina)return 'nominas';
  if(m.sugerencia?.tipo?.endsWith('-tpv'))return m.sugerencia.tipo;
@@ -228,7 +282,7 @@ function banBloques(error,cierre){
  const porGrupo=Object.fromEntries(banGrupos.map(([k])=>[k,BANCO.datos.filter(m=>banGrupo(m,altas)===k)]));
  const visibles=banGrupos.filter(([id])=>porGrupo[id].length).sort((a,b)=>porGrupo[b[0]].length-porGrupo[a[0]].length);
  if(BANCO.grupo&&!porGrupo[BANCO.grupo]?.length)BANCO.grupo='';
- caja.innerHTML=`<section class="card ban-card"><h3>Revisar por grupos</h3>${error?`<p role="alert">${esc(error)}</p>`:''}
+ caja.innerHTML=`<section><h3>Revisar por grupos</h3>${error?`<p role="alert">${esc(error)}</p>`:''}
   <div class="toolbar"><label>Grupo<select id="banGrupo"><option value="">Todos los grupos</option>
   ${visibles.map(([id,n])=>`<option value="${id}" ${BANCO.grupo===id?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
   <label>Estado<select id="banEstadoFiltro"><option value="">Todos los estados</option><option value="pendiente">Por revisar</option>
@@ -467,30 +521,30 @@ function banPintar(){
  const conPropuesta=document.getElementById('banCoincidencias').checked;
  const propuestas=new Map(BANCO.alta.map(p=>[Number(p.movimiento_id),p]));
  const altas=new Set(propuestas.keys());
- const datos=BANCO.datos.filter(m=>(!BANCO.pendientes||!m.revisado)&&(!conPropuesta||m.coincidencia_exacta||altas.has(Number(m.id)))&&
+ const datos=BANCO.datos.filter(m=>(!BANCO.pendientes||!banMovimientoResuelto(m))&&(!conPropuesta||m.coincidencia_exacta||altas.has(Number(m.id)))&&
   banCoincideBusqueda(m,BANCO.busqueda)&&
   (!BANCO.grupo||banGrupo(m,altas)===BANCO.grupo)&&
-  (BANCO.estadoFiltro==='pendiente'?!m.revisado:BANCO.estadoFiltro==='clasificado'?m.revisado&&!m.factura_id:
+  (BANCO.estadoFiltro==='pendiente'?!banMovimientoResuelto(m):BANCO.estadoFiltro==='clasificado'?banMovimientoResuelto(m)&&!m.factura_id&&!m.traspaso_con:
    BANCO.estadoFiltro==='conciliado'?!!m.factura_id:true));
  const computables=datos.filter(m=>!m.traspaso_con && !['Traspaso interno','Transferencia entre cuentas'].includes(m.categoria));
  const entradas=computables.filter(m=>Number(m.importe)>0).reduce((a,m)=>a+Number(m.importe),0),salidas=-computables.filter(m=>Number(m.importe)<0).reduce((a,m)=>a+Number(m.importe),0);
- const totales={Sugeridos:0,Propuestas:0,'Sin resolver':0,Conciliados:0,Clasificados:0};
- for(const m of BANCO.datos){
-  const g=banGrupo(m,altas);
-  if(m.factura_id||m.traspaso_con)totales.Conciliados++;
-  else if(m.revisado&&m.categoria!=='Pago a proveedor')totales.Clasificados++;
-  else if(altas.has(Number(m.id)))totales.Propuestas++;
-  else if(['resto','sin-identificar','anticipos'].includes(g))totales['Sin resolver']++;
-  else totales.Sugeridos++;
- }
- const total=BANCO.datos.length,resueltos=totales.Conciliados+totales.Clasificados;
+ const total=BANCO.datos.length,resueltos=BANCO.datos.filter(banMovimientoResuelto).length;
  const porcentaje=total?Math.round(100*resueltos/total):0;
- document.getElementById('banResumen').innerHTML=`<div class="ban-totales">${Object.entries(totales).map(([nombre,n])=>`<div>${nombre}<strong>${n}</strong></div>`).join('')}</div>
-  ${total?`<p><label for="banProgreso">${porcentaje} % resuelto · quedan ${total-resueltos}</label><progress id="banProgreso" max="${total}" value="${resueltos}"></progress></p>`:''}
-  <p class="mut">${datos.length} movimientos mostrados · Entradas ${banEuro(entradas)} · Salidas ${banEuro(salidas)} · Diferencia ${banEuro(entradas-salidas)}.</p>`;
+ const pendientes=total-resueltos;
+ const avisos=BANCO.datos.filter(m=>!m.factura_id&&!m.traspaso_con&&m.aviso_factura?.estado==='pendiente').length;
+ const hayFiltros=BANCO.pendientes||conPropuesta||BANCO.grupo||BANCO.estadoFiltro;
+ const n=pendientes===1?'Queda 1 movimiento por revisar':`Quedan ${pendientes} movimientos por revisar`;
+ document.getElementById('banPendientesPanel').hidden=false;
+ banActualizarContadorPendientes();
+ document.getElementById('banResumen').innerHTML=`<div class="ban-estado-linea">
+  <strong>${total?(pendientes?n:'Mes al día'):'Sin movimientos en el mes'}</strong>
+  ${total?`<span>${porcentaje} % resuelto</span>`:''}
+  ${avisos?`<span>${avisos} ${avisos===1?'factura por reclamar':'facturas por reclamar'}</span>`:''}
+  ${hayFiltros?'<button class="btn sm" type="button" data-ban-limpiar>Quitar filtros de revisión</button>':''}</div>
+  ${total?`<p class="mut ban-filas-total">${datos.length} de ${total} movimientos · Entradas ${banEuro(entradas)} · Salidas ${banEuro(salidas)} · Diferencia ${banEuro(entradas-salidas)}</p>`:''}`;
  const filas=datos, claras=filas.filter(m=>m.propuesta_clara);
- document.getElementById('banMovimientos').innerHTML=filas.length?`<div class="card ban-card">
-  ${claras.length?`<div class="toolbar"><button class="btn primary" id="banConciliarClaras">Revisar ${claras.length} coincidencias claras</button></div>`:''}
+ document.getElementById('banCoincidenciasClaras').innerHTML=claras.length?`<div class="toolbar"><button class="btn" id="banConciliarClaras">Revisar ${claras.length} coincidencias claras</button></div>`:'';
+ document.getElementById('banMovimientos').innerHTML=filas.length?`<div class="card ban-card ban-listado">
   <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th><th>Acción</th></tr></thead><tbody>${filas.map(m=>{
    const p=propuestas.get(Number(m.id)),estado=banEstado(m,p);
    const aviso=m.aviso_factura;

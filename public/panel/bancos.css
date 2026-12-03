@@ -21,3 +21,30 @@
 .ban-fecha-alerta { color:var(--danger);font-weight:650; }
 #banProgreso { display:block;width:min(100%,36rem);margin-block:6px;accent-color:var(--brand); }
 .ban-deshacer { position:fixed;inset:auto 16px 16px auto;z-index:9999;display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--surface);border:1px solid var(--border2);border-radius:12px;box-shadow:var(--sh-md); }
+
+.ban-cabecera{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.ban-panel-control{display:grid;gap:12px}
+.ban-filtros-principales{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(9rem,1.3fr) minmax(10rem,1fr) minmax(12rem,1.4fr);gap:12px;align-items:end}
+.ban-filtros-principales>label,.ban-filtros-principales .ban-periodo label{min-width:0}
+.ban-filtros-principales .ban-periodo{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:8px}
+.ban-filtros-principales input[type=search]{width:100%;min-width:0}
+.ban-estado-linea{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;font-size:.88rem}
+.ban-estado-linea span{color:var(--ink2)}
+.ban-filas-total{margin:.4rem 0 0;font-size:.82rem}
+.ban-alerta-extracto{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;color:var(--danger);padding:.5rem .75rem;border-inline-start:3px solid var(--danger);background:var(--danger-soft);border-radius:4px}
+#banCobertura:empty{display:none}
+.ban-accesos{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;border-top:1px solid var(--border);padding-top:10px}
+.ban-desplegable{min-width:0}
+.ban-desplegable[open]{grid-column:1/-1}
+.ban-desplegable>summary{cursor:pointer;padding:7px 4px;color:var(--ink);font-weight:600}
+.ban-desplegable[open]>summary{margin-bottom:8px}
+.ban-desplegable-cuerpo{padding:.75rem 0 0;border-top:1px solid var(--border)}
+.ban-desplegable-cuerpo section{margin-bottom:.75rem}
+.ban-desplegable-cuerpo h3{margin:.4rem 0 .75rem}
+.ban-contador{margin-inline-start:.35rem;background:var(--surface2);color:var(--ink2);border-radius:999px;padding:.2em .65em;font-size:.8rem}
+.ban-filtros-secundarios label{display:flex;align-items:center;flex-direction:row}
+.ban-listado{padding-top:.45rem}
+.ban-listado .ban-scroll td .pill.warn{background:var(--surface2);color:var(--ink2);border-color:transparent}
+.ban-enlace{color:var(--brand);text-underline-offset:.18em}
+@media(max-width:1100px){.ban-filtros-principales{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.ban-cabecera{align-items:center}.ban-filtros-principales,.ban-accesos{grid-template-columns:minmax(0,1fr)}}
