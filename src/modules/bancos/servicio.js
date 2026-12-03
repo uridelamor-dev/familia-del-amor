@@ -11,6 +11,7 @@ import {canonizarLocal} from '../facturas/local-canonico.js';
 import {periodoPago} from '../facturas/pago-empresa.js';
 import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 
+import {FACTURAS_PENDIENTES_SCHEMA,tiposFacturaPendiente,tipoFacturaPendiente} from './facturas-pendientes.js';
 import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto} from './cobertura.js';
 export const BANCOS_SCHEMA=`
 CREATE TABLE IF NOT EXISTS banco_cuentas(id SERIAL PRIMARY KEY,nombre TEXT NOT NULL,empresa TEXT NOT NULL,banco TEXT NOT NULL,ultimos4 TEXT NOT NULL,moneda TEXT NOT NULL DEFAULT 'EUR',mapa JSONB,creado_por TEXT,creado_en TIMESTAMPTZ DEFAULT now(),UNIQUE(empresa,banco,ultimos4));
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS banco_recordatorios(mes TEXT PRIMARY KEY,estado TEXT 
 CREATE TABLE IF NOT EXISTS banco_config(id INTEGER PRIMARY KEY CHECK(id=1),primer_mes TEXT NOT NULL);
 INSERT INTO banco_config(id,primer_mes) SELECT 1,to_char(date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')+CASE WHEN extract(day FROM now() AT TIME ZONE 'Europe/Madrid')=1 THEN interval '0 months' ELSE interval '1 month' END,'YYYY-MM') ON CONFLICT DO NOTHING;
 ${CLASIFICACION_SCHEMA}
+${FACTURAS_PENDIENTES_SCHEMA}
 ${REGLAS_CONCILIACION_SCHEMA}
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS fecha_valor DATE;
 ALTER TABLE banco_importaciones ADD COLUMN IF NOT EXISTS formato TEXT;
@@ -113,7 +115,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
  const wrap=fn=>async(req,res)=>{try{res.json({ok:true,...await fn(req)});}catch(e){if(e.code==='40001'||e.code==='23505')return res.status(409).json({ok:false,error:'Los datos cambiaron. Actualiza y vuelve a comprobar las coincidencias.'});if(e.code==='P3001')return res.status(409).json({ok:false,error:e.message});console.error('[Bancos]',e.message);res.status(e.status||500).json({ok:false,error:e.status?e.message:'No se pudo completar la operación. No repitas sin actualizar el panel.'});}};
  const ruta='/api/bancos';
  const titularesGrupo=async db=>(await db.query('SELECT empresa FROM banco_cuentas UNION SELECT empresa FROM facturas_locales WHERE empresa IS NOT NULL')).rows.map(r=>r.empresa);
- app.get(ruta,permiso,wrap(async()=>({cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
+ app.get(ruta,permiso,wrap(async()=>({cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
  app.get(ruta+'/estado',permiso,wrap(async req=>{
   const mes=req.query.mes;
   if(!mesValido(mes))throw error('Selecciona un mes válido.');
@@ -242,14 +244,58 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   await c.query("UPDATE banco_importaciones SET estado='anulada',completo=false WHERE id=$1",[imp.id]);
   await auditar(c,'anular_importacion',imp.id,req.user.username);return {};
  })));
+ app.get(ruta+'/facturas-por-reclamar',permiso,wrap(async req=>{
+  const mes=req.query.mes,cuenta=req.query.cuenta?entero(req.query.cuenta):null;
+  if(!mesValido(mes)||req.query.cuenta&&!cuenta)throw error('Selecciona un mes y una cuenta válidos.');
+  const {rows}=await pool.query(`SELECT r.*,m.cuenta_id,m.fecha::text AS fecha,m.importe,c.empresa,c.banco,c.ultimos4
+   FROM banco_facturas_pendientes r JOIN banco_movimientos m ON m.id=r.movimiento_id
+   JOIN banco_cuentas c ON c.id=m.cuenta_id
+   WHERE r.periodo<=$1 AND ($2::integer IS NULL OR m.cuenta_id=$2) AND r.estado IN ('pendiente','reclamada')
+    AND NOT m.anulado AND m.traspaso_con IS NULL AND ${noConciliado('m')}
+   ORDER BY r.periodo,m.fecha,m.id`,[mes,cuenta]);
+  return {data:rows};
+ }));
+ app.post(ruta+'/factura-por-reclamar',permiso,wrap(req=>transaccion(pool,async c=>{
+  const id=entero(req.body?.id),estado=req.body?.estado;
+  if(!id||!['pendiente','reclamada','recibida','retirada'].includes(estado))throw error('Indica el movimiento y el estado de la factura.');
+  const m=(await c.query(`SELECT m.*,cuenta.empresa FROM banco_movimientos m JOIN banco_cuentas cuenta ON cuenta.id=m.cuenta_id
+   WHERE m.id=$1 AND NOT m.anulado AND m.importe<0 FOR UPDATE OF m`,[id])).rows[0];
+  if(!m)throw error('Cargo no encontrado.',404);
+  if(m.traspaso_con||!(await c.query(`SELECT 1 FROM banco_movimientos m WHERE m.id=$1 AND ${noConciliado('m')}`,[id])).rows.length)
+   throw error('El cargo ya está vinculado.',409);
+  const categoria=sugerenciaMovimiento(m)?.categoria||m.categoria;
+  if(referenciaTpv(m)||estadoPropuestaNomina(m)||entreEmpresasDocumentadas.has(id)||
+     ['Nómina',gastos[0],gastos[2],gastos[3],gastos[4],gastos[5],'Transferencia entre cuentas',traspaso].includes(categoria)||
+     (await estadoNominas?.([m],req.user))?.has(String(id)))throw error('Este cargo no corresponde a una factura de proveedor.');
+  if(estado==='retirada'){
+   await c.query("UPDATE banco_facturas_pendientes SET estado='retirada',actualizado_en=now() WHERE movimiento_id=$1",[id]);
+   await auditar(c,'retirar_aviso_factura',id,req.user.username);
+   return {};
+  }
+  const proveedor=String(req.body.proveedor||'').trim(),tipo=req.body.tipo,periodo=req.body.periodo;
+  const local=req.body.local?canonizarLocal(req.body.local):null;
+  if(!proveedor||proveedor.length>150||!tiposFacturaPendiente.includes(tipo)||!mesValido(periodo))
+   throw error('Indica el proveedor, el tipo de gasto y el mes de la factura.');
+  if(req.body.local&&(!local||!(await c.query(`SELECT 1 FROM facturas_locales
+   WHERE empresa=$1 AND COALESCE(NULLIF(local_contable,''),local)=$2`,[m.empresa,local])).rows.length))
+   throw error('Elige un local de este titular o deja el local sin asignar.');
+  await c.query(`INSERT INTO banco_facturas_pendientes (movimiento_id,proveedor,tipo,periodo,local,estado)
+   VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(movimiento_id) DO UPDATE SET proveedor=excluded.proveedor,
+    tipo=excluded.tipo,periodo=excluded.periodo,local=excluded.local,estado=excluded.estado,actualizado_en=now()`,
+   [id,proveedor,tipo,periodo,local,estado]);
+  await auditar(c,'seguimiento_factura',id,req.user.username,{proveedor,tipo,periodo,local,estado});
+  return {};
+ })));
  app.get(ruta+'/movimientos',permiso,wrap(async req=>{
   const cuenta=entero(req.query.cuenta),mes=req.query.mes;if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
   const desde=mes+'-01',params=[cuenta,desde];
   const data=(await pool.query(`SELECT m.*,m.fecha::text AS fecha,c.empresa,x.factura_id,x.facturas_ids,grupo.principal_id AS resumen_id,
     auto.id AS automatico_id, auto.regla AS regla_automatica,
+    CASE WHEN aviso.movimiento_id IS NOT NULL AND aviso.estado<>'retirada' THEN to_jsonb(aviso) END AS aviso_factura,
     COALESCE(p.cantidad,0)>0 AS coincidencia_exacta,COALESCE(p.cantidad,0) AS coincidencias,p.propuesta AS propuesta_clara
     FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
     LEFT JOIN banco_cargos_resumen grupo ON grupo.movimiento_id=m.id
+    LEFT JOIN banco_facturas_pendientes aviso ON aviso.movimiento_id=m.id
     LEFT JOIN LATERAL (SELECT MIN(b.factura_id) AS factura_id, array_agg(b.factura_id ORDER BY b.factura_id) AS facturas_ids
       FROM banco_conciliaciones b WHERE b.movimiento_id=COALESCE(grupo.principal_id,m.id)) x ON TRUE
     ${candidatosPorCargo}
@@ -318,7 +364,9 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
      m.sugerencia.local=localesNomina.get(JSON.stringify([m.empresa,nomina.nombre]))||null;
      m.sugerencia.periodo=nomina.periodo;
     }
-    m.fijo=!m.factura_id&&!m.traspaso_con?proveedorFijo(m):null;
+    const fijo=proveedorFijo(m);
+    m.fijo=!m.factura_id&&!m.traspaso_con?fijo:null;
+    if(fijo)m.tipo_suministro=tipoFacturaPendiente(fijo);
     if(m.fijo)m.tipo_fijo=tipoFijo(m.fijo);
     if(m.traspaso_con)m.pareja=vinculados.get(String(m.traspaso_con))||null;
     if(posiblesTraspasos.has(String(m.id))){

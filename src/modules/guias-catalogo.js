@@ -82,7 +82,7 @@ const contabilidad=guia('contabilidad','Contabilidad',[
     ['Selección de empresa y periodo','Libro fiscal y exportación'], 'Cuadra base más IVA con el total impreso y conserva el motivo de redondeos.'),
   cap('bancos','Bancos · Extractos y conciliación','bancos','Contabilidad → Bancos',
     ['Mira Estado de conciliación y elige titular, cuenta y mes.','Si falta cobertura, sube el extracto y comprueba cuenta, periodo y resumen antes de importar.','Revisa las propuestas. Comprueba proveedor, importe exacto y factura anterior al pago. Si dudas, deja el cargo pendiente.'],
-    ['Alta confianza y revisión en bloque','Descartar','Buscar factura o clasificar según el movimiento','Traspaso con pareja única y clasificación por periodo y local'],
+    ['Alta confianza y revisión en bloque','Descartar','Buscar factura o clasificar según el movimiento','Traspaso con pareja única y clasificación por periodo y local','Buscar movimientos por concepto, proveedor, referencia o tipo de gasto','Factura pendiente: indica tipo, proveedor y mes. El aviso aparece en Compras → Seguimiento y puede marcarse como reclamada o recibida desde el cargo'],
     'Vuelve a la cuenta y mes. Comprueba cobertura, grupo, contadores y estado del movimiento.',
     '| Grupo | Qué revisar |\n| --- | --- |\n| Alta confianza | Proveedor, titular, fecha e importe |\n| TPV | Local, liquidación, abono o comisión |\n| Entre empresas | Pasa el caso a Dirección |\n| Nóminas, TGSS, AEAT y efectivo | Periodo y evidencia antes de confirmar |\n\nNOTA: No marques «Ninguna factura corresponde» si quedan dudas.',{legado:'bancos'}),
   cap('proveedores','Proveedores','proveedores','Contabilidad → Proveedores',

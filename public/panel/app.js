@@ -12035,6 +12035,23 @@ function filaIncidencia(i, accion = true) {
     </div>${accion?`<button class="btn sm" data-act="fac-gestionar-incidencia" data-id="${i.id}">Comprobar abono</button>`:""}</div>`;
 }
 
+async function pintarFacturasPorReclamar(caja,mes){
+  try{
+    const r=await apiRaw('/api/bancos/facturas-por-reclamar?'+new URLSearchParams({mes}));
+    if(!caja.isConnected)return;
+    const ambito=contAmbitoQS().get('locales')?.split(',')||[];
+    const filas=r.data.filter(f=>!ambito.length||ambito.includes(f.local));
+    caja.innerHTML=`<h3>Facturas pendientes de reclamar · ${num(filas.filter(f=>f.estado==='pendiente').length)}</h3>
+      <p class="mut">Cargos con factura pendiente hasta el mes seleccionado.</p>${filas.map(f=>{
+      const enlace='#bancos/revisar?'+new URLSearchParams({cuenta:f.cuenta_id,mes:f.fecha.slice(0,7),movimiento:f.movimiento_id});
+      return `<div class="row"><div class="grow"><b>${esc(f.proveedor)} · ${esc(f.tipo==='Electricidad'?'Electricidad (luz)':f.tipo)}</b>
+       <div class="t2">${esc(f.empresa)} · ${esc(f.local?nombreCortoLocal(f.local):'Sin local asignado')} · ${esc(fechaMesLargo(f.periodo))}</div>
+       <div class="t2">${esc(f.banco)} •••• ${esc(f.ultimos4)} · ${esc(fechaCorta(f.fecha))} · ${banEuro(f.importe)}</div></div>
+       <span class="pill ${f.estado==='reclamada'?'ok':'warn'}">${f.estado==='reclamada'?'Ya reclamada':'Por reclamar'}</span>
+       <a class="btn sm" href="${esc(enlace)}">Ver cargo</a></div>`;
+    }).join('')||'<p class="mut">Sin cargos con aviso de factura en este ámbito.</p>'}`;
+  }catch(e){if(caja.isConnected)caja.textContent=e.message;}
+}
 async function loadSeguimientoCompras() {
   const view = document.getElementById("view");
   view.innerHTML = facHeader()+`<label>Mes <input id="seguimientoMes" type="month" value="${esc(SEGUIMIENTO_MES||todayStr().slice(0,7))}"></label><div id="seguimientoRes"><p class="mut">Cargando seguimiento…</p></div>`;
@@ -12064,7 +12081,7 @@ async function loadSeguimientoCompras() {
       <div class="row"><div class="grow"><b>Comercial Blanenca Prolac · borrador #4002</b><p>NIF B17576356, La Tapa Ibérica, base 354,13 €, IVA 35,41 € y total 389,54 €. Cita los albaranes 805262, 805637, 805945 y 806243. Queda revisar las líneas y decidir los vínculos.</p></div>
       <button class="btn sm" data-act="fac-recepcion-original" data-id="4002">Ver original</button></div>
       </section>`:'';
-    caja.innerHTML = `<div id="banAutomaticosSeguimiento"></div>${paraDireccion}<section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
+    caja.innerHTML = `<div id="banAutomaticosSeguimiento"></div>${puedeVer("bancos")?'<section class="card" id="banFacturasReclamar"><p class="mut">Consultando avisos de facturas…</p></section>':""}${paraDireccion}<section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
       ${recurrentesHtml(j.recurrentes)}</section>
       <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
       ${j.incidencias.map(i=>filaIncidencia(i)).join("")||'<p class="mut">Sin incidencias de entrega.</p>'}</section>
@@ -12080,6 +12097,8 @@ async function loadSeguimientoCompras() {
           const partidas = repercusiones.filter(r=>r.empresa===empresa);
           return partidas.length?`<h4>${esc(empresa)} · ${eur2(partidas.reduce((n,r)=>n+r.centimos,0)/100)}</h4>${partidas.map(r=>`<div class="row"><div class="grow">${esc(r.proveedor)} · ${esc(r.numero||"#"+r.compra_id)} · ${num(r.puntos/100)} %</div><b>${eur2(r.centimos/100)}</b><button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${r.compra_id}">Ver compra</button></div>`).join("")}`:"";
         }).join("") || '<p class="mut">Sin compras a repercutir este mes.</p>'}</section>`:""}`;
+    const avisosFactura=caja.querySelector("#banFacturasReclamar");
+    if(avisosFactura)pintarFacturasPorReclamar(avisosFactura,j.mes);
     if(caja.querySelector("#banAutomaticosSeguimiento"))banAutomaticosSeguimiento(caja.querySelector("#banAutomaticosSeguimiento"));
     caja.querySelector("[data-abrir-cierre]").onclick=()=>abrirCierreCompras(j);
     caja.querySelector("[data-nuevo-recurrente]").onclick=()=>editarRecurrente(j);
