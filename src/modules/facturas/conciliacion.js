@@ -51,21 +51,21 @@ export function buscarCombinacion(albaranes, objetivoCent, { maxCombinacion = 6,
   // tríos… y se para en cuanto uno cuadra. Así se prefiere siempre la explicación más simple:
   // una factura que cuadra con dos albaranes es más creíble que otra que cuadra con seis, y
   // buscando «la primera que sume» salía la de seis solo por el orden en que se recorrían.
-  const buscarTam = (tam, desde, elegidos, suma) => {
+  const buscarTam = (tam, desde, elegidos, suma, margenTam) => {
     if (vistas++ > TOPE_VISITAS) { acotado = true; return false; }
     if (elegidos.length === tam) {
       const dif = Math.abs(suma - objetivoCent);
-      if (dif <= tolerancia) {
+      if (dif <= margenTam) {
         const cand = { indices: [...elegidos], suma, dif, exacta: dif === 0 };
         if (!mejor || cand.dif < mejor.dif) mejor = cand;
         return cand.exacta;
       }
       return false;
     }
-    if (suma > objetivoCent + tolerancia) return false;   // los importes son positivos: ya se pasó
+    if (suma > objetivoCent + margenTam) return false;   // los importes son positivos: ya se pasó
     for (let k = desde; k < items.length; k++) {
       elegidos.push(items[k].i);
-      const ok = buscarTam(tam, k + 1, elegidos, suma + items[k].c);
+      const ok = buscarTam(tam, k + 1, elegidos, suma + items[k].c, margenTam);
       elegidos.pop();
       if (ok) return true;
     }
@@ -73,7 +73,7 @@ export function buscarCombinacion(albaranes, objetivoCent, { maxCombinacion = 6,
   };
 
   for (let tam = 1; tam <= Math.min(maxCombinacion, items.length); tam++) {
-    if (buscarTam(tam, 0, [], 0)) break;
+    if (buscarTam(tam, 0, [], 0, typeof tolerancia === "function" ? tolerancia(tam) : tolerancia)) break;
     if (acotado) break;
   }
   return mejor ? { ...mejor, acotado } : { indices: [], acotado };
@@ -120,13 +120,13 @@ export function cotejarReferencias(factura, albaranes, descartados = null) {
   return { referencias, coincidencias, faltantes, ambiguas, noDisponibles };
 }
 
-export function propuestasParaAlbaranes(facturas, albaranes, descartadosDeFactura) {
+export function propuestasParaAlbaranes(facturas, albaranes, descartadosDeFactura, proponer = (f, filas, descartados) => proponerConciliacion(f, filas, {descartados})) {
   const porAlbaran=new Map();
   for(const f of facturas){
-    if((f.tipo||'factura')!=='factura'||f.sin_albaran_por||!(Number(f.total)>0))continue;
+    if((f.tipo||'factura')!=='factura'||f.sin_albaran_por||!Number(f.total))continue;
     const descartados=descartadosDeFactura(f.id);
-    const propuesta=proponerConciliacion(f,albaranes,{descartados});
-    const referencia=Boolean(propuesta.referencias);
+    const propuesta=proponer(f,albaranes,descartados);
+    const referencia=Boolean(propuesta.referencias?.length&&!propuesta.porBases);
     const fuerza=referencia?2:propuesta.estado==='cuadra'?1:0;
     // Una coincidencia de importe no basta para completar una factura que ya tiene vínculos.
     if(f.conciliado_con&&!referencia)continue;
@@ -135,7 +135,7 @@ export function propuestasParaAlbaranes(facturas, albaranes, descartadosDeFactur
       const posibles=porAlbaran.get(a.id)||[];
       posibles.push({id:f.id,numero:f.numero_factura,fecha:f.fecha,total:f.total,
         fuerza,motivo:referencia?`La factura cita el albarán ${a.numero_factura}`:
-          fuerza?'Mismo proveedor, titular y local · fecha compatible e importe coincidente':
+          fuerza?'Mismo proveedor, titular, local y periodo · suma de bases coincidente':
             'Mismo proveedor, titular y local · fecha compatible. Comprueba los importes y el original.'});
       porAlbaran.set(a.id,posibles);
     }

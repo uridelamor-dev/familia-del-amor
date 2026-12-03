@@ -12,7 +12,7 @@ const titularContado = new Set(["pilar ayllon torres", "mateu del amor salinas"]
 
 export function esCompraDirecta(factura, propuesta, categorias) {
   if (factura.tipo === "ticket") return true;
-  return num(factura.total) > 0 && propuesta.estado === "sin-albaranes" && !propuesta.referencias
+  return num(factura.total) > 0 && propuesta.estado === "sin-albaranes" && !propuesta.referencias?.length
     && !seLeenLineas(categorias);
 }
 

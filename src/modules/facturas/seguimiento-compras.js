@@ -1,8 +1,7 @@
 import { claveProveedor } from "./categorias.js";
 import { normNif, nifValido, esNifPropio } from "./emisor.js";
 import { claveProducto } from "./lineas.js";
-import { periodoPago, reglaPagoEnLista } from "./pago-empresa.js";
-import { calcularVencimiento } from "./vencimiento.js";
+import { periodoPago } from "./pago-empresa.js";
 
 export const SEGUIMIENTO_COMPRAS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS facturas_recurrentes (
@@ -71,30 +70,9 @@ export function previsionesRecurrentes(plantillas, documentos, mes, hoy) {
   });
 }
 
-export function preverAlbaranesSinFactura(documentos, mes, reglas=[]) {
-  if (mes<"2026-11") return {entregas:[],porComprobar:0};
-  const activos = documentos.filter(f=>!f.reservada && !["duda","duplicado"].includes(f.dup_estado));
-  const facturas = activos.filter(f=>(f.tipo||"factura")==="factura" && Number(f.total)>0 && periodoPago(f).mes===mes);
-  const clave = f=>JSON.stringify([f.empresa,f.local,nifProveedor(f.nif)||claveProveedor(f.proveedor)]);
-  const facturados = new Set(facturas.map(clave));
-  const previsto = new Map();
-  let porComprobar = 0;
-  for (const f of activos) {
-    if (f.tipo!=="albaran" || !String(f.fecha||"").startsWith(mes+"-") || f.conciliado_con ||
-        Number(f.pagado) || f.albaran_pago_directo || !(Number(f.total)>0)) continue;
-    if (!/^del amor uriel(?: s ?l ?u?)?$/.test(normal(f.empresa))) continue;
-    const regla = reglaPagoEnLista(reglas,f.proveedor,f.empresa);
-    if (regla?.modo!=="mensual") continue;
-    const k = clave(f);
-    if (facturados.has(k)) { porComprobar++; continue; }
-    const {vencimiento:fecha}=calcularVencimiento({fecha:mes+"-15",condiciones:regla});
-    if (!fecha) continue;
-    const grupo=previsto.get(k)||{empresa:f.empresa,local:f.local,proveedor:f.proveedor,mes,fecha,centimos:0,albaranes:[]};
-    grupo.centimos+=Math.round(Number(f.total)*100);
-    grupo.albaranes.push({id:f.id,numero:f.numero_factura});
-    previsto.set(k,grupo);
-  }
-  return {entregas:[...previsto.values()].sort((a,b)=>a.fecha.localeCompare(b.fecha)),porComprobar};
+export function albaranesPorCotejar(documentos, mes) {
+  return documentos.filter(f=>f.tipo==='albaran' && !f.reservada && !['duda','duplicado'].includes(f.dup_estado)
+    && String(f.fecha||'').startsWith(mes+'-') && !f.conciliado_con && !f.albaran_pago_directo && !Number(f.pagado)).length;
 }
 
 export function alertasEntrega(documentos, hoy) {

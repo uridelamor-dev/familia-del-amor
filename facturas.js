@@ -564,7 +564,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   if (tituloFacturaCombinado(r.valor.titulo_documento)) r.valor.tipo = 'factura';
   const menciones = Array.isArray(r.valor.referencias_albaran_literales) ? r.valor.referencias_albaran_literales : [];
   r.valor.referencias_albaranes = r.valor.tipo === "factura"
-    ? referenciasAlbaranValidas([...referenciasPdf, ...menciones.filter(v => typeof v === "string").flatMap(leerReferenciasAlbaran)])
+    ? referenciasAlbaranValidas([...referenciasPdf, ...leerReferenciasAlbaran(r.valor.concepto), ...(r.valor.lineas || []).flatMap(l => leerReferenciasAlbaran(l.descripcion)), ...menciones.filter(v => typeof v === "string").flatMap(leerReferenciasAlbaran)])
     : [];
   return r.valor;
 }
@@ -974,7 +974,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     console.error(`[Facturas] Proyección a Sheet falló (queda pendiente de reintento): ${e.message}`);
   }
 
-  return { datos, empresa, driveUrl: driveFile.url, sheetUrl, sheetId };
+  return { datos, empresa, driveUrl: driveFile.url, sheetUrl, sheetId, facturaId };
   }); // withHashLock
 }
 
@@ -1419,7 +1419,7 @@ export async function asignarFacturaPendiente({ pendiente, local, reparto = null
     console.error(`[Facturas] Proyección a Sheet (asignar) falló, queda pendiente de reintento: ${e.message}`);
   }
 
-  return { driveUrl, sheetUrl, sheetId };
+  return { driveUrl, sheetUrl, sheetId, facturaId };
 }
 
 // ── Cola de reintentos: reproyecta a Sheets las facturas con sheet_synced=0 ──────────────

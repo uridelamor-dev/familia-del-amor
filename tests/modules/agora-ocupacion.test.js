@@ -32,6 +32,18 @@ test('Ágora: saldo desconocido, saldo cero y respuesta vacía son estados disti
  assert.equal(resumirOcupacion({Otro:[]},null),null);
 });
 
+test('Girona: un ticket abierto de rectificación resta del total igual que en My Ágora',()=>{
+ const importes=[-10.40,23.60,15.40,12.70,5.70,7.00,37.00];
+ const abiertos=importes.map((importe,i)=>ticket('G'+i,2,'Barra '+i,importe));
+ const datos=resumirOcupacion(abiertos,{SaleCenters: [{Id:2,Name:'Barra',
+  SaleLocations:abiertos.map(t=>({Name:t.SaleCenter.Location}))}]});
+ assert.equal(datos.ocupadas,7);
+ assert.equal(datos.tickets[0].pendienteCentimos,-1040);
+ assert.equal(datos.pendienteCentimos,9100);
+ assert.equal(datos.ticketsSinSaldo,0);
+ assert.equal(resumirOcupacion([ticket('X',2,'B1',-10.4,[{Amount:-1}])],maestro).pendienteCentimos,null);
+});
+
 test('Ágora: lectura acotada al local, caché breve y cobertura real',async()=>{
  let ts=100000;
  const consultas=[];

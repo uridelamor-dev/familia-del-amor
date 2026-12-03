@@ -15,11 +15,17 @@ export function referenciasAlbaranValidas(valores) {
 export function leerReferenciasAlbaran(texto) {
   const normalizado = String(texto ?? "").normalize("NFD").replace(/\p{M}/gu, "");
   const patron = /\balbara(?:n)?\b(?:[ \t]+[:#]?[ \t]*|[:#][ \t]*)(?:(?:n[.º°][ \t]*|num(?:ero)?\.?[ \t]+)[:#]?[ \t]*)?([A-Z0-9]+(?:[ \t]*[./‐‑‒–—-][ \t]*[A-Z0-9]+)*)/gi;
-  return referenciasAlbaranValidas([...normalizado.matchAll(patron)].map(m => m[1]));
+  const formatos = /(?<![A-Z0-9])(?:CV\d{3}\/\d{5,}|\d{4}-AL-\d{3,}|VE\d{2}\/\d{3,})(?![A-Z0-9])/gi;
+  const ddi = /\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\s*\/\s*(\d{8,12})(?=\s*\/)/g;
+  return referenciasAlbaranValidas([
+    ...[...normalizado.matchAll(patron)].map(m => m[1]),
+    ...[...normalizado.matchAll(formatos)].map(m => m[0]),
+    ...[...normalizado.matchAll(ddi)].map(m => m[1]),
+  ]);
 }
 
 export function referenciasParaCotejo(factura) {
-  const valores=referenciasAlbaranValidas(factura.referencias_albaranes ?? leerReferenciasAlbaran(factura.concepto));
+  const valores=referenciasAlbaranValidas(factura.referencias_albaranes?.length ? factura.referencias_albaranes : leerReferenciasAlbaran(factura.concepto));
   // El OCR puede pegar una etiqueta de la columna contigua al número.
   return referenciasAlbaranValidas(valores
     .filter(v=>!/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?:CANTIDAD|QUANTITAT)$/.test(v))

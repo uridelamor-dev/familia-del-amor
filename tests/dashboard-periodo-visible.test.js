@@ -65,10 +65,11 @@ test('Locales ahora distingue token pendiente, última lectura y cero en directo
 
 test('Girona conserva su ocupación y distingue el subtotal parcial del total general',()=>{
  const html=renderAhora({cobertura:{ocupacion:1,saldo:0,total:1},ocupadas:2,pendienteCentimos:null,porLocal:[
-  {local:'Girona',disponible:true,capacidad:111,ocupadas:2,pendienteCentimos:null,saldoVerificadoCentimos:5310,
+  {local:'La Tapeta - Girona',disponible:true,capacidad:111,ocupadas:2,pendienteCentimos:null,saldoVerificadoCentimos:5310,
    ticketsSinSaldo:1,zonas:{mesas:{ocupadas:2,total:111},barra:{},otras:{}},tickets:[]},
  ]});
  assert.match(html,/Girona[^]*?1 ticket sin saldo verificado[^]*?2 \/ 111[^]*?53\.10 <small>parcial<\/small>/);
+ assert.match(html, /occupancy\?company=La%20tapeta%20girona/);
  assert.match(html,/—<\/strong><span>Pendiente de cobrar/);
 });
 

@@ -1416,9 +1416,11 @@ function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) 
       <b>${saldo(ticket.pendienteCentimos)}</b></li>`).join('')}</ul>` : '<p>Sin tickets abiertos.</p>';
     const resumenZonas = zonas.filter(([z])=>local.zonas[z].ocupadas || local.zonas[z].total)
       .map(([z,etiqueta])=>`${etiqueta} ${num(local.zonas[z].ocupadas)}${local.zonas[z].total==null?'':` de ${num(local.zonas[z].total)}`}`).join(' · ');
+    const verificarGirona = local.local === 'La Tapeta - Girona' && local.pendienteCentimos == null
+      ? '<a href="https://my.agorapos.com/#/occupancy?company=La%20tapeta%20girona" target="_blank" rel="noopener">Ver total de Girona en My Ágora</a>' : '';
     return `<details class="${clase}" data-ahora-local="${esc(local.local)}" ${abiertos.has(local.local)?'open':''}>
       <summary class="dash-live-row">${resumen}</summary>
-      <div class="dash-live-detail">${resumenZonas?`<p>${resumenZonas}</p>`:''}${resumenCentros}${detalle}</div></details>`;
+      <div class="dash-live-detail">${resumenZonas?`<p>${resumenZonas}</p>`:''}${resumenCentros}${detalle}${verificarGirona}</div></details>`;
   }).join('');
   const ocupacionHora = hora(datos?.actualizado);
   const ventasHora = diario?.actual ? hora(diario.actualizado) : '';
@@ -1510,18 +1512,18 @@ function renderDashboard(d) {
   const fechasCompras = compras
     ? esc(fechaCorta(compras.from))+' – '+esc(fechaCorta(compras.to))
     : DASH_GASTOS_ESTADO==='error'?'No se pudieron cargar las compras.':'Consultando compras…';
-  const gasto = `<section class="card dash-spend-panel"><div class="ch"><div><h3>Compras por fecha de entrega</h3>
+  const gasto = `<section class="card dash-spend-panel"><div class="ch"><div><h3>Compras registradas</h3>
     <strong class="dash-spend-total tnum">${entregas?eur2(entregas.total):'—'}</strong></div><span class="mut">${fechasCompras}</span></div>
     ${dashCategoriasEntrega(entregas?.porCategoria)}
     <details class="dash-buy-detail" data-dash-detail="compras"><summary>Facturas y albaranes pendientes</summary>
-    <p class="mut">Importes con IVA. Los albaranes cuentan por fecha de entrega. Los tickets y la parte de las facturas sin entrega vinculada cuentan por fecha de emisión.${entregas?.sinImporte?' · '+num(entregas.sinImporte)+' documentos sin importe registrado':''}</p>
+    <p class="mut">Facturas y tickets con IVA por fecha de emisión.${entregas?.sinImporte?' · '+num(entregas.sinImporte)+' documentos sin importe registrado':''}</p>
     ${entregas?.porLocal.length?`<h4>Gasto por local</h4>${dashDesgloseLocales(entregas.porLocal,eur2)}`:''}
     <h4>Facturas y tickets registrados</h4><div class="big tnum">${compras?eur2(compras.total):'—'}</div>
     ${compras?.porLocal.length?dashDesgloseLocales(compras.porLocal,eur2):''}
     ${notaGasto ? `<p class="mut">${esc(notaGasto)}.</p>` : ''}
     <h4>Albaranes pendientes de facturar</h4><div class="big tnum">${pendientes?eur2(pendientes.total):'—'}</div>
     ${pendientes?.porLocal.length?dashDesgloseLocales(pendientes.porLocal,eur2):''}
-    ${pendientes?`<p class="mut">${num(pendientes.cantidad)} sin factura vinculada${pendientes.sinImporte?' · '+num(pendientes.sinImporte)+' sin importe registrado':''}. Las entregas ya facturadas se excluyen cuando se vinculan en Conciliaciones.</p>`:''}
+    ${pendientes?`<p class="mut">${num(pendientes.cantidad)} sin factura vinculada${pendientes.sinImporte?' · '+num(pendientes.sinImporte)+' sin importe registrado':''}. Este importe se muestra aparte del gasto.</p>`:''}
     </details></section>`;
 
   // ── Estado por establecimiento (radar real) ──
@@ -10633,6 +10635,97 @@ async function facAbrirFacturaVinculada(id) {
     if (CURRENT === "facturas" && FACTAB === "albaranes") facFicha(id, f);
   } catch (e) { toast(e.message); }
 }
+async function facAbrirDocumento(id, anterior) {
+  try {
+    const {data} = await apiRaw('/api/facturas/documento/' + id);
+    anterior?.remove();
+    facFicha(id,data);
+  } catch(e) { toast(e.message); }
+}
+
+async function facEditarAlbaranes(ov, f) {
+  const panel = ov.querySelector('[data-fic-albaranes]');
+  if (!panel) return;
+  try {
+    const data = await apiRaw('/api/facturas/' + f.id + '/albaranes-vinculos');
+    if (!ov.isConnected) return;
+    const nombre = d => `${d.numero_factura || '#' + d.id} · ${fechaCorta(d.fecha) || 'Sin fecha'} · ${d.proveedor || 'Sin proveedor'}`;
+    if(data.esAlbaran)panel.closest('details').querySelector('h3').textContent=data.factura?'Factura vinculada':'Vincular a una factura';
+    const anteriores = data.ligados.map(d=>d.id);
+    const docs = [...data.ligados,...data.disponibles];
+    const seleccion = new Set(anteriores);
+    const guardar = async (boton, id, body)=>{
+      if (!boton || boton.disabled) return;
+      boton.disabled = true;
+      try {
+        await apiSend('POST', '/api/facturas/' + id + '/conciliar', body);
+        toast('Vínculos guardados.');
+        await facEditarAlbaranes(ov, f);
+        if (FACTAB === 'conciliar') await refrescarConciliacion();
+        else if (CURRENT === 'facturas') await loadFacturas();
+      } catch(e) { toast(e.message); }
+      finally { boton.disabled = false; }
+    };
+    if (data.esAlbaran && data.factura) {
+      panel.innerHTML = `<button type="button" class="btn sm" data-ver-factura>Ver factura #${data.factura}</button>
+        <button type="button" class="btn sm" data-desvincular>Desvincular</button>`;
+      panel.querySelector('[data-ver-factura]').onclick=()=>facAbrirDocumento(data.factura,ov);
+      const quitar=panel.querySelector('[data-desvincular]');
+      quitar.onclick=async ()=>{
+        if (await confirmModal('¿Desvincular este albarán de su factura?',{ok:'Desvincular'}))
+          await guardar(quitar,data.factura,{albaranes:[],quitar:Number(f.id)});
+      };
+      return;
+    }
+    panel.innerHTML = `<div class="field"><label>Buscar ${data.esAlbaran?'factura':'albarán'}
+      <input type="search" data-buscar-vinculo placeholder="Número, proveedor o fecha"></label></div>
+      <p data-vinculo-suma role="status"></p><div class="rows" data-vinculo-lista style="max-height:250px;overflow:auto"></div>
+      ${data.esAlbaran?'':'<button type="button" class="btn sm primary" data-guardar-vinculo disabled>Guardar vínculos</button>'}`;
+    const buscar=panel.querySelector('[data-buscar-vinculo]');
+    const lista=panel.querySelector('[data-vinculo-lista]');
+    const suma=panel.querySelector('[data-vinculo-suma]');
+    const boton=panel.querySelector('[data-guardar-vinculo]');
+    const normalizar=v=>String(v||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+    const pintarSuma=()=>{
+      if(data.esAlbaran)return;
+      const marcados=docs.filter(d=>seleccion.has(d.id));
+      const valores=marcados.map(d=>concImporte(d.base_imponible));
+      const objetivo=concImporte(data.base);
+      const centimos=valores.reduce((acc,v)=>acc+Math.round((v??0)*100),0);
+      const diferencia=objetivo==null || valores.includes(null) ? null : Math.round(objetivo*100)-centimos;
+      const aviso=diferencia==null?' · faltan bases para comprobar'
+        : Math.abs(diferencia)>5*marcados.length?` · diferencia ${eur2(Math.abs(diferencia)/100)}`:' · cuadra';
+      suma.className=diferencia==null || Math.abs(diferencia)>5*marcados.length?'warn':'';
+      suma.textContent=`Base de la factura: ${concImporteTexto(data.base)} · ${marcados.length} seleccionados${marcados.length ? ` · base de los albaranes: ${eur2(centimos/100)}${aviso}` : ''}`;
+      boton.disabled=seleccion.size===anteriores.length && anteriores.every(id=>seleccion.has(id));
+    };
+    const pintarLista=()=>{
+      const q=normalizar(buscar.value).trim();
+      const visibles=docs.filter(d=>seleccion.has(d.id)||normalizar(nombre(d)+' '+(d.fecha||'')).includes(q));
+      lista.innerHTML=visibles.map(d=>data.esAlbaran
+        ? `<div class="row"><span class="grow">${esc(nombre(d))}</span><button type="button" class="btn sm" data-vincular-a="${d.id}">Vincular</button></div>`
+        : `<label class="row"><input type="checkbox" data-vincular-id="${d.id}" ${seleccion.has(d.id)?'checked':''}>
+           <span class="grow">${esc(nombre(d))}</span><b>${esc(concImporteTexto(d.base_imponible))}</b></label>`
+      ).join('') || '<p class="mut">No hay documentos compatibles con la búsqueda.</p>';
+    };
+    buscar.oninput=pintarLista;
+    lista.onchange=e=>{
+      if(!e.target.matches('[data-vincular-id]'))return;
+      const id=Number(e.target.dataset.vincularId);
+      if(e.target.checked)seleccion.add(id);else seleccion.delete(id);
+      pintarSuma();
+    };
+    lista.onclick=async e=>{
+      const b=e.target.closest('[data-vincular-a]');
+      if(b && await confirmModal('¿Vincular el albarán a esta factura?',{ok:'Vincular'}))
+        await guardar(b,Number(b.dataset.vincularA),{albaranes:[Number(f.id)],agregar:true});
+    };
+    if(boton)boton.onclick=()=>guardar(boton,f.id,{albaranes:[...seleccion],anteriores});
+    pintarLista();
+    pintarSuma();
+  } catch(e) { panel.textContent=e.message; }
+}
+
 function facFicha(id, documento = null) {
   const f = documento || (FAC_LIST || []).find((x) => String(x.id) === String(id)); if (!f) { toast("Factura no encontrada"); return; }
   const fld = (lab, key, type = "text", extra = "") => `<div class="field"><label>${lab}</label><input data-fic="${key}" type="${type}" value="${esc(f[key] == null ? "" : f[key])}" ${extra}></div>`;
@@ -10698,6 +10791,9 @@ function facFicha(id, documento = null) {
         </div>
       </div>
     </div>
+    ${['factura','albaran'].includes(f.tipo || 'factura') ? `<details class="card fold" style="margin:14px 0 0" data-fic-vinculos>
+      <summary><h3>${f.tipo==='albaran'?(f.conciliado_con?'Factura vinculada':'Vincular a una factura'):'Albaranes de esta factura'}</h3></summary>
+      <div data-fic-albaranes><p class="mut">Cargando…</p></div></details>` : ''}
     <details class="card fold" style="margin:14px 0 0" id="ficLineas">
       <summary><h3>Productos y costes leídos</h3><span class="foldr"><span class="pill ${!facResumenDocumental(f) && revisarLineas ? "bad" : ""}" id="ficNLin">${facResumenDocumental(f) ? "Resumen sin productos" : estadoImporte === "Sin valorar" ? estadoImporte : revisarLineas ? "Por revisar" : "Ver detalle"}</span><span class="car">${ic("chev", 16)}</span></span></summary>
       <div id="ficLinCuerpo"><p class="mut" style="margin:0">Cargando…</p></div>
@@ -10720,10 +10816,14 @@ function facFicha(id, documento = null) {
     </div>`);
   ov.querySelector(".modal").classList.add("wide");
 
+  const vinculos = ov.querySelector('[data-fic-vinculos]');
+  vinculos?.addEventListener('toggle',()=>{ if(vinculos.open && !vinculos.dataset.cargado) {
+    vinculos.dataset.cargado='1'; facEditarAlbaranes(ov,f);
+  }});
   ov.querySelector("#ficIncidencia")?.addEventListener("click",()=>facIncidenciaEntrega({compra_id:Number(f.id)},f));
   ov.querySelector("#ficRepercutir")?.addEventListener("click",()=>facRepercutir(Number(f.id)));
   const auditBtn=ov.querySelector('#ficAuditoria');
-  function invalidarConfirmacion(e){auditBtn.disabled=true;auditBtn.textContent='Guarda y vuelve a abrir para confirmar';
+  function invalidarConfirmacion(e){if(e?.target?.closest('[data-fic-vinculos]'))return; auditBtn.disabled=true;auditBtn.textContent='Guarda y vuelve a abrir para confirmar';
     if(e?.target?.closest('[data-fic], [data-iva-editor], #ficConfirmarAvisos, #ficRecordarLocal')){
       const estado=ov.querySelector('#ficGuardarEstado');estado.classList.remove('mal');estado.textContent='Cambios pendientes de guardar. Revisa el original y pulsa «Guardar cambios».';
     }
@@ -12029,13 +12129,9 @@ async function cargarRecurrentesPagos(caja) {
     ]);
     if (!caja.isConnected) return;
     const pendientes = [...actual.recurrentes,...siguiente.recurrentes].filter(f=>f.estado==="estimado").sort((a,b)=>a.fecha.localeCompare(b.fecha));
-    const estimados=[...estimadoAnterior.entregas,...estimadoActual.entregas].sort((a,b)=>a.fecha.localeCompare(b.fecha));
     const porComprobar=estimadoAnterior.porComprobar+estimadoActual.porComprobar;
-    caja.innerHTML = `<details class="card fold" ${estimados.length?"open":""}><summary>Gastos estimados sin factura · ${num(estimados.length)}</summary>
-      <div style="padding:0 16px 12px"><p class="mut">Entregas valoradas pendientes de facturar. La fecha de cargo es estimada.</p>
-      ${estimados.map(g=>`<div class="row"><div class="grow"><b>${esc(g.proveedor)}</b><div class="t2">${esc(nombreCortoLocal(g.local))} · ${esc(fechaCorta(g.fecha))} · ${num(g.albaranes.length)} albaranes</div>
-      ${g.albaranes.map(a=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${a.id}">${esc(a.numero||"#"+a.id)}</button>`).join(" ")}</div><b>${eur2(g.centimos/100)}</b></div>`).join("")||'<p class="mut">Sin entregas valoradas pendientes de facturar en este periodo.</p>'}
-      ${porComprobar?`<p class="mut">${num(porComprobar)} albaranes por cotejar con facturas del mismo mes. Sus importes quedan pendientes de comprobación.</p>`:""}</div></details>
+    caja.innerHTML = `${porComprobar? `<p class="mut">${num(porComprobar)} albaranes pendientes de cotejar ·
+      <button class="linkbtn" data-act="fac-tab" data-tab="albaranes">Ver albaranes</button></p>` : ''}
       <details class="card fold"><summary>Cargos recurrentes estimados · ${num(pendientes.length)}</summary><div style="padding:0 16px 12px">
       ${recurrentesHtml(pendientes)}<button class="btn sm" data-act="fac-tab" data-tab="seguimiento">Gestionar seguimiento</button></div></details>`;
   } catch (e) {
@@ -12480,8 +12576,8 @@ async function loadPagos() {
 // Sin fechas propias: las pone el selector de la barra de arriba, como en el resto de Compras.
 // Antes esta pestaña se abría con «los dos últimos meses» puesto por su cuenta, así que lo de
 // antes no existía y nadie sabía por qué.
-let CONC = { filtro: "parcial" };
-const CONC_FILTROS = [["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["directa", "Sin albarán · directas"], ["abono", "Abonos"], ["", "Todas"]];
+let CONC = { filtro: "parcial", antes: null };
+const CONC_FILTROS = [["historico","Revisión histórica"], ["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["directa", "Sin albarán · directas"], ["abono", "Abonos"], ["", "Todas"]];
 
 function concImporte(valor) {
   if (valor == null || String(valor).trim() === "") return null;
@@ -12509,7 +12605,10 @@ async function loadConciliacion() {
     const b = e.target.closest("[data-conc]");
     if (!b) return;
     const w = b.getAttribute("data-conc");
-    if (w === "filtro") { CONC.filtro = b.getAttribute("data-v"); return refrescarConciliacion(); }
+    if (w === "filtro") { CONC.filtro = b.getAttribute("data-v"); CONC.antes=null; return refrescarConciliacion(); }
+    if (w === "pagina") { CONC.antes = b.dataset.id || null; return refrescarConciliacion(); }
+    if (w === "abrir") return facAbrirDocumento(b.dataset.id);
+    if (w === "rechazar-fila") return concDescartarFila(b);
     if (w === "precios") return concCompararPrecios(b);
     if (w === "abono") return concGestionarAbono(b.getAttribute("data-id"));
     if (w === "marcados") return concMarcados(b.getAttribute("data-id"));
@@ -12547,24 +12646,32 @@ async function refrescarConciliacion() {
   const vigente=cargaContable("conciliacion",cont);
   const per = periodoVista("facturas");
   const qs = contAmbitoQS();
-  if (per.from) qs.set("from", per.from);
-  if (per.to) qs.set("to", per.to);
+  if (CONC.filtro === 'historico') {
+    qs.set('historico','1');
+    if(CONC.antes)qs.set('antes',CONC.antes);
+  } else {
+    if (per.from) qs.set("from", per.from);
+    if (per.to) qs.set("to", per.to);
+  }
   let j;
   try { j = await apiRaw("/api/facturas/conciliacion?" + qs); } catch (e) { if(vigente())cont.innerHTML = errorCard(e.message); return; }
   if(!vigente())return;
   const r = j.resumen;
   // Un importe ausente no demuestra que la vinculación cuadre, aunque el servidor lo sumase como cero.
-  const sinImportes = p => concImporte(p.factura.total) == null || (p.albaranes || []).some(a => concImporte(a.total) == null);
+  const sinImportes = p => concImporte(p.factura.base_imponible) == null || (p.albaranes || []).some(a => concImporte(a.base_imponible) == null);
   j.propuestas = (j.propuestas || []).map(p => sinImportes(p) && p.estado === "conciliada" ? {...p, estado:"conciliada-parcial"} : sinImportes(p) && p.estado === "cuadra" ? {...p, estado:"parcial"} : p);
   const diferenciaIncompleta = j.propuestas.some(p => p.estado === "conciliada-parcial" && sinImportes(p));
-  const lista = j.propuestas.filter((p) => !CONC.filtro || p.estado === CONC.filtro);
-
-  const pills = CONC_FILTROS.map(([v, t]) => {
-    const n = v ? (j.propuestas || []).filter((p) => p.estado === v).length : (j.propuestas || []).length;
-    return `<button class="btn sm ${CONC.filtro === v ? "primary" : ""}" data-conc="filtro" data-v="${v}">${t} · ${num(n)}</button>`;
+  const conPropuesta = p => (p.candidatos?.length || (['cuadra','parcial'].includes(p.estado) && p.albaranes?.length));
+  const lista = CONC.filtro === 'historico' ? j.propuestas.filter(conPropuesta)
+    : j.propuestas.filter(p=>!CONC.filtro || p.estado===CONC.filtro);
+  const pills = CONC_FILTROS.map(([v,t]) => {
+    const n = v ? j.propuestas.filter(p=>p.estado===v).length : j.propuestas.length;
+    return `<button class="btn sm ${CONC.filtro === v ? "primary" : ""}" data-conc="filtro" data-v="${v}">${t}${v==='historico'?'':' · '+num(n)}</button>`;
   }).join("");
-
-  const barra = `<div class="toolbar" style="margin-bottom:12px">${pills}</div>`;
+  const barra = `<div class="toolbar" style="margin-bottom:12px">${pills}</div>${CONC.filtro==='historico'
+    ? `<div class="toolbar"><span>Histórico completo · revisa una página cada vez</span>
+      ${CONC.antes?'<button class="btn sm" data-conc="pagina">Primera página</button>':''}
+      ${j.siguiente?`<button class="btn sm" data-conc="pagina" data-id="${j.siguiente}">Página siguiente</button>`:''}</div>` : ''}`;
 
   const kpis = `<div class="grid g4" style="margin-bottom:16px">
       ${stat("Ya conciliadas", "✅", num((j.propuestas || []).filter(p=>p.estado==="conciliada").length))}
@@ -12578,9 +12685,9 @@ async function refrescarConciliacion() {
   // están comprobados y los 60 quedan esperando. Obligar a tenerlo todo para poder marcar algo
   // hace que no se marque nunca, y el trabajo hecho se pierde.
   const albRow = (a, fid, marcado, esCandidato) => `<label class="row" style="padding:7px 0;cursor:pointer">
-      <input type="checkbox" class="concChk" data-f="${fid}" data-id="${a.id}" data-total="${a.total}" ${marcado ? "checked" : ""} style="width:auto;margin:0 8px 0 0">
+      <input type="checkbox" class="concChk" data-f="${fid}" data-id="${a.id}" data-total="${a.base_imponible}" ${marcado ? "checked" : ""} style="width:auto;margin:0 8px 0 0">
       <span class="grow"><div class="t1" style="font-weight:500">${esc(fechaCorta(a.fecha) || a.fecha || "—")} · ${esc(a.numero_factura || "s/n")}</div><div class="t2">${esc(nombreCortoLocal(a.local) || "Local sin asignar")}</div></span>
-      <b class="tnum">${esc(concImporteTexto(a.total))}</b>
+      <b class="tnum">${esc(concImporteTexto(a.base_imponible))}</b>
       ${a.drive_url ? `<a class="btn sm" href="${esc(a.drive_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Ver ↗</a>` : ""}
       ${/* Descartar: «este albarán NO es de esta factura». Solo en los PROPUESTOS —lo que ya
             está ligado se suelta deshaciendo—, y con `stopPropagation` porque la fila entera es
@@ -12593,7 +12700,7 @@ async function refrescarConciliacion() {
 
   const ficha = (p) => {
     const f = p.factura;
-    const est = p.estado === "cuadra" ? ["", p.preseleccion?.length ? "Referencias e importe coinciden" : "Importe coincidente · sin confirmar"] : p.estado === "conciliada" ? ["brand", "Conciliada"]
+    const est = p.estado === "cuadra" ? ["", p.referencias?.length && !p.porBases ? "Referencias y bases coinciden" : "Bases coincidentes · sin confirmar"] : p.estado === "conciliada" ? ["brand", "Conciliada"]
        : p.estado === "conciliada-parcial" ? ["warn", p.referenciasPorRevisar && !p.falta
         ? "Vinculación por comprobar · referencias" : `Vinculación parcial · diferencia ${eur2(Math.abs(p.falta || 0))}`]
       : p.estado === "cerrada" ? ["", "Cerrada · sin albarán"]
@@ -12612,7 +12719,7 @@ async function refrescarConciliacion() {
       ...(p.noDisponibles || []).map(ref => `Albarán ${ref} descartado o vinculado a otra factura`),
     ];
     const todos = [...(p.albaranes || []), ...(p.candidatos || [])];
-    const faltanImportes = concImporte(f.total) == null || (p.albaranes || []).some(a => concImporte(a.total) == null);
+    const faltanImportes = concImporte(f.base_imponible) == null || (p.albaranes || []).some(a => concImporte(a.base_imponible) == null);
     if (faltanImportes && ["conciliada", "conciliada-parcial", "cuadra"].includes(p.estado)) {
       est[0] = "warn";
       est[1] = yaConciliada ? "Vinculación por comprobar · sin importe" : "Por comprobar · sin importe";
@@ -12621,12 +12728,12 @@ async function refrescarConciliacion() {
       : p.estado === "abono" ? (f.abono_factura_id ? `Aplica a la factura #${f.abono_factura_id}` : "Selecciona la factura a la que aplica el abono.")
       : p.estado === "directa" ? "Clasificada como compra directa por el tipo de documento o la categoría del proveedor."
       : yaConciliada ? "Albaranes vinculados a esta factura."
-      : todos.length ? "Posibles albaranes por proveedor y fecha. Comprueba los documentos antes de vincularlos."
+      : todos.length ? "Posibles albaranes por NIF, local, periodo y suma de bases. Comprueba los documentos antes de vincularlos."
       : "No hay albaranes coincidentes disponibles. Puedes subirlos o indicar que esta factura no lleva albarán.";
-    return `<div class="dupcard" data-fcard="${f.id}">
+    return `<div class="dupcard" data-fcard="${f.id}" data-vinculados="${ligados.join(',')}">
       <div class="row" style="padding:0 0 10px;border:0">
         <span class="grow" style="min-width:0">
-          <div class="t1">${esc(f.proveedor || "—")} · ${esc(f.numero_factura || "s/n")}</div>
+          <button class="linkbtn" data-conc="abrir" data-id="${f.id}">${esc(f.proveedor || "—")} · ${esc(f.numero_factura || "s/n")}</button>
           <div class="t2">${esc(fechaCorta(f.fecha) || f.fecha || "")} · ${esc(nombreCortoLocal(f.local) || "")}</div>
         </span>
         <b class="tnum" style="font-size:16px">${esc(concImporteTexto(f.total))}</b>
@@ -12667,12 +12774,13 @@ async function refrescarConciliacion() {
           ? `<button class="btn sm" data-conc="reabrir" data-id="${f.id}">Reabrir</button>`
           : (!p.referencias?.length && (p.estado === "sin-albaranes" || p.estado === "parcial"))
             ? `<button class="btn sm" data-conc="sinalbaran" data-id="${f.id}">No tiene albarán</button>` : ""}
-        ${todos.length ? `<button class="btn sm primary" data-conc="marcados" data-id="${f.id}" data-total="${f.total}">Vincular seleccionados</button>` : ""}
+        ${CONC.filtro==='historico' && conPropuesta(p) ? `<button class="btn sm" data-conc="rechazar-fila" data-f="${f.id}" data-ids="${(yaConciliada ? p.candidatos : p.albaranes).map(a=>a.id).join(',')}">Descartar propuesta</button>` : ""}
+        ${todos.length ? `<button class="btn sm primary" data-conc="marcados" data-id="${f.id}" data-total="${f.base_imponible}">Vincular seleccionados</button>` : ""}
       </div></div>`;
   };
 
   cont.innerHTML = `${kpis}${barra}
-    <p class="fic-nota"><b>Comprobar facturas con sus albaranes.</b> Abre una factura, revisa las entregas y selecciona las que le corresponden. Una diferencia de importe no demuestra un error ni un cobro indebido. No se vincula nada automáticamente.</p>
+    <p class="fic-nota"><b>Comprobar facturas con sus albaranes.</b> Abre una factura, revisa las entregas y selecciona las que le corresponden. Una diferencia de importe no demuestra un error ni un cobro indebido. El histórico requiere revisión. Al registrar una factura, el panel puede vincular referencias impresas exactas.</p>
     ${lista.length ? lista.map(ficha).join("") : `<div class="card"><div class="mut" style="padding:8px">No hay facturas en este estado dentro del periodo.</div></div>`}`;
   lista.forEach((p) => concPintarSuma(p.factura.id));
 }
@@ -12691,11 +12799,20 @@ function concPintarSuma(fid) {
     caja.innerHTML = `<b>${marcados.length}</b> marcados${sinImporte ? ` · ${sinImporte} sin importe` : " · factura sin importe"}. Puedes vincularlos, pero no se puede comprobar la suma ni calcular la diferencia hasta completar los importes.`;
     return;
   }
-  caja.innerHTML = Math.abs(falta) < 0.02
+  caja.innerHTML = Math.abs(Math.round(falta*100)) <= 5*marcados.length
     ? `<b>${marcados.length}</b> marcados · ${esc(eur2(suma))} — cuadra con la factura.`
     : falta > 0
       ? `<b>${marcados.length}</b> marcados · ${esc(eur2(suma))} de ${esc(eur2(total))} — quedarían <b>${esc(eur2(falta))}</b> de diferencia por comprobar.`
       : `<b>${marcados.length}</b> marcados · ${esc(eur2(suma))}, que es <b>${esc(eur2(Math.abs(falta)))}</b> MÁS que la factura. Revísalo.`;
+}
+
+async function concDescartarFila(boton) {
+  const albaranes = boton.dataset.ids.split(',').filter(Boolean).map(Number);
+  if (!albaranes.length || !(await confirmModal('¿Descartar estos albaranes para esta factura?',{ok:'Descartar propuesta'}))) return;
+  try {
+    await apiSend('POST', '/api/facturas/' + boton.dataset.f + '/descartar', {albaranes});
+    await refrescarConciliacion();
+  } catch(e) { toast(e.message); }
 }
 
 async function concMarcados(fid) {
@@ -12707,13 +12824,13 @@ async function concMarcados(fid) {
   const {suma, falta} = concResumenSeleccion(card, marcados);
   const aviso = falta == null
     ? `Se vincularán ${ids.length} albarán(es), pero faltan importes. No se puede comprobar la suma ni calcular una diferencia; la vinculación queda por comprobar.`
-    : Math.abs(falta) < 0.02
-    ? `¿Vincular estos ${ids.length} albarán(es) a la factura? Sus importes coinciden.`
+    : Math.abs(Math.round(falta*100)) <= 5*marcados.length
+    ? `¿Vincular estos ${ids.length} albarán(es) a la factura? Sus bases cuadran dentro del margen de redondeo.`
     : falta > 0
       ? `Se vincularán ${ids.length} albarán(es) por ${eur2(suma)}. Quedará una diferencia de ${eur2(falta)} por comprobar y figurará como «Vinculación parcial».`
       : `Los albaranes marcados suman ${eur2(Math.abs(falta))} MÁS que la factura. ¿Seguro?`;
   if (!(await confirmModal(`${aviso} Quedará registrado quién y cuándo, y esos albaranes no podrán usarse en otra factura.`, { ok: "Vincular albaranes" }))) return;
-  try { await apiSend("POST", `/api/facturas/${fid}/conciliar`, { albaranes: ids }); toast("Albaranes vinculados. Consulta las diferencias en Conciliaciones."); refrescarConciliacion(); }
+  try { await apiSend("POST", `/api/facturas/${fid}/conciliar`, { albaranes: ids, ...(card.dataset?.vinculados == null ? {} : {anteriores:card.dataset.vinculados.split(',').filter(Boolean).map(Number)}) }); toast("Albaranes vinculados. Consulta las diferencias en Conciliaciones."); refrescarConciliacion(); }
   catch (e) { toast(e.message); }
 }
 
@@ -12830,7 +12947,7 @@ async function concConfirmar(id, albs) {
   const deshacer = !ids.length;
   if (!(await confirmModal(deshacer
     ? "¿Deshacer la conciliación? Los albaranes vuelven a quedar sueltos."
-    : `¿Vincular estos ${ids.length} albarán(es) a la factura? Sus importes coinciden. Quedará registrado quién y cuándo, y esos albaranes no podrán usarse en otra factura.`,
+    : `¿Vincular estos ${ids.length} albarán(es) a la factura? Sus bases cuadran dentro del margen de redondeo. Quedará registrado quién y cuándo, y esos albaranes no podrán usarse en otra factura.`,
     { ok: deshacer ? "Deshacer" : "Confirmar", danger: deshacer }))) return;
   try { await apiSend("POST", `/api/facturas/${id}/conciliar`, { albaranes: ids }); toast(deshacer ? "Vinculación deshecha." : "Albaranes vinculados. Consulta las diferencias en Conciliaciones."); refrescarConciliacion(); }
   catch (e) { toast(e.message); }

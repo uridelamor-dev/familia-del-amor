@@ -113,8 +113,8 @@ describe("un albarán no es gasto: no puede sumar dos veces", () => {
   const dash = readFileSync(new URL("../../src/modules/dashboard/dashboard.service.js", import.meta.url), "utf8");
   const panel = readFileSync(new URL("../../public/panel/app.js", import.meta.url), "utf8");
 
-  test("hay una sola definición de «esto no es un albarán»", () => {
-    assert.match(server, /const SIN_ALBARANES = "COALESCE\(tipo,'factura'\) <> 'albaran'"/);
+  test("solo facturas y tickets cuentan como gasto", () => {
+    assert.match(server, /const SIN_ALBARANES = "COALESCE\(tipo,'factura'\) IN \('factura','ticket'\)"/);
   });
 
   test("las cifras de Compras lo excluyen", () => {

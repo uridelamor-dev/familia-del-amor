@@ -1,10 +1,11 @@
 import {
   documentoAjusteCompatible, alertasEntrega, cantidadesRepercutidas, datosIncidencia, diasDespues,
-  esOficina, estadoIncidencia, mesSiguiente, mesValido, nifProveedor, previsionesRecurrentes, preverAlbaranesSinFactura,
+  esOficina, estadoIncidencia, mesSiguiente, mesValido, nifProveedor, previsionesRecurrentes, albaranesPorCotejar,
 } from "./seguimiento-compras.js";
 import { claveProveedor } from "./categorias.js";
 import { alertasCoberturaBancaria } from "../bancos/cobertura.js";
 import {propuestasParaAlbaranes} from "./conciliacion.js";
+import {proponerAlbaranes} from "./albaranes-vinculos.js";
 import {descartadosDe,indiceDescartes} from "./descartes.js";
 
 const reservado = `EXISTS (SELECT FROM facturas_recepciones r WHERE r.id IN (3147,3025)
@@ -42,7 +43,7 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
     const anterior = diasDespues(fecha.slice(0,7)+"-01",-1).slice(0,7);
     const [documentos,plantillas,incidencias,configs,repartos,provisionales] = await Promise.all([
       dbAll(`SELECT id,local,empresa,fecha,fecha_pago,creado_en,periodo_facturado,periodo_origen,proveedor,nif,
-        numero_factura,tipo,total,conciliado_con,dup_estado,referencias_albaranes,concepto,sin_albaran_por FROM facturas f
+        numero_factura,tipo,total,base_imponible,conciliado_con,dup_estado,referencias_albaranes,concepto,sin_albaran_por FROM facturas f
         WHERE NOT ${reservado} AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado')${sql}`,args),
       dbAll("SELECT * FROM facturas_recurrentes WHERE desde<=?"+sql,[mes>anterior?mes:anterior,...args]),
       dbAll("SELECT * FROM facturas_incidencias_entrega WHERE TRUE"+sql+" ORDER BY id DESC",args),
@@ -59,7 +60,7 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
       'SELECT factura_id,albaran_id FROM facturas_conciliacion_descartes WHERE factura_id=ANY(?)',
       [docs.filter(f=>f.tipo==='factura'||!f.tipo).map(f=>f.id)]):[]);
     const propuestas=avisosAlbaranes.length
-      ?propuestasParaAlbaranes(docs,docs.filter(f=>f.tipo==='albaran'),id=>descartadosDe(descartes,id)):new Map();
+      ?propuestasParaAlbaranes(docs,docs.filter(f=>f.tipo==='albaran'),id=>descartadosDe(descartes,id),proponerAlbaranes):new Map();
     const incs = incidencias.filter(i=>accesible(req,i));
     const porCompra = new Map();
     function registrarSinNif(f, clase) {
@@ -105,12 +106,10 @@ export function registrarSeguimientoCompras(app,{requireAuth,dbGet,dbAll,transac
   ruta("get","/estimaciones-albaranes",async req=>{
     const mes=req.query.mes, {sql,args}=condicion(req);
     if (!mesValido(mes)) falla(400,"Selecciona un mes válido.");
-    const [docs,reglas]=await Promise.all([dbAll(`SELECT id,empresa,local,proveedor,nif,fecha,creado_en,periodo_facturado,
-      periodo_origen,tipo,total,numero_factura,conciliado_con,pagado,albaran_pago_directo FROM facturas f
-      WHERE NOT ${reservado} AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND
-      (LEFT(fecha,7) BETWEEN ? AND ? OR periodo_facturado=?)${sql}`,[mes,mesSiguiente(mes),mes,...args]),
-      dbAll("SELECT prov_clave,empresa,modo,dias,dia_pago,meses_despues FROM facturas_pago_reglas",[])]);
-    return preverAlbaranesSinFactura(docs.filter(d=>accesible(req,d)),mes,reglas);
+    const docs=await dbAll(`SELECT id,local,tipo,fecha,conciliado_con,pagado,albaran_pago_directo
+      FROM facturas f WHERE NOT ${reservado} AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado')
+      AND tipo='albaran' AND LEFT(fecha,7)=?${sql}`,[mes,...args]);
+    return {entregas:[],porComprobar:albaranesPorCotejar(docs.filter(d=>accesible(req,d)),mes)};
   });
 
   ruta("post","/recurrentes",async req=>{

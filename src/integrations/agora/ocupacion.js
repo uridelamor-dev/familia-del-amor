@@ -9,17 +9,18 @@ const centimos = value => {
 
 function saldo(ticket) {
   const total = centimos(ticket.Totals?.GrossAmount);
-  if (total === null || total < 0 || !Array.isArray(ticket.Payments)) return null;
+  if (total === null || !Array.isArray(ticket.Payments)) return null;
   let pendiente = total;
   for (const pago of ticket.Payments) {
     if (pago?.Canceled === true || pago?.Cancelled === true) continue;
     const importe = centimos(pago?.Amount);
     // En la exportación documentada los prepagos reducen el saldo con Amount negativo.
     // Un importe positivo en un ticket abierto necesita contraste con el TPV.
-    if (importe === null || importe > 0) return null;
+    if (importe === null || importe > 0 || (total < 0 && importe !== 0)) return null;
     pendiente += importe;
   }
-  return Math.max(0, pendiente);
+  // Una rectificación abierta sin pagos reduce el importe por cobrar.
+  return total < 0 ? total : Math.max(0, pendiente);
 }
 
 function tipoUbicacion(centro, ubicacion) {

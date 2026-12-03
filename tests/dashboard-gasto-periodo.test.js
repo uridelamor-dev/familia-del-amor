@@ -29,12 +29,12 @@ test('gasto: usa las fechas solicitadas y solo el ámbito autorizado',async()=>{
   consultas.push([s,p]);
   if(s.includes('facturas_proveedor_cats'))return [];
   if(s.includes('NOT EXISTS'))return[{local:'A',total:30,cantidad:2,sin_importe:1}];
-  if(s.includes('WITH importes_entregados'))return[{local:'A',total:130,sin_importe:1}];
+  if(s.includes('GROUP BY local,reparto,empresa,proveedor'))return[{local:'A',total:100,sin_importe:0}];
   return[{local:'A',total:100}];
  },{porLocal:new Map([['A',20],['B',80]]),sinRepartir:[]});
  const resultado=await consultar('2026-09-01','2026-09-30');
  assert.equal(resultado.data.total,120);assert.equal(resultado.data.porLocal.length,1);assert.deepEqual(Array.from(consultas[0][1].slice(0,2)),['2026-09-01','2026-09-30']);assert.match(consultas[0][0],/local = ANY/);
- assert.equal(resultado.data.gastoEntrega.total,130);
+ assert.equal(resultado.data.gastoEntrega.total,100);
  assert.equal(resultado.data.albaranesPendientes.total,30);
  assert.equal(resultado.data.albaranesPendientes.cantidad,2);
  assert.equal(resultado.data.albaranesPendientes.sinImporte,1);
@@ -48,7 +48,7 @@ test('el desglose visible no recorta el quinto local y diferencia cero de no dis
  assert.match(html,/Blanes/);assert.match(html,/No disponible/);assert.match(html,/0 €/);
 });
 
-test('Blanes: facturar en diciembre conserva el gasto de la entrega en noviembre',async t=>{
+test('Blanes: vincular en diciembre no altera el gasto de noviembre ni de diciembre',async t=>{
  if(!await disponible()){t.skip(motivoSalto());return;}
  const db=await conEsquema();
  try{
@@ -68,24 +68,26 @@ test('Blanes: facturar en diciembre conserva el gasto de la entrega en noviembre
   const antes=(await noviembre()).data;
   assert.equal(antes.total,108.65);
   assert.equal(antes.albaranesPendientes.total,3262.35);
-  assert.equal(antes.gastoEntrega.total,3371);
+  assert.equal(antes.gastoEntrega.total,108.65);
   const categorias=antes.gastoEntrega.porCategoria;
-  assert.equal(categorias.sinClasificar.importe,2928.96);
+  assert.equal(categorias.sinClasificar.importe,0);
   assert.equal(categorias.estimado,108.65);
   assert.equal(categorias.categorias.length,2);
   const importes=categorias.categorias.map(c=>Math.round(c.importe*100));
-  assert.equal(importes.reduce((s,n)=>s+n,0),44204);
+  assert.equal(importes.reduce((s,n)=>s+n,0),10865);
   assert.ok(Math.abs(categorias.categorias.reduce((s,c)=>s+c.porcentaje,categorias.sinClasificar.porcentaje)-100)<1e-9);
-  await db.raw(`INSERT INTO facturas VALUES (5,'Blanes','factura','2026-12-01',333.39,'[2]',NULL,NULL,NULL,'Coca Cola');
-    UPDATE facturas SET conciliado_con='5' WHERE id=2`);
+  await db.raw(`INSERT INTO facturas VALUES (5,'Blanes','factura','2026-12-01',333.39,NULL,NULL,NULL,NULL,'Coca Cola')`);
+  assert.equal((await diciembre()).data.gastoEntrega.total,333.39);
+  await db.raw(`UPDATE facturas SET conciliado_con='5' WHERE id=2;
+    UPDATE facturas SET conciliado_con='[2]' WHERE id=5`);
   const nov=(await noviembre()).data;
   const dic=(await diciembre()).data;
   assert.equal(nov.albaranesPendientes.total,2928.96);
-  assert.equal(nov.gastoEntrega.total,3371);
+  assert.equal(nov.gastoEntrega.total,108.65);
   assert.deepEqual(nov.gastoEntrega.porCategoria,categorias);
   assert.equal(dic.total,333.39);
-  assert.equal(dic.gastoEntrega.total,0);
+  assert.equal(dic.gastoEntrega.total,333.39);
   await db.raw('UPDATE facturas SET total=353.39 WHERE id=5');
-  assert.equal((await diciembre()).data.gastoEntrega.total,20);
+  assert.equal((await diciembre()).data.gastoEntrega.total,353.39);
  }finally{await db.fin();}
 });

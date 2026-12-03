@@ -1,0 +1,80 @@
+import { MISMO_PROVEEDOR } from './duplicados.js';
+import { esNifPropio, normNif } from './emisor.js';
+import { claveReferenciaAlbaran, referenciasParaCotejo } from './referencias-albaran.js';
+import { buscarCombinacion } from './conciliacion.js';
+
+const base = f => f.base_imponible == null || String(f.base_imponible).trim() === ''
+  ? null : Math.round(Number(f.base_imponible) * 100);
+const devuelve = f => Number(f.total ?? f.base_imponible) < 0;
+const valido = f => f && !f.reservada && !['duda', 'duplicado'].includes(f.dup_estado);
+const iso = /^\d{4}-\d{2}-\d{2}$/;
+
+export const facturaVinculable = f => valido(f) && (f.tipo || 'factura') === 'factura' && !f.sin_albaran_por;
+
+export function albaranParaFactura(f, a, { permitirSinNif = false } = {}) {
+  if (!facturaVinculable(f) || !valido(a) || a.tipo !== 'albaran') return false;
+  if (!f.local || f.local !== a.local || !f.empresa || f.empresa !== a.empresa || devuelve(f) !== devuelve(a)) return false;
+  const nif = normNif(f.nif), nifAlbaran = normNif(a.nif);
+  if (esNifPropio(nif) || esNifPropio(nifAlbaran)) return false;
+  return nif && nifAlbaran ? nif === nifAlbaran : permitirSinNif && MISMO_PROVEEDOR(f, a);
+}
+
+export function cotejarNumeros(f, albaranes, descartados = new Set()) {
+  const referencias = referenciasParaCotejo(f);
+  const coincidencias = [], faltantes = [], ambiguas = [], noDisponibles = [];
+  for (const ref of referencias) {
+    const filas = albaranes.filter(a => albaranParaFactura(f, a) && claveReferenciaAlbaran(a.numero_factura) === ref);
+    if (!filas.length) faltantes.push(ref);
+    else if (filas.length > 1) ambiguas.push(ref);
+    else {
+      const [a] = filas;
+      if ((a.conciliado_con && String(a.conciliado_con) !== String(f.id)) || descartados.has(String(a.id))) noDisponibles.push(ref);
+      else coincidencias.push(a);
+    }
+  }
+  return { referencias, coincidencias, faltantes, ambiguas, noDisponibles };
+}
+
+export function compararBases(f, albaranes) {
+  const objetivo = base(f), importes = albaranes.map(base);
+  if (!Number.isFinite(objetivo) || !importes.length || !importes.every(Number.isFinite)) {
+    return { estado: 'conciliada-parcial', ligado: null, falta: null };
+  }
+  const suma = importes.reduce((s, c) => s + c, 0), diferencia = objetivo - suma;
+  return { estado: Math.abs(diferencia) <= 5 * importes.length ? 'conciliada' : 'conciliada-parcial',
+    ligado: suma / 100, falta: diferencia / 100 };
+}
+
+export function proponerAlbaranes(f, albaranes, descartados = new Set()) {
+  const { coincidencias, ...refs } = cotejarNumeros(f, albaranes, descartados);
+  if (coincidencias.length || refs.ambiguas.length || refs.noDisponibles.length) {
+    const { estado, falta } = compararBases(f, coincidencias);
+    return { ...refs, albaranes: coincidencias, diferencia: falta,
+      estado: coincidencias.length === refs.referencias.length && estado === 'conciliada' ? 'cuadra' : 'parcial',
+      preseleccion: coincidencias.map(a => a.id), motivos: ['Referencia impresa · mismo NIF, titular y local'] };
+  }
+  const mes = f.periodo_facturado || String(f.fecha || '').slice(0, 7);
+  const elegibles = albaranes.filter(a => albaranParaFactura(f, a) && !a.conciliado_con &&
+    !descartados.has(String(a.id)) && iso.test(a.fecha || '') && a.fecha.startsWith(mes + '-') &&
+    (f.periodo_facturado || a.fecha <= f.fecha) && Number.isFinite(base(a)) && Math.abs(base(a)) > 0);
+  const repetidos = new Map();
+  for (const a of elegibles) {
+    const numero = claveReferenciaAlbaran(a.numero_factura);
+    if (numero) repetidos.set(numero, (repetidos.get(numero) || 0) + 1);
+  }
+  const candidatos = elegibles.filter(a => (repetidos.get(claveReferenciaAlbaran(a.numero_factura)) || 0) < 2);
+  const objetivo = Math.abs(base(f));
+  if (!objetivo || !candidatos.length) return { ...refs, estado: refs.referencias.length ? 'parcial' : 'sin-albaranes', albaranes: [], diferencia: null, motivos: ['Sin bases verificables en el periodo facturado'] };
+  // Primero se prueba el periodo entero, incluso si hay decenas de entregas.
+  const todos = compararBases(f, candidatos);
+  const maxCombinacion = Math.min(20, candidatos.length);
+  const r = todos.estado === 'conciliada' ? null : buscarCombinacion(
+    candidatos.map(a => ({ total: Math.abs(base(a)) / 100 })), objetivo,
+    { tolerancia: n => n * 5, maxCombinacion });
+  const albaranesPropuestos = r ? r.indices.map(i => candidatos[i]) : candidatos;
+  return { ...refs, porBases: Boolean(albaranesPropuestos.length), estado: albaranesPropuestos.length ? 'cuadra' : refs.referencias.length ? 'parcial' : 'sin-albaranes', albaranes: albaranesPropuestos,
+    diferencia: compararBases(f, albaranesPropuestos).falta, preseleccion: albaranesPropuestos.map(a => a.id),
+    motivos: [albaranesPropuestos.length ? 'Suma de bases dentro de 0,05 € por albarán · mismo NIF, titular, local y periodo'
+      : r?.acotado || candidatos.length > maxCombinacion ? 'Búsqueda acotada · revisa los albaranes en la ficha'
+      : 'Las bases disponibles del periodo no cuadran con la factura'] };
+}
