@@ -1,3 +1,4 @@
+import { LOCAL_PRUEBAS_RESERVAS } from '../src/modules/dashboard/dashboard.service.js';
 import {agruparDesglose} from '../src/modules/dashboard/desglose.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -84,10 +85,16 @@ for (const caso of [
         return filas.filter(f => f.dia >= a && f.dia < b);
       } }),
       hoyISO: () => fecha, addDaysISO: sumarDias,
-      INV_LOCALES: ['Blanes'], LOCALES_SIN_PUBLICO: new Set(), fuentesVentas: l => [l],
+      LOCAL_PRUEBAS_RESERVAS, INV_LOCALES: ['Blanes', LOCAL_PRUEBAS_RESERVAS], LOCALES_SIN_PUBLICO: new Set(), fuentesVentas: l => [l],
       ventasRecientes, completarVentasRecientes, normalizarVentasRango, agruparDesglose,
       instantaneaVentasDashboard:async()=>({hoy:fecha,locales:[{local:'Blanes',dias:filas.filter(f=>f.dia>=inicioReciente)}]}),
-      dbAll: async () => [], dbGet: async () => ({ n: 0, total: 0, base: 0 }),
+      dbAll: async (sql, params) => {
+        if (/FROM reservas/.test(sql)) {
+          assert.match(sql, /local IS DISTINCT FROM \?/);
+          assert.equal(params.at(-1), LOCAL_PRUEBAS_RESERVAS);
+        }
+        return [];
+      }, dbGet: async () => ({ n: 0, total: 0, base: 0 }),
       SIN_DUDAS: 'TRUE', resultadoRegistrado: () => null,
     });
     vm.runInContext(source.slice(source.indexOf('async function ventasRangoLive('), source.indexOf('// Ejecuta un informe de Ágora')), ctx);
@@ -96,6 +103,7 @@ for (const caso of [
     const mes = await ctx.periodoDeLocal({ from: inicio, to: hasta }, null);
     assert.equal(mes.ventas.total, filas.reduce((s, f) => s + f.ventas, 0));
     assert.equal(mes.ventas.parcial, false);
+    assert.deepEqual(Array.from(mes.ventas.porLocal,r=>r.local), ['Blanes']);
     assert.equal(mes.ventas.porLocal.reduce((s,r)=>s+r.total,0),mes.ventas.total);
     assert.equal(mes.hoyEnVivo, hasta === fecha);
     assert.deepEqual(Array.from(mes.ventas.serie, f => f.dia), filas.map(f => f.dia));
@@ -146,7 +154,7 @@ test('las recuperaciones de locales avanzan simultaneamente',async()=>{
 test('historico sin ventas confirmado queda completo; respaldo con huecos queda parcial',async()=>{
  const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
  const ctx=vm.createContext({hoyISO:()=>hoy,addDaysISO:(s,n)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},
- INV_LOCALES:['A'],LOCALES_SIN_PUBLICO:new Set(),fuentesVentas:l=>[l],normalizarVentasRango,agruparDesglose,
+ LOCAL_PRUEBAS_RESERVAS, INV_LOCALES:['A'],LOCALES_SIN_PUBLICO:new Set(),fuentesVentas:l=>[l],normalizarVentasRango,agruparDesglose,
  ventasRangoLive:async()=>[],dbAll:async()=>[],dbGet:async()=>({n:0,total:0,base:0}),SIN_DUDAS:'TRUE',resultadoRegistrado:()=>null});
  vm.runInContext(source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0],ctx);
     vm.runInContext(source.slice(source.indexOf('async function periodoDeLocal('),source.indexOf('// Estado de la integración por local (NUNCA expone el token).')),ctx);
@@ -177,7 +185,7 @@ test('el histórico empieza mientras la lectura reciente sigue pendiente',async(
  const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
  let soltar;const puerta=new Promise(r=>soltar=r);const pedidos=[];
  const ctx=vm.createContext({hoyISO:()=>hoy,addDaysISO:(s,n)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},
- INV_LOCALES:['A'],LOCALES_SIN_PUBLICO:new Set(),fuentesVentas:l=>[l],normalizarVentasRango,agruparDesglose,ventasRecientes,completarVentasRecientes,
+ LOCAL_PRUEBAS_RESERVAS, INV_LOCALES:['A'],LOCALES_SIN_PUBLICO:new Set(),fuentesVentas:l=>[l],normalizarVentasRango,agruparDesglose,ventasRecientes,completarVentasRecientes,
  instantaneaVentasDashboard:async()=>({hoy,locales:[]}),ventasRangoLive:async(l,from)=>{pedidos.push(from);if(from!=='2026-09-01')await puerta;return [];},
  dbAll:async()=>[],dbGet:async()=>({n:0,total:0,base:0}),SIN_DUDAS:'TRUE',resultadoRegistrado:()=>null});
  vm.runInContext(source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0],ctx);

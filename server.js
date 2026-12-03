@@ -138,7 +138,7 @@ import { ensureSchema as ensureEstablecimientosSchema, seedCatalogo } from "./sr
 import { listMaintenanceIssues, createMaintenanceIssue, updateMaintenanceIssueStatus } from "./src/modules/mantenimiento/maintenance.service.js";
 import { validarPlan, planesQueTocan, alCompletar } from "./src/modules/mantenimiento/planes.js";
 import { normalizarEstado, ABIERTOS as MANT_ABIERTOS } from "./src/modules/mantenimiento/estados.js";
-import { getDashboard } from "./src/modules/dashboard/dashboard.service.js";
+import { getDashboard, LOCAL_PRUEBAS_RESERVAS } from "./src/modules/dashboard/dashboard.service.js";
 import { guardarHorasFicha } from "./src/modules/rrhh/horas-ficha.js";
 import { ventasRecientes, completarVentasRecientes, normalizarVentasRango, conservarVentasPorLocal } from "./src/modules/dashboard/ventas-recientes.js";
 import { crearLecturaOcupacion } from './src/integrations/agora/ocupacion.js';
@@ -9581,8 +9581,8 @@ const leerOcupacionDashboard = crearLecturaOcupacion();
 app.get('/api/dashboard/locales-ahora', requireAuth(['direccion','encargado','contabilidad']), async (req,res,next) => {
   try {
     const scope = localesScope(req);
-    const centros = scope.length ? scope : localesAccesibles(req);
-    const locales = [...new Set(centros.filter(l=>!LOCALES_SIN_PUBLICO.has(l)).flatMap(l=>fuentesVentas(l)))];
+    const centros = scope.length ? scope : localesDe(req.user).length ? localesAccesibles(req) : INV_LOCALES;
+    const locales = [...new Set(centros.filter(l => l !== LOCAL_PRUEBAS_RESERVAS && !LOCALES_SIN_PUBLICO.has(l)).flatMap(l => fuentesVentas(l)))];
     res.setHeader('Cache-Control','no-store');
     res.json({ok:true,data:await leerOcupacionDashboard(locales,await loadAgoraConfigsActive())});
   } catch (error) { next(error); }
@@ -9592,8 +9592,8 @@ app.get('/api/dashboard/locales-ahora', requireAuth(['direccion','encargado','co
 app.get("/api/dashboard/hoy", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res, next) => {
   try {
     const scope = localesScope(req);
-    const centros = scope.length ? scope : localesAccesibles(req);
-    const locales = [...new Set(centros.filter(l => !LOCALES_SIN_PUBLICO.has(l)).flatMap(l => fuentesVentas(l)))];
+    const centros = scope.length ? scope : localesDe(req.user).length ? localesAccesibles(req) : INV_LOCALES;
+    const locales = [...new Set(centros.filter(l => l !== LOCAL_PRUEBAS_RESERVAS && !LOCALES_SIN_PUBLICO.has(l)).flatMap(l => fuentesVentas(l)))];
     res.setHeader("Cache-Control", "no-store");
     const hoy = hoyISO();
     const instantanea = resumenHoy(await instantaneaVentasDashboard(hoy), { hoy, locales });
@@ -9742,8 +9742,8 @@ app.get('/api/dashboard/gastos',requireAuth(['direccion','encargado','contabilid
   const {from,to}=req.query;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(from||'')||!/^\d{4}-\d{2}-\d{2}$/.test(to||'')||from>to)return res.status(400).json({error:'Rango inválido'});
   const locales=localesScope(req),barras=[...new Set(locales.flatMap(l=>barrasDelCentro(l,'compras')))];
-  const ambito=barras.length?' AND local = ANY(?)':'';
-  const params=[from,to,...(barras.length?[barras]:[])];
+  const ambito=barras.length?' AND local = ANY(?)':' AND local IS DISTINCT FROM ?';
+  const params=[from,to,barras.length?barras:LOCAL_PRUEBAS_RESERVAS];
   const [base,albaranes,empresa,entregas,etiquetas]=await Promise.all([
    dbAll(`SELECT local,COALESCE(SUM(total),0)::float total FROM facturas
     WHERE ${FACTURADO_DASHBOARD} AND COALESCE(reparto,'') <> 'empresa' AND fecha >= ? AND fecha <= ?${ambito} GROUP BY local`,params),
@@ -9774,7 +9774,7 @@ app.get('/api/dashboard/gastos',requireAuth(['direccion','encargado','contabilid
     SELECT local,reparto,empresa,proveedor,ROUND(COALESCE(SUM(total),0),2)::float total,
       COUNT(*) FILTER (WHERE total IS NULL)::int sin_importe
     FROM movimientos WHERE fecha >= ? AND fecha <= ?
-      ${barras.length?"AND (reparto='empresa' OR local = ANY(?))":""}
+      AND (reparto='empresa' OR ${barras.length?"local = ANY(?)":"local IS DISTINCT FROM ?"})
     GROUP BY local,reparto,empresa,proveedor`,params),
    dbAll("SELECT prov_clave AS proveedor,categoria,subcategoria FROM facturas_proveedor_cats"),
   ]);
@@ -9784,7 +9784,8 @@ app.get('/api/dashboard/gastos',requireAuth(['direccion','encargado','contabilid
   const directas=entregas.filter(r=>r.reparto!=='empresa');
   const comunes=entregas.filter(r=>r.reparto==='empresa');
   const imputadas=comunes.length?await repartirEntregasDashboard(comunes,from,to):[];
-  const movimientos=[...directas,...imputadas];
+  if (!barras.length) empresa?.porLocal.delete(LOCAL_PRUEBAS_RESERVAS);
+  const movimientos=[...directas,...imputadas.filter(fila=>fila.local!==LOCAL_PRUEBAS_RESERVAS)];
   const gastoEntrega={
    ...gastoDesglosado(movimientos,null,locales),
    sinImporte:directas.reduce((s,r)=>s+r.sin_importe,0),
@@ -9907,8 +9908,8 @@ async function periodoDeLocal(query, local, empresaPartes = null) {
     const from = String(req.query.from || "").slice(0, 10);
     const to = String(req.query.to || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw new Error("Rango inválido");
-    const lf = local ? " AND local = ?" : "";
-    const lp = local ? [local] : [];
+    const lf = local ? " AND local = ?" : " AND local IS DISTINCT FROM ?";
+    const lp = [local || LOCAL_PRUEBAS_RESERVAS];
     const resRows = await dbAll(`SELECT dia, COUNT(*)::int n, COALESCE(SUM(personas),0)::int personas FROM reservas WHERE dia >= ? AND dia <= ?${lf} GROUP BY dia ORDER BY dia`, [from, to, ...lp]);
     const hoy = hoyISO();
     let ventasSerie = [], hoyEnVivo = false, fuenteVentas = "bd";
@@ -9918,7 +9919,7 @@ async function periodoDeLocal(query, local, empresaPartes = null) {
     const inicioReciente = addDaysISO(hoy, -7);
     const recientesDesde = from > inicioReciente ? from : inicioReciente;
     const barras = local ? fuentesVentas(local) : [...new Set(
-      INV_LOCALES.filter(l => !LOCALES_SIN_PUBLICO.has(l)).flatMap(l => fuentesVentas(l)))];
+      INV_LOCALES.filter(l => l !== LOCAL_PRUEBAS_RESERVAS && !LOCALES_SIN_PUBLICO.has(l)).flatMap(l => fuentesVentas(l)))];
     // Iniciar el histórico sin esperar al TPV de los días recientes.
     const finHistorico = to < inicioReciente ? to : addDaysISO(inicioReciente, -1);
     const lecturasHistoricas = new Map(from < inicioReciente ? barras.map(l =>
