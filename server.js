@@ -12,7 +12,7 @@ import { datosRevision } from './src/modules/facturas/validacion-lectura.js';
 import {CALIDAD_LECTURA_SCHEMA,registrarCalidadLectura} from './src/modules/facturas/calidad-lectura.js';
 import {clasificarRevision} from './src/modules/facturas/motivos-revision.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
-import { horasDisponibles, horarioConfirmado, LOCALES_RESERVA } from './src/modules/reservas/disponibilidad.js';
+import { horasDisponibles, horarioConfirmado, cierreSemanalTribeca, LOCALES_RESERVA } from './src/modules/reservas/disponibilidad.js';
 import {actualizarAvisosTrasCorreccion} from './src/modules/facturas/avisos-vigentes.js';
 import {validarCargosBase,leerCargosBase} from './src/modules/facturas/cargos-base.js';
 import {conciliarDocumentos} from './src/modules/facturas/conciliar-decision.js';
@@ -2523,6 +2523,7 @@ async function setConfig(key, value) {
 // Devuelve el bloqueo de reservas que aplica a (local, dia) o null.
 async function estaBloqueado(local, dia) {
   if (!local || !dia) return null;
+  if (cierreSemanalTribeca(local, dia)) return { local, desde: dia, hasta: dia, motivo: "Tribeca cierra los martes" };
   return await dbGet(
     `SELECT * FROM bloqueos_reservas
      WHERE (local = ? OR local = 'Todos')
@@ -27613,7 +27614,7 @@ const server = app.listen(PORT, async () => {
       );
       if (bloqueos.length) {
         const lineas = bloqueos.map(b => `- ${b.local}: del ${b.desde} al ${b.hasta}${b.motivo ? ` (${b.motivo})` : ""}`).join("\n");
-        partes.push(`RESERVAS NO DISPONIBLES en estos locales y fechas. NUNCA ofrezcas, sugieras ni registres una reserva que caiga en estos rangos. Si el cliente pregunta por reservar en estas fechas o locales, tu PRIMERA frase debe decir directamente que ese día no hay reservas (NO empieces diciendo que sí y luego te corrijas). Recuérdaselo con amabilidad y ofrécele otra fecha u otro local que sí acepte:\n${lineas}`);
+        partes.push(`RESERVAS NO DISPONIBLES en estos locales y fechas. NUNCA ofrezcas, sugieras ni registres una reserva que caiga en estos rangos. Estas fechas solo informan sobre reservas y no demuestran que un local esté cerrado al público ni por qué. Si el cliente pregunta por reservar en estas fechas o locales, tu PRIMERA frase debe decir directamente que ese día no hay reservas (NO empieces diciendo que sí y luego te corrijas). Recuérdaselo con amabilidad y ofrécele otra fecha u otro local que sí acepte:\n${lineas}`);
       }
       const docs = await dbAll(
         `SELECT id, tema, local, disparadores, respuesta, documento_url FROM sara_respuestas WHERE activo = 1 AND documento_url IS NOT NULL AND documento_url != '' ORDER BY id`
@@ -27625,10 +27626,10 @@ const server = app.listen(PORT, async () => {
       const contenidoCartas = conocimientoCartas(docs);
       if (contenidoCartas) partes.push(contenidoCartas);
       const respTexto = await dbAll(
-        `SELECT tema, disparadores, respuesta FROM sara_respuestas WHERE activo = 1 AND (documento_url IS NULL OR documento_url = '') AND respuesta IS NOT NULL AND respuesta != '' ORDER BY id`
+        `SELECT tema, local, disparadores, respuesta FROM sara_respuestas WHERE activo = 1 AND (documento_url IS NULL OR documento_url = '') AND respuesta IS NOT NULL AND respuesta != '' ORDER BY id`
       );
       if (respTexto.length) {
-        const lineas = respTexto.map(d => `- ${d.tema}${d.disparadores ? ` (cuándo: ${d.disparadores})` : ""}: ${d.respuesta}`).join("\n");
+        const lineas = respTexto.map(d => `- ${d.tema}${d.local ? ` — solo para: ${d.local}` : ""}${d.disparadores ? ` (cuándo: ${d.disparadores})` : ""}: ${d.respuesta}`).join("\n");
         partes.push(`RESPUESTAS CONFIGURADAS:\n${lineas}`);
       }
       return partes.length ? `--- CONFIGURACIÓN DEL EQUIPO ---\n${partes.join("\n\n")}` : "";

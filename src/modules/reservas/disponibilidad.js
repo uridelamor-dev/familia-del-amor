@@ -1,8 +1,16 @@
 // Confirmado por dirección el 26/11/2026: apertura 08–24; reservas 09–23.
-export const LOCALES_RESERVA = ['La Tapeta - Blanes','La Tapeta - Lloret','La Tapeta - Girona','Cooperativa - Blanes','Can Mateu - Tordera','La Tapa Ibérica - Tordera',"Botiga d'en Mateu - Tordera",'Tribeca - Palafolls'];
+export const TRIBECA = 'Tribeca - Palafolls';
+export const CIERRE_SEMANAL_TRIBECA = 2;
+
+export function cierreSemanalTribeca(local, dia) {
+  if (local !== TRIBECA || !/^\d{4}-\d{2}-\d{2}$/.test(String(dia))) return false;
+  const fecha = new Date(dia + 'T12:00:00Z');
+  return fecha.getUTCDay() === CIERRE_SEMANAL_TRIBECA && fecha.toISOString().slice(0, 10) === dia;
+}
+export const LOCALES_RESERVA = ['La Tapeta - Blanes','La Tapeta - Lloret','La Tapeta - Girona','Cooperativa - Blanes','Can Mateu - Tordera','La Tapa Ibérica - Tordera',"Botiga d'en Mateu - Tordera",TRIBECA];
 export function horarioConfirmado(local) {
   if (!LOCALES_RESERVA.includes(local)) return undefined;
-  return {semana:Object.fromEntries([1,2,3,4,5,6,7].map(d=>[d,local==='Tribeca - Palafolls' && d===2 ? [] : [['08:00','24:00']]]))};
+  return {semana:Object.fromEntries([1,2,3,4,5,6,7].map(d=>[d,local===TRIBECA && d===CIERRE_SEMANAL_TRIBECA ? [] : [['08:00','24:00']]]))};
 }
 // Horarios confirmados por local; los días ISO son 1=lunes … 7=domingo.
 // Las franjas son [apertura, cierre): no se admite entrar a la hora de cierre.

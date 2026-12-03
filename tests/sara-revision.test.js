@@ -1,3 +1,5 @@
+import { TRIBECA, cierreSemanalTribeca, horarioConfirmado } from '../src/modules/reservas/disponibilidad.js';
+import { respuestaHorarioTribeca, corregirCierreTribeca } from '../src/modules/messaging/sara-horarios.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -42,7 +44,7 @@ test('condiciones no mezclan cupón con oferta de caja ni revelan secretos', () 
 const wa = readFileSync(new URL('../whatsapp.js', import.meta.url), 'utf8');
 function conversacion({ respuesta = 'Dime algo', revision = { ...valido, respuesta: 'Digues-me què necessites.', evidencias: [] }, falloDerivacion = false, falloRevision = false, accion = false, resultadoAccion, historial = [], citado = null, solicitud = {}, carnetResolver = null, revisarPeticion = () => {} }  = {}) {
   let llamadas = 0, acciones = [];
-  const env = { console, estaPausada, pausaBloqueante, notaClubReserva, telefonoCarnet, carnetResolver, respuestaTrasHerramientas, revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado, pideExcepcionPromocion,
+  const env = { console, respuestaHorarioTribeca, corregirCierreTribeca, estaPausada, pausaBloqueante, notaClubReserva, telefonoCarnet, carnetResolver, respuestaTrasHerramientas, revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado, pideExcepcionPromocion,
     perfilLoader: async () => null, resolverTelefono: async () => '34600111222', campanaLoader: async () => ({ texto: 'Promoción: día 1', idioma: 'ca' }), reservaLoader: null,
     conversaciones: new Map(), historialLoader: historial.length ? async () => [...historial] : null, MAX_HISTORIAL: 10, SESION_TTL_SEG: 100,
     getContextoFechaHora: () => '2026-10-04', idiomaSugerido, lineaIdioma, pistaIdioma, pulirCatalan, datosCancelacionConfirmados, referenciaRespuesta, respuestaBreve, pidePersona, textoBreve,
@@ -278,4 +280,34 @@ test('la última reserva del historial no autoriza elegir entre dos horas', asyn
   assert.deepEqual(datosCancelacionConfirmados(datos, ['Sí'], '¿Cancelo la de las 20:00 o la de las 21:00?'), {dia:datos.dia});
   assert.deepEqual(datosCancelacionConfirmados(datos, ['Sí'], '¿Cancelo la de las 21:00 en La Tapeta Blanes?'),
     {dia:datos.dia,hora:'21:00',local:'La Tapeta - Blanes'});
+});
+
+
+test('la pregunta sobre el domingo en Tribeca usa el horario confirmado aunque el historial diga reformas',async()=>{
+ const historial=[{role:'assistant',content:'Tribeca está cerrado hasta el 31 de diciembre por reformas.'}];
+ const c=conversacion({historial,falloRevision:true});
+ assert.match(await c.run('¿Abre Tribeca este domingo?'),/cierra los martes. El resto de días abre/i);
+ assert.equal(c.llamadas(),0);
+ assert.deepEqual(c.acciones,[]);
+ assert.match(respuestaHorarioTribeca('Obre Tribeca els diumenges?','ca'),/tanca els dimarts/);
+ assert.match(respuestaHorarioTribeca('Is Tribeca open on Sunday?','en'),/closed on Tuesdays/);
+ assert.equal(respuestaHorarioTribeca('¿Puedo reservar mesa en Tribeca el martes?','es'),null);
+});
+
+test('el turno de Sara descarta un cierre por reformas incluso si el revisor lo acepta',async()=>{
+ const respuesta='Tribeca está cerrado hasta el 31 de diciembre por reformas.';
+ const c=conversacion({respuesta,revision:{...valido,idioma:'es',respuesta,evidencias:[]}});
+ assert.match(await c.run('Quiero una mesa en Tribeca para el domingo'),/cierra los martes/i);
+ assert.equal(c.llamadas(),1);
+ assert.deepEqual(c.acciones,[]);
+ assert.equal(corregirCierreTribeca({mensaje:'¿Puedo reservar en Tribeca?',respuesta:'Las reservas están cerradas ese día.',idioma:'es'}),null);
+ assert.match(corregirCierreTribeca({referencia:'Tribeca',respuesta:'No abre hasta el 31 de diciembre.',idioma:'es'}),/martes/);
+});
+
+test('el calendario de Tribeca marca solo el martes como cierre semanal',()=>{
+ assert.deepEqual(Object.entries(horarioConfirmado(TRIBECA).semana).filter(([,franjas])=>!franjas.length).map(([dia])=>dia),['2']);
+ assert.equal(cierreSemanalTribeca(TRIBECA,'2026-11-29'),false);
+ assert.equal(cierreSemanalTribeca(TRIBECA,'2026-12-01'),true);
+ assert.equal(cierreSemanalTribeca(TRIBECA,'2026-02-31'),false);
+ assert.equal(cierreSemanalTribeca('Can Mateu - Tordera','2026-12-01'),false);
 });
