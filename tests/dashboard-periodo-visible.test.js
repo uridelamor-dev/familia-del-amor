@@ -1,3 +1,4 @@
+import { LOCAL_PRUEBAS_RESERVAS } from '../src/modules/dashboard/dashboard.service.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -74,9 +75,23 @@ test('Girona conserva su ocupación y distingue el subtotal parcial del total ge
 test('el directo respeta Girona para Contabilidad global y conserva el aislamiento por local',()=>{
  const server=readFileSync(new URL('../server.js',import.meta.url),'utf8');
  const env={localesScope:req=>req.scope||[],localesDe:user=>user.locales||[],localesAccesibles:req=>req.user.locales||[],
-  INV_LOCALES:['Blanes','Girona','Oficina'],LOCALES_SIN_PUBLICO:new Set(['Oficina']),fuentesVentas:l=>[l]};
+  LOCAL_PRUEBAS_RESERVAS,INV_LOCALES:['Blanes','Girona','Oficina',LOCAL_PRUEBAS_RESERVAS],LOCALES_SIN_PUBLICO:new Set(['Oficina']),fuentesVentas:l=>[l]};
  vm.runInNewContext(server.slice(server.indexOf('function localesDashboardEnDirecto('),server.indexOf("app.get('/api/dashboard/locales-ahora'")),env);
  assert.deepEqual(Array.from(env.localesDashboardEnDirecto({user:{rol:'contabilidad'},query:{local:'Girona'}})),['Girona']);
  assert.deepEqual(Array.from(env.localesDashboardEnDirecto({user:{rol:'contabilidad'},query:{}})),['Blanes','Girona']);
  assert.deepEqual(Array.from(env.localesDashboardEnDirecto({user:{rol:'contabilidad',locales:['Blanes']},query:{local:'Girona'},scope:['Blanes']})),['Blanes']);
+});
+
+test('la Botiga se oculta del Dashboard y sigue disponible para Reservas',()=>{
+ const botiga="Botiga d'en Mateu - Tordera", blanes="La Tapeta - Blanes";
+ const env={LOCALES:[blanes,botiga],misLocales:()=>[],visiblesFE:(_,lista)=>lista,ambitoDeVista:()=>null,
+  centroFE:local=>local,CURRENT:'dashboard',SELECCION:[blanes,botiga],DASH_LOCAL:'*varios*'};
+ vm.runInNewContext(panel.slice(panel.indexOf('const VARIOS ='),panel.indexOf('/**\n * El ámbito se RECUERDA')),env);
+ assert.deepEqual(Array.from(env.localesBase()),[blanes]);
+ assert.equal(env.localActualFE(),blanes);
+ env.DASH_LOCAL=botiga;
+ assert.equal(env.localActualFE(),'');
+ env.CURRENT='reservas';
+ assert.deepEqual(Array.from(env.localesBase()),[blanes,botiga]);
+ assert.equal(env.localActualFE(),botiga);
 });

@@ -167,7 +167,10 @@ function misLocales() {
   return Array.isArray(USER.locales) && USER.locales.length ? USER.locales : (USER.local ? [USER.local] : []);
 }
 // Local FIJADO = no hay nada que elegir. Con varios ya no está fijado: se elige entre los suyos.
-function localFijadoFE() { const m = misLocales(); return m.length === 1 ? m[0] : null; }
+function localFijadoFE() {
+  const m = misLocales();
+  return m.length === 1 && (CURRENT !== "dashboard" || m[0] !== LOCAL_PRUEBAS_RESERVAS) ? m[0] : null;
+}
 
 /**
  * CENTROS: dos barras que son un mismo negocio. Espejo de src/modules/locales/centros.js,
@@ -295,8 +298,13 @@ function detalleCentroFE(local, ambito) {
  * saber en cuál se está.
  */
 const VARIOS = "*varios*";
+const LOCAL_PRUEBAS_RESERVAS = "Botiga d'en Mateu - Tordera";
 // La lista completa entre la que se puede elegir: los suyos si tiene asignados, todos si no.
-function localesBase() { const m = misLocales(); return visiblesFE(ambitoDeVista(), m.length ? m : LOCALES); }
+function localesBase() {
+  const m = misLocales();
+  const visibles = visiblesFE(ambitoDeVista(), m.length ? m : LOCALES);
+  return CURRENT === "dashboard" ? visibles.filter(l => l !== LOCAL_PRUEBAS_RESERVAS) : visibles;
+}
 // «Todos» reúne únicamente los centros permitidos en esta pantalla.
 function localesElegibles() { return MODULOS_SOLO_PUBLICO.has(CURRENT) ? localesBase().filter((l) => !sinPublico(l)) : localesBase(); }
 function seleccionarTodosEstablecimientos() {
@@ -317,7 +325,7 @@ function todosEstablecimientosSeleccionados() {
 function localesDelAmbito() {
   const base = localesBase();
   const sel = SELECCION.filter((l) => base.includes(l));
-  return sel.length ? sel : misLocales();
+  return sel.length ? sel : misLocales().filter(l => CURRENT !== "dashboard" || base.includes(l));
 }
 const viendoVarios = () => DASH_LOCAL === VARIOS && localesDelAmbito().length > 1;
 // Cómo se llama lo que se está mirando: «Blanes y Lloret», no «3 establecimientos». El nombre
@@ -352,8 +360,14 @@ function pideEstablecimiento(que, porque) {
 // El que se está mirando ahora. Con varios devuelve "" (sin filtro) SOLO para pintar rótulos;
 // las consultas no lo usan: van una por local (ver `pidePorLocales`).
 function localActualFE() {
-  const m = misLocales();
+  const mios = misLocales();
+  const m = CURRENT === "dashboard" ? mios.filter(l => l !== LOCAL_PRUEBAS_RESERVAS) : mios;
   if (viendoVarios()) return "";
+  if (CURRENT === "dashboard") {
+    const seleccion = SELECCION.filter(l => l !== LOCAL_PRUEBAS_RESERVAS);
+    if (DASH_LOCAL === VARIOS && seleccion.length === 1) return centroFE(seleccion[0], ambitoDeVista());
+    if (DASH_LOCAL === LOCAL_PRUEBAS_RESERVAS) return m[0] || "";
+  }
   const elegido = !m.length ? (DASH_LOCAL === VARIOS ? "" : (DASH_LOCAL || ""))
                             : (m.includes(DASH_LOCAL) ? DASH_LOCAL : m[0]);
   // Tener la Cooperativa puesta y entrar en Compras es pedir el centro; entrar en Reservas
@@ -1539,6 +1553,10 @@ async function loadDashboard() {
   const alcance = () => viendoVarios() ? "locales=" + encodeURIComponent(localesDelAmbito().join(","))
     : localActualFE() ? "local=" + encodeURIComponent(localActualFE()) : "";
   const q = alcance();
+  if (!q && !localesBase().length) {
+    view.innerHTML = '<div class="card"><p class="mut">No hay establecimientos disponibles en el Dashboard.</p></div>';
+    return;
+  }
   const vigente = () => carga === DASH_CARGA && CURRENT === "dashboard"
     && from === DASH_RANGE.from && to === DASH_RANGE.to && q === alcance();
   // Nunca reutilizar cifras del filtro anterior ni convertir una carga/error en cero.
