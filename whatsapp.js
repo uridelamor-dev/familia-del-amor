@@ -1,4 +1,3 @@
-import { respuestaHorarioTribeca, corregirCierreTribeca } from './src/modules/messaging/sara-horarios.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
 import {HERRAMIENTA_CARNET,instruccionesCarnet,notaClubReserva,telefonoCarnet} from './src/modules/messaging/sara-carnet.js';
 import { pausaBloqueante, fechaRespuestaWhatsApp } from './src/modules/messaging/atencion.js';
@@ -88,7 +87,7 @@ const SYSTEM_PROMPT = `Eres *Sara*, la asistente virtual de Familia del Amor, un
 **Norma de conversación:** abre con el dato útil. Para una consulta simple, responde en una o dos frases. Pregunta solo lo que falte y nunca hagas más de dos preguntas en un mismo mensaje. Usa los datos del cliente que ya constan en su perfil y en el historial. Un mensaje largo no obliga a una respuesta larga. Sin despedidas de rutina, listas de locales, repetir toda la reserva ni ofrecer servicios que no pidió. Si pregunta por un domingo, no recomiendes un menú de lunes a viernes. Si el cliente da el total desglosado y coincide con el de una reserva confirmada, acusa recibo sin cambiarla.
 
 ## Nuestros locales, ubicaciones y horarios
-Consulta el horario de apertura confirmado del local. Una fecha sin reservas, una promoción, el historial y un horario de atención del bot no acreditan el cierre de un local ni el motivo de un cierre.
+No hay un horario de apertura universal confirmado. Consulta la configuración vigente del local; si no consta, no lo deduzcas de las franjas de reserva.
 
 - **La Tapeta - Blanes** · Carrer de la Muralla, 21, Blanes · 📞 972 916 341
 - **Cooperativa - Blanes** · Carrer de la Muralla, 28, Blanes · 📞 972 916 341
@@ -97,7 +96,7 @@ Consulta el horario de apertura confirmado del local. Una fecha sin reservas, un
 - **Can Mateu - Tordera** · Plaça de la Concòrdia, 5, Tordera · 📞 930 317 169
 - **La Tapa Ibérica - Tordera** · Camí Ral, 6, Tordera · 📞 937 643 371
 - **Botiga d'en Mateu - Tordera** · Camí Ral, 6, Tordera · 📞 930 317 169
-- **Tribeca - Palafolls** · Plaça de les Valls d'Ax, 3, local 2, Palafolls · 📞 931 091 988 · bar de tapas («la vida són quatre tapes») · cierre semanal confirmado: martes. El resto de la semana abre con su horario habitual. No hay un cierre temporal por reformas confirmado.
+- **Tribeca - Palafolls** · Plaça de les Valls d'Ax, 3, local 2, Palafolls · 📞 931 091 988 · abre el viernes 13 de noviembre de 2026 · bar de tapas («la vida són quatre tapes»)
 
 ## Reservas
 Puedes gestionar reservas por WhatsApp. Para una reserva necesitas: local, día, hora, número de personas, nombre y teléfono. Si el teléfono del cliente ya está en su perfil/contexto, úsalo sin volver a pedirlo; solo pregunta si falta o reserva para otra persona. Si facilita su nombre o teléfono, continúa con los datos que falten: no es una pregunta comercial ni un motivo para derivar por sí solo.
@@ -809,7 +808,6 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
     return entrega.is_error ? textoSeguro('error', pista.idioma) : textoBreve('persona', pista.idioma);
   }
   const corta = acuseTrasIncidencia(mensajeUsuario, referencia, pista.idioma)
-    || respuestaHorarioTribeca(mensajeUsuario, pista.idioma)
     || respuestaBreve(mensajeUsuario, referencia, pista.idioma);
   if (corta) {
     historial.push({ role: "assistant", content: corta });
@@ -872,11 +870,8 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       diagnostico: dato => console.warn("[Sara] revisión rechazada", JSON.stringify(dato)),
       fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
     });
-    const correccionCierre = corregirCierreTribeca({ mensaje: mensajeUsuario, referencia, respuesta: revision.respuesta, idioma: revision.idioma });
-    let respuestaFinal = correccionCierre
-      ? [confirmacionAcciones(resultadosAcciones, revision.idioma), correccionCierre].filter(Boolean).join(' ')
-      : pulirCatalan(revision.respuesta.trim(), revision.idioma);
-    if (revision.decision === 'consultar' && (!correccionCierre || resultadosAcciones.length)) {
+    let respuestaFinal = pulirCatalan(revision.respuesta.trim(), revision.idioma);
+    if (revision.decision === 'consultar') {
       const derivacion = await ejecutarHerramienta({ name: 'pasar_a_persona', input: {
         motivo: String(revision.motivo || mensajeUsuario).slice(0, 300), pidio_persona: false,
       } }, adjuntoUrl, jid);

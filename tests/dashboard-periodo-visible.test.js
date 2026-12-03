@@ -60,18 +60,3 @@ test('Locales ahora distingue token pendiente, última lectura y cero en directo
  assert.match(html,/Can Mateu[^]*?El TPV no responde · Última lectura/);
  assert.match(html,/Blanes[^]*?0 \/ 20[^]*?0\.00/);
 });
-
-
-test('la Botiga se oculta del Dashboard y sigue disponible para Reservas',()=>{
- const botiga="Botiga d'en Mateu - Tordera", blanes="La Tapeta - Blanes";
- const env={LOCALES:[blanes,botiga],misLocales:()=>[],visiblesFE:(_,lista)=>lista,ambitoDeVista:()=>null,
-  centroFE:local=>local,CURRENT:'dashboard',SELECCION:[blanes,botiga],DASH_LOCAL:'*varios*'};
- vm.runInNewContext(panel.slice(panel.indexOf('const VARIOS ='),panel.indexOf('/**\n * El ámbito se RECUERDA')),env);
- assert.deepEqual(Array.from(env.localesBase()),[blanes]);
- assert.equal(env.localActualFE(),blanes);
- env.DASH_LOCAL=botiga;
- assert.equal(env.localActualFE(),'');
- env.CURRENT='reservas';
- assert.deepEqual(Array.from(env.localesBase()),[blanes,botiga]);
- assert.equal(env.localActualFE(),botiga);
-});

@@ -19,8 +19,6 @@ import { ABIERTOS } from "../mantenimiento/estados.js";
 // estado nuevo entra solo en el recuento sin que nadie lo decida.
 const SQL_ABIERTOS = ABIERTOS.map((e) => `'${e}'`).join(",");
 
-export const LOCAL_PRUEBAS_RESERVAS = "Botiga d'en Mateu - Tordera";
-
 const DOW = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 function addDays(iso, n) { const d = new Date(iso + "T00:00:00.000Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function addMonths(ym, n) { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); }
@@ -86,11 +84,11 @@ async function gatherSignals(x, { hoy, local }) {
   const mesActual = hoy.slice(0, 7);
   const mesPrev = addMonths(mesActual, -1);
   const finProx = addDays(hoy, 7);
-  const lf = local ? " AND local = ?" : " AND local IS DISTINCT FROM ?";
-  const lp = [local || LOCAL_PRUEBAS_RESERVAS];
+  const lf = local ? " AND local = ?" : "";
+  const lp = local ? [local] : [];
   // El denominador y las conversaciones deben referirse al mismo equipo ACTIVO y ámbito.
   const activos = "u.rol IN ('trabajador','encargado') AND COALESCE(u.activo,1)=1 AND (NULLIF(u.fecha_alta,'') IS NULL OR u.fecha_alta <= ?) AND (NULLIF(u.fecha_baja,'') IS NULL OR u.fecha_baja >= ?)";
-  const equipoLocal = local ? " AND u.local = ?" : " AND u.local IS DISTINCT FROM ?";
+  const equipoLocal = local ? " AND u.local = ?" : "";
 
   const [
     ayerTot, ayerLocal, base,                                   // cómo fue ayer
@@ -133,7 +131,7 @@ async function gatherSignals(x, { hoy, local }) {
     () => safe(() => x.all(`SELECT proveedor, COALESCE(SUM(total),0)::float t FROM facturas WHERE COALESCE(tipo,'factura') <> 'albaran' AND proveedor IS NOT NULL AND proveedor <> '' AND fecha::date >= ?::date${lf} GROUP BY proveedor`, [addDays(hoy, -30), ...lp]), []),
     () => safe(() => x.all(`SELECT proveedor, COALESCE(SUM(total),0)::float t FROM facturas WHERE COALESCE(tipo,'factura') <> 'albaran' AND proveedor IS NOT NULL AND proveedor <> '' AND fecha::date >= ?::date AND fecha::date < ?::date${lf} GROUP BY proveedor`, [addDays(hoy, -60), addDays(hoy, -30), ...lp]), []),
     // — equipo —
-    () => safe(() => x.all(`SELECT n.worker_id, MAX(u.nombre) AS nombre, MAX(u.local) AS local, COUNT(*)::int c, MAX(n.creado_en) AS ult FROM hr_worker_notes n JOIN users u ON u.id = n.worker_id WHERE n.tipo = 'incidencia' AND n.creado_en::date >= ?::date${equipoLocal} GROUP BY n.worker_id ORDER BY c DESC LIMIT 5`, [addDays(hoy, -45), ...lp]), []),
+    () => safe(() => x.all(`SELECT n.worker_id, MAX(u.nombre) AS nombre, MAX(u.local) AS local, COUNT(*)::int c, MAX(n.creado_en) AS ult FROM hr_worker_notes n JOIN users u ON u.id = n.worker_id WHERE n.tipo = 'incidencia' AND n.creado_en::date >= ?::date${local ? " AND u.local = ?" : ""} GROUP BY n.worker_id ORDER BY c DESC LIMIT 5`, [addDays(hoy, -45), ...lp]), []),
     () => safe(() => x.get(`SELECT COUNT(*)::int n, COUNT(*) FILTER (WHERE NULLIF(TRIM(COALESCE(u.telefono,'')),'') IS NULL)::int sin_telefono FROM users u WHERE ${activos}${equipoLocal}`, [hoy,hoy,...lp]), null),
     () => safe(() => x.get(`SELECT COUNT(DISTINCT c.worker_id)::int n FROM hr_llamadas_mes c JOIN users u ON u.id=c.worker_id WHERE c.mes = ? AND COALESCE(c.realizada,0) = 1 AND ${activos}${equipoLocal}`, [mesActual,hoy,hoy,...lp]), null),
     // — clientes —
@@ -174,7 +172,7 @@ async function gatherSignals(x, { hoy, local }) {
   if (low && low[0] && low[0].fecha) {
     const dia = String(low[0].fecha).slice(0, 10);
     const [resDia, incDia] = await Promise.all([
-      safe(() => x.get(`SELECT COUNT(*)::int n FROM reservas WHERE dia = ?${lf}`, [dia, ...lp]), null),
+      safe(() => x.get(`SELECT COUNT(*)::int n FROM reservas WHERE dia = ?`, [dia]), null),
       safe(() => x.get(`SELECT COUNT(*)::int n FROM maintenance_issues WHERE creado_en::date = ?::date`, [dia]), null),
     ]);
     lowCorr = { review: low[0], dia, reservasDia: resDia ? resDia.n : null, incidenciasDia: incDia ? incDia.n : null };
@@ -194,7 +192,7 @@ async function gatherSignals(x, { hoy, local }) {
   // TPV de cada una y una reserva está donde está—, así que sin esto la Cooperativa reaparecía
   // aquí como un establecimiento más aunque ya no se pueda elegir en ninguna pantalla. Y el
   // gasto del Dashboard diría una cosa y el de Compras otra.
-  const porCentro = (filas, campos) => agruparPorCentro((filas || []).filter(fila => fila.local !== LOCAL_PRUEBAS_RESERVAS), campos);
+  const porCentro = (filas, campos) => agruparPorCentro(filas || [], campos);
   const hoyLocalC = porCentro(hoyLocal, ["n", "personas"]);
   const ayerLocalC = porCentro(ayerLocal, ["n", "personas"]);
   const incPorLocalC = porCentro(incPorLocal, ["n"]);
@@ -208,7 +206,7 @@ async function gatherSignals(x, { hoy, local }) {
     // Los pesos son las ventas de los últimos 30 días, no las del mes exacto: aquí solo deciden
     // la PROPORCIÓN, y el total repartido es el mismo con unas ventas o con otras.
     ventas: (ventasLocalC || []).map((v) => ({ local: v.local, ventas: v.total })),
-  }).porLocal.filter(fila => fila.local !== LOCAL_PRUEBAS_RESERVAS);
+  }).porLocal;
   const gastoActR = repartirGasto(gastoActC, mesActual);
   const gastoPrevR = repartirGasto(gastoPrevC, mesPrev);
 
