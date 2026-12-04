@@ -10,13 +10,13 @@ async function abrir({fallo=false,borrador=null}={}) {
  const crearElemento=()=>({
   style:{},classList:{add(){}},value:'',checked:false,textContent:'',children:[],
   append(){},prepend(){},before(){},after(){},closest(){return this;},
-  addEventListener(){},insertAdjacentHTML(){},setAttribute(){},querySelector:get,
+  addEventListener(){},insertAdjacentHTML(){},setAttribute(){},querySelector:get,querySelectorAll(){return [];},
  });
  function get(selector){
   if(!elements.has(selector))elements.set(selector,crearElemento());
   return elements.get(selector);
  }
- const pie=get('.fac-review-footer');
+ const pie=get('#revMasOpciones');
  const acciones=[];
  pie.append=boton=>acciones.push(boton);
  const ov={isConnected:true,querySelector:s=>s==='#revForm .toolbar'?null:get(s),insertAdjacentHTML(){}};
@@ -27,7 +27,7 @@ async function abrir({fallo=false,borrador=null}={}) {
  const helpers=source.slice(source.indexOf('function facDecimalRevision('),source.indexOf('function facLineasRecepcion('));
  vm.runInContext(helpers+fn,ctx);await ctx.facRevisionRecepcion(205);
  assert.deepEqual(errors,[]);
- assert.equal(acciones[0]?.textContent,'Dejar en espera de confirmación');
+ assert.ok(acciones.some(b=>b.textContent==='Dejar en espera de confirmación'));
  return {get,html,writes,cerrados:()=>cerrados};
 }
 test('recepción muestra fecha opcional, segunda lectura y fuente documental',async()=>{

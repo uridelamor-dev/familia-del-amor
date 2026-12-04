@@ -1,3 +1,5 @@
+import {tipoConReglaProveedor} from './src/modules/facturas/tipo-documento.js';
+import {leerReglasLocal, proponerLocalCompra} from './src/modules/facturas/reglas-local-compra.js';
 import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
 import {planRelectura,ampliacionesDocumento,instruccionesFoco,orientarImagenLectura} from './src/modules/facturas/lectura-dirigida.js';
@@ -12,7 +14,7 @@ import {reglasLocales,aplicarReglaLocal} from './src/modules/facturas/memoria.js
 import { prepararContraste, camposParaRelectura, elegirLecturaContrastada, nifComprobable } from './src/modules/facturas/contraste-dirigido.js';
 import { controlesLectura, compararLecturas, RevisionDocumento } from './src/modules/facturas/validacion-lectura.js';
 import { completarNifConocido } from './src/modules/facturas/nif-conocido.js';
-import {guardarIvaLeido} from './src/modules/facturas/iva.js';
+import {ivaAlRegistrar} from './src/modules/facturas/iva.js';
 import {sincronizarArchivo,reintentarArchivos} from './src/modules/facturas/drive-sync.js';
 import {esAdjuntoDecorativo,tipoInformativo} from './src/modules/facturas/clasificacion.js';
 import {condicionPagoProveedor, periodoPago} from './src/modules/facturas/pago-empresa.js';
@@ -825,7 +827,9 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const datos = await leerDocumento(buffer, mimeType);
   if (esAdjuntoDecorativo(datos)) return {descartado:true,motivo:"Adjunto corporativo sin información de compra"};
   if (canal === 'WhatsApp' && !datos._revisionHumana) {
-    const entrega = centrosPorEntregaDocumento(datos);
+    const propuesta = proponerLocalCompra(datos,await leerReglasLocal(dbGet));
+    if(propuesta?.conflicto)throw new RevisionDocumento(datos,[{campo:'local',texto:propuesta.motivo}]);
+    const entrega = propuesta ? [propuesta.local].filter(Boolean) : centrosPorEntregaDocumento(datos);
     if (entrega.length && (entrega.length !== 1 || entrega[0] !== local)) {
       throw new RevisionDocumento(datos, [{
         campo: 'local',
@@ -910,12 +914,14 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     fecha: datos.tipo==='factura' && condicion?.modo==='mensual' && mes ? mes+'-15' : datos.fecha,
     vencimientoLeido: datos.vencimiento, condiciones: datos.tipo==='ticket' ? null : condicion,
   });
+  const fichaTipo=datos.tipo==='ticket'?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]):null;
+  const tipoRegistro=tipoConReglaProveedor(datos.tipo,fichaTipo?.datos);
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal,
-      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, pagado, fecha_pago, pago_medio, pago_origen, pago_nota, pago_justificante, sheet_synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
-    [local, empresa, datos.tipo, datos.fecha, datos.numero_factura, datos.proveedor,
+      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, pagado, fecha_pago, pago_medio, pago_origen, pago_nota, pago_justificante, sheet_synced, iva_desglose, iva_estado, iva_aviso)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?) RETURNING id`,
+    [local, empresa, tipoRegistro, datos.fecha, datos.numero_factura, datos.proveedor,
      datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, sheetId, fileHash, canal,
      coincidencia?.veredicto ?? null, coincidencia?.contra.id ?? null,
@@ -926,17 +932,10 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
      /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision, JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes)),
      pagoDireccion?.pagado??0,pagoDireccion?.fecha_pago??null,pagoDireccion?reglaDireccion.medio:reglaLocal?.forma==='tarjeta'?'tarjeta':['recibo','banco','transferencia'].includes(reglaLocal?.forma)?'banco':null,
      pagoDireccion?.pagado?'regla_direccion_20261201':null,pagoDireccion?.nota??null,
-     pagoDireccion?.pagado?'Forma de pago en efectivo según decisión de Dirección 01/12/2026':null]
+     pagoDireccion?.pagado?'Forma de pago en efectivo según decisión de Dirección 01/12/2026':null, ...ivaAlRegistrar({...datos,tipo:tipoRegistro}, datos.iva_desglose)]
   );
   if (enDuda) console.warn(`[Facturas] posible duplicado de #${sospecha.contra.id}: ${resumenMotivos(sospecha.motivos)}`);
   const facturaId = ins?.id;
-  if(facturaId) {
-    try {
-      const f=await dbGet('SELECT * FROM facturas WHERE id = ?',[facturaId]);
-      if(f)await guardarIvaLeido({dbRun},f,datos.iva_desglose);
-    }catch(e){console.warn('[IVA] Pendiente de relectura:',e.message);}
-  }
-
   // 8b. El detalle línea a línea. NO fatal: si falla, la factura ya está guardada y lo que
   // se pierde es el desglose, no el gasto.
   try {
@@ -1210,7 +1209,9 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
   let empresa = "Sin empresa asignada";
   let localAutodetectado = null;
   let localesMatch = [];
-  const entrega = centrosPorEntregaDocumento(datos);
+  const propuesta = proponerLocalCompra(datos,await leerReglasLocal(dbGet));
+  if(propuesta?.conflicto)throw new RevisionDocumento(datos,[{campo:'local',texto:propuesta.motivo}]);
+  const entrega = propuesta ? [propuesta.local].filter(Boolean) : centrosPorEntregaDocumento(datos);
 
   if (datos.nif_receptor) {
     const nifNorm = normalizarNif(datos.nif_receptor);
@@ -1365,22 +1366,17 @@ export async function asignarFacturaPendiente({ pendiente, local, reparto = null
   const canal = pendiente.origen === "email" ? "Email" : "WhatsApp";
 
   // BD PRIMERO (fuente de verdad) y quitar de pendientes: la asignación no se pierde aunque falle el Sheet.
+  const fichaTipo=pendiente.tipo==='ticket'?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(pendiente.proveedor)]):null;
+  const tipoRegistro=tipoConReglaProveedor(pendiente.tipo,fichaTipo?.datos);
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
-       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal, periodo_facturado, periodo_origen, creado_en, referencias_albaranes, sheet_synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`,
-    [localContable, empresa, pendiente.tipo, pendiente.fecha, pendiente.numero_factura,
+       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal, periodo_facturado, periodo_origen, creado_en, referencias_albaranes, sheet_synced, iva_desglose, iva_estado, iva_aviso)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?) RETURNING id`,
+    [localContable, empresa, tipoRegistro, pendiente.fecha, pendiente.numero_factura,
      pendiente.proveedor, pendiente.nif, pendiente.concepto, pendiente.base_imponible,
-     pendiente.porcentaje_iva, pendiente.cuota_iva, pendiente.total, pendiente.recargo_equivalencia??null, pendiente.retencion??null, pendiente.otros_cargos??null, driveUrl, sheetId, pendiente.file_hash, canal, pendiente.periodo_facturado || null, "documento", pendiente.creado_en || new Date().toISOString(), JSON.stringify(referenciasAlbaranValidas(pendiente.referencias_albaranes))]
+     pendiente.porcentaje_iva, pendiente.cuota_iva, pendiente.total, pendiente.recargo_equivalencia??null, pendiente.retencion??null, pendiente.otros_cargos??null, driveUrl, sheetId, pendiente.file_hash, canal, pendiente.periodo_facturado || null, "documento", pendiente.creado_en || new Date().toISOString(), JSON.stringify(referenciasAlbaranValidas(pendiente.referencias_albaranes)), ...ivaAlRegistrar({...pendiente,tipo:tipoRegistro}, pendiente.iva_desglose)]
   );
   const facturaId = ins?.id;
-  if(facturaId && pendiente.iva_desglose) {
-    try {
-      const f=await dbGet('SELECT * FROM facturas WHERE id = ?',[facturaId]);
-      if(f)await guardarIvaLeido({dbRun},f,pendiente.iva_desglose);
-    }catch(e){console.warn('[IVA] Pendiente de relectura:',e.message);}
-  }
-
   // La marca de «esto es de toda la empresa» va justo después del alta: el documento queda
   // archivado como cualquier otro y lo único que cambia es cómo se reparte al sumar por local.
   // AQUÍ y no en el alta normal: `reparto` es una decisión que se toma AL ASIGNAR la pendiente

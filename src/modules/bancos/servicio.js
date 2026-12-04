@@ -116,6 +116,10 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
  const ruta='/api/bancos';
  const titularesGrupo=async db=>(await db.query('SELECT empresa FROM banco_cuentas UNION SELECT empresa FROM facturas_locales WHERE empresa IS NOT NULL')).rows.map(r=>r.empresa);
  app.get(ruta,permiso,wrap(async()=>({cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
+ app.get(ruta+'/anos',permiso,wrap(async()=>({data:(await pool.query(`
+  SELECT DISTINCT extract(year FROM fecha)::int AS ano FROM banco_movimientos WHERE NOT anulado
+  UNION SELECT DISTINCT extract(year FROM periodo_inicio)::int AS ano FROM banco_importaciones WHERE estado='confirmada' AND periodo_inicio IS NOT NULL
+  ORDER BY ano DESC`)).rows.map(f=>f.ano)})));
  app.get(ruta+'/estado',permiso,wrap(async req=>{
   const mes=req.query.mes;
   if(!mesValido(mes))throw error('Selecciona un mes válido.');

@@ -1,3 +1,5 @@
+import {importesAbono} from './tipo-documento.js';
+import {referenciasAlbaranValidas} from './referencias-albaran.js';
 import { centrosPorEntregaDocumento } from './asignacion.js';
 import { comprobarCobertura } from './contraste-detalle.js';
 import { vencimientoManualValido } from './vencimiento.js';
@@ -174,6 +176,13 @@ export function datosRevision(original,cambios) {
   } else if (['base_imponible','cuota_iva','porcentaje_iva'].some(k => d[k] !== original?.[k])) {
     d.iva_desglose = [];
   }
+  if (Object.hasOwn(cambios,'referencias_albaranes')) {
+    const refs=cambios.referencias_albaranes;
+    if(!Array.isArray(refs)||refs.length>200||refs.some(ref=>referenciasAlbaranValidas([ref]).length!==1))
+      throw Error('Escribe un número de albarán por línea.');
+    d.referencias_albaranes=referenciasAlbaranValidas(refs);
+  }
+  if(cambios.tipo==='abono')Object.assign(d,importesAbono(d));
   completarIva(d);
   return d;
 }

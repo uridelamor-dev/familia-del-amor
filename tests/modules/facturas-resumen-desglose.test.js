@@ -16,7 +16,7 @@ test('el resumen suma la cobertura entre locales y no oculta datos incompletos',
  vm.runInContext(source.slice(source.indexOf('function facSumaTotales('),source.indexOf('/** Los avisos de coherencia')),ctx);
  ctx.FAC_TOT=ctx.facSumaTotales({partes:[{docs:2,total:200,albaranes:1,albaranes_importe:79.42,base:100,iva:21,desglose_incompleto:1},{docs:1,total:121,base:100,iva:21,total_ausente:1,desglose_diferente:1}]});
  assert.equal(ctx.FAC_TOT.docs,3);assert.equal(ctx.FAC_TOT.total,321);
- const html=ctx.facKpisHtml();assert.ok(html.includes('base disponible'));assert.match(html,/321\.00 €/);assert.doesNotMatch(html,/79\.42|albarán aparte/);assert.ok(html.includes('total disponible'));assert.ok(html.includes('sin base o IVA completos'));assert.ok(!html.includes('fchips'));
+ const html=ctx.facKpisHtml();assert.ok(html.includes('base disponible'));assert.match(html,/321\.00 €/);assert.doesNotMatch(html,/79\.42|albarán aparte/);assert.ok(html.includes('Total de facturas y tickets del periodo'));assert.ok(html.includes('sin base o IVA completos'));assert.ok(!html.includes('fchips'));
 });
 
 test('albaranes informa de la entrega pendiente y separa los vinculados y los que no tienen importe',()=>{

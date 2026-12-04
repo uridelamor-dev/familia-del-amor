@@ -7,7 +7,7 @@ import {BANCOS_SCHEMA,registrarBancos} from '../../src/modules/bancos/servicio.j
 
 test('el filtro busca en concepto, referencia y tipo de recibo, sin distinguir acentos',async()=>{
  const codigo=await readFile(new URL('../../public/panel/bancos.js',import.meta.url),'utf8');
- const inicio=codigo.indexOf('const banTextoBusqueda='), fin=codigo.indexOf('const banMesAnterior');
+ const inicio=codigo.indexOf('const banTextoBusqueda='), fin=codigo.indexOf('function banPeriodo');
  const buscar=runInNewContext(codigo.slice(inicio,fin)+'\nbanCoincideBusqueda');
  const m={concepto:'RECIBO FACTOR ENERGÍA S.A.',referencia:'ABC-426',tipo_suministro:'Electricidad'};
  assert.ok(buscar(m,'factor energia'));

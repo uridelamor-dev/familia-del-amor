@@ -139,7 +139,7 @@ describe("un albarán no es gasto: no puede sumar dos veces", () => {
     assert.doesNotMatch(html,/fchips/);
     ctx.FAC_TOT.albaranes=100;ctx.FAC_TOT.albaranesImporte=99999;
     const nuevo=vm.runInContext('facKpisHtml()',ctx);
-    assert.match(nuevo,/total <b class="tnum">121 €<\/b>/);
+    assert.match(nuevo,/Total de facturas y tickets del periodo <b class="tnum">121 €<\/b>/);
     assert.doesNotMatch(nuevo,/99999 €|albaranes aparte/);
   });
 

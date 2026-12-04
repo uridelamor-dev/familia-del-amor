@@ -10,6 +10,10 @@ import { clasificarRevision } from '../src/modules/facturas/motivos-revision.js'
 import { paginasAusentes } from '../src/modules/facturas/contraste-detalle.js';
 import { completarIva } from '../src/modules/facturas/iva-inferido.js';
 import { filtroRevision } from '../src/modules/facturas/ambito-revision.js';
+import {ivaAlRegistrar} from '../src/modules/facturas/iva.js';
+import {tipoConReglaProveedor} from '../src/modules/facturas/tipo-documento.js';
+import {proponerLocalCompra,leerReglasLocal} from '../src/modules/facturas/reglas-local-compra.js';
+import {tipoPorTitulo} from '../src/modules/facturas/tipo-documento.js';
 import { TANDAS_SCHEMA } from '../src/modules/facturas/tandas-whatsapp.js';
 
 const ruta = '/api/facturas/recepciones';
@@ -37,6 +41,7 @@ function conectarRutas(db, recepcion, archivos) {
     localesScope: () => [local], localesAccesibles: () => [local],
     puedeAccederLocal: (_req, destino) => destino === local,
     filtroRevision, PAGINAS_ELEGIBLES_SQL, clasificarRevision, nombreRecepcion, completarIva,
+    proponerLocalCompra, leerReglasLocal, tipoPorTitulo, claveProveedor:String,
     localRevisionRecepcion: () => undefined, paginasAusentes,
     archivoDeFactura: async f => archivos.get(f.id),
     nombreDeFactura: f => f.numero_factura + '.pdf', encodeURIComponent,
@@ -112,7 +117,7 @@ function abrirPanel(Window, consultar, pendientes) {
   return w;
 }
 
-test('Compras: SERHS corregido pasa al siguiente, sale de la cola y conserva el original', async t => {
+test('Compras: Contabilidad registra el documento desde los cuatro pasos y conserva el original', async t => {
   let Window;
   try { ({Window} = await import(process.env.TEST_HAPPY_DOM_MODULE || 'happy-dom')); } catch {}
   if (!Window) return t.skip('Configurar TEST_HAPPY_DOM_MODULE');
@@ -125,7 +130,8 @@ test('Compras: SERHS corregido pasa al siguiente, sale de la cola y conserva el 
     await db.raw(PAGINAS_SCHEMA);
     await db.raw(TANDAS_SCHEMA);
     await db.raw(`CREATE TABLE facturas (id serial PRIMARY KEY, local text, proveedor text,
-      fecha text, numero_factura text, drive_url text, total numeric)`);
+      fecha text, numero_factura text, drive_url text, total numeric,tipo text,iva jsonb)`);
+    await db.raw("CREATE TABLE config(key text, value text); CREATE TABLE facturas_proveedor_fichas(clave text, datos jsonb);");
     const pdf = await PDFDocument.create();
     pdf.addPage().drawText('SERHS / CV326/141487 / B08485005 / 27,54 EUR');
     const papel = Buffer.from(await pdf.save());
@@ -147,8 +153,11 @@ test('Compras: SERHS corregido pasa al siguiente, sale de la cola y conserva el 
         const d = datosAprobados;
         assert.equal(d.nif_proveedor, 'B08485005');
         const driveUrl = 'https://archivo.invalid/original';
-        const compra = await db.run(`INSERT INTO facturas (local,proveedor,fecha,numero_factura,drive_url,total)
-          VALUES (?,?,?,?,?,?) RETURNING id`, [destino,d.proveedor,d.fecha,d.numero_factura,driveUrl,d.total]);
+        const ficha=await db.get('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[d.proveedor]);
+        const tipo=tipoConReglaProveedor(d.tipo,ficha?.datos);
+        const compra = await db.run(`INSERT INTO facturas (local,proveedor,fecha,numero_factura,drive_url,total,tipo,iva)
+          VALUES (?,?,?,?,?,?,?,?::jsonb) RETURNING id`,
+          [destino,d.proveedor,d.fecha,d.numero_factura,driveUrl,d.total,tipo,ivaAlRegistrar({...d,tipo},d.iva_desglose)[0]]);
         archivos.set(compra.id,{datos:buffer,mime:'application/pdf'});
         return {facturaId:compra.id,datos:d,driveUrl};
       },
@@ -163,18 +172,22 @@ test('Compras: SERHS corregido pasa al siguiente, sale de la cola y conserva el 
     await w.apertura;
     assert.equal(w.document.querySelector('#revOriginal')?.dataset.mime,'application/pdf',avisosUi.join('\n') || w.document.querySelector('#revOriginal')?.textContent);
     const modal = w.document.querySelector('.modal-ov');
+    assert.equal(modal.querySelector('#revTipo').value,'albaran');
     modal.querySelector('#rev-nif_proveedor').value = 'B08485005';
     modal.querySelector('#revConfirmado').checked = true;
-    const continuar = [...modal.querySelectorAll('button')].find(e=>e.textContent==='Guardar y abrir siguiente');
-    assert.equal(continuar.disabled,false);
+    const pasos=[...modal.querySelectorAll('#revForm section h4')].map(e=>e.textContent.trim());
+    assert.match(pasos.join(' '),/Quién.*Qué y cuándo.*Para qué local.*Importes/s);
+    const registrar=modal.querySelector('button[form="revForm"]');
+    assert.equal(registrar.textContent,'Registrar');
     let confirmar;
     const form = modal.querySelector('#revForm');
     const enviar = form.onsubmit;
     form.onsubmit = e => { confirmar = enviar(e); };
-    continuar.click();
+    registrar.click();
     assert.ok(confirmar,'El botón debe enviar el formulario real de revisión.');
     await confirmar;
     assert.equal(modal.isConnected,false,avisosUi.join('\n') + modal.querySelector('#revError').textContent);
+    w.document.querySelector('[data-act="fac-recepcion-revision"][data-id="3615"]').click();
     await w.apertura;
     assert.match(w.document.querySelector('.fac-review-heading').textContent,/Verduras de prueba/);
     assert.equal(w.document.querySelector('#facRevisionTitulo').textContent,'Pendientes de revisión · 1');
@@ -193,6 +206,37 @@ test('Compras: SERHS corregido pasa al siguiente, sale de la cola y conserva el 
     assert.equal(recarga.document.querySelector('#facRevisionTitulo').textContent,'Pendientes de revisión · 1');
     assert.equal(recarga.document.querySelector('[data-id="3616"]'),null);
     assert.equal(Number((await db.get('SELECT COUNT(*) AS n FROM facturas')).n),1);
+    const casos=[
+      {titulo:'Factura',tipo:'factura',total:121,numero:'F-1'},
+      {titulo:'Factura',tipo:'factura',total:121,numero:'F-2',refs:['CV326/141487']},
+      {titulo:'Abono',tipo:'factura',total:121,numero:'AB-3'},
+      {titulo:'Factura simplificada',tipo:'ticket',total:121,numero:'TK-4',proveedor:'Supermercado de prueba'},
+      {titulo:'Factura',tipo:'factura',total:108,numero:'S-5',sinIva:true}
+    ];
+    await db.run('INSERT INTO facturas_proveedor_fichas VALUES (?, ?::jsonb)',['Supermercado de prueba','{"factura_tickets_mensual":"si"}']);
+    for(const [i,c] of casos.entries()){
+      const id=3700+i;
+      const factura={...datos,titulo_documento:c.titulo,tipo:c.tipo,numero_factura:c.numero,nif_proveedor:'B08485005',
+        proveedor:c.proveedor||'Proveedor de prueba',base_imponible:100,cuota_iva:c.sinIva?null:21,porcentaje_iva:c.sinIva?null:21,
+        otros_cargos:c.sinIva?8:null,total:c.total,referencias_albaranes:c.refs||[],
+        iva_desglose:c.sinIva?[]:[{tipo:21,base:100,cuota:21}]};
+      await db.run(`INSERT INTO facturas_recepciones (id,clave,hash,local,canal,nombre,mime,estado,resultado,original)
+        VALUES (?, ?, ?, ?, 'Manual','original.pdf','application/pdf','revision',?::jsonb,?)`,
+       [id,'prueba-'+id,'prueba-'+id,local,JSON.stringify({datos:factura}),papel]);
+      await recarga.facRevisionRecepcion(id);
+      const hoja=[...recarga.document.querySelectorAll('.modal-ov')].at(-1);
+      if(c.sinIva)[...hoja.querySelectorAll('button')].find(btn=>btn.textContent==='Sin IVA').click();
+      if(c.refs)assert.equal(hoja.querySelector('#revReferencias').value,c.refs[0]);
+      hoja.querySelector('#revConfirmado').checked=true;
+      const formPrueba=hoja.querySelector('#revForm');
+      await formPrueba.onsubmit({preventDefault(){},submitter:hoja.querySelector('button[form="revForm"]')});
+      assert.equal(hoja.isConnected,false,hoja.querySelector('#revError').textContent);
+      await recepcion.reintentar();
+      const f=await db.get('SELECT total,tipo,iva FROM facturas WHERE numero_factura=?',[c.numero]);
+      assert.equal(Number(f.total),c.titulo==='Abono'?-121:c.total);
+      assert.equal(f.tipo,c.tipo==='ticket'?'albaran':'factura');
+      assert.equal(f.iva[0].cuota,c.sinIva?0:c.titulo==='Abono'?-21:21);
+    }
   } finally {
     for (const w of paneles) w.happyDOM.abort();
     await db.fin();

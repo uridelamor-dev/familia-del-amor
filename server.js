@@ -1,3 +1,6 @@
+import {CAMBIOS_TOTAL_SCHEMA} from './src/modules/facturas/cambios-total.js';
+import {tipoPorTitulo} from './src/modules/facturas/tipo-documento.js';
+import {claveReglasLocal, leerReglasLocal, proponerLocalCompra, validarReglasLocal, TITULARES_LOCALES} from './src/modules/facturas/reglas-local-compra.js';
 import { proponerCategoriaPorProductos } from './src/modules/facturas/categorias.js';
 import { GUIAS_SCHEMA, registrarGuias } from './src/modules/guias.js';
 import { GUIAS_DEPARTAMENTOS_SCHEMA, registrarGuiasDepartamentos } from './src/modules/guias-departamentos.js';
@@ -1869,6 +1872,7 @@ async function initDB() {
 
     await client.query(DRIVE_SYNC_SCHEMA);
     await client.query(IVA_SCHEMA);
+    await client.query(CAMBIOS_TOTAL_SCHEMA);
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS periodo_facturado TEXT");
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS referencias_albaranes JSONB");
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS descartado_en TEXT");
@@ -4277,6 +4281,17 @@ app.post("/api/facturas/recepciones/:id/espera", requireAuth(["direccion", "cont
     res.json({ok:true});
   }catch(e){next(e);}
 });
+app.get('/api/facturas/reglas-local',requireAuth(['direccion']),async (req,res,next)=>{
+ try {res.json({ok:true,reglas:await leerReglasLocal(dbGet),titulares:TITULARES_LOCALES});}catch(e){next(e);}
+});
+app.put('/api/facturas/reglas-local',requireAuth(['direccion']),async (req,res,next)=>{
+ let reglas;
+ try {reglas=validarReglasLocal(req.body?.reglas);}catch(e){return res.status(400).json({error:e.message});}
+ try {
+  await dbRun('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[claveReglasLocal,JSON.stringify(reglas)]);
+  res.json({ok:true});
+ }catch(e){next(e);}
+});
 app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
     const f=await dbGet(`SELECT id,local,nombre,mime,estado,resultado,(SELECT jsonb_build_object('solicitud_estado',a.solicitud_estado) FROM facturas_avisos_grupo a WHERE a.recepcion_id=facturas_recepciones.id ORDER BY (a.solicitud_estado IS NOT NULL) DESC,a.id DESC LIMIT 1) AS aviso_grupo FROM facturas_recepciones WHERE id=?`,[req.params.id]);
@@ -4293,7 +4308,14 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
     }
     const revision = clasificarRevision({...f, resultado: {...f.resultado,
       datos: f.resultado?.borrador?.datos || f.resultado?.datos}});
-    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,revision,nombre:nombreRecepcion(f),locales:localesAccesibles(req)}});
+    const acceso=localesAccesibles(req);
+    const propuesta=proponerLocalCompra(f.resultado?.borrador?.datos || f.resultado?.datos,await leerReglasLocal(dbGet));
+    const locales=propuesta ? propuesta.locales.filter(l=>acceso.includes(l)) : acceso;
+    const localPropuesto=propuesta && locales.includes(propuesta.local) ? {local:propuesta.local,motivo:propuesta.motivo} : null;
+    const datos=f.resultado?.borrador?.datos || f.resultado?.datos || {};
+    const ficha=datos.proveedor?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]):null;
+    const tipoPropuesto=f.resultado?.borrador ? datos.tipo : tipoPorTitulo(datos);
+    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,revision,nombre:nombreRecepcion(f),locales,localPropuesto,tipoPropuesto,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
   } catch(e) {next(e);}
 });
 app.post("/api/facturas/recepciones/:id/pedir-foto", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
@@ -7644,6 +7666,18 @@ app.put("/api/facturas/proveedor", requireAuth(["direccion", "contabilidad"]), a
 // Aquí se propone qué albaranes componen cada factura. Se PROPONE: confirmarlo es de una
 // persona, porque dar por buena una conciliación equivocada es peor que no tener ninguna —se
 // paga la factura creyendo que está comprobada. Ver src/modules/facturas/conciliacion.js.
+app.get('/api/facturas/cambios-total',requireAuth(['direccion','contabilidad']),async (req,res,next)=>{
+ try {
+  const locales=localesScope(req);
+  // Solo se muestra una transición completa si se puede consultar el local de ambos lados.
+  const filtro=locales.length?`WHERE (local_antes IS NULL OR local_antes=ANY(?))
+    AND (local_despues IS NULL OR local_despues=ANY(?)) AND COALESCE(local_antes,local_despues) IS NOT NULL`:'';
+  const data=await dbAll(`SELECT fecha,proveedor,numero,local_antes,local_despues,fecha_compra_antes,
+    fecha_compra_despues,importe_antes,importe_despues,motivo FROM compras_cambios_total ${filtro}
+    ORDER BY fecha DESC,id DESC LIMIT 50`,locales.length?[locales,locales]:[]);
+  res.setHeader('Cache-Control','private, no-store');res.json({ok:true,data});
+ }catch(e){next(e);}
+});
 app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const scopes = localesScope(req);

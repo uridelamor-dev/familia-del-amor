@@ -56,6 +56,11 @@ export function validarIva(raw,f) {
   return mal('El desglose de IVA no coincide con los importes guardados. Revisa el original: puede incluir otros impuestos o retenciones.');
  return {ok:true,partes:salida,aviso:null};
 }
+// Se incluye en el INSERT para que la factura y su desglose se guarden juntos.
+export function ivaAlRegistrar(f, bruto) {
+ const v=validarIva(bruto,f);
+ return [JSON.stringify(v.ok?v.partes:bruto??null),v.ok?'ok':'revisar',v.aviso];
+}
 // No altera la cabecera ni las correcciones del usuario durante la relectura.
 export async function guardarIvaLeido(deps,f,raw) {
  const v=validarIva(raw,f);

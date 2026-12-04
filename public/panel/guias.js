@@ -94,11 +94,16 @@ function total(filas){
 }
 function mostrarPendientes(el,filas,esc) {
   const grupos=agruparPendientes(filas);
-  el.innerHTML=[...grupos].map(([departamento,cuentas])=>'<details class="guia-pendiente"><summary>'+
-    esc(departamento)+' <strong>'+esc(total([...cuentas.values()].flat()))+'</strong></summary>'+
+  const detalle=[...grupos].map(([departamento,cuentas])=>'<details class="guia-pendiente"><summary>'+
+    esc(departamento)+'</summary>'+
     [...cuentas].map(([cuenta,casos])=>'<details><summary>'+esc(cuenta)+' <strong>'+esc(total(casos))+'</strong></summary><ul>'+
       casos.map(f=>'<li><a href="'+esc(f.href)+'">'+esc(f.texto)+'</a></li>').join('')+'</ul></details>').join('')+'</details>').join('')||
     '<p class="mut">Sin pendientes en los módulos disponibles.</p>';
+  const hoy=filas.filter(f=>Number.isInteger(f.prioridad)&&f.cantidad>0)
+    .sort((a,b)=>a.prioridad-b.prioridad).slice(0,3);
+  el.innerHTML=(hoy.length?`<h3>Hoy</h3><div class="toolbar">${hoy.map(f=>`<a class="btn sm" href="${esc(f.href)}">${esc(f.texto)}</a>`).join('')}</div>`:'')
+    +`<details><summary>Ordenar el pasado (sin prisa)</summary>${detalle}</details>`;
+
 }
 
 export async function mostrarGuias({root,api,send,esc,token,pendientes,ruta='',contextual=false,cerrar=()=>{}}) {

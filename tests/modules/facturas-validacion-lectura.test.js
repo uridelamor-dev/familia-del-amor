@@ -87,7 +87,7 @@ test('P1 #2328 y #3360: una entrega en Blanes enviada desde Lloret queda en revi
    direccion_entrega:'Carrer de la Muralla, 21 · Blanes'};
   await assert.rejects(procesarFactura({
    buffer:Buffer.from(numero_factura), mimeType:'image/jpeg', local:'Lloret', canal:'WhatsApp',
-   leerDocumento:async () => datos,
+   leerDocumento:async () => datos, dbGet:async () => null,
   }), e => e.revisionDocumento && e.resultado.avisos.some(a =>
    a.campo === 'local' && a.texto.includes('Blanes') && a.texto.includes('Lloret')));
  }
