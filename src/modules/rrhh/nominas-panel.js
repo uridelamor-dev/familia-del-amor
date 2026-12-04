@@ -1,9 +1,19 @@
 import { analizarPDFNominas } from './nominas-pdf.js';
 import { empresasNominas } from './nominas-lectura.js';
+import { puedeAccederModulo } from "../usuarios/permisos.js";
+
+export function configurarPerfilesNominas({ direccion = "direccion,nerea", administracion = "silvia" } = {}) {
+  const nombres = valor => valor.toLowerCase().split(",").map(u => u.trim()).filter(Boolean);
+  return {
+    direccion: nombres(direccion || "direccion,nerea"),
+    administracion: [...new Set([...nombres(administracion || "silvia"), "contabilidad"])],
+  };
+}
+
 
 export function permisoNominas(usuario, { direccion = [], administracion = [] } = {}) {
   const nombre = String(usuario?.username || '').trim().toLowerCase();
-  if (!nombre) return null;
+  if (!nombre || !puedeAccederModulo("nominas", usuario)) return null;
   if (usuario.rol === 'direccion' && direccion.includes(nombre)) return 'direccion';
   if (['rrhh','contabilidad'].includes(usuario.rol) && administracion.includes(nombre)) return 'administracion';
   return null;

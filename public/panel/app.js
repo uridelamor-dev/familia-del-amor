@@ -21517,12 +21517,6 @@ const enlaceGuiaInicial=/^#guias(?:\/|$)/.test(location.hash);
 requireRole(["direccion", "encargado", "contabilidad", "marketing", "rrhh", ...(enlaceGuiaInicial?["trabajador"]:[])]).then(async (user) => {
   if (!user) return;
   USER = user;
-  if (VIEW_ROLES.nominas.includes(user.rol)) {
-    try {
-      const r=await fetch("/api/rrhh/nominas/analizar",{headers:{Authorization:"Bearer "+token()},signal:AbortSignal.timeout(1500)});
-      if(r.ok)USER.nominas=(await r.json()).perfil;
-    } catch { /* Nóminas se habilita al comprobar el acceso. */ }
-  }
   // El establecimiento con el que se entra: el que se dejó puesto, o Blanes. Va antes de
   // pintar nada porque media pantalla depende de él.
   const amb = ambitoInicial();

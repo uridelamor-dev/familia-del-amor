@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { leerNominas, cotejarNominas } from '../../src/modules/rrhh/nominas-lectura.js';
 import { leerTextoNominas } from '../../src/modules/rrhh/nominas-pdf.js';
 import { proponerPagosNomina } from '../../src/modules/rrhh/nominas-banco.js';
-import { permisoNominas, registrarAnalisisNominas, resumenNominasVisible } from '../../src/modules/rrhh/nominas-panel.js';
+import { configurarPerfilesNominas, permisoNominas, registrarAnalisisNominas, resumenNominasVisible } from '../../src/modules/rrhh/nominas-panel.js';
 import { cotejarObligacion, leerDetalleRemesaCSV, leerDetalleRemesaPDF, leerDetalleNorma3414 } from '../../src/modules/rrhh/nominas-remesas.js';
 import { correspondeNominas } from '../../src/modules/rrhh/nominas-entrada.js';
 
@@ -105,6 +105,18 @@ test('Nóminas distingue cuentas de Dirección autorizadas, administración y en
   assert.equal(vista.meses[0].liquido,null);
   assert.equal(vista.meses[0].trabajadores,1);
   assert.doesNotMatch(JSON.stringify(vista), /12345678Z|Persona de ejemplo/);
+});
+
+test("la cuenta Contabilidad entra en administración de Nóminas y se respeta la selección de módulos", () => {
+  const perfiles = configurarPerfilesNominas({administracion:" Silvia, Otra-administradora "});
+  const cuenta = {username:"Contabilidad",rol:"contabilidad"};
+  assert.equal(permisoNominas(cuenta,perfiles),"administracion");
+  assert.equal(permisoNominas({...cuenta,modulos:["facturas","nominas"]},perfiles),"administracion");
+  assert.equal(permisoNominas({...cuenta,modulos:["facturas"]},perfiles),null);
+  assert.equal(permisoNominas({...cuenta,rol:"encargado"},perfiles),null);
+  assert.equal(permisoNominas({...cuenta,rol:"direccion"},perfiles),null);
+  assert.equal(permisoNominas({...cuenta,username:"silvia"},perfiles),"administracion");
+  assert.equal(permisoNominas({...cuenta,username:"otra-administradora"},perfiles),"administracion");
 });
 
 test('comprueba permisos actuales antes de aceptar el PDF', async () => {

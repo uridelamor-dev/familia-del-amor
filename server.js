@@ -46,7 +46,7 @@ import { filtroRevision } from './src/modules/facturas/ambito-revision.js';
 import { resolverDuplicado } from './src/modules/facturas/duplicados-decision.js';
 import { FIRMAS_PANEL_SCHEMA, registrarFirmasPanel } from './src/modules/rrhh/firmas/panel.js';
 import { MASIVOS_SCHEMA, registrarDocumentosMasivos } from './src/modules/rrhh/documentos-masivos.js';
-import { registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
+import { configurarPerfilesNominas, permisoNominas, registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
 import { crearArchivoNominas, NOMINAS_SCHEMA } from './src/modules/rrhh/nominas-archivo.js';
 import { correspondeNominas } from './src/modules/rrhh/nominas-entrada.js';
 import { registrarCalendarioCumpleanos } from './src/modules/rrhh/calendario-cumpleanos.js';
@@ -5572,10 +5572,10 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
 // Se lee de la BASE, no del token. El token guarda lo que había AL ENTRAR, así que quitarle
 // un módulo a alguien no tenía efecto hasta que volviera a entrar — y quien ya estaba dentro
 // seguía viéndolo todo. Es una consulta por carga de pantalla, no por petición.
-const perfilesNominas = {
-  direccion: (process.env.NOMINAS_DIRECCION || "direccion,nerea").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
-  administracion: (process.env.NOMINAS_ADMINISTRACION || "silvia").toLowerCase().split(",").map(u => u.trim()).filter(Boolean),
-};
+const perfilesNominas = configurarPerfilesNominas({
+  direccion: process.env.NOMINAS_DIRECCION,
+  administracion: process.env.NOMINAS_ADMINISTRACION,
+});
 const archivoNominas = crearArchivoNominas({pool,clave:process.env.NOMINAS_CLAVE_ARCHIVO,hoy:hoyISO,
  movimientosCuadre:async(db,empresas,periodos)=>{
   const {rows}=await db.query(`SELECT m.id,m.fecha::text AS fecha,m.concepto,m.importe,m.categoria,m.revisado,m.anulado,
@@ -5610,7 +5610,7 @@ app.get("/api/auth/me", requireAuth(), async (req, res) => {
     // La interfaz y las acciones deben usar los mismos permisos tras recargar.
     // Se conserva la caducidad original: consultar /me no prolonga la sesión.
     const token = jwt.sign({ ...user, exp: req.user.exp }, JWT_SECRET);
-    res.json({ ok: true, user, token });
+    res.json({ ok: true, user: { ...user, nominas: permisoNominas(u, perfilesNominas) }, token });
   } catch { res.status(503).json({ ok: false, error: "No se pudieron comprobar los permisos actuales. Vuelve a intentarlo." }); }
 });
 
@@ -10843,7 +10843,7 @@ registrarAnalisisNominas(app, {
  auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:0}}),
  usuarioActual:async id=>{
-  const usuario=await dbGet("SELECT username,rol,activo,fecha_baja FROM users WHERE id = ?",[id]);
+  const usuario=await dbGet("SELECT username,rol,modulos,activo,fecha_baja FROM users WHERE id = ?",[id]);
   return usuario&&marcadoActivo(usuario)&&!bajaEfectiva(usuario,hoyISO())?usuario:null;
  },
 });
@@ -23451,7 +23451,7 @@ app.post("/api/campanas-config", requireAuth(["direccion", "marketing"]), async 
 
 registrarGuias(app,{auth:requireAuth(),db:{all:dbAll},transaccion:transaccionPaginas,
  puedeLeer:(user,id)=>{
-  if(id==='nominas')return user.rol==='direccion'&&perfilesNominas.direccion.includes(String(user.username||'').toLowerCase());
+  if(id==='nominas')return permisoNominas(user,perfilesNominas)==='direccion';
   if(!['direccion','contabilidad'].includes(user.rol))return false;
   if(id==='bancos')return puedeAccederBancos(user);
   return modulosEfectivos(user.rol,user.modulos).includes(id==='proveedores'?'facturas':id);
@@ -23469,9 +23469,8 @@ registrarGuiasDepartamentos(app,{auth:requireAuth(),db:{all:dbAll},transaccion:t
   }
  },
  puedeLeer:(user,id)=>{
-  const nombre=String(user.username||'').toLowerCase();
-  if(id==='nominas-detalle')return user.rol==='direccion'&&perfilesNominas.direccion.includes(nombre);
-  if(id==='nominas')return perfilesNominas.administracion.includes(nombre)&&modulosEfectivos(user.rol,user.modulos).includes(id);
+  if(id==='nominas-detalle')return permisoNominas(user,perfilesNominas)==='direccion';
+  if(id==='nominas')return Boolean(permisoNominas(user,perfilesNominas));
   if(id==='bancos')return puedeAccederBancos(user);
   return modulosEfectivos(user.rol,user.modulos).includes(({proveedores:'facturas',fidelizacion:'promos'})[id]||id);
  }});

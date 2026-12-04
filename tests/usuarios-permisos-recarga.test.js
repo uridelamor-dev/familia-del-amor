@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import jwt from 'jsonwebtoken';
 import { modulosDeRol, modulosEfectivos, sanearModulos } from '../src/modules/usuarios/permisos.js';
+import { configurarPerfilesNominas, permisoNominas } from '../src/modules/rrhh/nominas-panel.js';
 const panel=fs.readFileSync(new URL('../public/panel/app.js',import.meta.url),'utf8');
 const server=fs.readFileSync(new URL('../server.js',import.meta.url),'utf8');
 test('las casillas de todos los roles sobreviven al saneado y la recarga',()=>{
@@ -22,7 +23,7 @@ async function me(user){
  let handler;
  const start=server.indexOf('app.get("/api/auth/me"');
  const end=server.indexOf('// Gestión de usuarios',start);
- vm.runInNewContext(server.slice(start,end),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>{if(user instanceof Error)throw user;return user;},modulosEfectivos,localesDe:u=>u.local?[u.local]:[],marcadoActivo:u=>u.activo!==false,bajaEfectiva:u=>!!u.fecha_baja,hoyISO:()=> '2026-10-30',jwt,JWT_SECRET:secret});
+ vm.runInNewContext(server.slice(start,end),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>{if(user instanceof Error)throw user;return user;},modulosEfectivos,permisoNominas,perfilesNominas:configurarPerfilesNominas(),localesDe:u=>u.local?[u.local]:[],marcadoActivo:u=>u.activo!==false,bajaEfectiva:u=>!!u.fecha_baja,hoyISO:()=> '2026-10-30',jwt,JWT_SECRET:secret});
  const exp=Math.floor(Date.now()/1000)+3600;
  let code=200,body;
  const res={status:c=>{code=c;return res;},json:b=>{body=b;}};
@@ -36,6 +37,13 @@ test('recargar renueva los permisos de las acciones sin prolongar la sesión',as
  assert.deepEqual(payload.modulos,['bancos','facturas']);
  assert.equal(payload.exp,exp);
  assert.deepEqual(payload.modulos,Array.from(body.user.modulos));
+});
+test("al recargar la cuenta Contabilidad recibe el perfil administrativo solo con Nóminas permitida",async()=>{
+ const cuenta={id:1,username:"contabilidad",rol:"contabilidad"};
+ const permitida=await me({...cuenta,modulos:["bancos","nominas"]});
+ const restringida=await me({...cuenta,modulos:["bancos"]});
+ assert.equal(permitida.body.user.nominas,"administracion");
+ assert.equal(restringida.body.user.nominas,null);
 });
 test('no se renueva una cuenta borrada, inactiva o cuya consulta falla',async()=>{
  for(const u of [null,{id:1,activo:false},{id:1,fecha_baja:'2026-10-01'},new Error('db')]){
