@@ -6,7 +6,7 @@ import {runInNewContext} from 'node:vm';
 test('Bancos arranca con movimientos y muestra los detalles al abrirlos',async t=>{
  if(!process.env.TEST_HAPPY_DOM_MODULE)return t.skip('sin TEST_HAPPY_DOM_MODULE');
  const {Window}=await import(process.env.TEST_HAPPY_DOM_MODULE);
- const dom=new Window({url:'https://familiadelamor.org/panel/#bancos/cuenta?cuenta=1&mes=2026-11'});
+ const dom=new Window({url:'https://familiadelamor.org/panel/#bancos'});
  try{
   dom.document.body.innerHTML='<main id="view"></main>';
   const cuenta={id:1,empresa:'Empresa de prueba',nombre:'Cuenta principal',banco:'CaixaBank',ultimos4:'1234'};
@@ -21,10 +21,11 @@ test('Bancos arranca con movimientos y muestra los detalles al abrirlos',async t
   };
   const ctx={document:dom.document,location:dom.location,URLSearchParams,CURRENT:'bancos',apiRaw,esc:String,fechaCorta:s=>s,fechaMesLargo:s=>s,escribirUrl(){},toast:m=>assert.fail(m)};
   const codigo=await readFile(new URL('../public/panel/bancos.js',import.meta.url),'utf8');
-  await runInNewContext(codigo+'\nloadBancos()',ctx);
+  await runInNewContext(codigo+'\nBANCO.mes="2026-11";loadBancos()',ctx);
   const el=id=>dom.document.getElementById(id);
   assert.equal(el('banPendientesPanel').open,false);
   assert.equal(el('banEstadoPanel').open,false);
+  assert.ok(el('banMovimientos').compareDocumentPosition(el('banEstadoPanel')) & dom.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal(matrices,0);
   assert.match(el('banMovimientos').textContent,/FACTOR ENERGÍA/);
   assert.match(el('banResumen').textContent,/Queda 1 movimiento por revisar/);

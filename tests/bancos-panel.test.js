@@ -134,6 +134,10 @@ test('el buscador conserva la selección y solo permite confirmar un cargo que c
   w.confirmModal=async()=>true;
   w.apiRaw=async url=>{
    calls.push(url);
+   if(url.endsWith('/propuestas/43'))return {data:[],grupos:[{ids:[21,22],proveedor:'Lindamer',diferencia:0,motivo:'Mismo vencimiento',facturas:[
+    {id:21,proveedor:'Lindamer',numero_factura:'LIN21',total:'18.00'},
+    {id:22,proveedor:'Lindamer',numero_factura:'LIN22',total:'19.00'},
+   ]}]};
    if(url.includes('/propuestas/'))return {data:[]};
    return {data:[
     {id:21,proveedor:'Lindamer',numero_factura:'LIN21',total:'18.00'},
@@ -158,6 +162,16 @@ test('el buscador conserva la selección y solo permite confirmar un cargo que c
   await w.document.querySelector('#banConfirmarSeleccion').onclick();
   assert.equal(calls.at(-1).url,'/api/bancos/conciliar');
   assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1).body)),{movimiento_id:42,factura_ids:[21,22],manual:true});
+  await w.banRevisar({id:43,fecha:'2026-09-30',concepto:'IND.LINDAMER',importe:-3700});
+  assert.equal(w.document.querySelector('#banClasificacionDetalle').open,false);
+  const escrituras=calls.filter(c=>typeof c==='object').length;
+  w.document.querySelector('[data-recibo="0"]').click();
+  assert.equal(w.document.querySelectorAll('#banSeleccion [data-ban-quitar]').length,2);
+  assert.match(w.document.querySelector('#banSeleccion [role="status"]').textContent,/Cuadra/);
+  assert.equal(calls.filter(c=>typeof c==='object').length,escrituras);
+  w.document.querySelector('#banSeleccion [data-ban-quitar="21"]').click();
+  assert.equal(w.document.querySelector('#banConfirmarSeleccion').disabled,true);
+
  }finally{w.happyDOM.abort();}
 });
 

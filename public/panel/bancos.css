@@ -53,3 +53,16 @@
 
 .ban-meses-antiguos { margin-top: 16px; color: var(--ink3); }
 .ban-meses-antiguos .ban-enlace, #banPendientesTotal.ban-pendientes-antiguos { color: var(--ink3); background: transparent; }
+
+.ban-cargo-cabecera{display:flex;justify-content:space-between;align-items:start;gap:14px;padding:14px;background:var(--card-2,var(--bg));border:1px solid var(--line);border-radius:10px;margin-bottom:16px}
+.ban-cargo-importe{font-size:clamp(18px,4vw,25px);white-space:nowrap;font-variant-numeric:tabular-nums}
+.ban-conciliar{display:grid;gap:10px;margin-bottom:16px}
+.ban-conciliar h3,.ban-conciliar h4{margin:0}
+.ban-busqueda-factura{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+.ban-cuadre-cargo{padding:12px;border:1px solid var(--line);border-radius:10px}
+.ban-cuadre-totales{display:flex;flex-wrap:wrap;gap:8px 18px;font-variant-numeric:tabular-nums}
+.ban-seleccion{display:grid;gap:6px;margin:10px 0;padding-left:18px}
+.ban-seleccion li{padding-left:3px}
+.ban-seleccion li button{margin-left:8px}
+.ban-conciliar [aria-pressed=true]{border-color:var(--accent,var(--ink));font-weight:600}
+#banClasificacionDetalle #banNinguna{margin-bottom:12px}

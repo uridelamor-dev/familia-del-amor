@@ -15,6 +15,8 @@ import {proponerLocalCompra,leerReglasLocal} from '../src/modules/facturas/regla
 import {tipoPorTitulo} from '../src/modules/facturas/tipo-documento.js';
 import { TANDAS_SCHEMA } from '../src/modules/facturas/tandas-whatsapp.js';
 
+import {puedeAccederComprasGrupo} from '../src/modules/usuarios/contabilidad-global.js';
+
 const ruta = '/api/facturas/recepciones';
 const servidor = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const panel = readFileSync(new URL('../public/panel/app.js', import.meta.url), 'utf8');
@@ -38,6 +40,7 @@ function conectarRutas(db, recepcion, archivos) {
     requireAuth: roles => roles,
     dbAll: db.all, dbGet: db.get, recepcionFacturas: recepcion,
     localesScope: () => [local], localesAccesibles: () => [local],
+    puedeAccederFactura: (req, destino) => destino === local || puedeAccederComprasGrupo(req.user),
     puedeAccederLocal: (_req, destino) => destino === local,
     filtroRevision, PAGINAS_ELEGIBLES_SQL, clasificarRevision, nombreRecepcion, completarIva,
     proponerLocalCompra, leerReglasLocal, tipoPorTitulo, claveProveedor:String,
@@ -55,7 +58,7 @@ function conectarRutas(db, recepcion, archivos) {
     tramo(servidor, 'app.get("/api/facturas/:id/archivo"', '/**\n * VARIAS FACTURAS'),
   ].join('\n'), ctx);
 
-  return async (metodo, path, body, rol = 'contabilidad') => {
+  return async (metodo, path, body, rol = 'contabilidad', locales = [local]) => {
     const url = new URL(path, 'http://localhost');
     const endpoint = rutas.find(r => metodo === r.metodo && r.regex.test(url.pathname));
     assert.ok(endpoint, 'Petición sin adaptar en la prueba: ' + metodo + ' ' + path);
@@ -71,7 +74,7 @@ function conectarRutas(db, recepcion, archivos) {
     };
     await endpoint.ejecutar({
       query: Object.fromEntries(url.searchParams), params: { id: endpoint.regex.exec(url.pathname)[1] },
-      body, user: { rol, id: 'contabilidad-pruebas' },
+      body, user: { rol, locales, id: 'contabilidad-pruebas' },
     }, res, error => { throw error; });
     return res;
   };
@@ -196,6 +199,12 @@ test('Compras: Contabilidad registra el documento desde los cuatro pasos y conse
     assert.equal(guardado.estado,'registrado');
     assert.equal(Number((await db.get('SELECT total FROM facturas')).total),27.54);
     const descarga = await consultar('GET','/api/facturas/'+guardado.resultado.facturaId+'/archivo');
+    await db.run("UPDATE facturas SET local=? WHERE id=?",['Girona',guardado.resultado.facturaId]);
+    const rutaArchivo='/api/facturas/'+guardado.resultado.facturaId+'/archivo';
+    assert.equal((await consultar('GET',rutaArchivo,undefined,'contabilidad',[])).code,200);
+    assert.equal((await consultar('GET',rutaArchivo,undefined,'contabilidad',[local])).code,403);
+    await db.run("UPDATE facturas SET local=? WHERE id=?",[local,guardado.resultado.facturaId]);
+
     assert.deepEqual(descarga.bytes,papel);
 
     const recarga = abrirPanel(Window, consultar, avisosUi);

@@ -168,7 +168,7 @@ import { extraerScripts, extraerRutasApi, clasificarRutas, extraerClrTypes, clas
 import { getInforme, listaInformes, calcularTotales } from "./src/integrations/agora/reports.js";
 import { CATALOGO_MODULOS, modulosDeRol, modulosEfectivos, sanearModulos, moduloDeRuta } from "./src/modules/usuarios/permisos.js";
 import { localesDe, localPermitido, localesPermitidos, puedeLocal, sanearLocalesExtra, parseLocales } from "./src/modules/usuarios/locales.js";
-import { contabilidadGlobal, puedeAccederBancos } from "./src/modules/usuarios/contabilidad-global.js";
+import { contabilidadGlobal, puedeAccederBancos, puedeAccederComprasGrupo } from "./src/modules/usuarios/contabilidad-global.js";
 // Centros: dos barras que son un mismo negocio (Blanes + Cooperativa). Traduce el local
 // UNA vez, en los helpers de ámbito, y las ~190 consultas con `local = ?` operan solas sobre
 // el centro sin tocar ninguna. src/modules/locales/centros.js explica qué se junta y qué no.
@@ -3400,8 +3400,8 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
     }
     if(req.body.periodo_facturado && !/^\d{4}-(0[1-9]|1[0-2])$/.test(req.body.periodo_facturado)) return res.status(400).json({error:"Periodo no válido"});
     if(!antes)return res.status(404).json({error:'Factura no encontrada'});
-    if(!puedeAccederLocal(req,antes.local))return res.status(403).json({error:'Sin acceso a esta factura'});
-    if(req.body.local&&!puedeAccederLocal(req,req.body.local))return res.status(403).json({error:'Sin acceso al local de destino'});
+    if(!puedeAccederFactura(req,antes.local))return res.status(403).json({error:'Sin acceso a esta factura'});
+    if(req.body.local&&!puedeAccederFactura(req,req.body.local))return res.status(403).json({error:'Sin acceso al local de destino'});
     if (req.body.nif !== undefined && String(req.body.nif || '') !== String(antes.nif || '')) {
       const nif=normNif(req.body.nif);
       if (!nifValido(nif) || esNifPropio(nif,await dbAll('SELECT cif FROM facturas_locales'))) {
@@ -3979,7 +3979,7 @@ app.get('/api/facturas/repaso-unico/documento/:origen/:id',requireAuth(["direcci
   if(!item)return res.status(404).json({error:'No forma parte de este repaso'});
   const actual=await dbGet(`SELECT * FROM ${tablas[origen]} WHERE id=?`,[id]);
   if(!actual)return res.status(409).json({error:'El documento ha cambiado de bandeja. Consúltalo en Compras.'});
-  if(!puedeAccederLocal(req,actual.local))return res.status(403).json({error:'Sin acceso a este local'});
+  if(!puedeAccederFactura(req,actual.local))return res.status(403).json({error:'Sin acceso a este local'});
   const historial=await dbAll('SELECT autor,fecha,decision,motivo,antes,despues FROM facturas_repaso_decisiones WHERE origen=? AND documento_id=? ORDER BY id',[origen,id]);
   res.json({ok:true,data:{...item,actual:origen==='recepcion'?actual.resultado?.datos||{}:cabeceraHistorica(actual),historial}});
  }catch(e){next(e);}
@@ -4430,7 +4430,7 @@ app.get("/api/facturas/documento/:id", requireAuth(["direccion", "contabilidad"]
       CASE WHEN tipo = 'albaran' THEN ${ALBARAN_VINCULADO_SQL} END AS albaran_vinculado
       FROM facturas WHERE id=?`,[req.params.id]);
     if(!row)return res.status(404).json({ok:false,error:"El documento ya no está disponible"});
-    if(!puedeAccederLocal(req,row.local))return res.status(403).json({ok:false,error:"Sin acceso a este documento"});
+    if(!puedeAccederFactura(req,row.local))return res.status(403).json({ok:false,error:"Sin acceso a este documento"});
     await actualizarCuadreVisibleTickets([row]);
     delete row.drive_thumb;
     row.estado_pago=estadoPago(row,instanteMadrid(new Date()).fecha);
@@ -4518,7 +4518,7 @@ app.get("/api/facturas/:id/archivo", requireAuth(["direccion", "contabilidad"]),
   try {
     const f = await dbGet("SELECT id, local, proveedor, fecha, numero_factura, drive_url FROM facturas WHERE id = ?", [Number(req.params.id)]);
     if (!f) return res.status(404).json({ ok: false, error: "Factura no encontrada" });
-    if (!puedeAccederLocal(req, f.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
+    if (!puedeAccederFactura(req, f.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
     if (!f.drive_url) return res.status(404).json({ ok: false, error: "Esta factura no tiene archivo guardado" });
     const a = await archivoDeFactura(f);
     if (!a) return res.status(502).json({ ok: false, error: "No se pudo leer el archivo de Drive" });
@@ -4590,8 +4590,7 @@ app.get("/api/facturas/:id/miniatura", requireAuth(["direccion", "contabilidad"]
   try {
     const f = await dbGet("SELECT id, local, drive_url, drive_thumb FROM facturas WHERE id = ?", [Number(req.params.id)]);
     if (!f) return res.status(404).end();
-    const scope = localScope(req);
-    if (scope && f.local !== scope && !puedeAccederLocal(req, f.local)) return res.status(403).end();
+    if (!puedeAccederFactura(req, f.local)) return res.status(403).end();
 
     const enviar = (b64) => {
       // Un día de caché en el navegador: la miniatura de una factura no cambia nunca.
@@ -5468,6 +5467,10 @@ function puedeAccederLocal(req, local) {
   // propio cuadrante en cuanto pasaran a vivir bajo «La Tapeta - Blanes». AMPLÍA, no
   // restringe: si el local ya era suyo, arriba se ha devuelto true sin llegar aquí.
   return barrasDelCentro(local, ambitoDeRuta(req && req.path)).some((b) => puedeLocal(req && req.user, b));
+}
+
+function puedeAccederFactura(req, local) {
+  return puedeAccederComprasGrupo(req.user) || puedeAccederLocal(req, local);
 }
 
 // Auth endpoints

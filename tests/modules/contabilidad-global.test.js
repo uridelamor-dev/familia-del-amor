@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {contabilidadGlobal} from '../../src/modules/usuarios/contabilidad-global.js';
+import {LOCALES} from '../../src/modules/facturas/local-canonico.js';
+import {contabilidadGlobal,puedeAccederComprasGrupo} from '../../src/modules/usuarios/contabilidad-global.js';
 test('Contabilidad administra el catálogo compartido con Oficina u otro local asignado',()=>{
  for(const user of [{rol:'contabilidad',local:'Oficina'},{rol:'contabilidad',local:'La Tapeta - Blanes'},{rol:'contabilidad'},{rol:'direccion',local:'Oficina'}])assert.equal(contabilidadGlobal(user),true);
 });
@@ -15,4 +16,11 @@ test('unión simple, múltiple y memoria usan autorización contable en lugar de
  assert.equal((union.match(/contabilidadGlobal\(req.user\)/g)||[]).length,3);
  assert.ok(!union.includes('localesScope('));
  assert.ok(s.includes('global:req=>contabilidadGlobal(req.user)'));
+});
+test("las fichas de Compras distinguen todo el grupo de una cuenta restringida",()=>{
+ assert.equal(puedeAccederComprasGrupo({rol:"contabilidad"}),true);
+ assert.equal(puedeAccederComprasGrupo({rol:"contabilidad",locales:LOCALES}),true);
+ assert.equal(puedeAccederComprasGrupo({rol:"contabilidad",locales:[LOCALES[0]]}),false);
+ assert.equal(puedeAccederComprasGrupo({rol:"contabilidad",modulos:["bancos"],locales:LOCALES}),false);
+ assert.equal(puedeAccederComprasGrupo({rol:"encargado",locales:LOCALES}),false);
 });

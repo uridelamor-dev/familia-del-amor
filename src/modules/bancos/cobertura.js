@@ -11,7 +11,7 @@ export function validarPeriodoExtracto(desde, hasta) {
   return { desde, hasta };
 }
 
-export function coberturaExtractos(periodos, desde, hasta) {
+export function coberturaExtractos(periodos, desde, hasta, { desdeHistorial = INICIO_HISTORIAL } = {}) {
   if (hasta < desde) return [];
   const cubiertos = [];
   for (const p of periodos.filter(p => p.desde && p.hasta && p.desde <= hasta && p.hasta >= desde)
@@ -23,7 +23,7 @@ export function coberturaExtractos(periodos, desde, hasta) {
     } else cubiertos.push({ desde:inicio, hasta:fin, cubierto:true });
   }
   const resultado = [];
-  let cursor = desde < INICIO_HISTORIAL ? INICIO_HISTORIAL : desde;
+  let cursor = desde < desdeHistorial ? desdeHistorial : desde;
   for (const periodo of cubiertos) {
     if (cursor < periodo.desde) resultado.push({desde:cursor,hasta:moverDia(periodo.desde,-1),cubierto:false});
     resultado.push(periodo);

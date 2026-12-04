@@ -31,15 +31,17 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const body={texto,mapa,cuenta_id:a.id,desde:'2026-10-01',hasta:'2026-10-31',archivo:'extracto.csv'};
  assert.equal((await call('POST','/previsualizar',{...body,desde:null})).code,400);
  const p=await call('POST','/previsualizar',body);assert.equal(p.nuevos,2);
+ const pAntesDeConfirmar=await call('POST','/previsualizar',body);
  assert.equal(p.primeraFecha,'2026-10-02');
  assert.equal(p.ultimaFecha,'2026-10-03');
  assert.ok(p.muestra.every(m=>!m.yaImportado));
  assert.equal(Number((await db.raw('SELECT count(*) AS n FROM banco_movimientos')).rows[0].n),0);
  assert.equal((await call('POST','/confirmar',{id:p.id,completo:true})).nuevos,2);
  assert.equal((await call('POST','/confirmar',{id:p.id})).nuevos,2);
- const p2=await call('POST','/previsualizar',{...body,archivo:'otro-nombre.csv'});assert.equal(p2.duplicados,2);assert.ok(p2.muestra.every(m=>m.yaImportado));
+ const p2=await call('POST','/previsualizar',{...body,archivo:'otro-nombre.csv'});
+ assert.equal(p2.bloqueado,true);assert.equal(p2.id,undefined);
  assert.deepEqual(p2.solapados,[{desde:'2026-10-01',hasta:'2026-10-31'}]);
- assert.equal((await call('POST','/confirmar',{id:p2.id})).nuevos,0);
+ assert.equal((await call('POST','/confirmar',{id:pAntesDeConfirmar.id})).code,409);
  const lista=await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-10'});assert.equal(lista.data.length,2);
  const m=lista.data.find(m=>Number(m.importe)<0);
  assert.equal(m.coincidencia_exacta,true);
@@ -80,6 +82,15 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const resumen=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2026-11'})).data;
  assert.equal(resumen.length,1);assert.deepEqual(resumen[0].facturas_ids,[3,4]);
  assert.equal((await call('POST','/desconciliar',{id:mg.id})).code,200);
+ const segundaMitad=await call('POST','/previsualizar',{...body,desde:'2026-11-15',hasta:'2026-11-30',
+  texto:'Fecha;Concepto;Importe\n15/11/2026;RECIBO TRANSGOURMET IBERICA;-15,00\n15/11/2026;Otro cargo;-8,00\n30/11/2026;Ingreso;10,00'});
+ assert.deepEqual(segundaMitad.muestra.map(m=>m.yaImportado),[true,false,false]);
+ const parcial=await call('POST','/confirmar',{id:segundaMitad.id});
+ assert.equal(parcial.nuevos,2);assert.equal(parcial.duplicados,1);
+ const unido=await call('POST','/previsualizar',{...body,desde:'2026-11-01',hasta:'2026-11-30',
+  texto:'Fecha;Concepto;Importe\n16/11/2026;Otro cargo;-9,00'});
+ assert.equal(unido.bloqueado,true);
+ assert.equal((await call('POST','/anular-importacion',{id:segundaMitad.id})).code,200);
  assert.equal((await call('POST','/anular-importacion',{id:g.id})).code,200);
  assert.equal((await db.get('SELECT count(*)::int AS n FROM facturas WHERE id IN(3,4) AND pagado=0')).n,2);
  await db.raw(`ALTER TABLE facturas ADD COLUMN local text;
@@ -104,7 +115,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const claro={movimiento_id:jamon.id,factura_id:50};
  assert.equal((await call('POST','/conciliar-claras',{pares:[claro,{movimiento_id:consigel.id,factura_id:52}]})).code,409);
  assert.equal((await db.get('SELECT pagado FROM facturas WHERE id=50')).pagado,0);
- const repetido=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},desde:'2027-01-01',hasta:'2027-01-07',
+ const repetido=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},desde:'2027-01-01',hasta:'2027-01-08',
   texto:'Fecha;Concepto;Importe\n04/01/2027;CARGO JAM12345;-23,00'});
  assert.equal((await call('POST','/confirmar',{id:repetido.id})).nuevos,1);
  assert.equal((await call('POST','/conciliar-claras',{pares:[claro]})).code,409);
@@ -213,7 +224,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  assert.equal((await call('POST','/desconciliar',{id:unidos.at(-1).id})).code,200);
  assert.equal((await db.get('SELECT pagado FROM facturas WHERE id=77')).pagado,0);
  const sabadell=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
-  desde:'2027-03-01',hasta:'2027-03-31',texto:'Fecha;Concepto;Importe\n01/03/2027;ABONO TPV 0354726853 03 LA TAPETA 6360100001;100,00\n01/03/2027;COMISIONES 0354726853 03 LA TAPETA 6360100002;-0,50'});
+  desde:'2027-03-01',hasta:'2027-03-01',texto:'Fecha;Concepto;Importe\n01/03/2027;ABONO TPV 0354726853 03 LA TAPETA 6360100001;100,00\n01/03/2027;COMISIONES 0354726853 03 LA TAPETA 6360100002;-0,50'});
  assert.equal((await call('POST','/confirmar',{id:sabadell.id})).nuevos,2);
  const marzo=(await call('GET','/movimientos',{}, {cuenta:a.id,mes:'2027-03'})).data;
  assert.deepEqual(marzo.map(m=>m.concepto_visible),['Comisión TPV (Blanes)','Abono TPV (Blanes)']);
@@ -226,8 +237,9 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  const regla='cobros-tpv:0354726853';
  const entrenar=Array.from({length:19},(_,i)=>'02/03/2027;ABONO TPV 0354726853 03 LA TAPETA '+(6360191001+i)+';100,00');
  const loteTpv=async lineas=>{
+  const dia=lineas[0].slice(0,2);
   const p=await call('POST','/previsualizar',{...body,mapa:{...mapa,saldo:-1},
-   desde:'2027-03-01',hasta:'2027-03-31',texto:['Fecha;Concepto;Importe',...lineas].join('\n')});
+   desde:'2027-03-'+dia,hasta:'2027-03-'+dia,texto:['Fecha;Concepto;Importe',...lineas].join('\n')});
   return call('POST','/confirmar',{id:p.id});
  };
  assert.equal((await loteTpv(entrenar)).nuevos,19);

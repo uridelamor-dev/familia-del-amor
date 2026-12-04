@@ -56,7 +56,6 @@ async function loadBancos(){
   view.innerHTML=`<div class="ph ban-cabecera"><div><div class="eyebrow">Contabilidad</div><h1>Bancos</h1></div>
    <button class="btn primary" id="banSubir">Subir extracto</button></div>
    <p class="mut">Aquí ves qué extractos faltan y qué movimientos quedan por revisar. Elige una cuenta y un mes para empezar.</p>
-   <details id="banEstadoPanel" class="card ban-card ban-desplegable" ${enlace?'':'open'}><summary>Estado de todas las cuentas</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo" role="status">Cargando estado de las cuentas…</div></details>
    <section class="card ban-card ban-panel-control" aria-label="Cuenta y movimientos">
     <div class="ban-filtros-principales"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label></div>
     <div id="banResumen" role="status"></div><div id="banCobertura"></div>
@@ -70,7 +69,8 @@ async function loadBancos(){
 
     </div>
    </section>
-   <div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banCuentaNueva">Añadir cuenta</button><button class="btn sm" id="banReglasPrincipal">Reglas</button><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>`;
+   <div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banCuentaNueva">Añadir cuenta</button><button class="btn sm" id="banReglasPrincipal">Reglas</button><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>
+   <details id="banEstadoPanel" class="card ban-card ban-desplegable"><summary>Estado de todas las cuentas</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo" role="status">Cargando estado de las cuentas…</div></details>`;
   const estadoPanel=document.getElementById('banEstadoPanel');
   estadoPanel.ontoggle=()=>estadoPanel.open?banEstadoCuentas():undefined;
   document.getElementById('banResumen').onclick=e=>{
@@ -753,18 +753,30 @@ function banImportarGuiado(desdeEnlace=false){
   box.querySelector('#banVista').onclick=async e=>{e.target.disabled=true;try{
    guardarMapa();
    const r=await apiSend('POST','/api/bancos/previsualizar',{cuenta_id:cuenta.id,...fechas,archivo,texto,mapa});
-   if(r.errores?.length)throw Error(`${r.primeraFecha?'Movimientos leídos del '+fechaCorta(r.primeraFecha)+' al '+fechaCorta(r.ultimaFecha)+'. ':''}${r.totalErrores} filas por corregir. `+r.errores.slice(0,5).map(e=>'Fila '+e.fila+': '+e.error).join(' · '));resumen(r);
+   if(r.errores?.length)throw Error(`${r.primeraFecha?'Movimientos leídos del '+fechaCorta(r.primeraFecha)+' al '+fechaCorta(r.ultimaFecha)+'. ':''}${r.totalErrores} filas por corregir. `+r.errores.slice(0,5).map(e=>'Fila '+e.fila+': '+e.error).join(' · '));if(r.bloqueado){
+    box.innerHTML=banExtractoCubierto(r);
+    box.querySelector("#banOtroExtracto").onclick=inicio;
+   }else resumen(r);
   }catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};
  }
  function resumen(r){box.innerHTML=`<p class="mut">6 de 6 · Confirmar</p><h3>${esc(empresa)}</h3><p>${esc(cuenta.nombre)} · ${esc(cuenta.banco)} · •••• ${esc(cuenta.ultimos4)}</p><p><b>${r.nuevos} nuevos</b> · ${r.duplicados} coincidencias ya importadas · ${r.total} filas leídas</p><p>Entradas nuevas: <b>${banEuro(r.entradas)}</b><br>Salidas nuevas: <b>${banEuro(r.salidas)}</b></p>${r.repetidos?`<p role="status">Hay ${r.repetidos} filas idénticas dentro del archivo. Se conservan como operaciones distintas. Comprueba que el banco no las haya repetido.</p>`:''}<p class="mut">Las coincidencias se omiten por sus datos, no por el nombre del archivo. En extractos solapados con movimientos idénticos, comprueba las operaciones y el saldo.</p><div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Importación</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(m.fecha)}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td><td>${m.yaImportado?"Ya importado":"Nuevo"}</td></tr>`).join('')}</tbody></table></div><p class="mut">Muestra de las primeras diez filas. Las facturas solo cambiarán a pagadas al confirmar una conciliación.</p><p role="alert"></p><div class="toolbar"><button class="btn" id="banVolver">Revisar columnas</button><button class="btn primary" id="banConfirmar">Confirmar importación</button></div>`;
   const periodo=`<p>Periodo del extracto: ${esc(fechaLarga(r.desde))} – ${esc(fechaLarga(r.hasta))}</p>`;
-  const aviso=r.solapados?.length?`<p role="status">El periodo coincide con ${r.solapados.length} extracto(s) ya confirmado(s). Los movimientos coincidentes se omiten.</p>`:'';
+  const aviso=banAvisoSolapamiento(r);
   const rango=r.primeraFecha?`<p>Movimientos leídos: ${esc(fechaLarga(r.primeraFecha))} – ${esc(fechaLarga(r.ultimaFecha))}</p>`:'';
   box.querySelector('h3').insertAdjacentHTML('afterend',periodo+rango+aviso);
   box.querySelector('#banVolver').onclick=columnas;box.querySelector('#banConfirmar').onclick=async e=>{e.target.disabled=true;try{const x=await apiSend('POST','/api/bancos/confirmar',{id:r.id});BANCO.empresa=empresa;BANCO.cuenta=cuenta.id;BANCO.mes=r.desde.slice(0,7);ov.remove();toast(`${x.nuevos} movimientos guardados; ${x.duplicados} coincidencias omitidas.`);await loadBancos();}catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};
  }
  if (cuenta) {mapa=cuenta.mapa||mapa;inicio();} else titular();
 }
+function banAvisoSolapamiento(r){
+ return r.solapados?.length ? '<p role="status">Parte del periodo ya estaba cubierta. Solo se añadirán los movimientos que faltan.</p>' : '';
+}
+function banExtractoCubierto(r){
+ return `<h3>Extracto ya cubierto</h3><p role="status">${esc(r.razon)}</p>
+  <p>${esc(fechaCorta(r.desde))} – ${esc(fechaCorta(r.hasta))}</p>
+  <button class="btn" type="button" id="banOtroExtracto">Elegir otro archivo</button>`;
+}
+
 function banImportarAuto(desdeEnlace){
  const ov=modal('Subir extracto','<div id="banAuto"></div>');
  ov.classList.add('ban-modal');
@@ -873,9 +885,15 @@ function banImportarAuto(desdeEnlace){
   if(r.errores?.length){
    columnas(mapa||lectura.mapa);error(Error(r.errores.slice(0,5).map(e=>'Fila '+e.fila+' · '+e.error).join(' ')));return;
   }
+  if(r.bloqueado){
+   mostrar(banExtractoCubierto(r));
+   accion("banOtroExtracto",inicio);
+   return;
+  }
   const c=lectura.cuenta.cuenta;
   mostrar(`<h3>${esc(c.banco)} · •••• ${esc(c.ultimos4)}</h3><p>${esc(c.empresa)} · del ${esc(fechaCorta(r.desde))} al ${esc(fechaCorta(r.hasta))}</p>
-   <p><b>${r.total} movimientos</b> · ${r.duplicados} ya importados (se omiten)</p>
+   <p><b>${r.nuevos} movimientos se importarán</b> · ${r.duplicados} ya importados</p>
+   ${banAvisoSolapamiento(r)}
    ${r.saldo?.cuadra?`<p>Saldo inicial ${banEuro(r.saldo.inicial)} → saldo final ${banEuro(r.saldo.final)} · Cuadra ✓</p>`:'<p class="mut">El archivo no incluye saldos que se puedan comprobar.</p>'}
    ${r.periodoDeclarado?`<p class="mut">Periodo indicado por el banco · ${esc(fechaCorta(r.periodoDeclarado.desde))} – ${esc(fechaCorta(r.periodoDeclarado.hasta))}</p>`:''}
    <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td><td>${m.yaImportado?'Ya importado':'Nuevo'}</td></tr>`).join('')}</tbody></table></div>
@@ -925,7 +943,13 @@ async function banRevisar(m){
  const buscarFacturas=cargo&&!m.fijo&&!m.transferencia_pendiente&&!m.sin_factura&&(!m.sugerencia||m.sugerencia.categoria==='Pago a proveedor');
  const opciones=[...((cargo?config?.salidas:config?.entradas)||BANCO.config.categorias)];
  if(m.revisado&&m.categoria&&!opciones.includes(m.categoria))opciones.unshift(m.categoria);
- const ov=modal(cargo?'Revisar cargo':'Clasificar ingreso',`<p>${esc(fechaCorta(m.fecha))} · <b>${banEuro(m.importe)}</b></p><p>${esc(m.concepto_visible||m.concepto)}</p>${m.concepto_visible?`<p class="mut">Concepto del banco · ${esc(m.concepto)}</p>`:''}<div id="banPropuestas"></div><p role="alert" id="banRevErr"></p>`);
+ const titular=m.empresa||BANCO.empresa;
+ const ov=modal(buscarFacturas?'Conciliar cargo':cargo?'Revisar cargo':'Clasificar ingreso',`
+  <div class="ban-cargo-cabecera"><div><strong>${esc(m.concepto_visible||m.concepto)}</strong>
+   <div class="mut">${esc([fechaCorta(m.fecha),titular].filter(Boolean).join(" · "))}</div>
+   ${m.concepto_visible?`<small class="mut">Concepto del banco · ${esc(m.concepto)}</small>`:''}</div>
+   <b class="ban-cargo-importe">${banEuro(m.importe)}</b></div>
+  <div id="banPropuestas"></div><p role="alert" id="banRevErr"></p>`);
  ov.classList.add('ban-modal');
  const box=ov.querySelector('#banPropuestas'), alerta=ov.querySelector('#banRevErr');
  let guardando=false;
@@ -966,17 +990,27 @@ async function banRevisar(m){
  }
  const categoria=m.revisado?m.categoria:m.sugerencia?.categoria||m.categoria||'Por revisar';
  const locales=banLocales;
- box.innerHTML=`${m.pareja?banParejaHtml(m.pareja):''}${m.fijo?'<div id="banGastoFijo"><p class="mut">Comprobando la factura del mes…</p></div>':''}${buscarFacturas?`<div id="banSugerencias"><p class="mut">Buscando coincidencias…</p></div>
-  <h3>Buscar facturas de este titular</h3>
-  <p class="mut">Para un cargo agrupado, selecciona las facturas del mismo proveedor hasta cuadrar el importe.</p>
-  <form class="ban-form" id="banBuscar"><div class="ban-periodo">
-   <label>Proveedor, número o local<input name="q" maxlength="120"></label>
-   <label>Importe (€)<input name="importe" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
-   <label>Desde<input name="desde" type="date"></label><label>Hasta<input name="hasta" type="date"></label>
-  </div>${config?'<label><input name="incluirPagadas" type="checkbox" value="1"> Incluir facturas ya pagadas</label>':''}<button class="btn" type="submit">Buscar facturas</button></form>
-  <div id="banResultados"></div><div id="banSeleccion"></div>
-  ${config?'<button class="btn" type="button" id="banNinguna">Ninguna factura corresponde</button>':''}`:''}
-  <h3>Clasificación del movimiento</h3>
+ box.innerHTML=`${m.pareja?banParejaHtml(m.pareja):''}${m.fijo?'<div id="banGastoFijo"><p class="mut">Comprobando la factura del mes…</p></div>':''}${buscarFacturas?`
+  <section class="ban-conciliar" aria-label="Facturas del cargo">
+   <h3>Facturas sugeridas</h3>
+   <div id="banSugerencias"><p class="mut">Buscando coincidencias…</p></div>
+   <form class="ban-form" id="banBuscar">
+    <div class="ban-busqueda-factura">
+     <label>Buscar factura<input type="search" name="q" maxlength="120" placeholder="Proveedor, número o local"></label>
+     <button class="btn" type="submit">Buscar</button>
+    </div>
+    <details class="ban-desplegable"><summary>Filtrar por importe, fecha o estado</summary>
+     <div class="ban-desplegable-cuerpo ban-periodo">
+      <label>Importe (€)<input name="importe" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+      <label>Desde<input name="desde" type="date"></label><label>Hasta<input name="hasta" type="date"></label>
+      ${config?'<label><input name="incluirPagadas" type="checkbox" value="1"> Incluir facturas ya pagadas</label>':''}
+     </div>
+    </details>
+   </form>
+   <div id="banResultados"></div><div id="banSeleccion" class="ban-cuadre-cargo"></div>
+  </section>`:''}
+  ${buscarFacturas||m.fijo?`<details class="ban-desplegable" id="banClasificacionDetalle"><summary>Clasificar sin factura</summary><div class="ban-desplegable-cuerpo">
+   ${buscarFacturas&&config?'<button class="btn sm" type="button" id="banNinguna">Ninguna factura corresponde</button>':''}`:'<h3>Clasificación del movimiento</h3>'}
   <form class="ban-form" id="banClasificar"><label>Tipo de movimiento<select name="categoria">${opciones.map(c=>`<option ${c===categoria?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
   ${config?`<div class="ban-periodo">
    <label>Local<select name="local"><option value="">Selecciona el local</option><option value="repartir-nominas" ${m.clasificacion_reparto?.length?'selected':''}>Varios locales / repartir según nóminas del periodo</option>${locales.map(l=>`<option ${l===(m.clasificacion_local||m.sugerencia?.local)?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
@@ -984,7 +1018,8 @@ async function banRevisar(m){
    <label>Modelo AEAT<select name="modelo"><option value="">Selecciona el modelo</option>${config.modelos.map(x=>`<option value="${esc(x)}" ${x===(m.clasificacion_modelo||m.sugerencia?.modelo)?'selected':''}>${esc(x==='Pendiente'?'Modelo pendiente':x)}</option>`).join('')}</select></label>
    <label>Nota<input name="nota" maxlength="300" value="${esc(m.clasificacion_nota||'')}"></label></div>
    <label><input type="checkbox" name="aplicarRegla"> Aplicar siempre a conceptos como este · solo sugerir</label><label hidden>Texto que se repite<input disabled name="regla" value="${esc(m.concepto.slice(0,120))}" maxlength="120"></label>`:''}
-  <button class="btn primary" type="submit">Guardar clasificación</button><div data-ban-contrapartidas></div></form>`;
+  <button class="btn primary" type="submit">Guardar clasificación</button><div data-ban-contrapartidas></div></form>
+  ${buscarFacturas||m.fijo?'</div></details>':''}`;
  if(BANCO.config.tiposFacturaPendiente&&banAdmiteAvisoFactura(m)){
   const aviso=document.createElement('button');aviso.type='button';aviso.className='btn';
   aviso.textContent=m.aviso_factura?'Editar aviso de factura':'Anotar factura pendiente';
@@ -1069,30 +1104,49 @@ async function banRevisar(m){
  }
  if(!buscarFacturas)return;
  const elegidas=new Map(), descartadas=new Set();
- let incluirPagadas=false;
+ let propuestaAgrupada=null;
  const propuestas=box.querySelector('#banSugerencias'), resultados=box.querySelector('#banResultados'), seleccion=box.querySelector('#banSeleccion');
  const buscar=box.querySelector('#banBuscar'), objetivo=-Number(m.importe);
  const importe=f=>Math.round(Number(f.total)*100);
  function pintarSeleccion(){
-  const diferencia=objetivo-[...elegidas.values()].reduce((s,f)=>s+importe(f),0);
-  seleccion.innerHTML=elegidas.size?`<h4>Facturas seleccionadas</h4>${[...elegidas.values()].map(f=>`<div class="row"><span class="grow">${esc(banFacturaTexto(f))} · ${banEuro(importe(f))}</span>
-   <button class="linkbtn" data-ban-quitar="${f.id}">Quitar</button></div>`).join('')}
-   <p role="status">${diferencia===0?'El total cuadra.':diferencia>0?'Faltan '+banEuro(diferencia):'Sobran '+banEuro(-diferencia)}</p>
-   <button class="btn primary" id="banConfirmarSeleccion" ${diferencia?'disabled':''}>Conciliar y confirmar pago</button>`:'';
+  const total=[...elegidas.values()].reduce((s,f)=>s+importe(f),0);
+  const diferencia=objetivo-total;
+  const grupo=propuestaAgrupada?.ids.length===elegidas.size&&propuestaAgrupada.ids.every(id=>elegidas.has(Number(id)));
+  const cuadra=diferencia===0||(elegidas.size>1&&Math.abs(diferencia)===1);
+  const etiqueta=diferencia===0?"Cuadra":diferencia>0?"Faltan "+banEuro(diferencia):"Sobran "+banEuro(-diferencia);
+  seleccion.innerHTML=`<div class="ban-cuadre-totales" role="status">
+   <span>Cargo <b>${banEuro(objetivo)}</b></span>
+   <span>Seleccionado <b>${banEuro(total)}</b></span>
+   <strong>${elegidas.size?etiqueta:'Añade una factura para comparar'}</strong></div>
+   ${elegidas.size?`<ul class="ban-seleccion">${[...elegidas.values()].map(f=>`<li><span>${esc(banFacturaTexto(f))} · ${banEuro(importe(f))}</span>
+   <button class="linkbtn" type="button" data-ban-quitar="${f.id}" aria-label="Quitar factura ${f.id}">Quitar</button></li>`).join('')}</ul>
+   ${diferencia&&cuadra?'<p class="mut">Diferencia de un céntimo en el cargo agrupado.</p>':''}
+   <button class="btn primary" id="banConfirmarSeleccion" ${cuadra?'':'disabled'}>Revisar y conciliar</button>`:''}`;
+  box.querySelectorAll('[data-ban-elegir]').forEach(b=>{
+   const elegida=elegidas.has(Number(b.dataset.banElegir));
+   b.textContent=elegida?"Quitar":"Añadir";
+   b.setAttribute("aria-pressed",String(elegida));
+  });
   seleccion.querySelectorAll('[data-ban-quitar]').forEach(b=>b.onclick=()=>{
    elegidas.delete(Number(b.dataset.banQuitar));pintarSeleccion();
   });
   const boton=seleccion.querySelector('#banConfirmarSeleccion');
   if(boton)boton.onclick=async()=>{
-   if(diferencia||guardando)return;
-   if(await confirmModal('¿Has cotejado el cargo y las facturas seleccionadas? Se registrará el pago con la fecha del banco.'))
-    await accion('conciliar',{movimiento_id:Number(m.id),factura_ids:[...elegidas.keys()],manual:true,...(incluirPagadas?{incluirPagadas:true}:{})});
+   if(!cuadra||guardando)return;
+   const cantidad=elegidas.size;
+   const resumen=cantidad===1?"la factura seleccionada":`las ${cantidad} facturas seleccionadas`;
+   const seleccionadas=[...elegidas.values()];
+   const incluirPagadas=seleccionadas.some(f=>Number(f.pagado)>0);
+   if(await confirmModal(`¿Conciliar ${banEuro(objetivo)} con ${resumen}? Se registrará el pago con la fecha del banco.`))
+    await accion('conciliar',{movimiento_id:Number(m.id),factura_ids:seleccionadas.map(f=>Number(f.id)),manual:!grupo,
+     ...(incluirPagadas?{incluirPagadas:true}:{})});
   };
  }
+ pintarSeleccion();
  function pintarFacturas(caja,filas){
   caja.innerHTML=filas.filter(f=>!descartadas.has(Number(f.id))).map(f=>`<div class="row"><div class="grow"><b>${esc(banFacturaTexto(f))}</b>
-   ${f.motivo?`<p class="mut">${esc(f.motivo)}</p>`:''}${f.pagado?'<small class="mut">Ya constaba como pagada</small>':''}
-   <div>${verFicha(f.id)}</div></div><b>${banEuro(importe(f))}</b><button class="btn sm" data-ban-elegir="${f.id}">Seleccionar</button>
+   ${f.motivo?`<p class="mut">${esc(f.motivo)}</p>`:''}${Number(f.pagado)?'<small class="mut">Ya constaba como pagada</small>':''}
+   <div>${verFicha(f.id)}</div></div><b>${banEuro(importe(f))}</b><button class="btn sm" type="button" data-ban-elegir="${f.id}" aria-pressed="${elegidas.has(Number(f.id))}">${elegidas.has(Number(f.id))?'Quitar':'Añadir'}</button>
    ${config?`<button type="button" class="linkbtn" data-ban-descartar="${f.id}">Descartar</button>`:''}</div>`).join('')||'<p class="mut">No se han encontrado facturas con estos criterios.</p>';
   caja.querySelectorAll('[data-ban-descartar]').forEach(b=>b.onclick=async()=>{
    if(guardando)return;
@@ -1111,7 +1165,9 @@ async function banRevisar(m){
   });
   caja.querySelectorAll('[data-ban-elegir]').forEach(b=>b.onclick=()=>{
    const f=filas.find(f=>Number(f.id)===Number(b.dataset.banElegir));
-   elegidas.set(Number(f.id),f);pintarSeleccion();
+   if(elegidas.has(Number(f.id)))elegidas.delete(Number(f.id));
+   else elegidas.set(Number(f.id),f);
+   pintarSeleccion();
   });
  }
  let ultimaBusqueda=0;
@@ -1119,13 +1175,12 @@ async function banRevisar(m){
   e.preventDefault();
   const turno=++ultimaBusqueda;
   const params=new URLSearchParams(new FormData(buscar));
-  const verPagadas=params.has('incluirPagadas');
+
   if(params.get('importe'))params.set('importe',String(Math.round(Number(params.get('importe'))*100)));
   resultados.textContent='Buscando facturas…';
   try {
    const r=await apiRaw('/api/bancos/buscar-facturas/'+m.id+'?'+params);
    if(turno!==ultimaBusqueda||!ov.isConnected)return;
-   incluirPagadas=verPagadas;
    pintarFacturas(resultados,r.data);
    if(r.mas)resultados.insertAdjacentHTML('beforeend','<p class="mut">Se muestran las primeras 30 facturas. Acota la búsqueda para ver otras.</p>');
   } catch(e) {if(turno===ultimaBusqueda)resultados.textContent=e.message;}
@@ -1136,19 +1191,27 @@ async function banRevisar(m){
   pintarFacturas(propuestas,r.data);
   if(!r.data.length)propuestas.textContent='Sin coincidencia exacta. Puedes buscar por proveedor, referencia, local, importe o fecha.';
   if(r.grupos?.length){
-   propuestas.insertAdjacentHTML('beforeend',`<h4>Recibos agrupados</h4>${r.grupos.map((g,i)=>`<div class="row"><span class="grow">${esc(g.proveedor)} · ${g.ids.map(id=>"#"+Number(id)).join(", ")} · ${esc(g.motivo)} · Diferencia ${banEuro(g.diferencia)}</span><button class="btn sm" data-recibo="${i}">Conciliar ${g.ids.length} facturas</button><button type="button" class="linkbtn" data-descartar-recibo="${i}">Descartar</button></div>`).join('')}`);
+   propuestas.insertAdjacentHTML('beforeend',`<h4>Propuestas de varias facturas</h4>${r.grupos.map((g,i)=>`<div class="row"><span class="grow">${esc(g.proveedor)} · ${g.ids.map(id=>"#"+Number(id)).join(", ")} · ${esc(g.motivo)} · Diferencia ${banEuro(g.diferencia)}</span><button class="btn sm" data-recibo="${i}">Añadir ${g.ids.length} facturas</button><button type="button" class="linkbtn" data-descartar-recibo="${i}">Descartar</button></div>`).join('')}`);
    propuestas.querySelectorAll('[data-descartar-recibo]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
     try{if(!await banDescartar({id:m.id,factura_ids:r.grupos[Number(b.dataset.descartarRecibo)].ids}))return;
      b.closest('.row')?.remove();
+     const grupo=r.grupos[Number(b.dataset.descartarRecibo)];
+     if(propuestaAgrupada===grupo){
+      propuestaAgrupada=null;
+      for(const id of grupo.ids)elegidas.delete(Number(id));
+      pintarSeleccion();
+     }
      if(!box.querySelector('[data-ban-descartar], [data-descartar-recibo]'))ov.remove();
      await banCargar();}
     catch(error){alerta.textContent=error.message;}
     finally{b.disabled=false;}
    });
-   propuestas.querySelectorAll('[data-recibo]').forEach(b=>b.onclick=async()=>{
-    if(await confirmModal('¿Has cotejado el recibo y todas las facturas incluidas?'))
-     await accion('conciliar',{movimiento_id:m.id,factura_ids:r.grupos[Number(b.dataset.recibo)].ids});
+   propuestas.querySelectorAll('[data-recibo]').forEach(b=>b.onclick=()=>{
+    propuestaAgrupada=r.grupos[Number(b.dataset.recibo)];
+    elegidas.clear();
+    for(const f of propuestaAgrupada.facturas)elegidas.set(Number(f.id),f);
+    pintarSeleccion();
    });
   }
   if(r.recurrentes?.length)propuestas.insertAdjacentHTML('beforeend',`<p>Coincide con un gasto recurrente · ${esc(r.recurrentes.join(", "))}. Comprueba si ha llegado la factura.</p>`);

@@ -10,6 +10,13 @@ export function contabilidadGlobal(user) {
   return Boolean(user && ['direccion', 'contabilidad'].includes(user.rol));
 }
 
+// Las fichas y los originales usan el mismo ámbito global que el listado de Compras.
+export function puedeAccederComprasGrupo(user) {
+  if (user?.rol !== "contabilidad" || !puedeAccederModulo("facturas", user)) return false;
+  const locales = localesDe(user);
+  return !locales.length || LOCALES.every(local => locales.includes(local));
+}
+
 // Silvia lleva la contabilidad bancaria del grupo y tiene todos los centros asignados.
 export function puedeAccederBancos(user) {
   if (!user || !puedeAccederModulo('bancos', user)) return false;
