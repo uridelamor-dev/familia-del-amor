@@ -49,7 +49,7 @@ CREATE INDEX IF NOT EXISTS banco_conciliaciones_por_movimiento ON banco_concilia
 `;
 const RESERVADA = `EXISTS (SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025)
   AND (r.resultado->>'facturaId'=f.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=f.file_hash)))`;
-const FACTURA_CONCILIABLE = `COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
+const FACTURA_CONCILIABLE = `f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
   AND (f.dup_de IS NULL OR f.dup_estado IN ('distinta','informativa')) AND NOT ${RESERVADA}
   AND COALESCE(f.pago_origen,'')<>'banco' AND COALESCE(f.pago_medio,'')<>'efectivo'
   AND NOT EXISTS(SELECT 1 FROM banco_conciliaciones x WHERE x.factura_id=f.id)`;

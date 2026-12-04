@@ -35,6 +35,31 @@ export function cotejarNumeros(f, albaranes, descartados = new Set()) {
   return { referencias, coincidencias, faltantes, ambiguas, noDisponibles };
 }
 
+// Una referencia citada por dos facturas sigue pendiente de revisión.
+export function planificarReferenciasHistoricas(facturas, albaranes, descartes) {
+  const porLocal = new Map(), reclamados = new Map();
+  for (const a of albaranes) {
+    if (!porLocal.has(a.local)) porLocal.set(a.local, []);
+    porLocal.get(a.local).push(a);
+  }
+  for (const f of facturas.filter(facturaVinculable)) {
+    const { coincidencias } = cotejarNumeros(f, porLocal.get(f.local) || [], descartes.get(f.id));
+    for (const a of coincidencias.filter(a=>!a.conciliado_con)) {
+      if (!reclamados.has(a.id)) reclamados.set(a.id, []);
+      reclamados.get(a.id).push({factura:f, albaran:a});
+    }
+  }
+  const plan = new Map();
+  let disputados = 0;
+  for (const opciones of reclamados.values()) {
+    if (opciones.length !== 1) { disputados++; continue; }
+    const [{factura,albaran}] = opciones;
+    if (!plan.has(factura.id)) plan.set(factura.id, []);
+    plan.get(factura.id).push(albaran);
+  }
+  return {plan, disputados};
+}
+
 export function compararBases(f, albaranes) {
   const objetivo = base(f), importes = albaranes.map(base);
   if (!Number.isFinite(objetivo) || !importes.length || !importes.every(Number.isFinite)) {

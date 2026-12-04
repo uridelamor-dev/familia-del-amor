@@ -2,7 +2,7 @@ import { albaranParaFactura, cotejarNumeros, facturaVinculable } from './albaran
 const fallo=(status,mensaje)=>{throw Object.assign(new Error(mensaje),{status});};
 
 /** Relación bilateral y auditoría en una sola transacción; nunca vincula propuestas sola. */
-export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora,comprobarReservadas, candidatasExactas},facturaId,albaranes, { anteriores, quitar, agregar } = {}) {
+export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora,comprobarReservadas, candidatasExactas, programarSheets = true},facturaId,albaranes, { anteriores, quitar, agregar } = {}) {
  const id=Number(facturaId);
  if(!Number.isSafeInteger(id)||id<=0)fallo(400,'Factura no válida.');
  if(!candidatasExactas && (!Array.isArray(albaranes)||albaranes.length>200||albaranes.some(v=>!['number','string'].includes(typeof v)||!Number.isSafeInteger(Number(v))||Number(v)<=0)))fallo(400,'Selecciona albaranes válidos.');
@@ -21,8 +21,8 @@ export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora,
    fallo(404,'La factura no está disponible.');
   }
   if(candidatasExactas){
-   const { filas, descartados } = await candidatasExactas(db,f);
-   ids=cotejarNumeros(f,filas,descartados).coincidencias.filter(a=>!a.conciliado_con).map(a=>a.id);
+   const { filas, descartados, referencias } = await candidatasExactas(db,f);
+   ids=cotejarNumeros(referencias == null ? f : {...f,referencias_albaranes:referencias},filas,descartados).coincidencias.filter(a=>!a.conciliado_con).map(a=>a.id);
    if(!ids.length)return {ok:true, vinculados:0};
   }
   // Bloquear también los antiguos: reemplazar o deshacer no debe dejar vínculos a medias.
@@ -51,7 +51,7 @@ export async function conciliarDocumentos({transaccion,puedeAcceder,autor,ahora,
   await db.run('UPDATE facturas SET conciliado_con=?,conciliado_por=?,conciliado_en=? WHERE id=?',[ids.length?JSON.stringify(ids):null,ids.length?autor:null,ids.length?fecha:null,id]);
   if(ids.length)await db.run('UPDATE facturas SET conciliado_con=? WHERE id=ANY(?)',[String(id),ids]);
   await db.run('INSERT INTO fic_auditoria (entidad,entidad_id,accion,local,worker_id,autor,detalle,creado_en) VALUES (?,?,?,?,?,?,?,?)',['facturas',id,candidatasExactas?'conciliada_por_referencia':ids.length?'conciliada':'conciliacion_deshecha',f.local||null,null,autor,ids.length?JSON.stringify({albaranes:ids,antes:actuales,total:f.total}):null,fecha]);
-  await db.run('INSERT INTO config (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',['facturas_anuales_reintentar',String(Date.now())]);
+  if(programarSheets) await db.run('INSERT INTO config (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',['facturas_anuales_reintentar',String(Date.now())]);
   return {ok:true,mensaje:ids.length?`${ids.length} albarán(es) vinculados.`:'Vinculación deshecha.'};
  });
 }

@@ -114,7 +114,7 @@ describe("un albarán no es gasto: no puede sumar dos veces", () => {
   const panel = readFileSync(new URL("../../public/panel/app.js", import.meta.url), "utf8");
 
   test("solo facturas y tickets cuentan como gasto", () => {
-    assert.match(server, /const SIN_ALBARANES = "COALESCE\(tipo,'factura'\) IN \('factura','ticket'\)"/);
+    assert.match(server, /const SIN_ALBARANES = "COALESCE\(tipo,'factura'\) IN \('factura','ticket'\) AND factura_mensual_id IS NULL"/);
   });
 
   test("las cifras de Compras lo excluyen", () => {
@@ -123,7 +123,7 @@ describe("un albarán no es gasto: no puede sumar dos veces", () => {
   });
 
   test("conserva el desglose contable sin el chip de albaranes retirado", () => {
-    assert.match(server, /count\(\*\) FILTER \(WHERE NOT \(\$\{SIN_ALBARANES\}\)\)::int AS albaranes/);
+    assert.match(server, /count\(\*\) FILTER \(WHERE tipo='albaran'\)::int AS albaranes/);
     for (const campo of ['total','base_imponible','cuota_iva']) {
       assert.ok(server.includes(`SUM(${campo}) FILTER (WHERE \${SIN_ALBARANES})`), `${campo} excluye albaranes`);
     }

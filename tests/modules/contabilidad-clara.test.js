@@ -4,7 +4,9 @@ import {proponerLocalCompra,validarReglasLocal} from '../../src/modules/facturas
 import {ivaAlRegistrar} from '../../src/modules/facturas/iva.js';
 import {datosRevision} from '../../src/modules/facturas/validacion-lectura.js';
 import {tipoConReglaProveedor,tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
-import {CAMBIOS_TOTAL_SCHEMA} from '../../src/modules/facturas/cambios-total.js';
+import {TICKETS_MENSUALES_SCHEMA, proveedorAgrupaTickets, ticketDeFactura} from '../../src/modules/facturas/tickets-mensuales.js';
+import {planificarReferenciasHistoricas} from '../../src/modules/facturas/albaranes-vinculos.js';
+import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204} from '../../src/modules/facturas/cambios-total.js';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
 
 test('la dirección de entrega propone local solo si pertenece al titular',()=>{
@@ -39,8 +41,9 @@ test('PostgreSQL: el historial registra retiros y correcciones sin contar entreg
  if(!await disponible()){t.skip(motivoSalto());return;}
  const db=await conEsquema();
  try {
-  await db.raw(`CREATE TABLE facturas(id integer,tipo text,dup_estado text,total numeric,fecha text,local text,empresa text,
+  await db.raw(`CREATE TABLE facturas(id integer PRIMARY KEY,tipo text,dup_estado text,total numeric,fecha text,local text,empresa text,
    proveedor text,numero_factura text,conciliado_con text);`);
+  await db.raw(TICKETS_MENSUALES_SCHEMA);
   await db.raw(CAMBIOS_TOTAL_SCHEMA);
   await db.raw(CAMBIOS_TOTAL_SCHEMA);
   await db.raw(`INSERT INTO facturas VALUES
@@ -53,5 +56,95 @@ test('PostgreSQL: el historial registra retiros y correcciones sin contar entreg
   const cambios=await db.all('SELECT motivo,importe_antes,importe_despues FROM compras_cambios_total ORDER BY id');
   assert.deepEqual(cambios.map(x=>[x.motivo,x.importe_antes,x.importe_despues]),
    [['Compra registrada',null,'121'],['Importe corregido','121','122'],['Documento retirado','122',null]]);
+ }finally{await db.fin();}
+});
+
+test('reconoce títulos catalanes, sufijos, apóstrofos y rectificativas de ambos signos',()=>{
+ const casos=[
+  ['ALBARÀ Nº CV326/141487','albaran'],
+  ['Albarà de lliurament N. 123','albaran'],
+  ['ABONAMENT 312','abono'],
+  ["Nota d'abonament N.º 2026",'abono'],
+  ['Nota d’abonament 2026','abono'],
+  ['Factura simplificada 991','ticket'],
+  ['TIQUET 741','ticket'],
+  ['FACTURA RECTIFICATIVA R-2','factura'],
+  ['FACTURA RECTIFICATIVA R-2','abono',-10],
+  ['Concepto: Abonament','otro'],
+  ['Albaranes asociados a factura','otro'],
+ ];
+ for(const [titulo_documento,tipo,total=10] of casos)
+  assert.equal(tipoPorTitulo({tipo:'otro',titulo_documento,total}),tipo,titulo_documento);
+});
+
+test('Guissona 2627-YJE-756: selecciona tickets de noviembre del mismo emisor, titular y local',()=>{
+ const f={id:10,tipo:'factura',proveedor:'Corporació Alimentària Guissona, S.A.',nif:'A25445131',
+  numero_factura:'2627-YJE-756',fecha:'2026-12-01',periodo_facturado:'2026-11',local:'Blanes',empresa:'SLU',total:57};
+ const ticket={...f,id:11,tipo:'ticket',proveedor:'bonÀrea',fecha:'2026-11-18',total:17};
+ assert.equal(proveedorAgrupaTickets(f),true);
+ assert.equal(proveedorAgrupaTickets({proveedor:'Mercadona, S.A.'}),true);
+ assert.equal(proveedorAgrupaTickets({proveedor:'Otra'}, {factura_tickets_mensual:'si'}),true);
+ assert.equal(ticketDeFactura(f,ticket,'2026-11'),true);
+ for(const variante of [{nif:'A46103834'},{empresa:'Pilar'},{local:'Lloret'},
+   {fecha:'2026-10-19'},{factura_mensual_id:21},{reservada:true},{dup_estado:'duplicado'}])
+  assert.equal(ticketDeFactura(f,{...ticket,...variante},'2026-11'),false);
+ assert.equal(ticketDeFactura(f,{...ticket,fecha:'2026-10-19'},'2026-10'),false);
+});
+
+test('la pasada aplica solo referencias exactas y únicas y respeta descartes y vínculos anteriores',()=>{
+ const f={id:1,tipo:'factura',local:'Blanes',empresa:'SLU',nif:'A25445131',total:60,
+  referencias_albaranes:['CV326/141487','CV326/141488','CV326/141489','CV326/141490']};
+ const a={...f,id:10,tipo:'albaran',numero_factura:'CV326/141487',total:15};
+ const docs=[a,{...a,id:11,numero_factura:'CV326/141488'},
+  {...a,id:12,numero_factura:'CV326/141489',conciliado_con:'3'},
+  {...a,id:13,numero_factura:'CV326/141490'},
+  {...a,id:14,numero_factura:'CV326/141491'},
+  {...a,id:15,local:'Girona'}];
+ const {plan,disputados}=planificarReferenciasHistoricas(
+  [f,{...f,id:2,referencias_albaranes:['CV326/141488']}],docs,new Map([[1,new Set(['13'])]]));
+ assert.deepEqual([...plan],[[1,[a]]]);
+ assert.equal(disputados,1);
+});
+
+test('PostgreSQL: vincular un ticket lo saca del total, lo audita y permite recuperarlo',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try {
+  await db.raw(`CREATE TABLE facturas(id serial PRIMARY KEY,tipo text,dup_estado text,total numeric,
+    fecha text,local text,empresa text,proveedor text,numero_factura text);
+    INSERT INTO facturas(tipo,total) VALUES ('factura',57),('ticket',17),('ticket',40);`);
+  await db.raw(TICKETS_MENSUALES_SCHEMA);
+  await db.raw(TICKETS_MENSUALES_SCHEMA);
+  await db.raw(CAMBIOS_TOTAL_SCHEMA);
+  const total=async()=>Number((await db.all('SELECT SUM(total) AS total FROM facturas WHERE factura_mensual_id IS NULL'))[0].total);
+  assert.equal(await total(),114);
+  await db.raw('UPDATE facturas SET factura_mensual_id=1 WHERE id IN (2,3)');
+  assert.equal(await total(),57);
+  await db.raw('UPDATE facturas SET factura_mensual_id=NULL WHERE id=2');
+  assert.equal(await total(),74);
+  const cambios=await db.all('SELECT motivo FROM compras_cambios_total ORDER BY id');
+  assert.deepEqual(cambios.map(x=>x.motivo),['Ticket incluido en factura mensual #1','Ticket incluido en factura mensual #1','Ticket desvinculado de factura mensual #1']);
+ }finally{await db.fin();}
+});
+
+test('PostgreSQL: el cotejo histórico se inserta una vez y reproduce el desfase',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try {
+  await db.raw(`CREATE TABLE config(key text PRIMARY KEY,value text);
+    CREATE TABLE facturas(id int PRIMARY KEY,tipo text,dup_estado text,total numeric,
+      fecha text,local text,empresa text,proveedor text,numero_factura text,creado_en text);
+    INSERT INTO facturas(id,tipo,total,creado_en) VALUES
+      (264,'otro',124.78,NULL),(326,'otro',NULL,NULL),(350,'otro',NULL,NULL),
+      (373,'otro',177,NULL),(411,'otro',NULL,NULL),(566,'otro',453.02,NULL),(1151,'otro',374.68,NULL),
+      (1156,'factura',-72.6,'2026-12-03T20:59:07+01'),(1159,'factura',0.94,'2026-12-04T09:46:32+01');`);
+  await db.raw(TICKETS_MENSUALES_SCHEMA);
+  await db.raw(CAMBIOS_TOTAL_SCHEMA);
+  await db.raw(CAMBIOS_TOTAL_20261204);
+  await db.raw(CAMBIOS_TOTAL_20261204);
+  const [r]=await db.all(`SELECT count(*)::int AS filas,count(importe_despues)::int-count(importe_antes)::int AS documentos,
+    SUM(COALESCE(importe_despues,0)-COALESCE(importe_antes,0)) AS diferencia FROM compras_cambios_total
+    WHERE grupo='cotejo-2026-12-04'`);
+  assert.deepEqual(r,{filas:9,documentos:-5,diferencia:'-1201.14'});
  }finally{await db.fin();}
 });

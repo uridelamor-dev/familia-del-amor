@@ -14,7 +14,7 @@ test('la tarjeta pide el mes actual por defecto y el rango filtrado después, co
 });
 function rutaGastos(dbAll,empresa=null,local='A'){
  let handler;
- const ctx=vm.createContext({crearCachePeriodo:()=>{},app:{get:(p,a,h)=>handler=h},requireAuth:()=>()=>{},localesScope:()=>[local],barrasDelCentro:l=>[l],SIN_DUDAS:"COALESCE(dup_estado,'') <> 'duda'",gastoDesglosado,categoriasGastoEntrega,indiceCategorias,dbAll,gastoDeEmpresaPorLocal:async()=>empresa,repartirGastoDashboard:async()=>null});
+ const ctx=vm.createContext({crearCachePeriodo:()=>{},app:{get:(p,a,h)=>handler=h},requireAuth:()=>()=>{},localesScope:()=>[local],barrasDelCentro:l=>[l],SIN_ALBARANES:"COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL",SIN_DUDAS:"COALESCE(dup_estado,'') <> 'duda'",gastoDesglosado,categoriasGastoEntrega,indiceCategorias,dbAll,gastoDeEmpresaPorLocal:async()=>empresa,repartirGastoDashboard:async()=>null});
  vm.runInContext(servidor.slice(servidor.indexOf("const FACTURADO_DASHBOARD"),servidor.indexOf('app.get("/api/dashboard/periodo"')),ctx);
  return async (from,to)=>{
   let resultado;
@@ -61,7 +61,7 @@ test('Blanes: vincular en diciembre no altera el gasto de noviembre ni de diciem
      (1,'Blanes','factura','2026-11-21',108.65,NULL,NULL,NULL,NULL,'Proveedor Mixto'),
      (2,'Blanes','albaran','2026-11-24',333.39,NULL,NULL,NULL,NULL,'Coca Cola'),
      (3,'Blanes','albaran','2026-11-24',2928.96,NULL,NULL,NULL,NULL,'Sin etiqueta'),
-     (4,'Girona','albaran','2026-11-24',999.99,NULL,NULL,NULL,NULL,'Coca Cola')`);
+     (4,'Girona','albaran','2026-11-24',999.99,NULL,NULL,NULL,NULL,'Coca Cola'); ALTER TABLE facturas ADD COLUMN factura_mensual_id INTEGER`);
   const consultar=rutaGastos(db.all,null,'Blanes');
   const noviembre=()=>consultar('2026-11-01','2026-11-30');
   const diciembre=()=>consultar('2026-12-01','2026-12-31');
@@ -76,7 +76,7 @@ test('Blanes: vincular en diciembre no altera el gasto de noviembre ni de diciem
   const importes=categorias.categorias.map(c=>Math.round(c.importe*100));
   assert.equal(importes.reduce((s,n)=>s+n,0),10865);
   assert.ok(Math.abs(categorias.categorias.reduce((s,c)=>s+c.porcentaje,categorias.sinClasificar.porcentaje)-100)<1e-9);
-  await db.raw(`INSERT INTO facturas VALUES (5,'Blanes','factura','2026-12-01',333.39,NULL,NULL,NULL,NULL,'Coca Cola')`);
+  await db.raw(`INSERT INTO facturas(id,local,tipo,fecha,total,conciliado_con,empresa,reparto,dup_estado,proveedor) VALUES (5,'Blanes','factura','2026-12-01',333.39,NULL,NULL,NULL,NULL,'Coca Cola')`);
   assert.equal((await diciembre()).data.gastoEntrega.total,333.39);
   await db.raw(`UPDATE facturas SET conciliado_con='5' WHERE id=2;
     UPDATE facturas SET conciliado_con='[2]' WHERE id=5`);

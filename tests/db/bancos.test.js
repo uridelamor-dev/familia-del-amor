@@ -15,7 +15,7 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  await db.raw("CREATE TABLE facturas_recurrentes (proveedor text,nif text,dia int,cuenta text,centimos bigint,empresa text,local text,desde text,hasta text)");
  await db.raw('CREATE TABLE facturas_locales(local TEXT,empresa TEXT)');
  await db.raw("INSERT INTO facturas_locales VALUES('Girona','Empresa A'),('Lloret','Empresa B')");
- await db.raw('CREATE TABLE facturas(id SERIAL PRIMARY KEY,empresa TEXT,proveedor TEXT,nif TEXT,numero_factura TEXT,total NUMERIC,fecha TEXT,tipo TEXT,dup_estado TEXT,dup_de INTEGER,pagado INTEGER DEFAULT 0,fecha_pago TEXT,pago_origen TEXT,pago_automatico INTEGER DEFAULT 0)');
+ await db.raw('CREATE TABLE facturas(id SERIAL PRIMARY KEY,empresa TEXT,proveedor TEXT,nif TEXT,numero_factura TEXT,total NUMERIC,fecha TEXT,tipo TEXT,dup_estado TEXT,dup_de INTEGER,pagado INTEGER DEFAULT 0,fecha_pago TEXT,pago_origen TEXT,pago_automatico INTEGER DEFAULT 0,factura_mensual_id INTEGER)');
  await db.raw(PAGOS_FASE1_SCHEMA);
  await db.raw("INSERT INTO facturas(empresa,proveedor,numero_factura,total,fecha) VALUES('Empresa A','Proveedor','FAC1001',15,'2026-10-01'),('Empresa B','Proveedor','FAC1002',15,'2026-10-01')");
  const pool={query:db.raw,connect:async()=>({query:db.raw,release(){}})},rutas={};let roles;

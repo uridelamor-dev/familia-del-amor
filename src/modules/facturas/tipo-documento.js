@@ -3,15 +3,21 @@ const normal = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 export const esDocumentoPrevioFactura = d => ['factura proforma','proforma','presupuesto'].includes(normal(d?.titulo_documento));
 export const tituloFacturaCombinado = valor => {
  const titulo = normal(valor);
- return /\bfactura\b/.test(titulo) && /\balbaran\b/.test(titulo)
+ return /\bfactura\b/.test(titulo) && /\balbaran?\b/.test(titulo)
   && !/\b(?:proforma|presupuesto)\b/.test(titulo);
 };
+const ABONO = /^(?:abono|abonament|nota de credito|nota d['’]abonament|credit note)(?![a-z])/;
+const RECTIFICATIVA = /^factura rectificativa(?![a-z])/;
+export const tituloAbono = valor => ABONO.test(normal(valor));
+export const tituloRectificativa = valor => RECTIFICATIVA.test(normal(valor));
 export function tipoPorTitulo(d) {
- const titulo=normal(d.titulo_documento);
- if (/^(abono|nota de credito|credit note)$/.test(titulo)) return 'abono';
- if (titulo==='factura simplificada') return 'ticket';
- if (titulo==='albaran') return 'albaran';
- if (titulo==='recibo') return 'otro';
+ const titulo = normal(d.titulo_documento);
+ if (tituloFacturaCombinado(titulo)) return d.tipo;
+ if (tituloAbono(titulo)) return 'abono';
+ if (tituloRectificativa(titulo)) return Number(d.total) < 0 ? 'abono' : 'factura';
+ if (/^(?:factura simplificada|tiquet|ticket)(?![a-z])/.test(titulo)) return 'ticket';
+ if (/^albaran?(?![a-z])/.test(titulo)) return 'albaran';
+ if (/^recibo(?![a-z])/.test(titulo)) return 'otro';
  return d.tipo;
 }
 
@@ -32,9 +38,10 @@ export function avisosTipoDocumento(d = {}) {
   return [{campo:'tipo',texto:'El original es una proforma o presupuesto, no una factura definitiva. Se conserva para revisión sin registrar automáticamente sus importes; comprueba si existe la factura correspondiente.'}];
  if(tituloFacturaCombinado(titulo))
   return [{campo:'tipo',codigo:'titulo_combinado',texto:'El título combina albarán y factura. Se registrará como factura tras comprobar el original y aceptar la excepción.'}];
- const esperados = titulo==='factura' ? ['factura']
-  : titulo==='factura simplificada' ? ['factura','ticket']
-  : titulo==='albaran' ? ['albaran'] : null;
+ const tipo = tipoPorTitulo({...d, tipo: null});
+ const esperados = tipo === 'ticket' ? ['factura','ticket']
+  : tipo === 'abono' ? ['factura','abono']
+  : tipo ? [tipo] : titulo === 'factura' ? ['factura'] : null;
  if(esperados && !esperados.includes(d.tipo)) return [{campo:'tipo',texto:`El título del original es «${d.titulo_documento}», pero el tipo leído no coincide. Comprueba el título principal; un campo de referencia «Albarán» dentro de una factura no cambia su tipo.`}];
  return [];
 }

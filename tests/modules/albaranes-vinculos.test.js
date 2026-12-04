@@ -95,7 +95,7 @@ test('el histórico lee una referencia DDI de las líneas y deja el vínculo com
   await db.raw(`CREATE TABLE facturas (id int,local text,empresa text,tipo text,fecha text,numero_factura text,
    proveedor text,nif text,concepto text,base_imponible numeric,total numeric,drive_url text,
    conciliado_con text,conciliado_por text,conciliado_en text,sin_albaran_por text,sin_albaran_en text,
-   periodo_facturado text,referencias_albaranes jsonb,abono_factura_id int,dup_estado text,file_hash text);
+   periodo_facturado text,referencias_albaranes jsonb,abono_factura_id int,dup_estado text,file_hash text,factura_mensual_id int);
    CREATE TABLE factura_lineas (factura_id int, descripcion text);
    CREATE TABLE facturas_recepciones (id int,resultado jsonb,hash text);
    CREATE TABLE facturas_conciliacion_descartes (factura_id int,albaran_id int);
@@ -112,6 +112,7 @@ test('el histórico lee una referencia DDI de las líneas y deja el vínculo com
   const constante=source.slice(source.indexOf('const RESERVADA_CONCILIACION'),source.indexOf('async function compraParaConciliacion'));
   vm.runInNewContext(constante+source.slice(inicio,fin),{
    app:{get:(_ruta,_auth,fn)=>{handler=fn;}},requireAuth:()=>null,localesScope:()=>['Blanes'],
+   SIN_ALBARANES:"COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL",
    SIN_DUDAS:"COALESCE(dup_estado,'') NOT IN ('duda','duplicado')",dbAll:db.all,
    leerReferenciasAlbaran,indiceDescartes,descartadosDe,indiceCategorias,categoriasDe,soloCategorias,
    sonAbonoYFactura,esCompraDirecta,proponerAlbaranes,compararBases,resumenConciliacion,console,

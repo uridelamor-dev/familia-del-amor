@@ -98,7 +98,7 @@ for (const caso of [
       SIN_DUDAS: 'TRUE', resultadoRegistrado: () => null,
     });
     vm.runInContext(source.slice(source.indexOf('async function ventasRangoLive('), source.indexOf('// Ejecuta un informe de Ágora')), ctx);
-    vm.runInContext(source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0],ctx);
+    vm.runInContext([source.match(/^const SIN_ALBARANES = .+$/m)[0],source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0]].join('\n'),ctx);
     vm.runInContext(source.slice(source.indexOf('async function periodoDeLocal('), source.indexOf('// Estado de la integración por local (NUNCA expone el token).')), ctx);
     const mes = await ctx.periodoDeLocal({ from: inicio, to: hasta }, null);
     assert.equal(mes.ventas.total, filas.reduce((s, f) => s + f.ventas, 0));
@@ -156,7 +156,7 @@ test('historico sin ventas confirmado queda completo; respaldo con huecos queda 
  const ctx=vm.createContext({hoyISO:()=>hoy,addDaysISO:(s,n)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},
  LOCAL_PRUEBAS_RESERVAS, INV_LOCALES:['A'],LOCALES_SIN_PUBLICO:new Set(),fuentesVentas:l=>[l],normalizarVentasRango,agruparDesglose,
  ventasRangoLive:async()=>[],dbAll:async()=>[],dbGet:async()=>({n:0,total:0,base:0}),SIN_DUDAS:'TRUE',resultadoRegistrado:()=>null});
- vm.runInContext(source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0],ctx);
+ vm.runInContext([source.match(/^const SIN_ALBARANES = .+$/m)[0],source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0]].join('\n'),ctx);
     vm.runInContext(source.slice(source.indexOf('async function periodoDeLocal('),source.indexOf('// Estado de la integración por local (NUNCA expone el token).')),ctx);
  const q={from:'2026-09-01',to:'2026-09-03'};
  const completo=await ctx.periodoDeLocal(q,null);
@@ -188,7 +188,7 @@ test('el histórico empieza mientras la lectura reciente sigue pendiente',async(
  LOCAL_PRUEBAS_RESERVAS, INV_LOCALES:['A'],LOCALES_SIN_PUBLICO:new Set(),fuentesVentas:l=>[l],normalizarVentasRango,agruparDesglose,ventasRecientes,completarVentasRecientes,
  instantaneaVentasDashboard:async()=>({hoy,locales:[]}),ventasRangoLive:async(l,from)=>{pedidos.push(from);if(from!=='2026-09-01')await puerta;return [];},
  dbAll:async()=>[],dbGet:async()=>({n:0,total:0,base:0}),SIN_DUDAS:'TRUE',resultadoRegistrado:()=>null});
- vm.runInContext(source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0],ctx);
+ vm.runInContext([source.match(/^const SIN_ALBARANES = .+$/m)[0],source.match(/^const FACTURADO_DASHBOARD = .+$/m)[0]].join('\n'),ctx);
     vm.runInContext(source.slice(source.indexOf('async function periodoDeLocal('),source.indexOf('// Estado de la integración por local (NUNCA expone el token).')),ctx);
  const tarea=ctx.periodoDeLocal({from:'2026-09-01',to:hoy},null);
  await new Promise(r=>setImmediate(r));assert.equal(pedidos.length,2);assert.ok(pedidos.includes('2026-09-01'));

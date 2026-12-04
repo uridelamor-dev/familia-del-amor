@@ -44,7 +44,7 @@ const cotejoSlu2026 = new Map([
 export function prepararLibroFiscal(documentos) {
   const validos=documentos.filter(f=>!f.reservada && !["duda","duplicado"].includes(f.dup_estado));
   const facturas=validos.filter(f=>(f.tipo||"factura")==="factura");
-  const tickets=validos.filter(f=>f.tipo==="ticket");
+  const tickets=validos.filter(f=>f.tipo==="ticket" && !f.factura_mensual_id);
   const partes=[];
   const avisos=[];
   const acumulados=new Map();
