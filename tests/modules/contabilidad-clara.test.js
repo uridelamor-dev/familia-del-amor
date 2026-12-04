@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {proponerLocalCompra,validarReglasLocal} from '../../src/modules/facturas/reglas-local-compra.js';
 import {ivaAlRegistrar} from '../../src/modules/facturas/iva.js';
 import {datosRevision} from '../../src/modules/facturas/validacion-lectura.js';
 import {tipoConReglaProveedor,tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
-import {TICKETS_MENSUALES_SCHEMA, proveedorAgrupaTickets, ticketDeFactura} from '../../src/modules/facturas/tickets-mensuales.js';
+import {TICKETS_MENSUALES_SCHEMA, admiteTickets, esMesTickets, proveedorAgrupaTickets, ticketDeFactura} from '../../src/modules/facturas/tickets-mensuales.js';
 import {planificarReferenciasHistoricas} from '../../src/modules/facturas/albaranes-vinculos.js';
 import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204} from '../../src/modules/facturas/cambios-total.js';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
@@ -147,4 +149,36 @@ test('PostgreSQL: el cotejo histórico se inserta una vez y reproduce el desfase
     WHERE grupo='cotejo-2026-12-04'`);
   assert.deepEqual(r,{filas:9,documentos:-5,diferencia:'-1201.14'});
  }finally{await db.fin();}
+});
+
+test('el cliente del panel acepta las respuestas reales de las nuevas rutas de Compras',async()=>{
+ const servidor=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
+ const panel=readFileSync(new URL('../../public/panel/app.js',import.meta.url),'utf8');
+ const rutas=new Map();
+ const f={id:1124,proveedor:'Guissona',nif:'A25445131',fecha:'2026-11-30',tipo:'factura',local:'Lloret',empresa:'SLU',total:224.77};
+ const t={...f,id:7,fecha:'2026-11-18',tipo:'ticket',total:17};
+ const registrada={pares:[],vinculados:0};
+ runInNewContext(servidor.slice(servidor.indexOf('const CLAVE_PASADA_REFERENCIAS='),servidor.indexOf('app.get("/api/facturas/:id/albaranes-vinculos"')),{
+  app:Object.fromEntries(['get','post','put'].map(m=>[m,(ruta,_auth,fn)=>rutas.set(m+' '+ruta,fn)])),
+  requireAuth:()=>null,localesScope:()=>[],puedeAccederLocal:()=>true,compraParaConciliacion:(_,id)=>id===1124?f:null,
+  dbGet:async sql=>sql.includes('FROM config')?{value:JSON.stringify(registrada)}:null,dbAll:async()=>[t],
+  transaccionPaginas:fn=>fn({get:async sql=>sql.includes('FROM config')?{value:JSON.stringify(registrada)}:null}),
+  claveProveedor:String,proveedorAgrupaTickets,admiteTickets,esMesTickets,ticketDeFactura,RESERVADA_CONCILIACION:'FALSE',
+ });
+ async function ejecutar(m,ruta,id=1124) {
+  let payload;
+  await rutas.get(m+' '+ruta)({params:{id},query:{}},{
+   setHeader(){},json:r=>{payload=r;},
+  },e=>{throw e;});
+  return payload;
+ }
+ const raw=runInNewContext(panel.match(/^async function apiRaw\(path\) .+$/m)[0]+'\napiRaw',{
+  fetch:async ruta=>({json:()=>ejecutar('get',ruta)}),token:()=>'',fueraDeSesion:async()=>false,
+ });
+ const tickets=await raw('/api/facturas/:id/tickets-mensuales');
+ assert.equal(tickets.disponibles.length,1);
+ assert.equal(tickets.mes,'2026-11');
+ assert.equal((await ejecutar('get','/api/facturas/:id/tickets-mensuales',9)).ok,true);
+ assert.equal((await raw('/api/facturas/referencias-historicas')).resumen.vinculados,0);
+ assert.equal((await ejecutar('post','/api/facturas/referencias-historicas')).ok,true);
 });

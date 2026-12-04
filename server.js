@@ -8021,7 +8021,7 @@ app.get('/api/facturas/referencias-historicas',requireAuth(['direccion']),async 
   try {
     const fila=await dbGet('SELECT value FROM config WHERE key=?',[CLAVE_PASADA_REFERENCIAS]);
     res.setHeader('Cache-Control','private, no-store');
-    res.json({resumen:fila ? JSON.parse(fila.value) : null});
+    res.json({ok:true,resumen:fila ? JSON.parse(fila.value) : null});
   }catch(e){next(e);}
 });
 
@@ -8066,7 +8066,7 @@ app.post('/api/facturas/referencias-historicas',requireAuth(['direccion']),async
       await db.run('INSERT INTO config(key,value) VALUES (?,?)',[CLAVE_PASADA_REFERENCIAS,JSON.stringify(resultado)]);
       return resultado;
     });
-    res.json({resumen});
+    res.json({ok:true,resumen});
   }catch(e){next(e);}
 });
 
@@ -8102,7 +8102,7 @@ app.get('/api/facturas/:id/tickets-mensuales',requireAuth(['direccion','contabil
     const id=Number(req.params.id);
     if (!Number.isSafeInteger(id) || id<1) return res.status(400).json({error:'Factura no válida.'});
     const f=await facturaMensual({get:dbGet},id,req);
-    if (!f) return res.json({habilitada:false});
+    if (!f) return res.json({ok:true,habilitada:false});
     const mes=req.query.mes ?? f.periodo_facturado ?? f.fecha?.slice(0,7) ?? '';
     if (!esMesTickets(mes) || (f.periodo_facturado && f.periodo_facturado!==mes))
       return res.status(400).json({error:'Selecciona el mes facturado.'});
@@ -8114,7 +8114,7 @@ app.get('/api/facturas/:id/tickets-mensuales',requireAuth(['direccion','contabil
       ORDER BY f.fecha,f.id`,[id,f.local,f.empresa,mes]);
     const datos=({id,fecha,numero_factura,total})=>({id,fecha,numero_factura,total});
     res.setHeader('Cache-Control','private, no-store');
-    res.json({habilitada:true,mes,periodoFijo:Boolean(f.periodo_facturado),total:f.total,
+    res.json({ok:true,habilitada:true,mes,periodoFijo:Boolean(f.periodo_facturado),total:f.total,
       ligados:filas.filter(t=>!t.reservada && t.factura_mensual_id===id && puedeAccederLocal(req,t.local)).map(datos),
       disponibles:filas.filter(t=>!t.factura_mensual_id && !t.conciliado_banco && ticketDeFactura(f,t,mes)).map(datos)});
   }catch(e){next(e);}

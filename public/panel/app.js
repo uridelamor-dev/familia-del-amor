@@ -9893,7 +9893,7 @@ async function facCambiosTotal() {
     const {data,historico=[]}=await apiRaw('/api/facturas/cambios-total?'+contAmbitoQS());
     const valor=v=>v==null?'Fuera del total':eur2(Number(v));
     const tabla=filas=>`<div class="table-wrap"><table><thead><tr><th>Compra</th><th>Motivo</th><th>Antes</th><th>Después</th></tr></thead><tbody>${filas.map(f=>`<tr>
-      <td><button class="linkbtn" data-cambio-compra="${f.documento_id}">#${f.documento_id}</button> ${esc([f.proveedor,f.numero].filter(Boolean).join(' · ')||'Sin número')}<br>${esc(fechaCorta(String(f.fecha).slice(0,10)))}</td>
+      <td><button class="linkbtn" data-cambio-compra="${f.documento_id}">#${f.documento_id}</button> ${esc([f.proveedor,f.numero].filter(Boolean).join(' · ')||'Sin número')}<br>${esc(fechaCorta(new Date(f.fecha).toLocaleDateString("sv-SE",{timeZone:"Europe/Madrid"})))}</td>
       <td>${esc(f.motivo)}</td>
       <td>${esc(valor(f.importe_antes))}<br>${esc([f.local_antes,f.fecha_compra_antes].filter(Boolean).join(' · '))}</td>
       <td>${esc(valor(f.importe_despues))}<br>${esc([f.local_despues,f.fecha_compra_despues].filter(Boolean).join(' · '))}</td></tr>`).join('')}</tbody></table></div>`;
