@@ -1,5 +1,5 @@
 import {TICKETS_MENSUALES_SCHEMA, proveedorAgrupaTickets, admiteTickets, esMesTickets, ticketDeFactura} from './src/modules/facturas/tickets-mensuales.js';
-import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204} from './src/modules/facturas/cambios-total.js';
+import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} from './src/modules/facturas/cambios-total.js';
 import {tipoPorTitulo} from './src/modules/facturas/tipo-documento.js';
 import {claveReglasLocal, leerReglasLocal, proponerLocalCompra, validarReglasLocal, TITULARES_LOCALES} from './src/modules/facturas/reglas-local-compra.js';
 import { proponerCategoriaPorProductos } from './src/modules/facturas/categorias.js';
@@ -16,7 +16,7 @@ import { datosRevision } from './src/modules/facturas/validacion-lectura.js';
 import {CALIDAD_LECTURA_SCHEMA,registrarCalidadLectura} from './src/modules/facturas/calidad-lectura.js';
 import {clasificarRevision} from './src/modules/facturas/motivos-revision.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
-import { horasDisponibles, horarioConfirmado, LOCALES_RESERVA } from './src/modules/reservas/disponibilidad.js';
+import { horasDisponibles, horarioConfirmado, LOCALES_RESERVA, cierreNavidad, avisoCierreNavidad } from './src/modules/reservas/disponibilidad.js';
 import {actualizarAvisosTrasCorreccion} from './src/modules/facturas/avisos-vigentes.js';
 import {validarCargosBase,leerCargosBase} from './src/modules/facturas/cargos-base.js';
 import {leerReferenciasAlbaran} from './src/modules/facturas/referencias-albaran.js';
@@ -1876,6 +1876,7 @@ async function initDB() {
     await client.query(TICKETS_MENSUALES_SCHEMA);
     await client.query(CAMBIOS_TOTAL_SCHEMA);
     await client.query(CAMBIOS_TOTAL_20261204);
+    await client.query(REINCLUIR_OTROS_20261204);
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS periodo_facturado TEXT");
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS referencias_albaranes JSONB");
     await client.query("ALTER TABLE facturas_pendientes ADD COLUMN IF NOT EXISTS descartado_en TEXT");
@@ -3244,9 +3245,10 @@ app.delete("/api/facturas/grupos/:id", requireAuth(["direccion", "contabilidad"]
 const SIN_DUDAS = "COALESCE(dup_estado,'') <> 'duda'";
 // Un albarán es la ENTREGA; lo que se paga es la factura que agrupa varios. Sumar los dos es
 // contar el mismo gasto dos veces: el albarán de 400 € y la factura de 1.240 € que lo incluye
-// darían 1.640 €. Así que el dinero se cuenta solo sobre facturas y tickets. Los albaranes
+// darían 1.640 €. El gasto incluye también recibos y otros documentos con importe. Los albaranes
 // siguen viéndose en la lista y se concilian aparte.
-const SIN_ALBARANES = "COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL";
+const SIN_ALBARANES = "COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND (tipo IS DISTINCT FROM 'otro' OR total IS NOT NULL)";
+const DOCUMENTO_CON_PAGO_PREVISTO = "COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL";
 
 // La línea de un albarán se descuenta SOLO si ese albarán ya está conciliado con una factura y
 // esa factura trae su propio detalle. Si la factura es un resumen sin líneas («según albaranes
@@ -3280,7 +3282,7 @@ function facturasWhere(query = {}) {
     if (query.vinculo === "pendiente") cond.push(`NOT ${ALBARAN_VINCULADO_SQL}`);
     if (query.vinculo === "vinculado") cond.push(ALBARAN_VINCULADO_SQL);
   } else if (query.vista === "facturas") {
-    cond.push(SIN_ALBARANES);
+    cond.push("COALESCE(tipo,'factura') <> 'albaran'");
   }
   if (tipo && query.vista !== "albaranes") {
     const tipos = String(tipo).split(",").map((t) => t.trim()).filter(Boolean);
@@ -3346,10 +3348,10 @@ app.get("/api/facturas", requireAuth(["direccion", "contabilidad"]), async (req,
               count(*) FILTER (WHERE ${SIN_ALBARANES} AND (base_imponible IS NULL OR cuota_iva IS NULL))::int AS desglose_incompleto,
               count(*) FILTER (WHERE ${SIN_ALBARANES} AND total IS NULL)::int AS total_ausente,
               count(*) FILTER (WHERE ${SIN_ALBARANES} AND base_imponible IS NOT NULL AND cuota_iva IS NOT NULL AND total IS NOT NULL AND ABS(total-base_imponible-cuota_iva-COALESCE(recargo_equivalencia,0)-COALESCE(otros_cargos,0)+COALESCE(retencion,0))>0.02)::int AS desglose_diferente,
-              count(*) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0)::int AS pendientes,
-              COALESCE(SUM(total) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0),0)::float AS por_pagar,
-              count(*) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0)=0 AND pago_automatico=1)::int AS automaticas,
-              COALESCE(SUM(total) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0)=0 AND pago_automatico=1),0)::float AS automaticas_importe,
+              count(*) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0)::int AS pendientes,
+              COALESCE(SUM(total) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0),0)::float AS por_pagar,
+              count(*) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0)=0 AND pago_automatico=1)::int AS automaticas,
+              COALESCE(SUM(total) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0)=0 AND pago_automatico=1),0)::float AS automaticas_importe,
               count(*) FILTER (WHERE tipo='albaran')::int AS albaranes,
               COALESCE(SUM(total) FILTER (WHERE tipo='albaran'),0)::float AS albaranes_importe,
               -- Lo que de verdad se mira al abrir Compras no es cuánto se ha gastado —eso ya
@@ -3359,10 +3361,10 @@ app.get("/api/facturas", requireAuth(["direccion", "contabilidad"]), async (req,
               count(*) FILTER (WHERE tipo = 'albaran' AND NOT ${ALBARAN_VINCULADO_SQL})::int AS albaranes_pendientes,
               COALESCE(SUM(total) FILTER (WHERE tipo = 'albaran' AND NOT ${ALBARAN_VINCULADO_SQL}),0)::float AS albaranes_pendientes_importe,
               count(*) FILTER (WHERE tipo = 'albaran' AND NOT ${ALBARAN_VINCULADO_SQL} AND total IS NULL)::int AS albaranes_pendientes_sin_importe,
-              count(*) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND COALESCE(vencimiento,'') <> '' AND vencimiento < ?)::int AS vencidas,
-              COALESCE(SUM(total) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND COALESCE(vencimiento,'') <> '' AND vencimiento < ?),0)::float AS vencido_importe,
-              count(*) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND vencimiento >= ? AND vencimiento <= ?)::int AS semana,
-              COALESCE(SUM(total) FILTER (WHERE ${SIN_ALBARANES} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND vencimiento >= ? AND vencimiento <= ?),0)::float AS semana_importe
+              count(*) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND COALESCE(vencimiento,'') <> '' AND vencimiento < ?)::int AS vencidas,
+              COALESCE(SUM(total) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND COALESCE(vencimiento,'') <> '' AND vencimiento < ?),0)::float AS vencido_importe,
+              count(*) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND vencimiento >= ? AND vencimiento <= ?)::int AS semana,
+              COALESCE(SUM(total) FILTER (WHERE ${DOCUMENTO_CON_PAGO_PREVISTO} AND COALESCE(pagado,0) = 0 AND COALESCE(pago_automatico,0)=0 AND vencimiento >= ? AND vencimiento <= ?),0)::float AS semana_importe
          FROM facturas ${where}`, // OJO con el orden: los «?» se numeran por su sitio en el SQL, y estos van ANTES del WHERE.
       [hoyISO(), hoyISO(), hoyISO(), hoyMas(7), hoyISO(), hoyMas(7), ...params]);
     const [rows,t] = await Promise.all([filasCarga,totalesCarga]);
@@ -6511,7 +6513,7 @@ async function comprasDeLocal(query, local) {
          count(*) FILTER (WHERE l.cantidad IS NOT NULL)::int AS concantidad,
          count(*) FILTER (WHERE l.importe IS NOT NULL)::int AS conimporte,
          SUM(l.cantidad)::float AS cantidad,
-         SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') IN ('factura','ticket') AND f.factura_mensual_id IS NULL)::float AS importe,
+         SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado'))::float AS importe,
          MIN(${PRECIO_NETO_SQL})::float AS preciomin,
          MAX(${PRECIO_NETO_SQL})::float AS preciomax,
          MIN(f.fecha) AS primera,
@@ -6551,7 +6553,7 @@ async function comprasDeLocal(query, local) {
 
     // Y cuánto se ha apartado a mano por no ser un producto. Mismo motivo: se dice.
     const apartadas = await dbGet(
-      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') IN ('factura','ticket') AND f.factura_mensual_id IS NULL),0)::float AS gasto
+      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')),0)::float AS gasto
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         ${whereApartadas}`, parLin);
 
@@ -6574,7 +6576,7 @@ async function comprasDeLocal(query, local) {
     // saliera de las líneas, las categorías de gasto estructural darían siempre cero.
     const etiquetas = await dbAll(`SELECT prov_clave AS proveedor, categoria, subcategoria FROM facturas_proveedor_cats`).catch(() => []);
     const porProveedor = await dbAll(
-      `SELECT f.proveedor, COALESCE(SUM(f.total),0)::float AS importe FROM facturas f ${whereFac} AND COALESCE(f.tipo,'factura') IN ('factura','ticket') AND f.factura_mensual_id IS NULL GROUP BY f.proveedor`, parFac);
+      `SELECT f.proveedor, COALESCE(SUM(f.total),0)::float AS importe FROM facturas f ${whereFac} AND COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado') GROUP BY f.proveedor`, parFac);
     const idxCat = new Map();
     for (const e of etiquetas) {
       if (!idxCat.has(e.proveedor)) idxCat.set(e.proveedor, []);
@@ -7704,7 +7706,7 @@ app.get("/api/facturas/conciliacion", requireAuth(["direccion", "contabilidad"])
       `SELECT id, local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
               base_imponible::float AS base_imponible, total::float AS total, drive_url,
               conciliado_con, conciliado_por, conciliado_en, sin_albaran_por, sin_albaran_en, periodo_facturado, referencias_albaranes, abono_factura_id
-         FROM facturas f WHERE ${cond.join(" AND ")} AND ${SIN_ALBARANES}
+         FROM facturas f WHERE ${cond.join(" AND ")} AND ${DOCUMENTO_CON_PAGO_PREVISTO}
          ORDER BY ${historico ? "id DESC" : "fecha DESC NULLS LAST, id DESC"} LIMIT ?`, [...par,limite+1]);
 
     const facturas = docs.slice(0,limite);
@@ -8016,12 +8018,46 @@ function conciliarCompra({id, albaranes, autor, puedeAcceder, candidatasExactas,
 
 // La pasada es de Dirección, se aplica una sola vez y conserva el resultado para volver a consultarlo.
 const CLAVE_PASADA_REFERENCIAS='compras_pasada_referencias_impresas_v1';
+async function prepararPasadaReferencias(db, bloquear = false) {
+  const docs=await db.all(`SELECT f.id,f.proveedor,f.nif,f.local,f.empresa,f.tipo,f.total,f.numero_factura,
+    f.dup_estado,f.concepto,f.referencias_albaranes,f.conciliado_con,f.sin_albaran_por,
+    ${RESERVADA_CONCILIACION} AS reservada
+    FROM facturas f WHERE COALESCE(f.tipo,'factura') IN ('factura','albaran')
+    ORDER BY f.id ${bloquear ? 'FOR UPDATE' : ''}`);
+  const facturas=docs.filter(f=>facturaVinculable(f) && f.nif);
+  const sinRefs=facturas.filter(f=>f.referencias_albaranes==null);
+  if (sinRefs.length) {
+    const textos=await db.all(`SELECT factura_id,string_agg(descripcion,chr(10)) AS texto
+      FROM factura_lineas WHERE factura_id=ANY(?) GROUP BY factura_id`,[sinRefs.map(f=>f.id)]);
+    const porId=new Map(textos.map(t=>[t.factura_id,t.texto]));
+    for (const f of sinRefs)
+      f.referencias_albaranes=leerReferenciasAlbaran([f.concepto,porId.get(f.id)].filter(Boolean).join('\n'));
+  }
+  const descartes=new Map();
+  for (const d of await db.all('SELECT factura_id,albaran_id FROM facturas_conciliacion_descartes')) {
+    if (!descartes.has(d.factura_id)) descartes.set(d.factura_id,new Set());
+    descartes.get(d.factura_id).add(String(d.albaran_id));
+  }
+  const {plan,disputados}=planificarReferenciasHistoricas(facturas,docs.filter(f=>f.tipo==='albaran'),descartes);
+  const facturasPorId=new Map(facturas.map(f=>[f.id,f]));
+  const detalle=[...plan].map(([id,filas])=>{
+    const f=facturasPorId.get(id);
+    return {factura:id,numero:f.numero_factura,proveedor:f.proveedor,local:f.local,
+      albaranes:filas.map(a=>({id:a.id,numero:a.numero_factura}))};
+  });
+  const huella=crypto.createHash('sha256').update(JSON.stringify(detalle)).digest('hex');
+  const vistaPrevia={detalle,huella,disputados,vinculables:detalle.reduce((n,f)=>n+f.albaranes.length,0)};
+  return {plan,disputados,facturas,facturasPorId,descartes,vistaPrevia};
+}
+
 app.get('/api/facturas/referencias-historicas',requireAuth(['direccion']),async (req,res,next)=>{
   if (localesScope(req).length) return res.status(403).json({error:'La pasada histórica requiere acceso a todos los locales.'});
   try {
     const fila=await dbGet('SELECT value FROM config WHERE key=?',[CLAVE_PASADA_REFERENCIAS]);
     res.setHeader('Cache-Control','private, no-store');
-    res.json({ok:true,resumen:fila ? JSON.parse(fila.value) : null});
+    const vistaPrevia=!fila && req.query.previa==='1'
+      ? (await prepararPasadaReferencias({all:dbAll})).vistaPrevia : null;
+    res.json({ok:true,resumen:fila ? JSON.parse(fila.value) : null,vistaPrevia});
   }catch(e){next(e);}
 });
 
@@ -8032,27 +8068,8 @@ app.post('/api/facturas/referencias-historicas',requireAuth(['direccion']),async
       await db.get('SELECT pg_advisory_xact_lock(70799135, 40526)');
       const hecha=await db.get('SELECT value FROM config WHERE key=?',[CLAVE_PASADA_REFERENCIAS]);
       if (hecha) return JSON.parse(hecha.value);
-      const docs=await db.all(`SELECT f.id,f.nif,f.local,f.empresa,f.tipo,f.total,f.numero_factura,
-        f.dup_estado,f.concepto,f.referencias_albaranes,f.conciliado_con,f.sin_albaran_por,
-        ${RESERVADA_CONCILIACION} AS reservada
-        FROM facturas f WHERE COALESCE(f.tipo,'factura') IN ('factura','albaran')
-        ORDER BY f.id FOR UPDATE`);
-      const facturas=docs.filter(f=>facturaVinculable(f) && f.nif);
-      const sinRefs=facturas.filter(f=>f.referencias_albaranes==null);
-      if (sinRefs.length) {
-        const textos=await db.all(`SELECT factura_id,string_agg(descripcion,chr(10)) AS texto
-          FROM factura_lineas WHERE factura_id=ANY(?) GROUP BY factura_id`,[sinRefs.map(f=>f.id)]);
-        const porId=new Map(textos.map(t=>[t.factura_id,t.texto]));
-        for (const f of sinRefs)
-          f.referencias_albaranes=leerReferenciasAlbaran([f.concepto,porId.get(f.id)].filter(Boolean).join('\n'));
-      }
-      const descartes=new Map();
-      for (const d of await db.all('SELECT factura_id,albaran_id FROM facturas_conciliacion_descartes')) {
-        if (!descartes.has(d.factura_id)) descartes.set(d.factura_id,new Set());
-        descartes.get(d.factura_id).add(String(d.albaran_id));
-      }
-      const {plan,disputados}=planificarReferenciasHistoricas(facturas,docs.filter(f=>f.tipo==='albaran'),descartes);
-      const facturasPorId=new Map(facturas.map(f=>[f.id,f]));
+      const {plan,disputados,facturas,facturasPorId,descartes,vistaPrevia}=await prepararPasadaReferencias(db,true);
+      if (req.body?.huella!==vistaPrevia.huella) return null;
       const pares=[];
       for (const [id,filas] of plan) {
         const factura=facturasPorId.get(id);
@@ -8066,6 +8083,7 @@ app.post('/api/facturas/referencias-historicas',requireAuth(['direccion']),async
       await db.run('INSERT INTO config(key,value) VALUES (?,?)',[CLAVE_PASADA_REFERENCIAS,JSON.stringify(resultado)]);
       return resultado;
     });
+    if (!resumen) return res.status(409).json({error:'Los documentos cambiaron. Abre otra vez la vista previa antes de confirmar.'});
     res.json({ok:true,resumen});
   }catch(e){next(e);}
 });
@@ -9415,7 +9433,7 @@ app.post("/api/reservas", async (req, res) => {
   }
   try {
     const disponibilidad = await disponibilidadReserva(local, dia);
-    if (!disponibilidad.ok || !disponibilidad.horas.includes(hora)) return res.status(400).json({ok:false,error:disponibilidad.mensaje || 'Esa hora ya no está disponible. Elige otra.'});
+    if (!disponibilidad.ok || !disponibilidad.horas.includes(hora)) return res.status(400).json({ok:false,error:cierreNavidad(dia,hora) ? avisoCierreNavidad(dia) : disponibilidad.mensaje || 'Esa hora ya no está disponible. Elige otra.'});
   } catch { return res.status(503).json({ok:false,error:'No podemos comprobar el horario ahora. Inténtalo de nuevo.'}); }
 
   try {
@@ -27245,6 +27263,7 @@ const server = app.listen(PORT, async () => {
   setOnReserva(async (reserva, jid) => {
     const { local, personas, dia, hora, telefono, nombre_reserva, pendiente } = reserva;
     if (!local || !personas || !dia || !hora || !telefono || !nombre_reserva) return { ok: false, motivo: "Faltan datos de la reserva" };
+    if (cierreNavidad(dia,hora)) return {ok:false,motivo:avisoCierreNavidad(dia)};
     try {
       const bloqueo = await estaBloqueado(local, dia);
       if (bloqueo) {
@@ -27790,6 +27809,8 @@ const server = app.listen(PORT, async () => {
       if (!hayCambios) return { ok: false, motivo: "sin cambios" };
 
       const destino = cambios.dia || reserva.dia;
+      if ((cambios.dia || cambios.hora) && cierreNavidad(destino,cambios.hora || reserva.hora))
+        return {ok:false,motivo:avisoCierreNavidad(destino)};
       const bloqueo = await estaBloqueado(reserva.local, destino);
       const ahora = instanteMadrid(new Date());   // sin el Date, devuelve «Invalid Date»
       const v = validarModificacion({

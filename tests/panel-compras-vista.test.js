@@ -338,11 +338,13 @@ describe("la ficha de una factura", () => {
     assert.match(caja.textContent,/Vista previa no disponible/);
   });
 
-  test("los datos van agrupados: quién, documento y dinero", () => {
-    // Con doce casillas iguales, el NIF pesaba lo mismo que el total.
-    assert.match(panel, /<span class="fic-gt">Quién<\/span>/);
-    assert.match(panel, /<span class="fic-gt">Documento<\/span>/);
-    assert.match(panel, /<span class="fic-gt">Importes<\/span>/);
+  test("los datos de una factura registrada se agrupan en los mismos cuatro pasos", () => {
+    for(const [numero,titulo] of ['Quién','Qué y cuándo','Para qué local','Importes'].entries())
+      assert.ok(panel.includes('<h4 class="fic-gt">'+(numero+1)+'. '+titulo+' <span data-fic-estado'));
+    const inicio=panel.indexOf('data-fic-paso="importes"');
+    const importes=panel.slice(inicio,panel.indexOf('data-fic-secundarias',inicio));
+    assert.match(importes,/Albaranes de esta factura/);
+    assert.match(importes,/Tickets de esta factura/);
   });
 
   test("la suma se comprueba mientras se escribe, incluyendo ajustes explícitos", () => {

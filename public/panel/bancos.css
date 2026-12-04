@@ -50,3 +50,6 @@
 @media(max-width:560px){.ban-cabecera{align-items:center}.ban-filtros-principales,.ban-accesos{grid-template-columns:minmax(0,1fr)}}
 
 .ban-matriz .ban-por-revisar { color: var(--danger, #a82920); font-weight: 650; }
+
+.ban-meses-antiguos { margin-top: 16px; color: var(--ink3); }
+.ban-meses-antiguos .ban-enlace, #banPendientesTotal.ban-pendientes-antiguos { color: var(--ink3); background: transparent; }

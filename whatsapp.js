@@ -1,3 +1,4 @@
+import { HORARIO_NAVIDAD_SARA, respuestaHorarioNavidad } from './src/modules/reservas/disponibilidad.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
 import {HERRAMIENTA_CARNET,instruccionesCarnet,notaClubReserva,telefonoCarnet} from './src/modules/messaging/sara-carnet.js';
 import { pausaBloqueante, fechaRespuestaWhatsApp } from './src/modules/messaging/atencion.js';
@@ -88,6 +89,7 @@ const SYSTEM_PROMPT = `Eres *Sara*, la asistente virtual de Familia del Amor, un
 
 ## Nuestros locales, ubicaciones y horarios
 No hay un horario de apertura universal confirmado. Consulta la configuración vigente del local; si no consta, no lo deduzcas de las franjas de reserva.
+${HORARIO_NAVIDAD_SARA} Los cierres confirmados prevalecen sobre cualquier horario ordinario o respuesta anterior.
 
 - **La Tapeta - Blanes** · Carrer de la Muralla, 21, Blanes · 📞 972 916 341
 - **Cooperativa - Blanes** · Carrer de la Muralla, 28, Blanes · 📞 972 916 341
@@ -807,6 +809,11 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
     } }, adjuntoUrl, jid);
     return entrega.is_error ? textoSeguro('error', pista.idioma) : textoBreve('persona', pista.idioma);
   }
+  const cierreFestivo = respuestaHorarioNavidad(mensajeUsuario,pista.idioma,new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Madrid"}));
+  if (cierreFestivo) {
+    historial.push({ role: "assistant", content: cierreFestivo });
+    return cierreFestivo;
+  }
   const corta = acuseTrasIncidencia(mensajeUsuario, referencia, pista.idioma)
     || respuestaBreve(mensajeUsuario, referencia, pista.idioma);
   if (corta) {
@@ -866,7 +873,7 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
     const revision = await revisarRespuesta({
       crear: args => ai.messages.create(args, { timeout: 20000, maxRetries: 1 }), borrador: respuestaCliente, mensaje: mensajeUsuario,
       historial: conCita.slice(-10), idioma: pista.idioma, referencia,
-      idiomaObligatorio: pista.fuente === "mensaje" ? pista.idioma : null, resultadosAcciones,
+      idiomaObligatorio: ["mensaje","historial"].includes(pista.fuente) ? pista.idioma : null, resultadosAcciones,
       diagnostico: dato => console.warn("[Sara] revisión rechazada", JSON.stringify(dato)),
       fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
     });

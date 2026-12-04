@@ -102,7 +102,7 @@ export function pistaIdioma(texto) {
     // Catalán: geminada, apóstrofos característicos y palabras que el castellano no tiene.
     ca: [/bon dia|bona tarda|bona nit|d[’']acord/, /l·l/, /\bamb\b/, /\baixò\b/, /\baixí\b/, /\bperò\b/, /\bmolt\b/, /\bvull\b/, /\bpuc\b/,
          /\btreballo\b/, /\bdia\b.*\bmatí\b/, /\bsi us plau\b/, /\bgràcies\b/, /\bendavant\b/,
-         /\bnosaltres\b/, /\bserem\b/, /\bqualsevol\b/, /\bd'un\b|\bd'una\b|\bl'altre\b|\bm'agrada\b/, /\bquè\b/,
+         /\b(?:teniu|tenim|obert[sa]?|tancat[sa]?|sopar|llavors)\b/, /\bja us ho\b/, /\bnosaltres\b/, /\bserem\b/, /\bqualsevol\b/, /\bd'un\b|\bd'una\b|\bl'altre\b|\bm'agrada\b/, /\bquè\b/,
          /\bpersona\b.*\bparlar\b|\bparlar\b/],
     en: [/\bthe\b/, /\bi'm\b/, /\bcan i\b/, /\bcould\b/, /\bwould\b/, /\banother\b/, /\bplease\b/,
          /\bthanks\b|\bthank you\b|^ hello[!.? ]*$/, /\bspeak\b/, /\bsomeone\b/, /\bwhat\b/, /\bwhen\b/, /\bdoes\b/, /\byour\b/],
@@ -240,6 +240,7 @@ export function respuestaCortesia(texto, idioma, conInvitacion) {
 export function pulirCatalan(texto, idioma) {
   if (idioma !== 'ca') return texto;
   return String(texto).split(/(https?:\/\/\S+)/gi).map((parte, i) => i % 2 ? parte : parte.replace(/[¿¡]/g, '')
+    .replace(/\bPerfecto\b/g, 'Perfecte').replace(/\bperfecto\b/g, 'perfecte')
     .replace(/\bDime\b/g, 'Digues-me').replace(/\bdime\b/g, 'digues-me')
     .replace(/\balgo\b/g, 'alguna cosa').replace(/\bsi necesites\b/g, 'si necessites')
     .replace(/\bnecesites\b/g, 'necessitis')

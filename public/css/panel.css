@@ -2604,3 +2604,8 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .guia-chat-respuesta{border:1px solid var(--border)}
 .guia-chat-respuesta p,.guia-chat-respuesta ul,.guia-chat-respuesta ol{margin-block:.5rem}
 .guia-chat form textarea{width:100%;min-width:0;resize:vertical}
+
+.guia-capturas figure{margin:0 0 16px}
+.guia-capturas img{display:block;max-width:100%;height:auto;border:1px solid var(--border);border-radius:8px}
+.guia-capturas figcaption{color:var(--ink3);font-size:.875rem;margin-top:5px}
+.fac-review-footer [data-fic-secundarias]{flex-basis:100%}

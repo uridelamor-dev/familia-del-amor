@@ -106,6 +106,31 @@ function mostrarPendientes(el,filas,esc) {
 
 }
 
+const capturasContabilidad={
+ compras:[
+  ['revisar-quien','1. Quién · Proveedor y NIF'],
+  ['revisar-documento','2. Qué y cuándo · Tipo, número y fecha'],
+  ['revisar-local','3. Para qué local · Establecimiento'],
+  ['revisar-importes','4. Importes · Base, IVA, total y documentos vinculados'],
+ ],
+ 'compras-conciliaciones':[
+  ['facturas-albaranes','Facturas y sus albaranes · Vista previa del histórico'],
+  ['albaranes-factura','Albaranes de esta factura · Guardar vínculos'],
+  ['tickets-factura','Tickets de esta factura · Guardar vínculos de tickets'],
+ ],
+ 'facturas-agrupan-albaranes':[['albaranes-factura','Albaranes de esta factura · Guardar vínculos']],
+ bancos:[['bancos-estado','Estado de todas las cuentas'],['bancos-grupos','Grupos de Bancos · Revisar']],
+ proveedores:[['proveedor-documentos','Cómo llegan los documentos']],
+ 'reglas-local':[['reglas-local','Reglas de local · Guardar reglas']],
+};
+function figurasContabilidad(capitulo,esc) {
+ const capturas=capturasContabilidad[capitulo];
+ if(!capturas?.length)return '';
+ return '<h3>Así se ve en el panel</h3><p class="mut">Capturas con datos de ejemplo.</p><div class="guia-capturas">'+capturas.map(([id,texto])=>
+  '<figure><img loading="lazy" src="/panel/guias-contabilidad/'+id+'.png" alt="'+esc(texto)+'"><figcaption>'+esc(texto)+'</figcaption></figure>'
+ ).join('')+'</div>';
+}
+
 export async function mostrarGuias({root,api,send,esc,token,pendientes,ruta='',contextual=false,cerrar=()=>{}}) {
   const j=await api('/api/guias/departamentos');
   if(!root.isConnected)return;
@@ -159,6 +184,7 @@ export async function mostrarGuias({root,api,send,esc,token,pendientes,ruta='',c
         (capitulo.editada_en?'<p class="mut">Editada el '+esc(new Date(capitulo.editada_en).toLocaleDateString('es-ES'))+' por '+esc(capitulo.autor)+'</p>':'')+
         (guia.id==='inicio'&&capitulo.id==='mapa'?'<ul>'+j.data.filter(x=>x.id!=='inicio').map(x=>'<li>'+enlace(x.id,x.titulo)+'</li>').join('')+'</ul>':'')+
         textoGuia(capitulo.texto,esc,permitirLink)+
+        (guia.id==='contabilidad'?figurasContabilidad(capitulo.id,esc):'')+
         (editar()?'<div class="toolbar"><button type="button" class="btn" data-guia-editar>Editar capítulo</button><button type="button" class="btn" data-guia-historial>Historial</button></div><div data-guia-versiones></div>':'');
       cuerpo.querySelector('[data-guia-copiar]').onclick=async e=>{
         if(!navigator.clipboard)return;

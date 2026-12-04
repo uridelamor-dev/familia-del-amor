@@ -1,3 +1,4 @@
+import { avisoCierreNavidad, cierreNavidad } from '../modules/reservas/disponibilidad.js';
 import { validarSala, puedeGestionarSala, validarEdicionReserva } from '../modules/reservas/sala.js';
 export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora }) {
   app.patch('/api/reservas/:id/sala', requireAuth(['direccion', 'encargado']), async (req, res) => {
@@ -18,6 +19,7 @@ export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora
       if(edicion.error) return await fail(edicion.status || 400, edicion.error);
       const nueva=edicion.data;
       if(edicion.cambiaTurno) {
+        if(cierreNavidad(nueva.dia,nueva.hora)) return await fail(400,avisoCierreNavidad(nueva.dia));
         const bloqueo=(await db.query('SELECT id FROM bloqueos_reservas WHERE local=$1 AND desde <= $2 AND hasta >= $2 LIMIT 1',[antes.local,nueva.dia])).rows[0];
         if(bloqueo) return await fail(400,'Ese día está bloqueado para reservas en este local.');
       }

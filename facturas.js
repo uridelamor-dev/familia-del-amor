@@ -1,4 +1,3 @@
-import {tipoConReglaProveedor} from './src/modules/facturas/tipo-documento.js';
 import {leerReglasLocal, proponerLocalCompra} from './src/modules/facturas/reglas-local-compra.js';
 import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
@@ -914,8 +913,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     fecha: datos.tipo==='factura' && condicion?.modo==='mensual' && mes ? mes+'-15' : datos.fecha,
     vencimientoLeido: datos.vencimiento, condiciones: datos.tipo==='ticket' ? null : condicion,
   });
-  const fichaTipo=datos.tipo==='ticket'?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]):null;
-  const tipoRegistro=tipoConReglaProveedor(datos.tipo,fichaTipo?.datos);
+  const tipoRegistro=datos.tipo;
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal,
@@ -1366,8 +1364,7 @@ export async function asignarFacturaPendiente({ pendiente, local, reparto = null
   const canal = pendiente.origen === "email" ? "Email" : "WhatsApp";
 
   // BD PRIMERO (fuente de verdad) y quitar de pendientes: la asignación no se pierde aunque falle el Sheet.
-  const fichaTipo=pendiente.tipo==='ticket'?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(pendiente.proveedor)]):null;
-  const tipoRegistro=tipoConReglaProveedor(pendiente.tipo,fichaTipo?.datos);
+  const tipoRegistro=pendiente.tipo;
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
        base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal, periodo_facturado, periodo_origen, creado_en, referencias_albaranes, sheet_synced, iva_desglose, iva_estado, iva_aviso)

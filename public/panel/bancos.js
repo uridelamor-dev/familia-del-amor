@@ -164,25 +164,51 @@ async function banMostrarAvisosFactura(query,esActual){
   }).join('')}</section>`:'';
  }catch(e){if(esActual())caja.textContent=e.message;}
 }
+function banMesesRecientes(hoy=new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Madrid"})) {
+ const [ano,mes]=hoy.split('-').map(Number);
+ return [new Date(Date.UTC(ano,mes-2,1)).toISOString().slice(0,7),hoy.slice(0,7)];
+}
 async function banEstadoCuentas(){
- const caja=document.getElementById('banEstadoCuentas'),mes=BANCO.mes;
- const ano=BANCO.anoEstado||Number(mes?.slice(0,4));
- const anos=[...new Set([Number(mes?.slice(0,4)),...(BANCO.anos||[])])].sort((a,b)=>a-b);
- const pos=anos.indexOf(ano);
- if(!caja||!mes)return;
+ const caja=document.getElementById('banEstadoCuentas');
+ if(!caja||!BANCO.mes)return;
+ if(!BANCO.config.cuentas.length) { caja.textContent='No hay cuentas añadidas. Abre Importaciones y ayuda y pulsa Añadir cuenta.';return; }
+ const mesSeleccionado=BANCO.mes;
+ const recientes=banMesesRecientes();
+ const ultimoAno=Number(recientes[1].slice(0,4));
+ const anos=[...new Set([ultimoAno,Number(mesSeleccionado.slice(0,4)),...(BANCO.anos||[])])].sort((a,b)=>a-b);
+ const ano=BANCO.anoEstado||ultimoAno, pos=anos.indexOf(ano);
+ const abiertos=caja.querySelector('[data-ban-antiguos]')?.open||false;
+ const revision=(BANCO.estadoLectura||0)+1;
+ BANCO.estadoLectura=revision;
  try{
-  const {data}=await apiRaw('/api/bancos/estado?mes='+ano+'-01');
-  if(!caja.isConnected||mes!==BANCO.mes||ano!==(BANCO.anoEstado||Number(mes.slice(0,4))))return;
-  const meses=Array.from({length:12},(_,i)=>ano+'-'+String(i+1).padStart(2,'0'));
-  const celdas=new Map(data.map(r=>[r.cuenta_id+'|'+r.mes,r]));
-  caja.innerHTML=`<section class="ban-matriz" aria-label="Estado de todas las cuentas"><div class="toolbar"><button type="button" class="btn sm" data-ban-ano="-1" ${pos<=0?'disabled':''} aria-label="Año anterior">‹</button><b>${ano}</b><button type="button" class="btn sm" data-ban-ano="1" ${pos>=anos.length-1?'disabled':''} aria-label="Año siguiente">›</button></div><div class="ban-scroll"><table><thead><tr><th>Cuenta</th>
-   ${meses.map(p=>`<th>${esc(fechaMesLargo(p))}</th>`).join('')}</tr></thead><tbody>${BANCO.config.cuentas.map(c=>`<tr><th>${esc(c.banco)} •••• ${esc(c.ultimos4)}<small class="ban-secundario">${esc(c.empresa)}</small></th>
-   ${meses.map(p=>{const x=celdas.get(c.id+'|'+p); const nombre=x?.total ? (x.total>x.resueltos?`${x.total-x.resueltos} por revisar`:'Al día') : 'Abrir mes';
-    const url='#bancos/cuenta?'+new URLSearchParams({cuenta:c.id,mes:p});
-    return `<td><a class="ban-enlace ${x?.total>x?.resueltos?'ban-por-revisar':''}" href="${esc(url)}">${nombre}</a></td>`;}).join('')}</tr>`).join('')}</tbody></table></div></section>`;
-  if (!BANCO.config.cuentas.length) { caja.textContent='No hay cuentas añadidas. Abre Importaciones y ayuda y pulsa Añadir cuenta.';return; }
+  const consultar=[...new Set([ano,...recientes.map(m=>Number(m.slice(0,4)))])];
+  const bloques=await Promise.all(consultar.map(y=>apiRaw('/api/bancos/estado?mes='+y+'-01')));
+  if(!caja.isConnected||revision!==BANCO.estadoLectura)return;
+  const celdas=new Map(bloques.flatMap(b=>b.data).map(r=>[r.cuenta_id+'|'+r.mes,r]));
+  const antiguos=Array.from({length:12},(_,i)=>ano+'-'+String(i+1).padStart(2,'0')).filter(m=>m<recientes[0]);
+  const pendientes=x=>Math.max(0,Number(x?.total||0)-Number(x?.resueltos||0));
+  const conteo=meses=>BANCO.config.cuentas.reduce((n,c)=>n+meses.reduce((s,m)=>s+pendientes(celdas.get(c.id+'|'+m)),0),0);
+  const tabla=(meses,destacar)=>meses.length?`<div class="ban-scroll"><table><thead><tr><th>Cuenta</th>
+   ${meses.map(m=>`<th>${esc(fechaMesLargo(m))}</th>`).join('')}</tr></thead><tbody>${BANCO.config.cuentas.map(c=>`<tr>
+   <th>${esc(c.banco)} •••• ${esc(c.ultimos4)}<small class="ban-secundario">${esc(c.empresa)}</small></th>
+   ${meses.map(m=>{
+    const x=celdas.get(c.id+'|'+m), revisar=pendientes(x), sin=Number(x?.sin_extracto||0);
+    const titulo=`${revisar} movimientos por revisar · ${sin} ${sin===1?'día':'días'} sin extracto`;
+    const nombre=revisar?revisar+' por revisar':sin?'Falta extracto':x?.total?'Al día':'Abrir mes';
+    const url='#bancos/cuenta?'+new URLSearchParams({cuenta:c.id,mes:m});
+    return `<td title="${esc(titulo)}"><a class="ban-enlace ${revisar&&destacar?'ban-por-revisar':''}" aria-label="${esc(fechaMesLargo(m)+' · '+titulo)}" href="${esc(url)}">${nombre}</a></td>`;
+   }).join('')}</tr>`).join('')}</tbody></table></div>`:'<p class="mut">No hay meses antiguos en este año.</p>';
+  const totalReciente=conteo(recientes);
+  caja.innerHTML=`<section class="ban-matriz" aria-label="Estado de todas las cuentas">
+   <h3>Este mes y el anterior <span class="pill ${totalReciente?'bad':''}">${totalReciente} por revisar</span></h3>
+   ${tabla(recientes,true)}
+   <details class="ban-meses-antiguos" data-ban-antiguos ${abiertos?'open':''}>
+    <summary>Meses antiguos (sin prisa) · ${conteo(antiguos)} por revisar en ${ano}</summary>
+    <div class="toolbar"><button type="button" class="btn sm" data-ban-ano="-1" ${pos<=0?'disabled':''} aria-label="Año anterior">‹</button><b>${ano}</b><button type="button" class="btn sm" data-ban-ano="1" ${pos>=anos.length-1?'disabled':''} aria-label="Año siguiente">›</button></div>
+    ${tabla(antiguos,false)}
+   </details></section>`;
   caja.querySelectorAll('[data-ban-ano]').forEach(b=>b.onclick=()=>{BANCO.anoEstado=anos[pos+Number(b.dataset.banAno)];banEstadoCuentas();});
- }catch(e){if(caja.isConnected)caja.textContent=e.message;}
+ }catch(e){if(caja.isConnected&&revision===BANCO.estadoLectura)caja.textContent=e.message;}
 }
 function banPintarTpvDiario(caja,filas){
  if(!filas.length){caja.innerHTML='';return;}
@@ -270,7 +296,9 @@ function banActualizarContadorPendientes(){
  const pendientes=new Set(BANCO.datos.filter(m=>!banMovimientoResuelto(m)||
   m.categoria==='Impuestos y tributos AEAT'&&m.clasificacion_modelo==='Pendiente').map(m=>String(m.id)));
  for(const f of BANCO.avisosFactura)pendientes.add(String(f.movimiento_id));
- document.getElementById('banPendientesTotal').textContent=String(pendientes.size);
+ const contador=document.getElementById('banPendientesTotal');
+ contador.textContent=String(pendientes.size);
+ contador.classList?.toggle('ban-pendientes-antiguos',!banMesesRecientes().includes(BANCO.mes));
 }
 function banGrupo(m,altas){
  if(banMovimientoResuelto(m))return '';

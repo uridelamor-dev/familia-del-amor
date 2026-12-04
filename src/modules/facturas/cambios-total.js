@@ -15,9 +15,11 @@ DECLARE
  despues NUMERIC;
  motivo TEXT;
 BEGIN
- IF TG_OP <> 'INSERT' AND COALESCE(OLD.tipo,'factura') IN ('factura','ticket')
+ IF TG_OP <> 'INSERT' AND COALESCE(OLD.tipo,'factura') <> 'albaran'
+    AND (OLD.tipo IS DISTINCT FROM 'otro' OR OLD.total IS NOT NULL)
     AND OLD.factura_mensual_id IS NULL AND COALESCE(OLD.dup_estado,'') NOT IN ('duda','duplicado') THEN antes := COALESCE(OLD.total,0); END IF;
- IF TG_OP <> 'DELETE' AND COALESCE(NEW.tipo,'factura') IN ('factura','ticket')
+ IF TG_OP <> 'DELETE' AND COALESCE(NEW.tipo,'factura') <> 'albaran'
+    AND (NEW.tipo IS DISTINCT FROM 'otro' OR NEW.total IS NOT NULL)
     AND NEW.factura_mensual_id IS NULL AND COALESCE(NEW.dup_estado,'') NOT IN ('duda','duplicado') THEN despues := COALESCE(NEW.total,0); END IF;
  IF antes IS NULL AND despues IS NULL THEN RETURN NULL; END IF;
  IF TG_OP='UPDATE' AND antes IS NOT DISTINCT FROM despues AND
@@ -79,4 +81,22 @@ SELECT CASE WHEN tipo='otro' THEN TIMESTAMPTZ '2026-12-04 00:00:00+01' ELSE crea
  CASE WHEN tipo='otro' THEN COALESCE(importe,0) END,CASE WHEN tipo='factura' THEN importe END,
  motivo,'cotejo-2026-12-04'
 FROM cotejo CROSS JOIN marca ORDER BY id;
+`;
+
+// Corrección del criterio. Se conserva el cotejo anterior como registro histórico.
+export const REINCLUIR_OTROS_20261204 = `
+WITH gastos AS (
+ SELECT f.id,f.proveedor,f.numero_factura,f.local,f.fecha,f.total
+ FROM facturas f
+ JOIN compras_cambios_total h ON h.documento_id=f.id AND h.grupo='cotejo-2026-12-04'
+ WHERE f.id IN (264,373,566,1151) AND f.tipo='otro'
+   AND f.total=h.importe_antes AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
+), marca AS (
+ INSERT INTO config(key,value) SELECT 'compras_gastos_otro_reincluidos_20261204','1129.48'
+ WHERE (SELECT COUNT(*) FROM gastos)=4
+ ON CONFLICT(key) DO NOTHING RETURNING key
+)
+INSERT INTO compras_cambios_total(documento_id,proveedor,numero,local_despues,fecha_compra_despues,importe_despues,motivo)
+SELECT id,proveedor,numero_factura,local,fecha,total,'Gasto recuperado: los documentos «Otro» con importe vuelven a contar'
+FROM gastos CROSS JOIN marca ORDER BY id;
 `;

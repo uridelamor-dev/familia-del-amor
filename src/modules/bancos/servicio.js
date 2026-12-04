@@ -127,7 +127,27 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
    COUNT(*) FILTER(WHERE (m.revisado AND m.categoria<>'Pago a proveedor') OR m.traspaso_con IS NOT NULL OR NOT (${noConciliado('m')}))::int AS resueltos
    FROM banco_movimientos m WHERE NOT m.anulado AND m.fecha >= $1::date
    AND m.fecha < $1::date+interval '1 year' GROUP BY m.cuenta_id,to_char(m.fecha,'YYYY-MM')`,[mes.slice(0,4)+'-01-01']);
-  return {data:rows};
+  const ano=mes.slice(0,4);
+  const hoy=instanteMadrid(new Date()).fecha;
+  const periodos=(await pool.query(`SELECT c.id AS cuenta_id,i.periodo_inicio::text AS desde,i.periodo_fin::text AS hasta
+    FROM banco_cuentas c LEFT JOIN banco_importaciones i ON i.cuenta_id=c.id AND i.estado='confirmada'
+      AND i.periodo_inicio<$1::date+interval '1 year' AND i.periodo_fin>=$1::date`,[ano+'-01-01'])).rows;
+  const cuentas=new Map(), existentes=new Map(rows.map(r=>[r.cuenta_id+'|'+r.mes,r]));
+  for(const p of periodos) {
+    if(!cuentas.has(p.cuenta_id))cuentas.set(p.cuenta_id,[]);
+    if(p.desde&&p.hasta)cuentas.get(p.cuenta_id).push(p);
+  }
+  for(const [cuenta_id,ps] of cuentas) for(let m=1;m<=12;m++) {
+    const mes=ano+'-'+String(m).padStart(2,'0'), desde=mes+'-01';
+    if(desde>hoy)break;
+    const hasta=[finMesExtracto(mes),hoy].sort()[0];
+    const clave=cuenta_id+'|'+mes;
+    const fila=existentes.get(clave)||{cuenta_id,mes,total:0,resueltos:0};
+    fila.sin_extracto=coberturaExtractos(ps,desde,hasta).filter(p=>!p.cubierto)
+      .reduce((n,p)=>n+Math.round((Date.parse(p.hasta)-Date.parse(p.desde))/86400000)+1,0);
+    existentes.set(clave,fila);
+  }
+  return {data:[...existentes.values()]};
  }));
  app.post(ruta+'/cuentas',permiso,wrap(async req=>{
   const {nombre,empresa,banco,ultimos4}=req.body||{};

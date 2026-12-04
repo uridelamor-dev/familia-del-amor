@@ -11,7 +11,6 @@ import { paginasAusentes } from '../src/modules/facturas/contraste-detalle.js';
 import { completarIva } from '../src/modules/facturas/iva-inferido.js';
 import { filtroRevision } from '../src/modules/facturas/ambito-revision.js';
 import {ivaAlRegistrar} from '../src/modules/facturas/iva.js';
-import {tipoConReglaProveedor} from '../src/modules/facturas/tipo-documento.js';
 import {proponerLocalCompra,leerReglasLocal} from '../src/modules/facturas/reglas-local-compra.js';
 import {tipoPorTitulo} from '../src/modules/facturas/tipo-documento.js';
 import { TANDAS_SCHEMA } from '../src/modules/facturas/tandas-whatsapp.js';
@@ -153,8 +152,7 @@ test('Compras: Contabilidad registra el documento desde los cuatro pasos y conse
         const d = datosAprobados;
         assert.equal(d.nif_proveedor, 'B08485005');
         const driveUrl = 'https://archivo.invalid/original';
-        const ficha=await db.get('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[d.proveedor]);
-        const tipo=tipoConReglaProveedor(d.tipo,ficha?.datos);
+        const tipo=d.tipo;
         const compra = await db.run(`INSERT INTO facturas (local,proveedor,fecha,numero_factura,drive_url,total,tipo,iva)
           VALUES (?,?,?,?,?,?,?,?::jsonb) RETURNING id`,
           [destino,d.proveedor,d.fecha,d.numero_factura,driveUrl,d.total,tipo,ivaAlRegistrar({...d,tipo},d.iva_desglose)[0]]);
@@ -211,7 +209,7 @@ test('Compras: Contabilidad registra el documento desde los cuatro pasos y conse
       {titulo:'Factura',tipo:'factura',total:121,numero:'F-2',refs:['CV326/141487']},
       {titulo:'Abono',tipo:'factura',total:121,numero:'AB-3'},
       {titulo:'Factura simplificada',tipo:'ticket',total:121,numero:'TK-4',proveedor:'Supermercado de prueba'},
-      {titulo:'Factura',tipo:'factura',total:108,numero:'S-5',sinIva:true}
+      {titulo:'Recibo',tipo:'otro',total:108,numero:'S-5',sinIva:true}
     ];
     await db.run('INSERT INTO facturas_proveedor_fichas VALUES (?, ?::jsonb)',['Supermercado de prueba','{"factura_tickets_mensual":"si"}']);
     for(const [i,c] of casos.entries()){
@@ -234,7 +232,7 @@ test('Compras: Contabilidad registra el documento desde los cuatro pasos y conse
       await recepcion.reintentar();
       const f=await db.get('SELECT total,tipo,iva FROM facturas WHERE numero_factura=?',[c.numero]);
       assert.equal(Number(f.total),c.titulo==='Abono'?-121:c.total);
-      assert.equal(f.tipo,c.tipo==='ticket'?'albaran':'factura');
+      assert.equal(f.tipo,c.tipo);
       assert.equal(f.iva[0].cuota,c.sinIva?0:c.titulo==='Abono'?-21:21);
     }
   } finally {

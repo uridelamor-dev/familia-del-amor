@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import crypto from 'node:crypto';
 import {proponerLocalCompra,validarReglasLocal} from '../../src/modules/facturas/reglas-local-compra.js';
 import {ivaAlRegistrar} from '../../src/modules/facturas/iva.js';
 import {datosRevision} from '../../src/modules/facturas/validacion-lectura.js';
-import {tipoConReglaProveedor,tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
+import {tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
 import {TICKETS_MENSUALES_SCHEMA, admiteTickets, esMesTickets, proveedorAgrupaTickets, ticketDeFactura} from '../../src/modules/facturas/tickets-mensuales.js';
-import {planificarReferenciasHistoricas} from '../../src/modules/facturas/albaranes-vinculos.js';
-import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204} from '../../src/modules/facturas/cambios-total.js';
+import {facturaVinculable,planificarReferenciasHistoricas} from '../../src/modules/facturas/albaranes-vinculos.js';
+import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} from '../../src/modules/facturas/cambios-total.js';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
 
 test('la dirección de entrega propone local solo si pertenece al titular',()=>{
@@ -31,11 +32,9 @@ test('el desglose de dos IVA y el seguro sin IVA se guardan desde el registro',(
  const seguro=datosRevision({tipo:'factura',base_imponible:100,cuota_iva:0,porcentaje_iva:0,otros_cargos:8,total:108},{iva_desglose:[{tipo:0,base:100,cuota:0}]});
  assert.deepEqual(JSON.parse(ivaAlRegistrar(seguro,seguro.iva_desglose)[0]),[{tipo:0,base:100,cuota:0}]);
 });
-test('un abono explícito queda firmado y solo los tickets con regla pasan a entregas',()=>{
+test('un abono explícito queda firmado y una factura simplificada se reconoce como ticket',()=>{
  const d=datosRevision({tipo:'factura'},{tipo:'abono',base_imponible:60,cuota_iva:12.60,total:72.60,iva_desglose:[{tipo:21,base:60,cuota:12.60}]});
  assert.equal(d.tipo,'factura');assert.equal(d.total,-72.6);assert.equal(d.iva_desglose[0].cuota,-12.6);
- assert.equal(tipoConReglaProveedor('ticket',{factura_tickets_mensual:'si'}),'albaran');
- assert.equal(tipoConReglaProveedor('ticket',{}),'ticket');
  assert.equal(tipoPorTitulo({tipo:'factura',titulo_documento:'Factura simplificada'}),'ticket');
  assert.equal(tipoPorTitulo({tipo:'factura',titulo_documento:'Abono'}),'abono');
 });
@@ -144,6 +143,10 @@ test('PostgreSQL: el cotejo histórico se inserta una vez y reproduce el desfase
   await db.raw(CAMBIOS_TOTAL_SCHEMA);
   await db.raw(CAMBIOS_TOTAL_20261204);
   await db.raw(CAMBIOS_TOTAL_20261204);
+  await db.raw(REINCLUIR_OTROS_20261204);
+  await db.raw(REINCLUIR_OTROS_20261204);
+  const [recuperado]=await db.all("SELECT count(*)::int AS documentos,SUM(importe_despues) AS total FROM compras_cambios_total WHERE motivo LIKE 'Gasto recuperado:%'");
+  assert.deepEqual(recuperado,{documentos:4,total:'1129.48'});
   const [r]=await db.all(`SELECT count(*)::int AS filas,count(importe_despues)::int-count(importe_antes)::int AS documentos,
     SUM(COALESCE(importe_despues,0)-COALESCE(importe_antes,0)) AS diferencia FROM compras_cambios_total
     WHERE grupo='cotejo-2026-12-04'`);
@@ -158,10 +161,11 @@ test('el cliente del panel acepta las respuestas reales de las nuevas rutas de C
  const f={id:1124,proveedor:'Guissona',nif:'A25445131',fecha:'2026-11-30',tipo:'factura',local:'Lloret',empresa:'SLU',total:224.77};
  const t={...f,id:7,fecha:'2026-11-18',tipo:'ticket',total:17};
  const registrada={pares:[],vinculados:0};
+ let listaVacia=false;
  runInNewContext(servidor.slice(servidor.indexOf('const CLAVE_PASADA_REFERENCIAS='),servidor.indexOf('app.get("/api/facturas/:id/albaranes-vinculos"')),{
   app:Object.fromEntries(['get','post','put'].map(m=>[m,(ruta,_auth,fn)=>rutas.set(m+' '+ruta,fn)])),
   requireAuth:()=>null,localesScope:()=>[],puedeAccederLocal:()=>true,compraParaConciliacion:(_,id)=>id===1124?f:null,
-  dbGet:async sql=>sql.includes('FROM config')?{value:JSON.stringify(registrada)}:null,dbAll:async()=>[t],
+  dbGet:async sql=>sql.includes('FROM config')?{value:JSON.stringify(registrada)}:null,dbAll:async()=>listaVacia?[]:[t],
   transaccionPaginas:fn=>fn({get:async sql=>sql.includes('FROM config')?{value:JSON.stringify(registrada)}:null}),
   claveProveedor:String,proveedorAgrupaTickets,admiteTickets,esMesTickets,ticketDeFactura,RESERVADA_CONCILIACION:'FALSE',
  });
@@ -178,7 +182,62 @@ test('el cliente del panel acepta las respuestas reales de las nuevas rutas de C
  const tickets=await raw('/api/facturas/:id/tickets-mensuales');
  assert.equal(tickets.disponibles.length,1);
  assert.equal(tickets.mes,'2026-11');
+ listaVacia=true;
+ assert.equal((await raw('/api/facturas/:id/tickets-mensuales')).disponibles.length,0);
  assert.equal((await ejecutar('get','/api/facturas/:id/tickets-mensuales',9)).ok,true);
  assert.equal((await raw('/api/facturas/referencias-historicas')).resumen.vinculados,0);
  assert.equal((await ejecutar('post','/api/facturas/referencias-historicas')).ok,true);
+});
+
+test('PostgreSQL: el criterio real incluye «Otro» con importe y excluye albaranes, tickets vinculados y duplicados',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try {
+  await db.raw(`CREATE TABLE facturas(id serial PRIMARY KEY,tipo text,dup_estado text,total numeric,
+    fecha text,local text,empresa text,proveedor text,numero_factura text);
+    INSERT INTO facturas(tipo,total,dup_estado) VALUES
+      ('factura',224.77,NULL),('otro',374.68,NULL),('otro',NULL,NULL),
+      ('albaran',80,NULL),('ticket',12,NULL),('factura',190,'duplicado'),
+      ('factura',30,'duda'),('ticket',55,NULL);`);
+  await db.raw(TICKETS_MENSUALES_SCHEMA);
+  await db.raw(CAMBIOS_TOTAL_SCHEMA);
+  await db.raw('UPDATE facturas SET factura_mensual_id=1 WHERE id=5');
+  const codigo=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
+  const criterio=runInNewContext(codigo.match(/^const SIN_ALBARANES = .+$/m)[0]+';SIN_ALBARANES');
+  const [r]=await db.all('SELECT ARRAY_AGG(id ORDER BY id) AS ids,SUM(total) AS total FROM facturas WHERE '+criterio);
+  assert.deepEqual(r,{ids:[1,2,8],total:'654.45'});
+  await db.raw("UPDATE facturas SET total=380 WHERE id=2");
+  const [auditoria]=await db.all("SELECT importe_antes,importe_despues FROM compras_cambios_total WHERE documento_id=2");
+  assert.deepEqual(auditoria,{importe_antes:'374.68',importe_despues:'380'});
+ }finally{await db.fin();}
+});
+
+test('la pasada muestra una vista previa de solo lectura y rechaza confirmarla si cambian las referencias',async()=>{
+ const servidor=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
+ const rutas=new Map(), mutaciones=[];
+ const f={id:1,tipo:'factura',local:'Lloret',empresa:'SLU',nif:'B12345678',total:121,
+  referencias_albaranes:['CV326/141487','CV326/141488'],numero_factura:'FM-1'};
+ const nuevo={...f,id:7,tipo:'albaran',numero_factura:'CV326/141487'};
+ const manual={...f,id:8,tipo:'albaran',numero_factura:'CV326/141488',conciliado_con:'1'};
+ let filas=[f,nuevo,manual];
+ const db={get:async()=>null,all:async sql=>sql.includes('FROM facturas f')?filas:[],
+  run:async(...args)=>mutaciones.push(args)};
+ runInNewContext(servidor.slice(servidor.indexOf('const CLAVE_PASADA_REFERENCIAS='),servidor.indexOf('async function vincularAlbaranesAlRegistrar')),{
+  app:{get:(_ruta,_auth,fn)=>rutas.set('GET',fn),post:(_ruta,_auth,fn)=>rutas.set('POST',fn)},
+  requireAuth:()=>null,localesScope:()=>[],dbGet:db.get,dbAll:db.all,
+  transaccionPaginas:fn=>fn(db),crypto,facturaVinculable,planificarReferenciasHistoricas,RESERVADA_CONCILIACION:'FALSE',
+  conciliarCompra:async()=>{throw new Error('No debe escribir');},
+ });
+ const llamar=async(m,body={})=>{
+  const res={codigo:200,setHeader(){},status(n){this.codigo=n;return this;},json(r){this.respuesta=r;}};
+  await rutas.get(m)({query:{previa:'1'},body},res,e=>{throw e;});
+  return res;
+ };
+ const {vistaPrevia}= (await llamar('GET')).respuesta;
+ assert.equal(vistaPrevia.vinculables,1);
+ assert.equal(vistaPrevia.detalle[0].albaranes[0].id,7);
+ assert.equal(mutaciones.length,0);
+ filas=[f,manual];
+ assert.equal((await llamar('POST',{huella:vistaPrevia.huella})).codigo,409);
+ assert.equal(mutaciones.length,0);
 });

@@ -113,8 +113,8 @@ describe("un albarán no es gasto: no puede sumar dos veces", () => {
   const dash = readFileSync(new URL("../../src/modules/dashboard/dashboard.service.js", import.meta.url), "utf8");
   const panel = readFileSync(new URL("../../public/panel/app.js", import.meta.url), "utf8");
 
-  test("solo facturas y tickets cuentan como gasto", () => {
-    assert.match(server, /const SIN_ALBARANES = "COALESCE\(tipo,'factura'\) IN \('factura','ticket'\) AND factura_mensual_id IS NULL"/);
+  test("cuentan las compras con importe, excluidos albaranes, tickets vinculados y duplicados", () => {
+    assert.match(server, /const SIN_ALBARANES = "COALESCE\(tipo,'factura'\) <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE\(dup_estado,''\) NOT IN \('duda','duplicado'\)/);
   });
 
   test("las cifras de Compras lo excluyen", () => {
@@ -139,7 +139,7 @@ describe("un albarán no es gasto: no puede sumar dos veces", () => {
     assert.doesNotMatch(html,/fchips/);
     ctx.FAC_TOT.albaranes=100;ctx.FAC_TOT.albaranesImporte=99999;
     const nuevo=vm.runInContext('facKpisHtml()',ctx);
-    assert.match(nuevo,/Total de facturas y tickets del periodo <b class="tnum">121 €<\/b>/);
+    assert.match(nuevo,/Total de compras del periodo <b class="tnum">121 €<\/b>/);
     assert.doesNotMatch(nuevo,/99999 €|albaranes aparte/);
   });
 

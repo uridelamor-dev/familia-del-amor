@@ -29,8 +29,6 @@ export function importesAbono(d) {
  return {...d,tipo:'factura',...Object.fromEntries(campos.map(k=>[k,negativo(d[k])])),iva_desglose:partes,lineas};
 }
 
-export const tipoConReglaProveedor = (tipo, regla) =>
- tipo==='ticket' && regla?.factura_tickets_mensual==='si' ? 'albaran' : tipo;
 export function avisosTipoDocumento(d = {}) {
  const titulo=normal(d.titulo_documento);
  // 'otro' también entra en totales actuales: no basta con reclasificar documentos previos a la factura.

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node server.js",
+    "guias:capturas": "node scripts/capturas-guia-contabilidad.mjs",
     "test": "node --test \"tests/**/*.test.js\""
   },
   "dependencies": {

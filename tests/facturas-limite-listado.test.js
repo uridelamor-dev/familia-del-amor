@@ -23,7 +23,7 @@ async function consultar({facturas, albaranes}) {
     facturasWhere:()=>({where:'',params:[]}),
     criterioFechaCompras:()=>({orden:'fecha DESC'}),
     listadoFacturasSQL, ALBARAN_VINCULADO_SQL,
-    SIN_ALBARANES:"COALESCE(tipo,'factura') <> 'albaran'",
+    DOCUMENTO_CON_PAGO_PREVISTO:"COALESCE(tipo,'factura') IN ('factura','ticket')",SIN_ALBARANES:"COALESCE(tipo,'factura') <> 'albaran'",
     dbAll:async sql=>{
       const limite=Number(/LIMIT (\d+)/.exec(sql)?.[1]);
       assert.equal(limite,500);

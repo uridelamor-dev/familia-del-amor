@@ -112,7 +112,7 @@ test('el histórico lee una referencia DDI de las líneas y deja el vínculo com
   const constante=source.slice(source.indexOf('const RESERVADA_CONCILIACION'),source.indexOf('async function compraParaConciliacion'));
   vm.runInNewContext(constante+source.slice(inicio,fin),{
    app:{get:(_ruta,_auth,fn)=>{handler=fn;}},requireAuth:()=>null,localesScope:()=>['Blanes'],
-   SIN_ALBARANES:"COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL",
+   DOCUMENTO_CON_PAGO_PREVISTO:"COALESCE(tipo,'factura') IN ('factura','ticket')",SIN_ALBARANES:"COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL",
    SIN_DUDAS:"COALESCE(dup_estado,'') NOT IN ('duda','duplicado')",dbAll:db.all,
    leerReferenciasAlbaran,indiceDescartes,descartadosDe,indiceCategorias,categoriasDe,soloCategorias,
    sonAbonoYFactura,esCompraDirecta,proponerAlbaranes,compararBases,resumenConciliacion,console,

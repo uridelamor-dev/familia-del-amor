@@ -87,7 +87,7 @@ test('SQL real de Compras separa noviembre de Blanes sin sumar albaranes vincula
    estadoPago:()=>({}),actualizarPagosEmpresa:async()=>{},instanteMadrid:()=>({fecha:'2026-11-29'}),
    hoyISO:()=> '2026-11-29',hoyMas:()=> '2026-12-06',
    ALBARAN_VINCULADO_SQL,criterioFechaCompras,listadoFacturasSQL,
-   SIN_DUDAS:"COALESCE(dup_estado,'') <> 'duda'",SIN_ALBARANES:"COALESCE(tipo,'factura') <> 'albaran'"
+   SIN_DUDAS:"COALESCE(dup_estado,'') <> 'duda'",DOCUMENTO_CON_PAGO_PREVISTO:"COALESCE(tipo,'factura') IN ('factura','ticket')",SIN_ALBARANES:"COALESCE(tipo,'factura') <> 'albaran'"
  });
  vm.runInContext(source.slice(source.indexOf('function facturasWhere('),source.indexOf('async function facturasQueryCategorias'))+
    source.slice(source.indexOf('async function actualizarCuadreVisibleTickets('),source.indexOf('// Editar los campos de una factura')),ctx);

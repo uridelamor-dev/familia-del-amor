@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {horasDisponibles,horarioConfirmado,LOCALES_RESERVA} from '../../src/modules/reservas/disponibilidad.js';
+import {horasDisponibles,horarioConfirmado,LOCALES_RESERVA,cierreNavidad,respuestaHorarioNavidad} from '../../src/modules/reservas/disponibilidad.js';
 const ahora=new Date('2026-11-26T09:20:00Z');
 const slots=(local,dia,extra={})=>horasDisponibles({dia,horario:horarioConfirmado(local),ahora,...extra});
 test('todos los locales: 29 horas cada media hora, límites 09–23',()=>{
@@ -17,4 +17,29 @@ test('bloqueos, fechas inválidas y horarios desconocidos no permiten reservar',
 test('horas pasadas según Madrid y cierres puntuales',()=>{
  assert.equal(slots(LOCALES_RESERVA[0],'2026-11-26').horas[0],'10:30');
  assert.equal(slots(LOCALES_RESERVA[0],'2026-11-27',{horario:{fechas:{'2026-11-27':[]}}}).horas.length,0);
+});
+
+test('Navidad y Fin de Año: los cierres de todos los locales prevalecen sobre el horario configurado',()=>{
+ const dias=['2026-12-24','2026-12-25','2026-12-31','2027-01-01'];
+ for(const local of LOCALES_RESERVA){
+  const horario={fechas:Object.fromEntries(dias.map(d=>[d,[['08:00','24:00']]]))};
+  for(const d of [dias[0],dias[2]]){
+   const {horas}=slots(local,d,{horario});
+   assert.equal(horas.at(-1),'15:30');
+   assert.equal(cierreNavidad(d,'15:59'),false);
+   assert.equal(cierreNavidad(d,'16:00'),true);
+   assert.equal(cierreNavidad(d,'21:30:00'),true);
+  }
+  for(const d of [dias[1],dias[3]])assert.deepEqual(slots(local,d,{horario}).horas,[]);
+ }
+ assert.equal(cierreNavidad('2027-12-31','21:30'),false);
+});
+
+test('Sara contesta la disponibilidad festiva en el idioma detectado',()=>{
+ const hoy='2026-12-04';
+ assert.match(respuestaHorarioNavidad('Una pregunta, el 31/12 teniu obert per sopar?','ca',hoy),/tanquen a les 16 h/);
+ assert.match(respuestaHorarioNavidad('Estáis abiertos para cenar el 25 de diciembre?','es',hoy),/cerrados/);
+ assert.match(respuestaHorarioNavidad('Is it open on 1 January 2027 for lunch?','en',hoy),/closed/);
+ assert.equal(respuestaHorarioNavidad('El 31/12 o 10/12 teniu obert?','ca',hoy),null);
+ assert.equal(respuestaHorarioNavidad('Teniu obert el 31/12/2027?','ca',hoy),null);
 });
