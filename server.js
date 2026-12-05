@@ -9420,15 +9420,23 @@ async function disponibilidadReserva(local, dia, hora) {
 }
 function respuestaDisponibilidadReserva(dia, hora, disponibilidad) {
   const motivo=disponibilidad.consulta?.motivo;
+  if(disponibilidad.ok&&motivo===null)return {ok:true,motivo:null,mensaje:''};
   const mensaje=motivo==='poca_antelacion'?AVISO_ANTELACION_RESERVA:
     cierreNavidad(dia,hora)?avisoCierreNavidad(dia):disponibilidad.mensaje||'Esa hora no está disponible. Elige otra.';
-  return {ok:disponibilidad.ok&&motivo===null,motivo,mensaje,
+  return {ok:false,motivo,mensaje,
     alternativa:disponibilidad.horas.find(h=>h>hora)};
 }
 
 app.get('/api/reservas/disponibilidad', async (req,res) => {
   res.set('Cache-Control','no-store');
-  try { res.json(await disponibilidadReserva(String(req.query.local || ''),String(req.query.dia || ''))); }
+  try {
+    const local=String(req.query.local || ''), dia=String(req.query.dia || '');
+    if(req.query.hora===undefined)return res.json(await disponibilidadReserva(local,dia));
+    const hora=String(req.query.hora);
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora))
+      return res.status(400).json({ok:false,motivo:'hora_invalida',mensaje:'Indica una hora en formato HH:MM.'});
+    res.json(respuestaDisponibilidadReserva(dia,hora,await disponibilidadReserva(local,dia,hora)));
+  }
   catch { res.status(503).json({ok:false,horas:[],mensaje:'No se han podido comprobar los horarios. Inténtalo de nuevo.'}); }
 });
 

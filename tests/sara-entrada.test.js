@@ -123,6 +123,27 @@ test('callback real: una reserva solo informa éxito tras quedar guardada', asyn
     else assert.equal((await p).ok, true);
   }
 });
+test('la consulta GET de hora comprueba la regla de Sara sin registrar una reserva', async () => {
+  let consultar;
+  const inicio=server.indexOf('function respuestaDisponibilidadReserva');
+  const fin=server.indexOf('app.post("/api/reservas",',inicio);
+  vm.runInNewContext(server.slice(inicio,fin),{
+    app:{get:(_ruta,fn)=>{consultar=fn;}},
+    cierreNavidad,avisoCierreNavidad,AVISO_ANTELACION_RESERVA,
+    disponibilidadReserva:async (local,dia,hora)=>horasDisponibles({
+      dia,hora,horario:horarioConfirmado(local),ahora:new Date('2026-12-05T19:00:00Z'),
+    }),
+  });
+  const revisar=async hora=>{
+    let resultado;
+    await consultar({query:{local:'La Tapeta - Girona',dia:'2026-12-05',hora}},
+      {set:()=>{},json:datos=>{resultado=datos;}});
+    return resultado;
+  };
+  assert.equal((await revisar('21:30')).ok,true);
+  assert.equal((await revisar('20:30')).ok,true);
+  assert.equal((await revisar('20:03')).motivo,'poca_antelacion');
+});
 test('endpoint de adjuntos exige autenticación de dirección y aplica caducidad', async () => {
   let handler; let protegida = false;
   const a = server.indexOf('app.get("/api/whatsapp/adjuntos/:id"'), b = server.indexOf('app.get("/api/whatsapp/mensajes"', a);
