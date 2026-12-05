@@ -1,6 +1,6 @@
 /** Solo el turno final llega al cliente; los preámbulos quedan en el contexto interno. */
-export async function respuestaTrasHerramientas({ mensajes, crear, ejecutar, idioma = 'es', maxRondas = 5 }) {
-  let documentoIntentado = false;
+export async function respuestaTrasHerramientas({ mensajes, crear, ejecutar, idioma = 'es', maxRondas = 5, comprobarTexto }) {
+  let documentoIntentado = false, solicitudComprobacion = false;
   for (let i = 0; i < maxRondas; i++) {
     const respuesta = await crear(mensajes);
     const bloques = respuesta.content || [];
@@ -12,6 +12,13 @@ export async function respuestaTrasHerramientas({ mensajes, crear, ejecutar, idi
       if (texto && !documentoIntentado && prometeDocumento(texto)) {
         mensajes.push({ role: 'assistant', content: bloques });
         mensajes.push({ role: 'user', content: '[CONTROL INTERNO: No se ha enviado ningún documento en este turno. Si el cliente pide la carta y hay un documento adecuado, ejecuta enviar_documento con su ID del catálogo antes de responder. Si falta el local, pregúntalo; si no hay documento, indícalo. No prometas ni afirmes un envío que no has realizado.]' });
+        continue;
+      }
+      const comprobacion=texto&&comprobarTexto?.(texto);
+      if(comprobacion&&!solicitudComprobacion){
+        solicitudComprobacion=true;
+        mensajes.push({role:'assistant',content:bloques});
+        mensajes.push({role:'user',content:comprobacion});
         continue;
       }
       if (texto) return texto;

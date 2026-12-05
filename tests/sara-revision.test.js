@@ -1,3 +1,4 @@
+import {rechazoDeAntelacion,respuestaSinAntelacion} from '../src/modules/reservas/habilidad-sara.js';
 import {respuestaHorarioNavidad} from '../src/modules/reservas/disponibilidad.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,16 +42,16 @@ test('condiciones no mezclan cupón con oferta de caja ni revelan secretos', () 
 });
 
 const wa = readFileSync(new URL('../whatsapp.js', import.meta.url), 'utf8');
-function conversacion({ respuesta = 'Dime algo', revision = { ...valido, respuesta: 'Digues-me què necessites.', evidencias: [] }, falloDerivacion = false, falloRevision = false, accion = false, resultadoAccion, historial = [], citado = null, solicitud = {}, carnetResolver = null, revisarPeticion = () => {} }  = {}) {
+function conversacion({ respuesta = 'Dime algo', revision = { ...valido, respuesta: 'Digues-me què necessites.', evidencias: [] }, falloDerivacion = false, falloRevision = false, accion = false, resultadoAccion, comprobacionReserva, historial = [], citado = null, solicitud = {}, carnetResolver = null, revisarPeticion = () => {} }  = {}) {
   let llamadas = 0, acciones = [];
-  const env = { console, respuestaHorarioNavidad, estaPausada, pausaBloqueante, notaClubReserva, telefonoCarnet, carnetResolver, respuestaTrasHerramientas, revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado, pideExcepcionPromocion,
+  const env = { console, rechazoDeAntelacion, respuestaSinAntelacion, respuestaHorarioNavidad, estaPausada, pausaBloqueante, notaClubReserva, telefonoCarnet, carnetResolver, respuestaTrasHerramientas, revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado, pideExcepcionPromocion,
     perfilLoader: async () => null, resolverTelefono: async () => '34600111222', campanaLoader: async () => ({ texto: 'Promoción: día 1', idioma: 'ca' }), reservaLoader: null,
     conversaciones: new Map(), historialLoader: historial.length ? async () => [...historial] : null, MAX_HISTORIAL: 10, SESION_TTL_SEG: 100,
     getContextoFechaHora: () => '2026-10-04', idiomaSugerido, lineaIdioma, pistaIdioma, pulirCatalan, datosCancelacionConfirmados, referenciaRespuesta, respuestaBreve, pidePersona, textoBreve,
     onActualizarPerfil: null, saraConfigLoader: async () => 'Promoción: día 1', SYSTEM_PROMPT: '## Nuestros locales Local A ## Carta, platos',
     buildPerfilContext: () => '', ctxAnteponerCitado: anteponerCitado, TOOLS: [], Anthropic: { RateLimitError: class extends Error {} },
     lineaError: () => 'Error controlado', redactar: () => ({}),
-    ejecutarHerramienta: async b => { acciones.push(b.name); return { content: resultadoAccion && b.name !== 'pasar_a_persona' ? resultadoAccion : b.name === 'enviar_documento' ? 'Documento enviado al cliente correctamente.' : 'Acción registrada', is_error: falloDerivacion }; },
+    ejecutarHerramienta: async b => { acciones.push(b.name); return { content: resultadoAccion && b.name !== 'pasar_a_persona' ? resultadoAccion : b.name === 'enviar_documento' ? 'Documento enviado al cliente correctamente.' : 'Acción registrada', is_error: falloDerivacion, comprobacionReserva }; },
     getAnthropic: () => ({ messages: { create: async args => {
       if (args.tool_choice) { revisarPeticion(JSON.parse(args.messages[0].content)); if (falloRevision) throw new Error('proveedor'); return bloque(revision); }
       llamadas++;
@@ -62,6 +63,27 @@ function conversacion({ respuesta = 'Dime algo', revision = { ...valido, respues
   vm.runInNewContext(wa.slice(a, b), env);
   return { run: m => env.responderConIA('test', m, null, null, citado), acciones, llamadas: () => llamadas };
 }
+test('Sara vuelve a comprobar una negativa por antelación sin datos verificados',async()=>{
+  const demasiadoTarde='És massa tard per reservar.';
+  const c=conversacion({respuesta:demasiadoTarde,revision:{...valido,respuesta:demasiadoTarde,evidencias:[]}});
+  assert.match(await c.run('Puc reservar a les 21:30?'),/confirmes el local/);
+  assert.equal(c.llamadas(),2);
+});
+test('una consulta que confirma la hora permite corregir un rechazo inventado',async()=>{
+  const respuesta='És massa tard per reservar.';
+  const c=conversacion({accion:'consultar_disponibilidad_reserva',respuesta,
+    comprobacionReserva:{ok:true},revision:{...valido,respuesta,evidencias:[]}});
+  assert.equal(await c.run('Puc reservar a les 21:30?'),'L’hora que demanes compleix l’horari i l’antelació del local.');
+  assert.deepEqual(c.acciones,['consultar_disponibilidad_reserva']);
+});
+test('Sara comunica en catalán una negativa de antelación que devolvió el servidor',async()=>{
+  const c=conversacion({accion:true,respuesta:'La reserva està confirmada.',
+    comprobacionReserva:{ok:false,motivo:'poca_antelacion',alternativa:'21:30'}});
+  const respuesta=await c.run('Vull reservar una taula');
+  assert.match(respuesta,/30 minuts.*21:30/);
+  assert.doesNotMatch(respuesta,/confirmada/);
+});
+
 test('turno real: preguntar por otro día consulta condiciones antes de decidir una derivación', async () => {
   const c = conversacion({ revision: { ...valido, respuesta: 'La promoció és el dia 1.' } });
   assert.equal(await c.run('Puc venir un altre dia?'), 'La promoció és el dia 1.');

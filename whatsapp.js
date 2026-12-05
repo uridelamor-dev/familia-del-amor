@@ -1,4 +1,5 @@
 import { HORARIO_NAVIDAD_SARA, respuestaHorarioNavidad } from './src/modules/reservas/disponibilidad.js';
+import { HABILIDAD_RESERVAS_SARA, rechazoDeAntelacion, respuestaSinAntelacion } from './src/modules/reservas/habilidad-sara.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
 import {HERRAMIENTA_CARNET,instruccionesCarnet,notaClubReserva,telefonoCarnet} from './src/modules/messaging/sara-carnet.js';
 import { pausaBloqueante, fechaRespuestaWhatsApp } from './src/modules/messaging/atencion.js';
@@ -101,6 +102,8 @@ ${HORARIO_NAVIDAD_SARA} Los cierres confirmados prevalecen sobre cualquier horar
 - **Tribeca - Palafolls** · Plaça de les Valls d'Ax, 3, local 2, Palafolls · 📞 931 091 988 · abre el viernes 13 de noviembre de 2026 · bar de tapas («la vida són quatre tapes»)
 
 ## Reservas
+${HABILIDAD_RESERVAS_SARA}
+
 Puedes gestionar reservas por WhatsApp. Para una reserva necesitas: local, día, hora, número de personas, nombre y teléfono. Si el teléfono del cliente ya está en su perfil/contexto, úsalo sin volver a pedirlo; solo pregunta si falta o reserva para otra persona. Si facilita su nombre o teléfono, continúa con los datos que falten: no es una pregunta comercial ni un motivo para derivar por sí solo.
 
 Pide los datos que te falten de dos en dos. Nunca pidas más de dos cosas por mensaje. La hora debe caer en mediodía (12:30–15:30) o cena (19:30–22:30).
@@ -250,6 +253,21 @@ const TOOLS = [
       required: ["motivo", "pidio_persona"],
       additionalProperties: false,
     },
+  },
+  {
+    name: "consultar_disponibilidad_reserva",
+    description: "Comprueba horario y antelación real para una hora concreta en Madrid. Úsala antes de responder si se puede reservar esa hora. No registra ninguna reserva.",
+    strict: true,
+    input_schema: {
+      type:"object",
+      properties:{
+        local:{type:"string",enum:LOCALES},
+        dia:{type:"string",format:"date"},
+        hora:{type:"string",description:"Hora local solicitada, HH:MM"}
+      },
+      required:["local","dia","hora"],
+      additionalProperties:false
+    }
   },
   {
     name: "registrar_reserva",
@@ -460,6 +478,9 @@ async function sendNtfyAlert(title, body, priority = "urgent") {
     console.error("ntfy error:", e.message);
   }
 }
+
+let consultarDisponibilidadReserva = null;
+export function setConsultarDisponibilidadReserva(fn) { consultarDisponibilidadReserva = fn; }
 
 let onReserva = null;
 export function setOnReserva(fn) { onReserva = fn; }
@@ -835,6 +856,16 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
   if (saraConfigTexto.trim()) systemBlocks.push({ type: "text", text: saraConfigTexto });
 
   const resultadosAcciones = [];
+  const resultadoHorario = () => resultadosAcciones.findLast(a=>a.comprobacionReserva);
+  const horarioSinComprobar = texto => rechazoDeAntelacion(texto)&&!resultadoHorario();
+  const confirmacion = idioma => confirmacionAcciones(resultadosAcciones.filter(a=>a.herramienta!=='consultar_disponibilidad_reserva'),idioma);
+  const avisoAntelacion = () => {
+    const verificada=resultadoHorario();
+    if(verificada?.comprobacionReserva.motivo!=='poca_antelacion'||confirmacion(pista.idioma))return null;
+    return respuestaSinAntelacion(pista.idioma,{
+      modificacion:verificada.herramienta==='modificar_reserva',alternativa:verificada.comprobacionReserva.alternativa,
+    });
+  };
   try {
     // Perfil del cliente al inicio del contexto (no se persiste en historial duradero)
     const perfilCtx = buildPerfilContext(perfil);
@@ -848,6 +879,9 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
     const respuestaCliente = await respuestaTrasHerramientas({
       mensajes: mensajesLoop,
       idioma: pista.idioma,
+      comprobarTexto:texto=>horarioSinComprobar(texto)
+        ? '[CONTROL INTERNO: Has afirmado que es tarde sin comprobarlo. Si conoces local, día y hora, llama a consultar_disponibilidad_reserva. Si falta algún dato, pregunta solo por ese dato. No rechaces ni confirmes por tu cuenta.]'
+        : null,
       crear: messages => ai.messages.create({
         model: "claude-haiku-4-5-20251001",
         max_tokens: 1024,
@@ -864,11 +898,17 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
         }
         const solicitud = block.name === "cancelar_reserva"
           ? datosCancelacionConfirmados(block.input, suyos, referencia) : block.input;
-        const resultado = await ejecutarHerramienta({...block, input: solicitud}, adjuntoUrl, jid);
-        resultadosAcciones.push({ herramienta: block.name, solicitud, resultado });
+        const {comprobacionReserva,...resultado} = await ejecutarHerramienta({...block, input: solicitud}, adjuntoUrl, jid);
+        resultadosAcciones.push({ herramienta: block.name, solicitud, resultado, comprobacionReserva });
         return resultado;
       }
     });
+
+    const aviso=avisoAntelacion();
+    if(aviso){
+      historial.push({role:'assistant',content:aviso});
+      return aviso;
+    }
 
     const revision = await revisarRespuesta({
       crear: args => ai.messages.create(args, { timeout: 20000, maxRetries: 1 }), borrador: respuestaCliente, mensaje: mensajeUsuario,
@@ -878,11 +918,20 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
     });
     let respuestaFinal = pulirCatalan(revision.respuesta.trim(), revision.idioma);
+    if(rechazoDeAntelacion(respuestaFinal)){
+      const confirmada=confirmacion(revision.idioma);
+      const aclarar={ca:'Em confirmes el local, el dia i l’hora perquè ho pugui comprovar?',es:'¿Me confirmas el local, el día y la hora para que lo compruebe?',en:'Could you confirm the restaurant, date and time so I can check?'};
+      const comprobada={ca:'L’hora que demanes compleix l’horari i l’antelació del local.',es:'La hora que pides cumple el horario y la antelación del local.',en:'The time you requested is within opening hours and meets the notice requirement.'};
+      const respuestas=resultadoHorario()?.comprobacionReserva.ok?comprobada:aclarar;
+      respuestaFinal=confirmada||respuestas[revision.idioma]||respuestas.es;
+      historial.push({role:'assistant',content:respuestaFinal});
+      return respuestaFinal;
+    }
     if (revision.decision === 'consultar') {
       const derivacion = await ejecutarHerramienta({ name: 'pasar_a_persona', input: {
         motivo: String(revision.motivo || mensajeUsuario).slice(0, 300), pidio_persona: false,
       } }, adjuntoUrl, jid);
-      const confirmada = confirmacionAcciones(resultadosAcciones, revision.idioma);
+      const confirmada = confirmacion(revision.idioma);
       respuestaFinal = [confirmada || respuestaFinal, derivacion.is_error
         ? (confirmada ? '' : textoSeguro('error', revision.idioma))
         : (confirmada || respuestaFinal ? textoBreve('persona', revision.idioma) : textoSeguro('consulta', revision.idioma))]
@@ -895,7 +944,12 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
     // `err.error` es un objeto del SDK: se redacta antes de escribirlo. No lleva material
     // criptográfico, pero un objeto de error de una librería no se imprime crudo y punto.
     console.error(lineaError("[IA] Error", err), JSON.stringify(redactar(err.error, { profundidad: 2 })));
-    const confirmada=confirmacionAcciones(resultadosAcciones,pista.idioma);
+    const advertencia=avisoAntelacion();
+    if(advertencia){
+      historial.push({role:'assistant',content:advertencia});
+      return advertencia;
+    }
+    const confirmada=confirmacion(pista.idioma);
     if (confirmada) {
       const respuesta = await incluirClubEnRespuesta(confirmada, resultadosAcciones, telefonoContexto, pista.idioma);
       historial.push({ role: 'assistant', content: respuesta });
@@ -920,6 +974,14 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
 async function ejecutarHerramienta(toolUse, adjuntoUrl, jid) {
   const { name, input } = toolUse;
   try {
+    if(name==="consultar_disponibilidad_reserva"){
+      if(!consultarDisponibilidadReserva)throw new Error('consulta de reservas no disponible');
+      const comprobacionReserva=await consultarDisponibilidadReserva(input);
+      const content=comprobacionReserva.ok
+        ? `Horario y antelación verificados para ${input.local}, ${input.dia} a las ${input.hora}. La consulta no ha registrado una reserva.`
+        : `No se puede reservar la hora solicitada. ${comprobacionReserva.mensaje}${comprobacionReserva.alternativa?' Siguiente hora comprobada: '+comprobacionReserva.alternativa+'.':''}`;
+      return {content,is_error:false,comprobacionReserva};
+    }
     if (name === "consultar_mi_carnet") {
       // Jamás usar input, perfil ni números escritos por el cliente como identidad.
       let resultado;
@@ -938,10 +1000,12 @@ async function ejecutarHerramienta(toolUse, adjuntoUrl, jid) {
       if (!resultado || resultado.ok !== true) {
         return {
           content: `No se ha podido confirmar el registro de la reserva. Motivo: ${resultado?.motivo || "resultado no confirmado"}. No inventes una causa ni afirmes que se ha registrado.`,
-          is_error: false
+          is_error: false,
+          ...(resultado?.motivo ? {comprobacionReserva:resultado} : {})
         };
       }
       return {
+        comprobacionReserva:{ok:true},
         content: input.pendiente
           ? "Reserva registrada como PENDIENTE. Un encargado contactará al cliente para confirmarla."
           : "Reserva registrada correctamente.",
@@ -1011,7 +1075,8 @@ async function ejecutarHerramienta(toolUse, adjuntoUrl, jid) {
           personas_invalidas: "Ese número de personas no es válido. Pregúntale cuántos van a ser.",
         };
         return {
-          content: motivos[resultado && resultado.motivo]
+          ...(resultado?.mensaje ? {comprobacionReserva:resultado} : {}),
+          content: resultado?.mensaje || motivos[resultado && resultado.motivo]
             || "No encuentro una reserva que coincida para modificar. Pídele al cliente el día exacto de su reserva y el nombre, o dile que llame al local.",
           is_error: false
         };

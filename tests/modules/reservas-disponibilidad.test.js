@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {horasDisponibles,horarioConfirmado,LOCALES_RESERVA,cierreNavidad,respuestaHorarioNavidad} from '../../src/modules/reservas/disponibilidad.js';
+import {horasDisponibles,horarioConfirmado,LOCALES_RESERVA,cierreNavidad,respuestaHorarioNavidad,verificarAntelacionReserva} from '../../src/modules/reservas/disponibilidad.js';
 const ahora=new Date('2026-11-26T09:20:00Z');
 const slots=(local,dia,extra={})=>horasDisponibles({dia,horario:horarioConfirmado(local),ahora,...extra});
 test('todos los locales: 29 horas cada media hora, límites 09–23',()=>{
@@ -42,4 +42,20 @@ test('Sara contesta la disponibilidad festiva en el idioma detectado',()=>{
  assert.match(respuestaHorarioNavidad('Is it open on 1 January 2027 for lunch?','en',hoy),/closed/);
  assert.equal(respuestaHorarioNavidad('El 31/12 o 10/12 teniu obert?','ca',hoy),null);
  assert.equal(respuestaHorarioNavidad('Teniu obert el 31/12/2027?','ca',hoy),null);
+});
+
+
+test('antelación de Sara: 90 y 30 minutos pasan, 29 minutos y unos segundos no',()=>{
+ const dia='2026-12-05', hora='21:30', madrid=x=>new Date(dia+'T'+x+'+01:00');
+ for(const [ahora,motivo] of [['20:00:00',null],['21:00:00',null],['21:00:00.001','poca_antelacion'],['21:27:00','poca_antelacion']]){
+  assert.equal(verificarAntelacionReserva(dia,hora,madrid(ahora)),motivo);
+  const propuesta=slots('La Tapeta - Girona',dia,{hora,ahora:madrid(ahora)});
+  assert.equal(propuesta.consulta.motivo,motivo);
+  assert.equal(propuesta.horas.includes(hora),motivo===null);
+ }
+ const tarde=slots('La Tapeta - Girona',dia,{hora,ahora:madrid('21:27:00')});
+ assert.equal(tarde.horas.find(h=>h>hora),'22:00');
+ assert.equal(verificarAntelacionReserva('2026-12-06','09:00',new Date('2026-12-05T23:20:00Z')),null);
+ assert.equal(verificarAntelacionReserva(dia,'25:00',madrid('20:00:00')),'hora_invalida');
+ assert.equal(verificarAntelacionReserva('2026-02-31',hora,madrid('20:00:00')),'fecha_invalida');
 });

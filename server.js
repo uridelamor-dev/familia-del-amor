@@ -17,6 +17,7 @@ import {CALIDAD_LECTURA_SCHEMA,registrarCalidadLectura} from './src/modules/fact
 import {clasificarRevision} from './src/modules/facturas/motivos-revision.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
 import { horasDisponibles, horarioConfirmado, LOCALES_RESERVA, cierreNavidad, avisoCierreNavidad } from './src/modules/reservas/disponibilidad.js';
+import { AVISO_ANTELACION_RESERVA } from './src/modules/reservas/habilidad-sara.js';
 import {actualizarAvisosTrasCorreccion} from './src/modules/facturas/avisos-vigentes.js';
 import {validarCargosBase,leerCargosBase} from './src/modules/facturas/cargos-base.js';
 import {leerReferenciasAlbaran} from './src/modules/facturas/referencias-albaran.js';
@@ -133,7 +134,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { execSync, execFileSync } from "child_process";
 import zlib from "zlib";
-import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, markAwaitingFollowup, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, setEntradaNominasGrupo, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
+import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setConsultarDisponibilidadReserva, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, markAwaitingFollowup, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, setEntradaNominasGrupo, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { comprobarRevisionHumana, procesarFactura as procesarFacturaOriginal, procesarFacturaSinLocal as procesarFacturaSinLocalOriginal, asignarFacturaPendiente, combinarArchivosEnPdf, archivarPaginasFactura, guardarLineas, leerIvaOriginal, releerLineasFactura, proveedorConLineas, FacturaDuplicadaError, migrarEstructuraDrive, reconstruirSheetMaestro, resincronizarSheetsFactura, repararTodosLosSheets, reproyectarPendientes, idDeDriveUrl, condicionesDePago, reubicarEnDrive } from "./facturas.js";
 import { indexarHistorialProveedor, sugerirLocalPendiente } from "./src/modules/facturas/asignacion.js";
@@ -9411,12 +9412,20 @@ app.post("/api/uploads/optimize-existing", requireAuth(["direccion", "marketing"
 });
 
 // Reservas
-async function disponibilidadReserva(local, dia) {
-  if (!LOCALES_RESERVA.includes(local)) return {ok:false,horas:[],mensaje:'Elige un local válido.'};
+async function disponibilidadReserva(local, dia, hora) {
+  if (!LOCALES_RESERVA.includes(local)) return {ok:false,horas:[],mensaje:'Elige un local válido.',...(hora?{consulta:{motivo:'local_invalido'}}:{})};
   const config = JSON.parse((await getConfig('reservas_horarios')) || '{}');
   const bloqueo = await estaBloqueado(local, dia);
-  return horasDisponibles({dia,horario:config[local] ?? horarioConfirmado(local),bloqueado:!!bloqueo});
+  return horasDisponibles({dia,hora,horario:config[local] ?? horarioConfirmado(local),bloqueado:!!bloqueo});
 }
+function respuestaDisponibilidadReserva(dia, hora, disponibilidad) {
+  const motivo=disponibilidad.consulta?.motivo;
+  const mensaje=motivo==='poca_antelacion'?AVISO_ANTELACION_RESERVA:
+    cierreNavidad(dia,hora)?avisoCierreNavidad(dia):disponibilidad.mensaje||'Esa hora no está disponible. Elige otra.';
+  return {ok:disponibilidad.ok&&motivo===null,motivo,mensaje,
+    alternativa:disponibilidad.horas.find(h=>h>hora)};
+}
+
 app.get('/api/reservas/disponibilidad', async (req,res) => {
   res.set('Cache-Control','no-store');
   try { res.json(await disponibilidadReserva(String(req.query.local || ''),String(req.query.dia || ''))); }
@@ -27262,17 +27271,14 @@ const server = app.listen(PORT, async () => {
   // mandar; esto busca lo que se perdió, que es raro.
   setInterval(() => { walReconciliar().catch(() => {}); }, 5 * 60 * 1000);
 
+  setConsultarDisponibilidadReserva(async ({local,dia,hora})=>
+    respuestaDisponibilidadReserva(dia,hora,await disponibilidadReserva(local,dia,hora)));
+
   setOnReserva(async (reserva, jid) => {
     const { local, personas, dia, hora, telefono, nombre_reserva, pendiente } = reserva;
     if (!local || !personas || !dia || !hora || !telefono || !nombre_reserva) return { ok: false, motivo: "Faltan datos de la reserva" };
-    if (cierreNavidad(dia,hora)) return {ok:false,motivo:avisoCierreNavidad(dia)};
-    try {
-      const bloqueo = await estaBloqueado(local, dia);
-      if (bloqueo) {
-        console.log(`[Reserva WA] Bloqueada por config: ${local} ${dia}`);
-        return { ok: false, motivo: bloqueo.motivo || "fechas no disponibles" };
-      }
-    } catch (e) { console.error("Error comprobando bloqueo (WA):", e.message); throw e; }
+    const disponibilidad=respuestaDisponibilidadReserva(dia,hora,await disponibilidadReserva(local,dia,hora));
+    if(!disponibilidad.ok)return disponibilidad;
     const creado_en = new Date().toISOString();
     let guardada = false;
     try {
@@ -27811,8 +27817,12 @@ const server = app.listen(PORT, async () => {
       if (!hayCambios) return { ok: false, motivo: "sin cambios" };
 
       const destino = cambios.dia || reserva.dia;
-      if ((cambios.dia || cambios.hora) && cierreNavidad(destino,cambios.hora || reserva.hora))
-        return {ok:false,motivo:avisoCierreNavidad(destino)};
+      if(cambios.dia || cambios.hora){
+        const horaDestino=cambios.hora || reserva.hora;
+        const disponibilidad=respuestaDisponibilidadReserva(destino,horaDestino,
+          await disponibilidadReserva(reserva.local,destino,horaDestino));
+        if(!disponibilidad.ok)return disponibilidad;
+      }
       const bloqueo = await estaBloqueado(reserva.local, destino);
       const ahora = instanteMadrid(new Date());   // sin el Date, devuelve «Invalid Date»
       const v = validarModificacion({

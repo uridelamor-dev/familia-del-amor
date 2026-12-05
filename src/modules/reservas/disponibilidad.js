@@ -1,5 +1,28 @@
+import { epochDeLocal, instanteMadrid } from "../horarios/tiempo.js";
+
 // Confirmado por dirección el 26/11/2026: apertura 08–24; reservas 09–23.
 export const LOCALES_RESERVA = ['La Tapeta - Blanes','La Tapeta - Lloret','La Tapeta - Girona','Cooperativa - Blanes','Can Mateu - Tordera','La Tapa Ibérica - Tordera',"Botiga d'en Mateu - Tordera",'Tribeca - Palafolls'];
+export const ANTELACION_MINUTOS = 30;
+const fechaReserva = dia => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia))) return null;
+  const fecha=new Date(dia+'T12:00:00Z');
+  return Number.isFinite(+fecha)&&fecha.toISOString().slice(0,10)===dia ? fecha : null;
+};
+const minutosReserva = hora => {
+  const partes=/^([01]\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(String(hora));
+  return partes ? Number(partes[1])*60+Number(partes[2]) : null;
+};
+export function verificarAntelacionReserva(dia, hora, ahora=new Date()) {
+  if (!fechaReserva(dia)) return 'fecha_invalida';
+  const minuto=minutosReserva(hora);
+  if (minuto===null) return 'hora_invalida';
+  const {epochMs,ajustado}=epochDeLocal(dia,minuto);
+  if (ajustado) return 'hora_invalida';
+  const margen=epochMs-ahora.getTime();
+  if (margen<=0) return 'hora_pasada';
+  return margen<ANTELACION_MINUTOS*60000 ? 'poca_antelacion' : null;
+}
+
 export const CIERRES_NAVIDAD = Object.freeze({
   '2026-12-24': '16:00',
   '2026-12-25': '00:00',
@@ -48,25 +71,29 @@ export function horarioConfirmado(local) {
 }
 // Horarios confirmados por local; los días ISO son 1=lunes … 7=domingo.
 // Las franjas son [apertura, cierre): no se admite entrar a la hora de cierre.
-export function horasDisponibles({dia, horario, bloqueado=false, ahora=new Date()}) {
-  const invalid = {ok:false, horas:[], mensaje:'Elige una fecha válida.'};
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia))) return invalid;
-  const date = new Date(dia+'T12:00:00Z');
-  if (!Number.isFinite(+date) || date.toISOString().slice(0,10)!==dia) return invalid;
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(ahora).map(p=>[p.type,p.value]));
-  const hoy = `${parts.year}-${parts.month}-${parts.day}`, hora = `${parts.hour}:${parts.minute}`;
-  if (dia<hoy) return invalid;
-  if (cierreNavidad(dia)) return {ok:true,horas:[],mensaje:avisoCierreNavidad(dia)};
-  if (bloqueado) return {ok:true,horas:[],mensaje:'Este día el local no admite reservas.'};
-  const dow = date.getUTCDay() || 7;
-  const franjas = horario?.fechas?.[dia] ?? horario?.semana?.[dow];
-  if (!Array.isArray(franjas)) return {ok:false,horas:[],mensaje:'El horario de este local está pendiente de confirmar. Contacta con el local para reservar.'};
-  const min = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? Number(v.slice(0,2))*60+Number(v.slice(3)) : v==='24:00' ? 1440 : NaN;
-  if (franjas.some(f=>!Array.isArray(f)||f.length!==2||!Number.isFinite(min(f[0]))||!Number.isFinite(min(f[1]))||min(f[0])>=min(f[1]))) return {ok:false,horas:[],mensaje:'No podemos confirmar el horario de este local. Contacta con el local.'};
+export function horasDisponibles({dia, hora, horario, bloqueado=false, ahora=new Date()}) {
+  const sinHoras=(motivo,mensaje,ok=false)=>({ok,horas:[],mensaje,...(hora?{consulta:{motivo}}:{})});
+  const fecha=fechaReserva(dia), hoy=instanteMadrid(ahora);
+  if (!fecha || dia<hoy.fecha) return sinHoras('fecha_invalida','Elige una fecha válida.');
+  if (cierreNavidad(dia)) return sinHoras('cierre',avisoCierreNavidad(dia),true);
+  if (bloqueado) return sinHoras('cierre','Este día el local no admite reservas.',true);
+  const franjas=horario?.fechas?.[dia] ?? horario?.semana?.[fecha.getUTCDay()||7];
+  const minuto = h => h==='24:00' ? 1440 : minutosReserva(h);
+  if (!Array.isArray(franjas)) return sinHoras('horario_desconocido','El horario de este local está pendiente de confirmar. Contacta con el local para reservar.');
+  if (franjas.some(f=>!Array.isArray(f)||f.length!==2||minuto(f[0])===null||minuto(f[1])===null||minuto(f[0])>=minuto(f[1])))
+    return sinHoras('horario_desconocido','No podemos confirmar el horario de este local. Contacta con el local.');
+  const dentro=m=>m>=540&&m<=1380&&franjas.some(([a,b])=>m>=minuto(a)&&m<minuto(b));
+  const limite=hora?instanteMadrid(new Date(ahora.getTime()+ANTELACION_MINUTOS*60000)):hoy;
+  const corte=limite.hora.slice(0,5);
+  const incluyeCorte=Boolean(hora)&&limite.hora.slice(6)==='00'&&ahora.getUTCMilliseconds()===0;
   const horas=[];
   for(let m=540;m<=1380;m+=30){
-    const h=`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
-    if (!cierreNavidad(dia,h) && (dia>hoy || h>hora) && franjas.some(([a,b])=>m>=min(a)&&m<min(b))) horas.push(h);
+    const h=String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+    if (!cierreNavidad(dia,h) && (dia>limite.fecha || dia===limite.fecha && (h>corte || h===corte&&incluyeCorte)) && dentro(m)) horas.push(h);
   }
-  return {ok:true,horas,mensaje:horas.length?'':'No hay horas disponibles para este día.'};
+  const mensaje=horas.length?'':'No hay horas disponibles para este día.';
+  if (!hora) return {ok:true,horas,mensaje};
+  const solicitado=minutosReserva(hora);
+  const motivo=cierreNavidad(dia,hora)?'cierre':solicitado==null?'hora_invalida':!dentro(solicitado)?'fuera_horario':verificarAntelacionReserva(dia,hora,ahora);
+  return {ok:true,horas,mensaje,consulta:{motivo}};
 }

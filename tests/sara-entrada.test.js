@@ -1,4 +1,5 @@
-import {cierreNavidad,avisoCierreNavidad} from '../src/modules/reservas/disponibilidad.js';
+import {AVISO_ANTELACION_RESERVA} from '../src/modules/reservas/habilidad-sara.js';
+import {cierreNavidad,avisoCierreNavidad,horasDisponibles,horarioConfirmado} from '../src/modules/reservas/disponibilidad.js';
 import {pausaBloqueante} from '../src/modules/messaging/atencion.js';
 import { conTurno } from '../src/modules/messaging/turno.js';
 import { indicarEscribiendo } from '../src/modules/messaging/entrada-diferida.js';
@@ -94,16 +95,30 @@ test('callback real: fallo al pausar se propaga y no permite afirmar que se ha d
 });
 test('callback real: una reserva solo informa éxito tras quedar guardada', async () => {
   for (const fallo of ['bloqueo', 'insert', 'despues', null]) {
-    let callback;
+    let callback, inserts=0;
     const a = server.indexOf('  setOnReserva(async'), b = server.indexOf('  // Grupos de WhatsApp por defecto', a);
-    const env = { console, cierreNavidad, avisoCierreNavidad, setOnReserva: fn => { callback = fn; }, estaBloqueado: async () => { if (fallo === 'bloqueo') throw new Error('fallo'); return null; },
-      dbRun: async sql => { if (fallo === 'insert') throw new Error('fallo'); return { id: 1 }; },
+    const env = { console, cierreNavidad, avisoCierreNavidad, AVISO_ANTELACION_RESERVA,
+      setOnReserva: fn => { callback = fn; },
+      disponibilidadReserva: async (local,dia,hora) => {
+        if (fallo === 'bloqueo' && dia!=='2026-12-31') throw new Error('fallo');
+        return horasDisponibles({dia,hora,horario:horarioConfirmado(local),ahora:new Date('2026-12-01T11:00:00Z')});
+      },
+      dbRun: async sql => { if (sql.includes('INSERT INTO reservas'))inserts++; if (fallo === 'insert') throw new Error('fallo'); return { id: 1 }; },
       upsertLeadFromReserva: () => {}, dbGet: async () => { if (fallo === 'despues') throw new Error('fallo'); return null; }, programarSeguimiento: async () => {} };
-    vm.runInNewContext(server.slice(a, b), env);
+    const ini=server.indexOf('function respuestaDisponibilidadReserva');
+    const fin=server.indexOf("app.get('/api/reservas/disponibilidad'",ini);
+    vm.runInNewContext(server.slice(ini,fin)+server.slice(a,b),env);
     const cerrada=await callback({local:'La Tapeta - Girona',personas:2,dia:'2026-12-31',hora:'21:30',telefono:'600000001',nombre_reserva:'Prueba'},'cliente');
     assert.equal(cerrada.ok,false);
-    assert.match(cerrada.motivo,/16:00/);
-    const p = callback({ local: 'Local', personas: 2, dia: '2026-12-01', hora: '13:30', telefono: '600000001', nombre_reserva: 'Prueba' }, 'cliente');
+    assert.match(cerrada.mensaje,/16:00/);
+    if(!fallo){
+      const cercana=await callback({local:'La Tapeta - Girona',personas:2,dia:'2026-12-01',hora:'12:27',telefono:'600000001',nombre_reserva:'Prueba'},'cliente');
+      assert.equal(cercana.motivo,'poca_antelacion');
+      assert.equal(cercana.alternativa,'12:30');
+      assert.equal(inserts,0);
+    }
+
+    const p = callback({ local: 'La Tapeta - Girona', personas: 2, dia: '2026-12-01', hora: '13:30', telefono: '600000001', nombre_reserva: 'Prueba' }, 'cliente');
     if (fallo === 'bloqueo' || fallo === 'insert') await assert.rejects(p, /fallo/);
     else assert.equal((await p).ok, true);
   }
