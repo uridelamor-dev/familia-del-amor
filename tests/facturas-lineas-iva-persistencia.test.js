@@ -25,13 +25,14 @@ async function guardar(body,{acceso=true,factura={},detalle}={}){
    else {
     const fields=[...sql.matchAll(/([a-z_]+) = \?/g)].map(m=>m[1]);
     fields.forEach((k,i)=>{f[k]=p[i];});
-    if(sql.includes("iva_estado = 'manual'")){f.iva_estado='manual';f.iva_aviso=null;}
+    const iva=sql.match(/iva_estado = '([^']+)'/);
+    if(iva){f.iva_estado=iva[1];f.iva_aviso=sql.includes('iva_aviso = NULL')?null:f.iva_aviso;}
    }
   }
   return {rows:[]};
  }};
  vm.runInNewContext(ruta,{app:{patch(_p,_a,h){handler=h;}},requireAuth:()=>()=>{},dbGet:async()=>({...f}),
-  actualizarAvisosTrasCorreccion,validarCargosBase,leerCargosBase,isoConOffset:()=>'2026-11-16T12:00:00Z',vencimientoManualValido:()=>true,puedeAccederLocal:()=>acceso,ajustesFiscales:()=>0,
+  actualizarAvisosTrasCorreccion,validarCargosBase,leerCargosBase,isoConOffset:()=>'2026-11-16T12:00:00Z',vencimientoManualValido:()=>true,normNif:v=>String(v),nifValido:()=>true,esNifPropio:()=>false,puedeAccederFactura:()=>acceso,ajustesFiscales:()=>0,
   pool:{connect:async()=>client},toPositional:x=>x,validarSuma,mensajeValidacion,huellaRevision,validarIva,porcentajeDeIvaValidado,
   recordarProveedorRevision:async()=>{aprendizajes++;},ficAuditar:async()=>{},reubicarEnDrive:async()=>{},
   resincronizarSheetsFactura:async()=>{},getDriveAccessToken:()=>{},dbAll:async()=>[],dbRun:async()=>{},console});
@@ -135,5 +136,16 @@ test('PATCH persiste la retirada selectiva del descuadre sin confirmar otras dud
  factura.revisar=JSON.stringify([cuadraTotal(factura).texto,'Fecha ambigua']);
  const r=await guardar({total:121},{factura});
  assert.equal(r.status,200);
+ assert.deepEqual(JSON.parse(r.f.revisar),['Fecha ambigua']);
+});
+
+test('corregir el total revalida el desglose guardado sin repetir sus cuotas',async()=>{
+ const partes=[{base:50,tipo:10,cuota:5},{base:50,tipo:21,cuota:10.5}];
+ const factura={tipo:'factura',base_imponible:100,cuota_iva:15.5,iva_desglose:JSON.stringify(partes),total:110,iva_estado:'revisar'};
+ factura.revisar=JSON.stringify([cuadraTotal(factura).texto,'Fecha ambigua']);
+ const r=await guardar({total:115.5},{factura,detalle:[]});
+ assert.equal(r.status,200);
+ assert.equal(r.f.iva_estado,'ok');
+ assert.deepEqual(JSON.parse(r.f.iva_desglose),partes);
  assert.deepEqual(JSON.parse(r.f.revisar),['Fecha ambigua']);
 });

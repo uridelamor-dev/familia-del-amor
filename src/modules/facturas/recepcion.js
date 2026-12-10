@@ -1,3 +1,4 @@
+import {protegida} from './autoregistro.js';
 import { isDeepStrictEqual } from 'node:util';
 import {validarFormato} from './memoria-formato.js';
 import { crearRecuperacionValidacion } from './recuperar-validacion.js';
@@ -41,11 +42,12 @@ export function errorRecibido(id) {
 // lock debe serializar por hash entre procesos; no mantener transacciones abiertas durante la IA.
 export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar, recuperarPendientes = false, validarRevision = controlesLectura, ahora = () => new Date()}) {
   async function ejecutar(id) {
+    if(protegida(id))throw errorRecibido(id);
     const inicial = await db.get('SELECT hash FROM facturas_recepciones WHERE id = ?', [id]);
     if (!inicial) throw new Error('Recepción no encontrada');
     return lock(inicial.hash, async () => {
       const f = await db.get('SELECT * FROM facturas_recepciones WHERE id = ?', [id]);
-      if (['registrado','duplicado'].includes(f.estado) && f.original && !f.contexto?.grupo && !f.resultado?.resolucion) {
+      if (['registrado','duplicado'].includes(f.estado) && f.original && !f.contexto?.grupo && !f.resultado?.resolucion && !f.resultado?.autoRegistro) {
         if (existeDestino && !(await existeDestino(f.hash))) {
           await db.run("UPDATE facturas_recepciones SET estado='pendiente',resultado=NULL,intentos=0,proximo=NOW(),error=NULL WHERE id=?", [id]);
           Object.assign(f,{estado:'pendiente',intentos:0,proximo:ahora()});
@@ -71,8 +73,8 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
         if(!f.resultado?.aprobacion && antesProcesar && await antesProcesar(f)) return {recibido:true,paginas:true};
         const nombre=nombreRecepcion(f);
         await db.run('UPDATE facturas_recepciones SET nombre=? WHERE id=?',[nombre,id]);
-        const r = await conPlazoFactura(() => procesar({buffer:f.original,mimeType:f.mime,filename:f.nombre,local:f.local,canal:f.canal,origen:f.canal,datosAprobados:f.resultado?.aprobacion ? f.resultado.datos : null}));
-        await db.run(`UPDATE facturas_recepciones SET estado=?, resultado=?::jsonb, nombre=?, original=CASE WHEN ? OR contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END, error=NULL, actualizado=NOW() WHERE id=?`, [r?.descartado ? 'descartado' : 'registrado',JSON.stringify({...r, revalidacion:f.resultado?.revalidacion, revisionPrevia:f.resultado?.aprobacion ? f.resultado : undefined}),nombreRecepcion({...f,resultado:r}),r?.descartado === true,id]);
+        const r = await conPlazoFactura(() => procesar({recepcion:f,buffer:f.original,mimeType:f.mime,filename:f.nombre,local:f.local,canal:f.canal,origen:f.canal,datosAprobados:f.resultado?.aprobacion ? f.resultado.datos : null}));
+        await db.run(`UPDATE facturas_recepciones SET estado=?, resultado=?::jsonb, nombre=?, original=CASE WHEN ? OR contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END, error=NULL, actualizado=NOW(),local=COALESCE(?,local) WHERE id=?`, [r?.duplicado?'duplicado':r?.descartado ? 'descartado' : 'registrado',JSON.stringify({...r, revalidacion:f.resultado?.revalidacion, revisionPrevia:f.resultado?.aprobacion ? f.resultado : undefined}),nombreRecepcion({...f,resultado:r}),r?.descartado === true || Boolean(r?.autoRegistro),r?.autoRegistro?.local??null,id]);
         return r;
       } catch(e) {
         if(e.revisionDocumento) {
@@ -96,7 +98,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
         const proximo = new Date(ahora().getTime()+Math.min(60,5*2**(n-1))*60000).toISOString();
         // No se guarda el error crudo: los proveedores pueden incluir datos del documento.
         await db.run(`UPDATE facturas_recepciones SET estado=?, error=?, proximo=?, actualizado=NOW() WHERE id=?`,
-          [n >= 5 || diagnostico.permanente ? 'error' : 'pendiente',(n >= 5 ? diagnostico.texto.replace('Se volverá a intentar.', 'Se han agotado los intentos automáticos.') : diagnostico.texto) + ' El original está guardado.',proximo,id]);
+          [n >= 3 || diagnostico.permanente ? 'error' : 'pendiente',(n >= 3 ? diagnostico.texto.replace('Se volverá a intentar.', 'Se han agotado los intentos automáticos.') : diagnostico.texto) + ' El original está guardado.',proximo,id]);
         throw errorRecibido(id);
       }
     });
@@ -136,11 +138,12 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
       // Recupera también los decorativos antiguos que agotaron los intentos.
       const decorativos = await db.all("SELECT id FROM facturas_recepciones WHERE estado IN ('pendiente','leyendo','error') AND hash = ANY(?::text[])",[[...ADJUNTOS_DECORATIVOS_VERIFICADOS]]);
       for (const f of decorativos) { try { await ejecutar(f.id); } catch(e) { if (!e.recibido) console.error('[Recepción] no se pudo apartar el adjunto verificado',f.id); } }
-      const filas = await db.all(`SELECT id FROM facturas_recepciones WHERE (estado IN ('pendiente','leyendo') AND proximo <= NOW()) OR (estado IN ('registrado','duplicado') AND original IS NOT NULL AND contexto IS NULL AND resultado->'resolucion' IS NULL) ORDER BY (resultado->>'aprobacion' IS NOT NULL) DESC,proximo,id LIMIT 10`);
+      const filas = await db.all(`SELECT id FROM facturas_recepciones WHERE (estado IN ('pendiente','leyendo') AND proximo <= NOW()) OR (estado IN ('registrado','duplicado') AND original IS NOT NULL AND contexto IS NULL AND resultado->'resolucion' IS NULL AND resultado->'autoRegistro' IS NULL) ORDER BY (resultado->>'aprobacion' IS NOT NULL) DESC,proximo,id LIMIT 10`);
       for (const f of filas) { try { await ejecutar(f.id); } catch(e) { if (!e.recibido && !e.isDuplicate) console.error('[Recepción] no se pudo recuperar el documento', f.id); } }
     } finally { trabajando = false; }
   }
-  async function aprobar(id,cambios,{autor,motivo,confirmado,aceptarAvisos,formato,falsoAviso=false, local }={}) {
+  async function aprobar(id,cambios,{autor,motivo,confirmado,aceptarAvisos,formato,falsoAviso=false, local, reparto }={}) {
+    if (protegida(id))throw new Error('Recepción reservada');
     if (confirmado !== true) throw new Error('Confirma que has comprobado el original');
     const formatoConfirmado = validarFormato(formato);
     const leerFila = () => db.get(
@@ -150,17 +153,22 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
       return previa?.autor === autor && previa
         && isDeepStrictEqual(previa.despues, datosRevision(previa.antes, cambios))
         && isDeepStrictEqual(previa.formato, formatoConfirmado)
+        && (previa.reparto??null)===(reparto??null)
         && previa.falsoAviso === (falsoAviso === true)
         && (local === undefined || fila.local === local);
     };
     const f = await leerFila();
     if (!f) throw new Error('Documento no encontrado');
+    if(f.resultado?.autoAnulado?.compra)
+      throw new Error('Este documento tiene una compra apartada. Abre esa compra para recuperarla.');
     if (mismaAprobacion(f)) return {ok:true};
     if (!['revision','paginas'].includes(f.estado) || !f.original) throw new Error('Este documento ya no está pendiente de revisión');
     if (f.resultado?.avisos?.some(a => a.codigo === 'varias_facturas')) {
       throw new Error('Separa las facturas del original antes de confirmar.');
     }
     const datos = datosRevision(f.resultado?.datos, cambios);
+    if(reparto!=null && (reparto!=='empresa' || datos.nif_receptor!=='B70799135' || !local))
+      throw new Error('Selecciona el local de archivo para el gasto común de la SLU.');
     const avisos=await validarRevision(datos);
     const bloqueos=avisos.filter(a=>a.codigo !== "titulo_combinado" && ["fecha","proveedor","tipo","nif_proveedor"].includes(a.campo));
     if(bloqueos.length) throw new Error([...new Set(bloqueos.map(a=>a.texto))].join(" "));
@@ -169,7 +177,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     if(falsoAviso && ((local !== undefined && local !== f.local) || Object.keys(cambios).some(k=>JSON.stringify(datos[k]??null)!==JSON.stringify(f.resultado?.datos?.[k]??null))))throw new Error('Si has corregido datos no se puede marcar la lectura original como falso aviso.');
     const destino = local ?? f.local;
     const movimiento = destino !== f.local ? { localAnterior:f.local, localConfirmado:destino } : {};
-    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,...movimiento,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
+    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,...movimiento,reparto,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
     // La lectura deja la fila en revisión. Encolar no necesita el candado de OCR.
     // La versión de fila evita pisar una unión, un descarte u otra revisión simultánea.
     const guardada = await db.run(

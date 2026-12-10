@@ -123,3 +123,25 @@ test('réplica del grupo 1326 y recepción 2971: separar sin OCR y conservar la 
  assert.equal((await fila(2971)).resultado.aprobacion.localAnterior,'Blanes');
  for(const id of [2966,2971,2969,2972])assert.deepEqual((await fila(id)).original,original);
 }));
+
+test('une las tres páginas numeradas, ordena el PDF y conserva las fotos al deshacer',async t=>preparar(t,async(db,transaccion)=>{
+ let orden;
+ const paginas=crearPaginas({db,transaccion,automaticas:true,
+  comparar:async(a,b)=>({...prueba,documentos:[a,b].map(f=>({...prueba.documentos[0],pagina:Number(f.original.toString()),paginas:3}))}),
+  combinar:async archivos=>{orden=archivos.map(a=>a.buffer.toString());return Buffer.from('PDF de prueba');}});
+ const cola=crearRecepcion({db,lock:async(_,fn)=>fn(),antesProcesar:paginas.antes,procesar:async()=>({datos:{}})});
+ for(const pagina of [2,3,1])await assert.rejects(cola.recibir({
+  buffer:Buffer.from(String(pagina)),mimeType:'image/jpeg',filename:'foto.jpg',local:'Blanes',canal:'WhatsApp',
+  contexto:{grupo:'g',remitente:'r',mensaje:'pagina'+pagina},
+ }));
+ await db.run('UPDATE facturas_recepciones SET proximo=NOW()');
+ await cola.reintentar();
+ assert.deepEqual(orden,['1','2','3']);
+ const propuesta=await db.get('SELECT * FROM facturas_paginas');
+ assert.equal(propuesta.estado,'unidas');
+ assert.equal(propuesta.pruebas.participantes.length,3);
+ await paginas.deshacer(propuesta,'prueba');
+ const originales=await db.all('SELECT original,estado FROM facturas_recepciones ORDER BY id');
+ assert.deepEqual(originales.map(f=>f.estado),['pendiente','pendiente','pendiente','sustituido']);
+ assert.deepEqual(originales.slice(0,3).map(f=>f.original.toString()),['2','3','1']);
+}));

@@ -1,6 +1,8 @@
 // Mensajes cerrados: nunca exponer respuestas crudas del proveedor ni datos del documento.
 export function diagnosticarRecepcion(error) {
   const mensaje = String(error?.message || '');
+  if(error?.codigoOriginal==='foto_ilegible')
+    return {codigo:'foto_ilegible',texto:'La foto sigue ilegible después de enderezarla. Se volverá a intentar.'};
   const status = Number(error?.status || error?.response?.status);
   if (/unsupported|media.?type|image format|invalid.*image|no es un pdf|corrupt|encrypted|password/i.test(mensaje))
     return { codigo: 'archivo_incompatible', permanente: true, texto: 'El archivo no se puede leer en su formato actual. Revisa el original y aporta una copia PDF, JPG o PNG legible.' };

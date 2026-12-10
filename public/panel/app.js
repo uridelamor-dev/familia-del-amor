@@ -8629,11 +8629,13 @@ function facRevisionQS(extra={}) {
 function facScope() { FACF.local = localActualFE(); return FACF.local; }
 // Acceso uniforme a ajustes secundarios de Contabilidad.
 async function contabilidadMemoria(tipoInicial='local',busqueda=''){
+ if(tipoInicial==='registro')return facReglasAprendidas();
  try{
   const d=await apiRaw('/api/facturas/memoria');
-  const ov=modal('Reglas aprendidas',`<p>Estas decisiones se reutilizan en próximas facturas. Los importes y fechas se revisan en cada documento.</p><div class="field"><label for="memBuscar">Buscar regla</label><input id="memBuscar" type="search" placeholder="Proveedor, CIF, producto o empresa"></div><div class="field"><label for="memTipo">Tipo de regla</label><select id="memTipo"><option value="local">Locales</option><option value="proveedores">Proveedores y CIF</option><option value="categorias">Categorías</option><option value="productos">Productos</option></select></div><div id="memLista"></div>`);
+  const ov=modal('Reglas aprendidas',`<p>Estas decisiones se reutilizan en próximas facturas. Los importes y fechas se revisan en cada documento.</p><div class="field"><label for="memBuscar">Buscar regla</label><input id="memBuscar" type="search" placeholder="Proveedor, CIF, producto o empresa"></div><div class="field"><label for="memTipo">Tipo de regla</label><select id="memTipo"><option value="local">Locales</option><option value="registro">Registro automático de compras</option><option value="proveedores">Proveedores y CIF</option><option value="categorias">Categorías</option><option value="productos">Productos</option></select></div><div id="memLista"></div>`);
   const pintar=()=>{
    const tipo=ov.querySelector('#memTipo').value,q=ov.querySelector('#memBuscar').value.toLocaleLowerCase('es');
+   if(tipo==='registro'){ov.remove();void facReglasAprendidas();return;}
    const filas=(d[tipo]||[]).map((r,i)=>({r,i})).filter(({r})=>JSON.stringify(r).toLocaleLowerCase('es').includes(q));
    ov.querySelector('#memLista').innerHTML=`<p class="mut">${filas.length} ${filas.length===1?'regla':'reglas'}${filas.length>100?' · Se muestran las primeras 100; usa el buscador.':''}</p>`+filas.slice(0,100).map(({r,i})=>`<div class="card" style="padding:14px;margin:10px 0;overflow-wrap:anywhere"><b>${esc(tipo==='productos'?r.descripcion||r.clave:r.proveedor)}</b><p>${tipo==='local'?`${esc(r.nif)} · ${esc(r.empresa)} → ${esc(r.local)} · ${r.activo?'Activa':'Desactivada'}`:tipo==='proveedores'?`${esc(r.clave)} → ${esc(r.proveedor)} · ${esc(r.nif||'Sin CIF confirmado')}`:tipo==='categorias'?`${esc(r.categoria)}${r.subcategoria?' · '+esc(r.subcategoria):''}`:`→ ${esc(r.descartado?'No es un producto':r.nombre||'Revisado por separado')}`}</p>${r.autor||r.confirmado_por?`<p class="mut">Guardado por ${esc(r.autor||r.confirmado_por)}</p>`:''}<button class="btn sm" data-mem-edit="${i}">Cambiar</button></div>`).join('');
    ov.querySelectorAll('[data-mem-edit]').forEach(b=>b.onclick=async()=>{
@@ -8800,6 +8802,9 @@ function renderFacturas(list, pend, stats, empresas) {
   return `${facHeader()}${resumen}${toolbar}
     <details class="cont-review-notice" id="facAvisos">
       <summary class="btn" id="facRevisionTitulo">Pendientes de revisión</summary>
+      <div class="toolbar"><button type="button" class="btn sm" data-act="fac-reaplicar-reglas">Reaplicar reglas a pendientes</button>
+        <button type="button" class="btn sm" data-act="fac-reglas-aprendidas">Reglas aprendidas</button>
+        <button type="button" class="btn sm" data-act="fac-metricas-registro">Actividad de registro automático</button></div>
       <div id="facRecepciones" aria-live="polite"></div>
     </details>
     <details class="cont-review-notice" id="facOtrasComprobaciones">
@@ -10177,10 +10182,12 @@ function facPrepararModalRevision(ov, motivo, accion, id, datos={}, avisos=[]) {
   const pintar=()=>{
     const d={...datos,nif:datos.nif??datos.nif_proveedor};
     controles.forEach(el=>d[clave(el)]=el.value);
+    const resumen=ov._resumenIvaMultiple;
+    if(resumen)Object.assign(d,{base_imponible:resumen.base,cuota_iva:resumen.cuota,porcentaje_iva:null});
     const campos=facCamposRevision(d,localConfirmado);
     pendientes.replaceChildren();
     for(const el of controles) {
-      const k=clave(el),field=el.closest('.field');if(!field)continue;
+      const k=clave(el),field=el.closest('.field');if(!field || field.hidden)continue;
       const extras=el.value===inicial.get(el)?avisos.filter(a=>(a.campo==='nif_proveedor'?'nif':a.campo)===k).map(a=>a.texto):[];
       const textos=[...new Set([...(campos[k]||[]),...extras])];
       field.classList.toggle('fac-revision-field',!!textos.length);
@@ -10197,7 +10204,9 @@ function facPrepararModalRevision(ov, motivo, accion, id, datos={}, avisos=[]) {
       if(textos.length)el.setAttribute('aria-describedby',nota.id);else el.removeAttribute('aria-describedby');
     }
   };
-  controles.forEach(el=>{el.addEventListener('input',pintar);el.addEventListener('change',()=>{if(el.id==='prLocal')localConfirmado=!!el.value;pintar();});});pintar();
+  controles.forEach(el=>{el.addEventListener('input',pintar);el.addEventListener('change',()=>{if(el.id==='prLocal')localConfirmado=!!el.value;pintar();});});
+  ov._pintarCamposRevision=pintar;
+  pintar();
 }
 async function facTerminarRevision(ov) {
   const cola=ov?._revisionCola||[],seguir=ov?.dataset.siguiente==='1';
@@ -10300,6 +10309,9 @@ async function facConfirmarAuditoria(id) {
 
 // Un vínculo no acredita que los importes coincidan ni que la conciliación esté completa.
 function facPillVinculo(f, compacto = false) {
+  if(f.ticket_mensual_pendiente)return f.factura_mensual_id
+    ? '<span class="pill">Incluido en factura mensual</span>'
+    : '<span class="pill warn">Ticket pendiente de factura mensual</span>';
   if (f.tipo === "albaran" && f.albaran_vinculado === false) {
     return `<span class="pill warn">Pendiente de facturar</span>`;
   }
@@ -10666,7 +10678,14 @@ async function facPintarPapel(caja, id) {
  * el estado arriba en píldoras y el detalle leído abajo, plegado. En móvil se apila, con el
  * papel primero: es lo que se mira antes de tocar nada.
  */
-function facEditorIva(ov,f) {
+function facResumenIvaMultiple(filas) {
+  if(filas.length<2)return null;
+  const sumar=campo=>filas.every(f=>f[campo]!=null && String(f[campo]).trim()!=='' && Number.isFinite(Number(f[campo])))
+    ? filas.reduce((n,f)=>n+Math.round(Number(f[campo])*100),0)/100 : null;
+  return {base:sumar('base'),cuota:sumar('cuota')};
+}
+
+function facEditorIva(ov,f,alCambiar=()=>{}) {
   const box=ov.querySelector('[data-iva-editor]');
   let partes=[];try {const v=typeof f.iva_desglose==='string'?JSON.parse(f.iva_desglose):f.iva_desglose;if(Array.isArray(v))partes=v;}catch{}
   let cambiado=false, confirmado=false;
@@ -10680,13 +10699,13 @@ function facEditorIva(ov,f) {
       <p class="mut" role="status">${confirmado?'Pulsa «Guardar cambios» para enviar este desglose a comprobación. Los demás avisos siguen pendientes.':'Se comprobará el desglose al guardar los cambios.'}</p></details>`;
   };
   dibujar();
-  box.addEventListener('input',e=>{const k=e.target.dataset.ivaCampo;if(!k)return;cambiado=true;partes[Number(e.target.closest('[data-iva-fila]').dataset.ivaFila)][k]=e.target.value;});
+  box.addEventListener('input',e=>{const k=e.target.dataset.ivaCampo;if(!k)return;cambiado=true;partes[Number(e.target.closest('[data-iva-fila]').dataset.ivaFila)][k]=e.target.value;alCambiar();});
   box.addEventListener('click',e=>{
     if(e.target.closest('[data-iva-confirmar]')){cambiado=true;confirmado=true;dibujar();box.querySelector('details').open=true;}
-    if(e.target.closest('[data-iva-add]')){partes.push({base:'',tipo:'',cuota:''});cambiado=true;dibujar();box.querySelector('details').open=true;}
-    const quitar=e.target.closest('[data-iva-quitar]');if(quitar){partes.splice(Number(quitar.dataset.ivaQuitar),1);cambiado=true;dibujar();box.querySelector('details').open=true;}
+    if(e.target.closest('[data-iva-add]')){partes.push({base:'',tipo:'',cuota:''});cambiado=true;dibujar();box.querySelector('details').open=true;alCambiar();}
+    const quitar=e.target.closest('[data-iva-quitar]');if(quitar){partes.splice(Number(quitar.dataset.ivaQuitar),1);cambiado=true;dibujar();box.querySelector('details').open=true;alCambiar();}
   });
-  return ()=>cambiado?partes:undefined;
+  return {editado:()=>cambiado?partes:undefined,resumen:()=>facResumenIvaMultiple(partes)};
 }
 
 function facAjustesFiscales(f) {
@@ -10724,7 +10743,7 @@ async function facEditarTickets(ov, f) {
       const anteriores=datos.ligados.map(t=>t.id);
       const seleccion=new Set(anteriores);
       const opciones=[...datos.ligados,...datos.disponibles];
-      panel.innerHTML=`<p class="mut">Los tickets vinculados se conservan. El gasto cuenta en la factura mensual.</p>
+      panel.innerHTML=`<p class="mut">El gasto cuenta en la factura mensual. Si un ticket ya está conciliado en Bancos, se conserva su conciliación.</p>
         <div class="toolbar"><label>Mes de los tickets <input type="month" data-ticket-mes value="${esc(datos.mes)}" ${datos.periodoFijo?'disabled':''}></label>
           <label>Buscar ticket <input type="search" data-ticket-buscar placeholder="Número, fecha o importe"></label></div>
         <p data-ticket-suma role="status"></p><div class="rows" data-ticket-lista style="max-height:250px;overflow:auto"></div>
@@ -10744,7 +10763,7 @@ async function facEditarTickets(ov, f) {
       const pintarLista=()=>{
         const q=buscar.value.trim().toLowerCase();
         lista.innerHTML=opciones.filter(t=>seleccion.has(t.id) || texto(t).toLowerCase().includes(q))
-          .map(t=>`<div class="row"><label class="grow"><input type="checkbox" data-ticket-id="${t.id}" ${seleccion.has(t.id)?'checked':''}> ${esc(texto(t))}</label><button type="button" class="linkbtn" data-ticket-ver="${t.id}">Ver ticket</button></div>`)
+          .map(t=>`<div class="row"><label class="grow"><input type="checkbox" data-ticket-id="${t.id}" ${seleccion.has(t.id)?'checked':''}> ${esc(texto(t))}${t.conciliado_banco?' · Conciliado en Bancos':''}</label><button type="button" class="linkbtn" data-ticket-ver="${t.id}">Ver ticket</button></div>`)
           .join('') || '<p class="mut">No hay tickets de este proveedor en este mes sin vincular</p>';
       };
       buscar.oninput=pintarLista;
@@ -10915,7 +10934,7 @@ function facFicha(id, documento = null) {
         </section>
 
         <section class="fic-g" data-fic-paso="importes"><h4 class="fic-gt">4. Importes <span data-fic-estado class="pill"></span></h4>
-          <div class="form-grid">${fld("Base (€)", "base_imponible", "number")}${fld("IVA %", "porcentaje_iva", "number")}${fld("Cuota (€)", "cuota_iva", "number")}${fld("Total (€)", "total", "number")}</div>
+          <div class="form-grid">${fld("Base (€)", "base_imponible", "number")}${fld("IVA %", "porcentaje_iva", "number")}${fld("Cuota (€)", "cuota_iva", "number")}${fld("Total del documento (€)", "total", "number")}</div>
           ${/* La comprobación que hace el resto del sistema, aquí y en vivo: base + cuota = total.
                 Si no cuadra se dice mientras se escribe, que es cuando sirve de algo. */""}
           <details class="fold" ${['recargo_equivalencia','retencion','otros_cargos'].some(k=>Number(f[k]))?'open':''}><summary>Recargos, retenciones y otros importes</summary>
@@ -10984,7 +11003,7 @@ function facFicha(id, documento = null) {
   facPrepararModalRevision(ov,[...(f.calidad || []),...revisar.filter(t=>!/mal leído/.test(t))],'fac-ficha',id,f);
   facSelectorProveedor(ov,'[data-fic="proveedor"]');
   facMarcarVacios(ov,'[data-fic="proveedor"], [data-fic="nif"], [data-fic="fecha"], [data-fic="local"]');
-  const leerIvaEditado=facEditorIva(ov,f);
+  const editorIva=facEditorIva(ov,f,actualizarPasos);
 
   // El papel. Mismo camino que las miniaturas de la lista —por el proxy y con nuestro token,
   // porque el navegador no puede mandarle el de Google a Drive— pero en grande.
@@ -10992,31 +11011,29 @@ function facFicha(id, documento = null) {
 
   // ── La suma, comprobada en vivo ───────────────────────────────────────────
   const val = (k) => { const raw = ov.querySelector(`[data-fic="${k}"]`)?.value?.trim(); const n = Number(raw?.replace(",", ".")); return raw && Number.isFinite(n) ? n : null; };
+  const importes=()=>{
+    const desglose=editorIva.resumen();
+    return {desglose,base:desglose?desglose.base:val('base_imponible'),cuota:desglose?desglose.cuota:val('cuota_iva'),
+      total:val('total'),ajustes:facAjustesFiscales(Object.fromEntries(['recargo_equivalencia','retencion','otros_cargos'].map(k=>[k,val(k)])))};
+  };
   function pintarSuma() {
-    const base = val("base_imponible"), cuota = val("cuota_iva"), total = val("total");
+    const {desglose,base,cuota,total,ajustes}=importes();
+    for(const k of ['base_imponible','porcentaje_iva','cuota_iva'])
+      ov.querySelector(`[data-fic="${k}"]`).closest('.field').hidden=Boolean(desglose);
     const caja = ov.querySelector("#ficSuma");
     if ([base,cuota,total].some(v=>v==null)) { caja.innerHTML = '<span class="mut">Faltan importes para comprobar el total.</span>'; return; }
-    const ajustes = facAjustesFiscales(Object.fromEntries(['recargo_equivalencia','retencion','otros_cargos'].map(k=>[k,val(k)])));
     const suma = base + cuota + ajustes, etiqueta = ajustes ? 'Base + IVA + ajustes' : 'Base + IVA';
     const dif = Math.round((suma - total) * 100) / 100;
-    caja.innerHTML = Math.abs(dif) <= 0.02
-      ? `<span class="ok">✓ ${etiqueta} da el total (${esc(eur2(total))})</span>`
-      : `<span class="mal">${etiqueta} da ${esc(eur2(suma))}, y el total dice ${esc(eur2(total))} — se lleva ${esc(eur2(Math.abs(dif)))}.</span>
-         <button class="linkbtn" id="ficCuadrar">Calcular cuota con este IVA</button>`;
+    const resumen=desglose?`<p>Base total ${esc(eur2(base))} · IVA total ${esc(eur2(cuota))}</p>`:'';
+    caja.innerHTML = resumen + (Math.abs(dif) <= 0.02
+      ? `<span class="ok">✓ ${etiqueta} da el total</span>`
+      : `<span class="mal">${etiqueta} da ${esc(eur2(suma))}. Diferencia con el total: ${dif>0?'+':''}${esc(eur2(dif))}.</span>
+         ${desglose?'':'<button class="linkbtn" id="ficCuadrar">Calcular cuota con este IVA</button>'}`);
   }
-  ov.querySelectorAll('[data-fic="base_imponible"],[data-fic="cuota_iva"],[data-fic="total"],[data-fic="porcentaje_iva"],[data-fic="recargo_equivalencia"],[data-fic="retencion"],[data-fic="otros_cargos"]')
-    .forEach((el) => el.addEventListener("input", pintarSuma));
-  ov.addEventListener("click", (e) => {
-    if (!e.target.closest("#ficCuadrar")) return;
-    // La cuota es la única de las cuatro que se puede deducir sin dudar: base × IVA %.
-    const base = val("base_imponible"), iva = val("porcentaje_iva");
-    if (base == null || iva == null) return toast("Indica la base y el IVA. Si hay varios tipos, utiliza la cuota del documento.");
-    ov.querySelector('[data-fic="cuota_iva"]').value = Math.round(base * iva) / 100;
-    const actualizarPasos=()=>{
+  function actualizarPasos() {
     const valor=k=>ov.querySelector('[data-fic="'+k+'"]')?.value?.trim();
-    const ajustes=facAjustesFiscales(Object.fromEntries(['recargo_equivalencia','retencion','otros_cargos'].map(k=>[k,val(k)])));
-    const cuadre=['base_imponible','cuota_iva','total'].every(k=>val(k)!=null)
-      && Math.abs(val('base_imponible')+val('cuota_iva')+ajustes-val('total'))<=0.0200001;
+    const {desglose,base,cuota,total,ajustes}=importes();
+    const cuadre=[base,cuota,total].every(v=>v!=null) && Math.abs(base+cuota+ajustes-total)<=0.0200001;
     const estados={
       quien:Boolean(valor('proveedor')&&valor('nif')),
       documento:Boolean(valor('fecha')&&valor('tipo')&&(valor('numero_factura')||valor('tipo')==='ticket'||valor('tipo')==='otro')),
@@ -11025,20 +11042,48 @@ function facFicha(id, documento = null) {
     };
     for(const paso of ov.querySelectorAll('[data-fic-paso]')) {
       const estado=paso.querySelector('[data-fic-estado]');
-      const sinValorar=paso.dataset.ficPaso==='importes'&&valor('tipo')==='albaran'&&['base_imponible','cuota_iva','total'].every(k=>val(k)==null);
+      const sinValorar=paso.dataset.ficPaso==='importes'&&valor('tipo')==='albaran'&&[base,cuota,total].every(v=>v==null);
       const correcto=estados[paso.dataset.ficPaso];
       estado.className='pill '+(correcto?'ok':sinValorar?'':'warn');
       estado.textContent=correcto?'Completo':sinValorar?'Sin valorar':'Por revisar';
     }
-  };
+    pintarSuma();
+    ov._resumenIvaMultiple=desglose;
+    ov._pintarCamposRevision?.();
+  }
   ov.addEventListener('input',actualizarPasos);
   ov.addEventListener('change',actualizarPasos);
-  actualizarPasos();
-  pintarSuma();
+  ov.addEventListener("click", (e) => {
+    if (!e.target.closest("#ficCuadrar")) return;
+    const base=val('base_imponible'), iva=val('porcentaje_iva');
+    if(base==null || iva==null)return toast('Indica la base y el IVA.');
+    const cuota=ov.querySelector('[data-fic="cuota_iva"]');
+    cuota.value=Math.round(base*iva)/100;
+    cuota.dispatchEvent(new Event('input',{bubbles:true}));
   });
-  pintarSuma();
+  actualizarPasos();
 
-  // ── El detalle leído, solo al abrirlo: son otra consulta y casi nunca se mira ──
+  let avisosDeLineasEnCurso=0;
+  async function actualizarAvisosDeLineas() {
+    const vigente=++avisosDeLineasEnCurso;
+    const {data}=await apiRaw('/api/facturas/documento/'+encodeURIComponent(id));
+    if(vigente!==avisosDeLineasEnCurso)return;
+    const avisos=[...new Set([...(data.calidad||[]),...facRevisarTxt(data)])];
+    const encabezado=ov.querySelector('.fac-review-heading');
+    encabezado.querySelector('details[data-fic-avisos], .fac-review-reasons')?.remove();
+    if(avisos.length) encabezado.insertAdjacentHTML('beforeend',`<details data-fic-avisos class="fac-review-reasons" open>
+      <summary>Avisos que quedan por comprobar</summary><ul>${avisos.map(aviso=>`<li>${esc(aviso)}</li>`).join('')}</ul></details>`);
+    const etiqueta=ov.querySelector('#ficNLin');
+    const descuadra=['dudas','descuadre','error'].includes(data.lineas_estado);
+    etiqueta.classList.toggle('bad',descuadra);
+    etiqueta.textContent=descuadra?'Por revisar':facResumenDocumental(data)?'Resumen sin productos':facEstadoImporte(data)==='Sin valorar'?'Sin valorar':'Ver detalle';
+    await facRefresh({mantenerRevision:true});
+  }
+  function refrescarAvisosDeLineas(){
+    actualizarAvisosDeLineas().catch(()=>toast('La corrección se guardó. Vuelve a abrir la factura para comprobar los avisos.'));
+  }
+
+  // El detalle se consulta al abrirlo.
   const det = ov.querySelector("#ficLineas");
   const cargarLineas = async () => {
     if (!det.open || det.dataset.cargado) return;
@@ -11097,7 +11142,7 @@ function facFicha(id, documento = null) {
         leerCargos();
         const controles=[...cuerpo.querySelectorAll('input,button'),ov.querySelector('#ficSave')].filter(Boolean),estados=controles.map(el=>el.disabled);
         controles.forEach(el=>el.disabled=true);
-        try{await apiSend('PATCH',`/api/facturas/${encodeURIComponent(id)}`,{cargos_base:cargosEditados,cargos_base_antes:cargosGuardados});delete det.dataset.cargado;await cargarLineas();toast('Cargos guardados. El total de la factura se conserva.');}
+        try{await apiSend('PATCH',`/api/facturas/${encodeURIComponent(id)}`,{cargos_base:cargosEditados,cargos_base_antes:cargosGuardados});delete det.dataset.cargado;await cargarLineas();refrescarAvisosDeLineas();toast('Cargos guardados. El total de la factura se conserva.');}
         catch(e){error.textContent=e.message;}
         finally{controles.forEach((el,i)=>el.disabled=estados[i]);}
       };
@@ -11109,7 +11154,7 @@ function facFicha(id, documento = null) {
           await apiSend('PATCH', `/api/facturas/${encodeURIComponent(id)}`, {lineas_iva_incluido:valor,confirmar_iva_lineas:true});
           f.lineas_iva_incluido=valor;
           delete det.dataset.cargado;await cargarLineas();
-          toast('Criterio de IVA guardado. Comprueba el detalle antes de confirmar la revisión.');
+          refrescarAvisosDeLineas();toast('Criterio de IVA guardado. Comprueba el detalle antes de confirmar la revisión.');
         } catch(err) {control.checked=!valor;toast('No se pudo guardar: '+err.message);}
         finally {control.disabled=false;}
       });
@@ -11132,7 +11177,7 @@ function facFicha(id, documento = null) {
         const estados=controles.map(el=>el.disabled);controles.forEach(el=>el.disabled=true);boton.textContent='Guardando…';
         try {
           await apiSend('POST',`/api/facturas/${encodeURIComponent(id)}/lineas`,body);
-          delete det.dataset.cargado;await cargarLineas();toast('Línea añadida y guardada');
+          delete det.dataset.cargado;await cargarLineas();refrescarAvisosDeLineas();toast('Línea añadida y guardada');
         } catch(err) {
           error.textContent=err.message==='noauth'?'La sesión ha caducado. Vuelve a entrar antes de guardar.':err.message;
         } finally {controles.forEach((el,i)=>el.disabled=estados[i]);boton.textContent='Añadir línea';}
@@ -11156,7 +11201,7 @@ function facFicha(id, documento = null) {
             const r = await apiSend("DELETE", "/api/facturas/lineas/" + btn.getAttribute("data-linborrar"));
             fila.remove();
             pintarCuadre(r);
-            toast("Línea borrada · comprueba el detalle restante");
+            refrescarAvisosDeLineas();toast("Línea borrada · comprueba el detalle restante");
           } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
         });
       });
@@ -11186,7 +11231,7 @@ function facFicha(id, documento = null) {
             pintarCuadre(r);   // si con esto cuadra, la etiqueta de descuadre desaparece
             fila.classList.toggle('dudosa',r.dudosa===true);
             if(r.dudosa===false)fila.querySelector('.pill.warn')?.remove();
-            toast("Corrección guardada");
+            refrescarAvisosDeLineas();toast("Corrección guardada");
           } catch (e) {
             inp.value = inp.dataset.antes;   // si no se pudo guardar, no puede quedarse el número nuevo en pantalla
             if (e.message !== "noauth") toast("Error: " + e.message);
@@ -11215,8 +11260,28 @@ function facFicha(id, documento = null) {
     if(String(body.vencimiento||'')===String(f.vencimiento||''))delete body.vencimiento;
     body.recordar_local=ov.querySelector('#ficRecordarLocal').checked;
     body.confirmar_avisos=ov.querySelector('#ficConfirmarAvisos')?.checked===true;
-    const iva=leerIvaEditado();if(iva!==undefined)body.iva_desglose=iva;
-    try { await apiSend("PATCH", "/api/facturas/" + id, body); toast("Factura actualizada ✅"); await facTerminarRevision(ov); } catch (e) { estado.classList.add("mal");estado.textContent="No se han guardado los cambios: "+(e.message==="noauth"?"la sesión ha caducado. Vuelve a iniciar sesión.":e.message);toast("Error: " + e.message); } finally {boton.disabled=false;boton.textContent="Guardar";}
+    const iva=editorIva.editado();
+    const resumen=editorIva.resumen();
+    if(resumen){
+      delete body.porcentaje_iva;
+      if(iva!==undefined || Number(body.total)!==Number(f.total)) {
+        body.base_imponible=resumen.base;
+        body.cuota_iva=resumen.cuota;
+      } else {
+        delete body.base_imponible;
+        delete body.cuota_iva;
+      }
+    }
+    if(iva!==undefined)body.iva_desglose=iva;
+    try {
+      await apiSend("PATCH", "/api/facturas/" + id, body);
+      const verificada=await apiRaw('/api/facturas/documento/'+encodeURIComponent(id)).catch(()=>null);
+      if(verificada?.data) {
+        const avisos=[...new Set([...(verificada.data.calidad||[]),...facRevisarTxt(verificada.data)])];
+        toast(avisos.length?'Cambios guardados. Sigue pendiente: '+avisos.join(' · '):'Cambios guardados y comprobados.');
+      } else toast('Cambios guardados. No se pudo comprobar el estado de los avisos.');
+      await facTerminarRevision(ov);
+    } catch (e) { estado.classList.add("mal");estado.textContent="No se han guardado los cambios: "+(e.message==="noauth"?"la sesión ha caducado. Vuelve a iniciar sesión.":e.message);toast("Error: " + e.message); } finally {boton.disabled=false;boton.textContent="Guardar";}
   });
   ov.querySelector('#ficPagoDirecto')?.addEventListener('click',async()=>{
     const directo=!f.albaran_pago_directo;
@@ -11584,6 +11649,85 @@ function facSeguimientosRecepcion(caja, tareas) {
   });
 }
 
+const FAC_AUTO_RUTA='/api/facturas/auto-registro';
+async function facReaplicarReglas(){
+ const ov=modal('Reaplicar reglas a pendientes','<div data-auto>Preparando la vista previa…</div>');
+ const caja=ov.querySelector('[data-auto]');
+ try {
+  const d=await apiRaw(FAC_AUTO_RUTA+'/vista-previa');
+  const etiquetas={registrar:'Registrar',duplicado:'Apartar duplicado',descartar:'Descartar',reintentar:'Reintentar lectura',revisar:'Conservar en revisión'};
+  const cambios=d.data.some(f=>f.accion!=='revisar');
+  caja.innerHTML=`<p>Vista previa. ${d.enlaces} albaranes se podrían enlazar.</p>
+   <ul>${Object.entries(d.resumen).map(([k,v])=>`<li>${esc(etiquetas[k])} · ${num(v)}</li>`).join('')}</ul>
+   <div style="max-height:360px;overflow:auto"><table class="tab"><thead><tr><th>Recepción</th><th>Acción</th><th>Motivo</th></tr></thead><tbody>
+   ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.local?' · '+esc(f.local):''}</td></tr>`).join('')}</tbody></table></div>
+   <p role="status"></p><button type="button" data-aplicar class="btn primary" ${cambios?'':'disabled'}>Aplicar estos cambios</button>`;
+  caja.querySelector('[data-aplicar]').onclick=async e=>{
+   const boton=e.currentTarget;
+   if(!await confirmModal('¿Aplicar los cambios de esta vista previa?',{ok:'Aplicar'}))return;
+   boton.disabled=true;
+   try{await apiSend('POST',FAC_AUTO_RUTA+'/aplicar',{huella:d.huella});
+    ov.remove();toast('Reglas aplicadas. Los nuevos registros se procesarán en la cola.');
+    await facRefresh({mantenerRevision:true});
+   }catch(error){caja.querySelector('[role=status]').textContent=error.message;boton.disabled=false;}
+  };
+ }catch(e){caja.textContent=e.message;}
+}
+async function facMetricasRegistro(){
+ const ov=modal('Actividad de registro automático','<div data-auto>Cargando…</div>');
+ const caja=ov.querySelector('[data-auto]');
+ try{
+  const d=await apiRaw(FAC_AUTO_RUTA+'/metricas');
+  caja.innerHTML=`<h3>Registro por semana</h3><ul>${d.semanas.map(s=>`<li>${esc(s.semana)} · ${s.registrados?Math.round(s.automaticos/s.registrados*100):0}% · ${s.automaticos} de ${s.registrados}</li>`).join('')||'<li>Sin registros</li>'}</ul>
+   <h3>Causas de revisión más frecuentes</h3><ol>${d.causas.map(c=>`<li>${esc(c.causa)} · ${c.total}</li>`).join('')||'<li>Sin avisos de esta semana</li>'}</ol>
+   <h3>Últimas decisiones automáticas</h3>${d.recientes.map(f=>`<div class="row"><span class="grow">#${esc(f.id)} · ${esc(f.motivo)}</span>
+     <button type="button" class="btn sm" data-deshacer-auto="${esc(f.id)}">Deshacer</button></div>`).join('')}`;
+  caja.querySelectorAll('[data-deshacer-auto]').forEach(b=>b.onclick=async()=>{
+   if(!await confirmModal('¿Devolver este documento a revisión?',{ok:'Deshacer'}))return;
+   b.disabled=true;
+   try{await apiSend('POST',FAC_AUTO_RUTA+'/'+b.dataset.deshacerAuto+'/deshacer',{});b.closest('.row').remove();await facRefresh({mantenerRevision:true});}
+   catch(e){toast(e.message);b.disabled=false;}
+  });
+ }catch(e){caja.textContent=e.message;}
+}
+async function facReglasAprendidas(){
+ const ov=modal('Reglas aprendidas','<div data-auto>Cargando…</div>');
+ const caja=ov.querySelector('[data-auto]');
+ try{
+  const {data}=await apiRaw(FAC_AUTO_RUTA+'/reglas');
+  const locales=visiblesFE(null,LOCALES);
+  caja.innerHTML=data.map(({id,nif,datos,autor})=>`<details class="fold"><summary>${esc(nif)} · ${esc(datos.local)} · ${esc(datos.tipo)} · ${esc(datos.patron)}</summary>
+    <p>Confirmado por ${esc(autor)}${datos.recepcionId?' · Recepción #'+esc(datos.recepcionId):''}</p>
+    <form data-regla-id="${esc(id)}" class="form-grid">
+      <label>Titular (NIF) <input name="receptor" value="${esc(datos.receptor)}" required></label>
+      <label>Local <select name="local">${locales.map(l=>`<option value="${esc(l)}" ${l===datos.local?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
+      <label>Código cliente <input name="codigo" value="${esc(datos.codigo)}"></label>
+      <label>Dirección de entrega <input name="direccion" value="${esc(datos.direccion)}"></label>
+      <label>Tipo <select name="tipo">${['factura','ticket','albaran','abono','otro'].map(t=>`<option ${t===datos.tipo?'selected':''}>${t}</option>`).join('')}</select></label>
+      <label>Patrón (un # por dígito) <input name="patron" value="${esc(datos.patron)}" required></label>
+      <label>IVA (tipos separados por coma) <input name="ivas" value="${esc(datos.ivas.join(', '))}"></label>
+      <div><button class="btn sm primary">Guardar</button> <button type="button" class="btn sm" data-borrar>Borrar</button></div></form></details>`).join('')||'<p>Todavía no hay reglas confirmadas.</p>';
+  caja.querySelectorAll('form').forEach(form=>{
+   const ruta=FAC_AUTO_RUTA+'/reglas/'+form.dataset.reglaId;
+   form.onsubmit=async e=>{
+    e.preventDefault();
+    const datos=Object.fromEntries(new FormData(form));datos.ivas=datos.ivas.split(',').map(s=>s.trim()).filter(Boolean).map(Number);
+    try{const r=await apiSend('PUT',ruta,datos);form.dataset.reglaId=r.id;ov.remove();await facReglasAprendidas();}
+    catch(error){toast(error.message);}
+   };
+   form.querySelector('[data-borrar]').onclick=async()=>{
+    if(!await confirmModal('¿Borrar la regla para futuras lecturas?',{ok:'Borrar'}))return;
+    try{await apiSend('DELETE',ruta);form.closest('details').remove();}catch(e){toast(e.message);}
+   };
+  });
+ }catch(e){caja.textContent=e.message;}
+}
+async function facPedirFotoCola(id){
+ if(!await confirmModal('¿Pedir una foto nueva en el WhatsApp del local?',{ok:'Pedir foto'}))return;
+ try{await apiSend('POST','/api/facturas/recepciones/'+encodeURIComponent(id)+'/pedir-foto',{});
+  toast('Solicitud en cola para el grupo del local.');await facCargarRecepciones(FAC_RECEPCIONES_ANTES,'actualizar');
+ }catch(e){toast(e.message);}
+}
 async function facCargarRecepciones(antes = null, navegacion = "primera") {
   const caja = document.getElementById("facRecepciones");
   if (!caja || !["direccion", "contabilidad"].includes(USER.rol)) return;
@@ -11631,7 +11775,7 @@ async function facCargarRecepciones(antes = null, navegacion = "primera") {
   caja.innerHTML = `<p class="mut">${mensaje}</p>
     ${cartas.length?`<details class="card ban-card"><summary>Cartas de pago y recibos · ${cartas.length}</summary>${cartas.map(c=>`<div class="row"><span class="grow">${esc(c.nombre||'Carta #'+c.id)} · ${c.compra_id?'Factura #'+esc(c.compra_id):'Pendiente de vincular'}</span><button type="button" class="btn sm" data-act="fac-recepcion-original" data-id="${Number(c.id)}" data-nombre="${esc(c.nombre||'Carta de pago')}">Original</button>${c.compra_id?'':`<button type="button" class="btn sm" data-vincular-carta="${Number(c.id)}">Vincular factura</button>`}</div>`).join('')}</details>`:''}
     ${propuestasActivas.map(p => `<div class="row fac-review-row"><div class="grow"><div class="t1">Posibles páginas del mismo documento</div><div class="t2">${esc(p.motivo || 'Comprueba los originales juntos')}</div></div><button class="btn sm" data-act="fac-paginas" data-id="${esc(p.id)}">Revisar páginas</button></div>`).join('')}
-    <div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span></div><div class="t2"><strong>${esc(f.nifProvisional ? 'Pide el NIF del proveedor.' : FAC_RECEPCIONES_ESPERA ? 'Comprueba si ya llegó la confirmación.' : f.aprobada && f.estado==='error' ? 'Reintenta el registro.' : f.revision?.accion || 'Comprueba los datos con el original.')}</strong></div></div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${/whatsapp/i.test(f.canal||"") && f.tiene_original!==false && !["3147","3025"].includes(String(f.id))?`<button class="btn sm" data-act="fac-incidencia-recepcion" data-id="${esc(f.id)}" data-proveedor="${esc(f.proveedor||"")}">Incidencia</button>`:""}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">Revisar datos</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px">${filas.length ? '<button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button>' : ""}<button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
+    <div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span></div><div class="t2"><strong>${esc(f.nifProvisional ? 'Pide el NIF del proveedor.' : FAC_RECEPCIONES_ESPERA ? 'Comprueba si ya llegó la confirmación.' : f.aprobada && f.estado==='error' ? 'Reintenta el registro.' : f.revision?.accion || 'Comprueba los datos con el original.')}</strong></div></div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${/whatsapp/i.test(f.canal||"") && f.tiene_original!==false && !["3147","3025"].includes(String(f.id))?`<button class="btn sm" data-act="fac-incidencia-recepcion" data-id="${esc(f.id)}" data-proveedor="${esc(f.proveedor||"")}">Incidencia</button>`:""}${f.revision?.pedirFoto && /whatsapp/i.test(f.canal||'')?`<button class="btn sm" data-act="fac-pedir-foto-cola" data-id="${esc(f.id)}">Pedir foto nueva</button>`:''}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">${f.revision?.campo?'Corregir':'Revisar datos'}</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px">${filas.length ? '<button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button>' : ""}<button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
   caja.querySelectorAll('[data-vincular-carta]').forEach(b=>b.onclick=()=>{
    const ov=modal('Vincular carta de pago',`<form><label class="field">ID de factura <input name="id" required inputmode="numeric" pattern="[0-9]+"></label><p role="status"></p><button type="button" class="btn" data-comprobar>Comprobar factura</button><button type="submit" class="btn primary" disabled>Vincular</button></form>`);
    const form=ov.querySelector('form'),entrada=form.elements.id,estado=form.querySelector('p'),guardar=form.querySelector('[type=submit]');
@@ -11982,8 +12126,18 @@ async function facRevisionRecepcion(id) {
     const retencion = form.querySelector('#rev-retencion');
     retencion.closest('.field').after(calculadora);
     const leerDesglose = facDesgloseRevision(form, Array.isArray(d.iva_desglose) ? d.iva_desglose : []);
+    if(String(d.nif_receptor||'').replace(/[^A-Z0-9]/gi,'').toUpperCase()==='B70799135') {
+      form.querySelector('#revLocal')?.closest('.field').insertAdjacentHTML('beforeend',
+        '<label><input id="revRepartoEmpresa" type="checkbox"> Gasto común de la SLU, repartido entre sus locales</label>');
+    }
+    const campoDudoso=f.revision?.campo;
+    if(campoDudoso) {
+      const campo=campoDudoso==='local'?form.querySelector('#revLocal'):form.querySelector('#rev-'+campoDudoso);
+      campo?.focus();
+    }
     const seleccionLocal=()=> {
       const local=form.querySelector('#revLocal')?.value;
+      if(form.querySelector('#revRepartoEmpresa')?.checked)return {local,reparto:'empresa'};
       return local && local !== f.local ? {local} : {};
     };
     const leerDatos=()=>{
@@ -11995,6 +12149,12 @@ async function facRevisionRecepcion(id) {
       else if(f.resultado?.borrador && Array.isArray(d.lineas))datos.lineas=d.lineas;
       for(const [k] of campos){const v=ov.querySelector('#rev-'+k).value;datos[k]=v===''?null:numericos.has(k)?facDecimalRevision(v):v;}
       const desglose = leerDesglose();
+      const resumen=facResumenIvaMultiple(desglose);
+      if(resumen){
+        datos.base_imponible=resumen.base;
+        datos.cuota_iva=resumen.cuota;
+        datos.porcentaje_iva=null;
+      }
       datos.iva_desglose = desglose;
       const referencias=form.querySelector('#revReferencias');
       if(referencias)datos.referencias_albaranes=referencias.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
@@ -12005,9 +12165,15 @@ async function facRevisionRecepcion(id) {
     cuadre.setAttribute('aria-live', 'polite');
     form.querySelector('#rev-total').closest('.field').after(cuadre);
     const baseCabecera = form.querySelector('#rev-base_imponible');
+    const cuotaCabecera = form.querySelector('#rev-cuota_iva');
+    const tipoCabecera = form.querySelector('#rev-porcentaje_iva');
+    form.querySelector('label[for="rev-total"]').textContent='Total del documento';
     const actualizarCuadre = () => {
       try {
         const filas = leerDesglose();
+        const resumen=facResumenIvaMultiple(filas);
+        for(const campo of [baseCabecera,cuotaCabecera,tipoCabecera])campo.closest('.field').hidden=Boolean(resumen);
+        ov._resumenIvaMultiple=resumen;
         if (filas.length) {
           baseCabecera.readOnly = true;
           baseCabecera.value = filas.some(fila => fila.base === null) ? '' :
@@ -12052,8 +12218,12 @@ async function facRevisionRecepcion(id) {
         cuadre.textContent = error.message;
       }
     };
-    form.addEventListener('input', actualizarCuadre);
-    form.addEventListener('change', actualizarCuadre);
+    const refrescarImportes=()=>{
+      actualizarCuadre();
+      ov._pintarCamposRevision?.();
+    };
+    form.addEventListener('input', refrescarImportes);
+    form.addEventListener('change', refrescarImportes);
     const pasos=[...form.querySelectorAll('[data-rev-estado]')];
     const seccionImportes=pasos[3]?.closest('section');
     const lineas=form.querySelector('#revLineaNueva')?.closest('details');
@@ -12090,9 +12260,9 @@ async function facRevisionRecepcion(id) {
       if(tipo==='abono')seccionImportes?.setAttribute('aria-description','El abono se registrará con importes en negativo.');
       else seccionImportes?.removeAttribute('aria-description');
       const condiciones=[v('proveedor')&&/^[A-Z0-9 .-]{8,}$/i.test(v('nif_proveedor')||''),tipo!=='otro'&&v('numero_factura')&&v('fecha'),
-        form.querySelector('#revLocal')?.value || (!form.querySelector('#revLocal')&&f.local),tipo==='albaran'&&!v('total') || v('base_imponible')&&v('cuota_iva')&&v('total')&&!cuadre.textContent.includes('Diferencia')];
+        form.querySelector('#revLocal')?.value || (!form.querySelector('#revLocal')&&f.local),tipo==='albaran'&&!v('total') || v('total')&&cuadre.textContent.includes('El total cuadra')];
       pasos.forEach((paso,i)=>{
-        const error=paso.closest('section')?.querySelector('[aria-invalid="true"]');
+        const error=[...(paso.closest('section')?.querySelectorAll('[aria-invalid="true"]')||[])].some(el=>!el.closest('[hidden]'));
         const completo=condiciones[i]&&!error;
         paso.textContent=completo?'✓ Completo':'Por comprobar';
         paso.className='pill '+(completo?'ok':'bad');
@@ -12100,7 +12270,7 @@ async function facRevisionRecepcion(id) {
     };
     form.addEventListener('input',actualizarPasos);
     form.addEventListener('change',actualizarPasos);
-    actualizarCuadre();
+    refrescarImportes();
     actualizarPasos();
     let temporizadorBorrador, guardadoEnCurso=Promise.resolve();
     const guardarBorrador=async()=>{
@@ -21215,6 +21385,10 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-fusionar") facFusionarPendientes();
   else if (act === "fac-calidad-lectura") facCalidadLectura();
   else if (act === "fac-repaso-unico") facRepasoUnico(false).catch(e=>toast(e.message));
+  else if (act === "fac-reaplicar-reglas") facReaplicarReglas();
+  else if (act === "fac-reglas-aprendidas") facReglasAprendidas();
+  else if (act === "fac-metricas-registro") facMetricasRegistro();
+  else if (act === "fac-pedir-foto-cola") facPedirFotoCola(t.dataset.id);
   else if (act === "fac-recepcion-primera") facCargarRecepciones();
   else if (act === 'fac-cambios-total') facCambiosTotal();
   else if (act === 'fac-reglas-local') facReglasLocal();

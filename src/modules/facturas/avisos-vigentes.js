@@ -16,14 +16,19 @@ export function actualizarAvisosTrasCorreccion(antes, actual) {
     {campos:['base_imponible','cuota_iva','porcentaje_iva'], obligatorios:['base_imponible','cuota_iva','porcentaje_iva'], comprobar:cuadraIva},
   ];
   let resultado = [...avisos];
+  let partes=actual.iva_desglose;
+  if(typeof partes==='string'){try{partes=JSON.parse(partes);}catch{partes=null;}}
   for (const c of controles) {
-    if (!c.campos.some(k => String(antes[k] ?? '') !== String(actual[k] ?? ''))) continue;
-    if (!c.obligatorios.every(k => numero(actual[k]))) continue;
+    const esIva=c.comprobar===cuadraIva;
+    const desgloseResuelto=esIva && ['ok','manual'].includes(actual.iva_estado)
+      && Array.isArray(partes) && partes.length>1;
+    if (!desgloseResuelto && !c.campos.some(k => String(antes[k] ?? '') !== String(actual[k] ?? ''))) continue;
+    if (!desgloseResuelto && !c.obligatorios.every(k => numero(actual[k]))) continue;
     if (c.campos.some(k => actual[k] != null && actual[k] !== '' && !numero(actual[k]))) continue;
-    if (c.comprobar === cuadraIva && Number(actual.porcentaje_iva) <= 0) continue;
+    if (esIva && !desgloseResuelto && Number(actual.porcentaje_iva) <= 0) continue;
     const previo = c.comprobar(antes);
     if (!previo || !resultado.includes(previo.texto)) continue;
-    const nuevo = c.comprobar(actual);
+    const nuevo = desgloseResuelto ? null : c.comprobar(actual);
     resultado = resultado.flatMap(t => t === previo.texto ? (nuevo ? [nuevo.texto] : []) : [t]);
   }
   // Compatibilidad con el aviso antiguo: únicamente una corrección explícita al

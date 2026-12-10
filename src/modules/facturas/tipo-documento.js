@@ -16,7 +16,7 @@ export function tipoPorTitulo(d) {
  if (tituloAbono(titulo)) return 'abono';
  if (tituloRectificativa(titulo)) return Number(d.total) < 0 ? 'abono' : 'factura';
  if (/^(?:factura simplificada|tiquet|ticket)(?![a-z])/.test(titulo)) return 'ticket';
- if (/^albaran?(?![a-z])/.test(titulo)) return 'albaran';
+ if (/^(?:albaran?|nota de entrega|num\.? albaran?|relacio d['’]albarans)(?![a-z])/.test(titulo)) return 'albaran';
  if (/^recibo(?![a-z])/.test(titulo)) return 'otro';
  return d.tipo;
 }

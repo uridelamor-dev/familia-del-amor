@@ -189,6 +189,63 @@ test('el cliente del panel acepta las respuestas reales de las nuevas rutas de C
  assert.equal((await ejecutar('post','/api/facturas/referencias-historicas')).ok,true);
 });
 
+test('Contabilidad puede vincular los 16 tickets conciliados a la mensual sin modificar pagos',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try {
+  await db.raw(`CREATE TABLE facturas(id serial PRIMARY KEY,tipo text,dup_estado text,total numeric,
+    fecha text,local text,empresa text,proveedor text,numero_factura text,nif text,pagado integer,fecha_pago text,pago_origen text);
+    CREATE TABLE banco_conciliaciones(factura_id integer PRIMARY KEY,movimiento_id integer NOT NULL);
+    CREATE TABLE fic_auditoria(entidad text,entidad_id integer,accion text,local text,autor text,detalle text,creado_en text);
+    INSERT INTO facturas VALUES (1124,'factura',NULL,224.77,'2026-11-30','Lloret','SLU','Guissona','2627-YJE-756','A25445131',0,NULL,NULL);
+    INSERT INTO facturas SELECT id,'ticket',NULL,CASE WHEN id=16 THEN 16.57 ELSE 13 END,
+      '2026-11-18','Lloret','SLU','Guissona',id::text,'A25445131',1,'2026-11-20','banco' FROM generate_series(1,16) id;
+    INSERT INTO banco_conciliaciones SELECT id,id+100 FROM generate_series(1,16) id;`);
+  await db.raw(TICKETS_MENSUALES_SCHEMA);
+  const servidor=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
+  const bancos=readFileSync(new URL('../../src/modules/bancos/servicio.js',import.meta.url),'utf8');
+  const criterioBanco=runInNewContext(bancos.slice(bancos.indexOf('const TICKETS_CONCILIADOS'),bancos.indexOf('const VENTANA_FACTURA'))+';TICKETS_CONCILIADOS',{RESERVADA:'FALSE'});
+  const rutas=new Map();
+  runInNewContext(servidor.slice(servidor.indexOf('async function facturaMensual('),servidor.indexOf('app.get("/api/facturas/:id/albaranes-vinculos"')),{
+   app:Object.fromEntries(['get','put'].map(m=>[m,(_ruta,roles,fn)=>rutas.set(m,{roles,fn})])),
+   requireAuth:roles=>roles,puedeAccederLocal:(req,local)=>req.user.locales.includes(local),
+   compraParaConciliacion:(tx,id,bloqueada)=>tx.get('SELECT * FROM facturas WHERE id=?'+(bloqueada?' FOR UPDATE':''),[id]),
+   dbGet:(sql,args)=>sql.includes('facturas_proveedor_fichas')?null:db.get(sql,args),dbAll:db.all,
+   transaccionPaginas:async fn=>{
+    await db.raw('BEGIN');
+    try{
+     const resultado=await fn({...db,get:(sql,args)=>sql.includes('facturas_proveedor_fichas')?null:db.get(sql,args)});
+     await db.raw('COMMIT');
+     return resultado;
+    }catch(error){await db.raw('ROLLBACK');throw error;}
+   },claveProveedor:String,proveedorAgrupaTickets,admiteTickets,esMesTickets,ticketDeFactura,
+   RESERVADA_CONCILIACION:'FALSE',isoConOffset:()=>new Date().toISOString(),
+  });
+  const llamar=async(m,body={})=>{
+   const user={rol:'contabilidad',username:'contabilidad',locales:['Lloret']};
+   const ruta=rutas.get(m);
+   assert.ok(ruta.roles.includes(user.rol));
+   const res={codigo:200,setHeader(){},status(n){this.codigo=n;return this;},json(r){this.respuesta=r;}};
+   await ruta.fn({params:{id:1124},query:{},body,user},res,e=>{throw e;});
+   return res;
+  };
+  const pagos=()=>db.all(`SELECT t.id,t.pagado,t.fecha_pago,t.pago_origen,b.movimiento_id
+    FROM facturas t JOIN banco_conciliaciones b ON b.factura_id=t.id ORDER BY t.id`);
+  const antes=await pagos();
+  const {disponibles}= (await llamar('get')).respuesta;
+  assert.equal(disponibles.length,16);
+  assert.ok(disponibles.every(d=>d.conciliado_banco));
+  const tickets=Array.from(disponibles,d=>d.id);
+  const r=await llamar('put',{mes:'2026-11',anteriores:[],tickets});
+  assert.equal(r.codigo,200);
+  assert.equal((await llamar('get')).respuesta.ligados.length,16);
+  assert.deepEqual(await pagos(),antes);
+  assert.equal((await db.get('SELECT SUM(total) AS gasto FROM facturas WHERE factura_mensual_id IS NULL')).gasto,'224.77');
+  assert.equal((await db.get('SELECT '+criterioBanco+' AS tickets_pagados FROM facturas f WHERE f.id=1124')).tickets_pagados,true);
+  assert.equal((await llamar('put',{mes:'2026-11',anteriores:[],tickets})).codigo,409);
+ }finally{await db.fin();}
+});
+
 test('PostgreSQL: el criterio real incluye «Otro» con importe y excluye albaranes, tickets vinculados y duplicados',async t=>{
  if(!await disponible())return t.skip(motivoSalto());
  const db=await conEsquema();

@@ -10,7 +10,7 @@ async function preparar(t,fn){
  if(!await disponible()){t.skip(motivoSalto());return;}
  const db=await conEsquema();
  try{
- await db.raw(`CREATE TABLE facturas(id SERIAL PRIMARY KEY,tipo text,proveedor text,nif text,concepto text,fecha text,numero_factura text,local text,empresa text,
+ await db.raw(`CREATE TABLE facturas(factura_mensual_id INTEGER,ticket_mensual_pendiente BOOLEAN NOT NULL DEFAULT FALSE,id SERIAL PRIMARY KEY,tipo text,proveedor text,nif text,concepto text,fecha text,numero_factura text,local text,empresa text,
  base_imponible numeric,porcentaje_iva numeric,cuota_iva numeric,total numeric,iva_desglose jsonb,vencimiento text,periodo_facturado text,drive_url text,file_hash text,conciliado_con text,reparto text,dup_estado text,pagado int,pago_automatico int,
  cargos_base jsonb,lineas_iva_incluido boolean,recargo_equivalencia numeric,retencion numeric,otros_cargos numeric,creado_en text,drive_thumb text,ocr_texto text);
  CREATE TABLE factura_lineas(id SERIAL PRIMARY KEY,factura_id integer,orden integer,descripcion text,cantidad numeric,unidad text,precio_unitario numeric,importe numeric,precio_bruto numeric,importe_bruto numeric,descuento_pct numeric,factor_unidad numeric,ocr_texto text);

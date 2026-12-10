@@ -15,6 +15,11 @@ export const MOTIVOS_REVISION={
 };
 export function clasificarRevision(f={}) {
  const r=f.resultado||{},d=r.datos||{},avisos=Array.isArray(r.avisos)?r.avisos:[];
+ if(r.autoRevision?.motivo) {
+  const {codigo,campo,motivo}=r.autoRevision;
+  return {principal:'auto_'+codigo,categorias:['auto_'+codigo],titulo:motivo,accion:motivo,campo,
+   pedirFoto:codigo==='foto',lineas:[],avisos:[motivo]};
+ }
  const tipos=new Set();
  if(['pendiente','leyendo'].includes(f.estado))tipos.add(r.aprobacion?'registro':'proceso');
  else if(f.estado==='error')tipos.add('tecnico');

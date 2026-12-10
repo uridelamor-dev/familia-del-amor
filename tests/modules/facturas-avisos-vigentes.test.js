@@ -54,3 +54,11 @@ test('un ajuste no numérico no permite retirar avisos',()=>{
  const antes=conAvisos(f,[cuadraTotal(f).texto]);
  assert.equal(actualizar(antes,{...antes,total:121,otros_cargos:'ilegible'}),antes.revisar);
 });
+
+test('guardar dos tipos de IVA validados elimina el aviso de tipo único y conserva la duda de fecha',()=>{
+ const datos={...f,cuota_iva:10};
+ const antes=conAvisos(datos,[cuadraIva(datos).texto,'Fecha ambigua']);
+ const actual={...antes,porcentaje_iva:null,iva_desglose:JSON.stringify([{tipo:10},{tipo:21}]),iva_estado:'manual'};
+ assert.deepEqual(JSON.parse(actualizar(antes,actual)),['Fecha ambigua']);
+ assert.equal(actualizar(antes,{...actual,iva_estado:'revisar'}),antes.revisar);
+});

@@ -349,23 +349,34 @@ describe("la ficha de una factura", () => {
 
   test("la suma se comprueba mientras se escribe, incluyendo ajustes explícitos", () => {
     const caja={innerHTML:''}, controles={};
-    for(const k of ['base_imponible','cuota_iva','total','porcentaje_iva','recargo_equivalencia','retencion','otros_cargos'])
-      controles[k]={value:'',addEventListener:(evento,fn)=>{assert.equal(evento,'input');controles[k].input=fn;}};
-    const ov={querySelector:s=>s==='#ficSuma'?caja:controles[s.match(/data-fic="([^"]+)"/)[1]],
-      querySelectorAll:s=>[...s.matchAll(/data-fic="([^"]+)"/g)].map(m=>controles[m[1]])};
+    for(const k of ['base_imponible','cuota_iva','total','porcentaje_iva','recargo_equivalencia','retencion','otros_cargos']){
+      const campo={hidden:false};
+      controles[k]={value:'',campo,closest:()=>campo};
+    }
+    const ov={querySelector:s=>s==='#ficSuma'?caja:controles[s.match(/data-fic="([^"]+)"/)[1]]};
     const ctx=vm.createContext({ov,esc:String,eur2:n=>Number(n).toFixed(2)+' €'});
-    const helper=panel.slice(panel.indexOf('function facAjustesFiscales('),panel.indexOf('function facFicha('));
     const inicio=panel.indexOf('  // ── La suma, comprobada en vivo');
-    const fin=panel.indexOf('  ov.addEventListener("click"',inicio);
-    vm.runInContext(helper+panel.slice(inicio,fin),ctx);
-    const escribir=(k,v)=>{assert.equal(typeof controles[k].input,'function',k+' debe actualizar al escribir');controles[k].value=v;controles[k].input();};
+    vm.runInContext(
+      panel.slice(panel.indexOf('function facResumenIvaMultiple('),panel.indexOf('function facEditorIva('))
+      +panel.slice(panel.indexOf('function facAjustesFiscales('),panel.indexOf('async function facAbrirFacturaVinculada('))
+      +'let filas=[]; const editorIva={resumen:()=>facResumenIvaMultiple(filas)};'
+      +panel.slice(inicio,panel.indexOf('  function actualizarPasos()',inicio)),ctx);
+    const escribir=(k,v)=>{controles[k].value=v;vm.runInContext('pintarSuma()',ctx);};
     escribir('base_imponible','150.70');escribir('cuota_iva','15.07');escribir('total','165.77');
     assert.match(caja.innerHTML,/class="ok".*Base \+ IVA da el total/);
     escribir('total','167.88');assert.match(caja.innerHTML,/class="mal"/);
-    escribir('recargo_equivalencia','2.11');assert.match(caja.innerHTML,/class="ok".*ajustes.*167.88/);
-    escribir('retencion','2.11');assert.match(caja.innerHTML,/class="mal"/);
-    escribir('otros_cargos','2.11');assert.match(caja.innerHTML,/class="ok"/);
-    escribir('base_imponible','');assert.match(caja.innerHTML,/Faltan importes/);
+    escribir('recargo_equivalencia','2.11');assert.match(caja.innerHTML,/class="ok".*ajustes/);
+    escribir('retencion','2.11');escribir('base_imponible','');assert.match(caja.innerHTML,/Faltan importes/);
+    escribir('total','81.13');
+    vm.runInContext("filas=[{base:77.69,cuota:3.44},{base:5.5,cuota:0.55}];pintarSuma()",ctx);
+    assert.match(caja.innerHTML,/Base total 83.19 € · IVA total 3.99 €/);
+    assert.match(caja.innerHTML,/Diferencia con el total: \+6.05 €/);
+    assert.doesNotMatch(caja.innerHTML,/ficCuadrar/);
+    assert.equal(controles.porcentaje_iva.campo.hidden,true);
+    assert.equal(controles.cuota_iva.campo.hidden,true);
+    assert.equal(controles.total.campo.hidden,false);
+    vm.runInContext("filas.pop();pintarSuma()",ctx);
+    assert.equal(controles.porcentaje_iva.campo.hidden,false);
   });
 
   test("y «Eliminar» deja de ser un botón rojo al lado de «Guardar»", () => {

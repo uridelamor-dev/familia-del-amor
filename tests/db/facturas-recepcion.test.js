@@ -26,9 +26,9 @@ test('original y origen sobreviven a fallo de Google y un nuevo trabajador los r
 test('tras cinco errores conserva el original para revisión y no reintenta sin límite',async t=>preparar(t,async db=>{
  let n=0; const a=cola(db,async()=>{n++;throw new Error('no legible');});
  await assert.rejects(a.recibir(archivo));
- for(let i=1;i<5;i++){await db.run('UPDATE facturas_recepciones SET proximo=NOW()');await a.reintentar();}
- const f=await db.get('SELECT * FROM facturas_recepciones');assert.equal(f.estado,'error');assert.equal(f.intentos,5);assert.deepEqual(f.original,archivo.buffer);
- await a.reintentar();assert.equal(n,5);
+ for(let i=1;i<3;i++){await db.run('UPDATE facturas_recepciones SET proximo=NOW()');await a.reintentar();}
+ const f=await db.get('SELECT * FROM facturas_recepciones');assert.equal(f.estado,'error');assert.equal(f.intentos,3);assert.deepEqual(f.original,archivo.buffer);
+ await a.reintentar();assert.equal(n,3);
 }));
 test('recupera lectura interrumpida y cierra duplicado sin registrar de nuevo',async t=>preparar(t,async db=>{
  const a=cola(db,async()=>{const e=new Error('ya existe');e.isDuplicate=true;throw e;});

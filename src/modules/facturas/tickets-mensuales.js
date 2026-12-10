@@ -3,6 +3,7 @@ import {normNif, esNifPropio} from './emisor.js';
 
 export const TICKETS_MENSUALES_SCHEMA = `
  ALTER TABLE facturas ADD COLUMN IF NOT EXISTS factura_mensual_id INTEGER REFERENCES facturas(id) ON DELETE SET NULL;
+ ALTER TABLE facturas ADD COLUMN IF NOT EXISTS ticket_mensual_pendiente BOOLEAN NOT NULL DEFAULT FALSE;
  CREATE INDEX IF NOT EXISTS facturas_tickets_mensuales ON facturas(factura_mensual_id) WHERE factura_mensual_id IS NOT NULL;
 `;
 

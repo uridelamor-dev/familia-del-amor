@@ -1,3 +1,4 @@
+import {criterioFechaCompras} from '../src/modules/facturas/fecha-listado.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -42,11 +43,11 @@ const can=await disponible();
 test('SQL real: categorías cruzadas, proveedor normalizado, ámbito, total y cero coincidencias',{skip:!can&&motivoSalto()},async()=>{
  const db=await conEsquema();
  try{
-  await db.raw(`CREATE TABLE facturas(proveedor TEXT,local TEXT,total NUMERIC,fecha TEXT,dup_estado TEXT,tipo TEXT,pagado INT,empresa TEXT,concepto TEXT,numero_factura TEXT)`);
+  await db.raw(`CREATE TABLE facturas(proveedor TEXT,local TEXT,total NUMERIC,fecha TEXT,dup_estado TEXT,tipo TEXT,pagado INT,empresa TEXT,concepto TEXT,numero_factura TEXT,ticket_mensual_pendiente BOOLEAN NOT NULL DEFAULT FALSE)`);
   await db.raw(`CREATE TABLE facturas_proveedor_cats(prov_clave TEXT,categoria TEXT,subcategoria TEXT);`);
   for(const [name,local,total] of [['Café Á, S.L.','Girona',20],['Café Á, S.L.','Blanes',40],['Vinos B','Girona',90]])await db.run("INSERT INTO facturas(proveedor,local,total,fecha,tipo,pagado) VALUES(?,?,?,'2026-10-02','factura',0)",[name,local,total]);
   for(const [name,cat,sub] of [['Café Á','Bebidas','Café'],['Vinos B','Bebidas','Vinos']])await db.run('INSERT INTO facturas_proveedor_cats VALUES(?,?,?)',[claveProveedor(name),cat,sub]);
-  const ctx={dbAll:db.all,claveProveedor,SIN_DUDAS:"COALESCE(dup_estado,'') <> 'duda'"};vm.createContext(ctx);
+  const ctx={dbAll:db.all,claveProveedor,criterioFechaCompras,SIN_DUDAS:"COALESCE(dup_estado,'') <> 'duda'"};vm.createContext(ctx);
   for(const name of ['async function proveedoresDeCategorias','function facturasWhere','async function facturasQueryCategorias'])vm.runInContext(block(server,name),ctx);
   const query=await ctx.facturasQueryCategorias({local:'Girona',categoria:'Bebidas',subcategoria:'Café',from:'2026-10-01',to:'2026-10-04'});
   const {where,params}=ctx.facturasWhere(query);

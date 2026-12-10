@@ -578,7 +578,7 @@ input[type=date]::-webkit-datetime-edit,input[type=time]::-webkit-datetime-edit,
 /* Campos con look propio (buscador ⌘K y chat de Sara): sin el aro de foco genérico */
 .cmdk input:focus,.sbar-row textarea:focus{box-shadow:none}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px}
-.field{display:flex;flex-direction:column;gap:4px;min-width:0}.field label{font-size:11px;color:var(--ink3);font-weight:600}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}.field[hidden]{display:none}.field label{font-size:11px;color:var(--ink3);font-weight:600}
 .linkbtn{color:var(--danger);font-weight:600;font-size:12px;background:none}.linkbtn:hover{text-decoration:underline}
 .stars{color:var(--warning);letter-spacing:1px;font-size:14px}
 .badge{display:inline-block;min-width:22px;text-align:center;padding:2px 8px;border-radius:20px;font-weight:700;font-size:12px;background:var(--brand-soft);color:var(--brand)}

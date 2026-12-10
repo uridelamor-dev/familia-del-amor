@@ -49,10 +49,12 @@ CREATE INDEX IF NOT EXISTS banco_conciliaciones_por_movimiento ON banco_concilia
 `;
 const RESERVADA = `EXISTS (SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025)
   AND (r.resultado->>'facturaId'=f.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=f.file_hash)))`;
+const TICKETS_CONCILIADOS = `EXISTS(SELECT 1 FROM facturas t JOIN banco_conciliaciones b ON b.factura_id=t.id
+  WHERE t.factura_mensual_id=f.id)`;
 const FACTURA_CONCILIABLE = `f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
   AND (f.dup_de IS NULL OR f.dup_estado IN ('distinta','informativa')) AND NOT ${RESERVADA}
   AND COALESCE(f.pago_origen,'')<>'banco' AND COALESCE(f.pago_medio,'')<>'efectivo'
-  AND NOT EXISTS(SELECT 1 FROM banco_conciliaciones x WHERE x.factura_id=f.id)`;
+  AND NOT EXISTS(SELECT 1 FROM banco_conciliaciones x WHERE x.factura_id=f.id) AND NOT ${TICKETS_CONCILIADOS}`;
 const VENTANA_FACTURA = fecha => `f.fecha<=${fecha}::date::text AND
  (f.fecha>=(${fecha}::date-90)::text OR f.vencimiento BETWEEN (${fecha}::date-90)::text AND (${fecha}::date+30)::text)`;
 const NO_DESCARTADA = movimiento => `NOT EXISTS(SELECT 1 FROM banco_propuestas_descartadas p
@@ -716,6 +718,9 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   const fs=(await c.query(`SELECT f.*, ${RESERVADA} AS reservada FROM facturas f WHERE id=ANY($1)
     AND ${NO_DESCARTADA('$2')} AND ${titularesValidos('$3')} ORDER BY id FOR UPDATE`,[ids,m.id,m.empresa])).rows
     .map(f=>({...f,empresa:m.empresa}));
+  if(fs.some(f=>f.factura_mensual_id!=null) || (await c.query(
+    `SELECT 1 FROM facturas f WHERE f.id=ANY($1) AND ${TICKETS_CONCILIADOS} LIMIT 1`,[ids])).rows.length)
+    throw error('Revisa los pagos de los tickets vinculados antes de conciliar esta factura mensual.',409);
   if((await c.query('SELECT id FROM banco_conciliaciones WHERE movimiento_id=$1 OR factura_id=ANY($2) UNION ALL SELECT movimiento_id FROM banco_cargos_resumen WHERE movimiento_id=$1',[m.id,ids])).rows.length)
     throw error('Ya hay una conciliación. Actualiza antes de continuar.',409);
   if(ids.length>1&&(await c.query('SELECT 1 FROM banco_grupos_descartados WHERE movimiento_id=$1 AND facturas=$2',

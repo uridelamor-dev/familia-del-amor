@@ -97,6 +97,8 @@ markdown, con esta estructura exacta
   "nombre_receptor": "string",
   "nif_receptor": "string",
   "local_receptor": "string",
+  "fechas_albaranes": ["aaaa-mm-dd solo cuando una fecha se imprime como referencia de un albarán concreto, no un rango ni la fecha de factura"],
+  "codigo_cliente": "código de cliente del receptor, literal si está impreso, o null",
   "direccion_entrega": "dirección literal identificada expresamente como entrega, o null",
   "pedido_por": "local literal en el recuadro Pedido por o Demanat per, o null",
   "concepto": "string",
@@ -825,7 +827,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   // 2. Extraer datos con Claude
   const datos = await leerDocumento(buffer, mimeType);
   if (esAdjuntoDecorativo(datos)) return {descartado:true,motivo:"Adjunto corporativo sin información de compra"};
-  if (canal === 'WhatsApp' && !datos._revisionHumana) {
+  if (canal === 'WhatsApp' && !datos._revisionHumana && !datos._autoregistro) {
     const propuesta = proponerLocalCompra(datos,await leerReglasLocal(dbGet));
     if(propuesta?.conflicto)throw new RevisionDocumento(datos,[{campo:'local',texto:propuesta.motivo}]);
     const entrega = propuesta ? [propuesta.local].filter(Boolean) : centrosPorEntregaDocumento(datos);
@@ -836,9 +838,11 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
       }]);
     }
   }
-  await revisarEmisorReceptor(datos, dbAll);   // ver por qué en revisarEmisorReceptor
-  await aplicarNombreProveedor(datos, dbAll);   // lo que ya se corrigió a mano, aprendido
-  await completarNifConocido(datos, dbAll);
+  if(!datos._autoregistro){
+    await revisarEmisorReceptor(datos, dbAll);
+    await aplicarNombreProveedor(datos, dbAll);
+    await completarNifConocido(datos, dbAll);
+  }
   const avisoNif = revisarNifProveedor(datos);
   if (avisoNif) throw new RevisionDocumento(datos, [avisoNif]);
   const coher = await revisarCoherenciaFactura(datos, dbAll, { hoy: hoyISOFactura(), recibida: hoyISOFactura() });
@@ -917,8 +921,8 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal,
-      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, pagado, fecha_pago, pago_medio, pago_origen, pago_nota, pago_justificante, sheet_synced, iva_desglose, iva_estado, iva_aviso)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?) RETURNING id`,
+      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, pagado, fecha_pago, pago_medio, pago_origen, pago_nota, pago_justificante, sheet_synced, iva_desglose, iva_estado, iva_aviso, ticket_mensual_pendiente)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) RETURNING id`,
     [local, empresa, tipoRegistro, datos.fecha, datos.numero_factura, datos.proveedor,
      datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, sheetId, fileHash, canal,
@@ -930,7 +934,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
      /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision, JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes)),
      pagoDireccion?.pagado??0,pagoDireccion?.fecha_pago??null,pagoDireccion?reglaDireccion.medio:reglaLocal?.forma==='tarjeta'?'tarjeta':['recibo','banco','transferencia'].includes(reglaLocal?.forma)?'banco':null,
      pagoDireccion?.pagado?'regla_direccion_20261201':null,pagoDireccion?.nota??null,
-     pagoDireccion?.pagado?'Forma de pago en efectivo según decisión de Dirección 01/12/2026':null, ...ivaAlRegistrar({...datos,tipo:tipoRegistro}, datos.iva_desglose)]
+     pagoDireccion?.pagado?'Forma de pago en efectivo según decisión de Dirección 01/12/2026':null, ...ivaAlRegistrar({...datos,tipo:tipoRegistro}, datos.iva_desglose),Boolean(datos._autoregistro && tipoRegistro==='ticket' && normNif(datos.nif_proveedor)==='A25445131')]
   );
   if (enDuda) console.warn(`[Facturas] posible duplicado de #${sospecha.contra.id}: ${resumenMotivos(sospecha.motivos)}`);
   const facturaId = ins?.id;

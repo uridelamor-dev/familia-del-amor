@@ -11,7 +11,7 @@ function editor(f=factura){
  const box={innerHTML:'',addEventListener:(t,h)=>eventos[t]=h,querySelector:()=>details};
  const ctx=vm.createContext({esc:String});
  vm.runInContext(code.slice(code.indexOf('function facEditorIva('),code.indexOf('function facFicha(')),ctx);
- return {box,leer:ctx.facEditorIva({querySelector:()=>box},f),confirmar:()=>eventos.click({target:{closest:s=>s==='[data-iva-confirmar]'?{}:null}})};
+ return {box,leer:ctx.facEditorIva({querySelector:()=>box},f).editado,confirmar:()=>eventos.click({target:{closest:s=>s==='[data-iva-confirmar]'?{}:null}})};
 }
 test('abrir IVA pendiente sin confirmar ni editar no solicita validación',()=>{
  const e=editor();assert.equal(e.leer(),undefined);assert.match(e.box.innerHTML,/Confirmar este desglose/);

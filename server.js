@@ -1,3 +1,6 @@
+import { AUTOREGISTRO_SCHEMA, planAlbaranesAuto } from './src/modules/facturas/autoregistro.js';
+import { registrarAutoRegistro, planRecepcionAuto, guardarReglaRecepcion } from './src/modules/facturas/autoregistro-rutas.js';
+import { RevisionDocumento as RevisionAuto } from './src/modules/facturas/validacion-lectura.js';
 import {TICKETS_MENSUALES_SCHEMA, proveedorAgrupaTickets, admiteTickets, esMesTickets, ticketDeFactura} from './src/modules/facturas/tickets-mensuales.js';
 import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} from './src/modules/facturas/cambios-total.js';
 import {tipoPorTitulo} from './src/modules/facturas/tipo-documento.js';
@@ -495,7 +498,7 @@ async function transaccionPaginas(fn){
  try{await c.query('BEGIN');const r=await fn(db);await c.query('COMMIT');return r;}
  catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
-const paginasFacturas=crearPaginas({db:{get:dbGet,all:dbAll,run:dbRun},transaccion:transaccionPaginas,
+const paginasFacturas=crearPaginas({automaticas:true,db:{get:dbGet,all:dbAll,run:dbRun},transaccion:transaccionPaginas,
  comparar:compararFotos,combinar:combinarArchivosEnPdf,
  completar:crearCompletarPaginas({db:{get:dbGet,all:dbAll,run:dbRun},transaccion:transaccionPaginas,
   leer:(buffer,mime)=>leerDocumentoVerificado(buffer,mime,{dbAll}),
@@ -523,12 +526,59 @@ const recepcionFacturas = crearRecepcion({
   },
   existeDestino: async hash => !!(await dbGet("SELECT id FROM facturas WHERE file_hash=? UNION ALL SELECT id FROM facturas_pendientes WHERE file_hash=? LIMIT 1", [hash,hash])),
   procesar: async o => {
-   const resultado = await (o.local ? procesarFacturaOriginal : procesarFacturaSinLocalOriginal)({
-    ...o,getToken:getDriveAccessToken,dbGet,dbAll,dbRun,backupFn:null,
-    leerDocumento: o.datosAprobados ? async () => ({...structuredClone(o.datosAprobados),_revisionHumana:true}) : (buffer,mime) => leerDocumentoVerificado(buffer,mime,{dbAll}),
+   const f=o.recepcion;
+   const db={get:dbGet,all:dbAll,run:dbRun};
+   const procesar=(datos,local)=> (local ? procesarFacturaOriginal : procesarFacturaSinLocalOriginal)({
+    ...o,local,getToken:getDriveAccessToken,dbGet,dbAll,dbRun,backupFn:null,
+    leerDocumento:async()=>structuredClone(datos),
    });
-   if(resultado?.facturaId)await vincularAlbaranesAlRegistrar(resultado.facturaId);
-   return resultado;
+   if(o.datosAprobados) {
+    const resultado=await procesar({...o.datosAprobados,_revisionHumana:true},o.local);
+    if(resultado?.facturaId){
+     if(f.resultado?.aprobacion?.reparto==='empresa'&&normNif(o.datosAprobados.nif_receptor)==='B70799135')
+      await dbRun("UPDATE facturas SET reparto='empresa' WHERE id=?",[resultado.facturaId]);
+     await vincularAlbaranesAlRegistrar(resultado.facturaId);
+     if(!f.resultado?.avisosTrasRevision?.length)await guardarReglaRecepcion(db,{
+      id:f.id,datos:o.datosAprobados,local:o.local,autor:f.resultado.aprobacion.autor,
+     }).catch(()=>console.warn('[Compras] no se pudo recordar la regla confirmada'));
+    }
+    return resultado;
+   }
+   let lectura;
+   const estadoPrevio=f.resultado||{};
+   if(estadoPrevio.planAuto){
+    lectura=estadoPrevio;
+   } else {
+    try {
+     const datos=await leerDocumentoVerificado(o.buffer,o.mimeType,{dbAll});
+     if(!datos._contraste)return procesar(datos,o.local);
+     lectura={datos,contraste:datos._contraste};
+    } catch(e) {
+     if(!e.revisionDocumento)throw e;
+     lectura=e.resultado;
+    }
+   }
+   const plan=await planRecepcionAuto(db,{...f,resultado:lectura},{reservadaFactura:RESERVADA_CONCILIACION});
+   const auto={accion:plan.accion,codigo:plan.codigo,motivo:plan.motivo,compraId:plan.compraId,
+    fecha:new Date().toISOString(),autor:estadoPrevio.autoRegistro?.autor||'Reglas de Compras',local:plan.local,albaranes:plan.albaranes};
+   if(plan.accion==='duplicado'||plan.accion==='descartar')
+    return {datos:plan.datos,duplicado:plan.accion==='duplicado',descartado:plan.accion==='descartar',autoRegistro:auto};
+   if(plan.accion!=='registrar') {
+    const aviso={codigo:plan.codigo,campo:plan.campo,texto:plan.motivo};
+    const error=new RevisionAuto(lectura.datos,[aviso],lectura.segunda);
+    error.resultado={...lectura,avisos:[aviso],autoRevision:plan,solicitarFoto:false};
+    if(plan.codigo==='foto'&&Number(f.intentos||0)+1<3) {
+     const repetir=new Error('Imagen ilegible');repetir.codigoOriginal='foto_ilegible';throw repetir;
+    }
+    throw error;
+   }
+   const datos={...plan.datos,_autoregistro:true};
+   if(datos.tipo==='abono')Object.assign(datos,datosRevision(datos,{tipo:'abono'}));
+   const resultado=await procesar(datos,plan.local);
+   if(resultado?.facturaId&&plan.albaranes)await vincularAlbaranesAlRegistrar(resultado.facturaId,{auto:true,fechas:plan.albaranes.fechas});
+   const publicados={...resultado,autoRegistro:auto};
+   if(publicados.datos)publicados.datos={...publicados.datos,codigo_cliente:datos.codigo_cliente,nif_receptor:datos.nif_receptor};
+   return publicados;
   },
 });
 const tandasFacturas=crearTandas({db:{get:dbGet,run:dbRun,all:dbAll},enviar:sendMensajeAGrupo,permitido:async grupo=>!!await dbGet("SELECT local FROM facturas_grupos WHERE group_jid=?",[grupo]),lock:async fn=>{
@@ -2366,6 +2416,7 @@ async function initDB() {
     }
 
     await client.query(RECEPCION_SCHEMA);
+    await client.query(AUTOREGISTRO_SCHEMA);
     await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
     await client.query(CIERRE_MES_SCHEMA);
     await client.query(CALIDAD_LECTURA_SCHEMA);
@@ -3248,8 +3299,8 @@ const SIN_DUDAS = "COALESCE(dup_estado,'') <> 'duda'";
 // contar el mismo gasto dos veces: el albarán de 400 € y la factura de 1.240 € que lo incluye
 // darían 1.640 €. El gasto incluye también recibos y otros documentos con importe. Los albaranes
 // siguen viéndose en la lista y se concilian aparte.
-const SIN_ALBARANES = "COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND (tipo IS DISTINCT FROM 'otro' OR total IS NOT NULL)";
-const DOCUMENTO_CON_PAGO_PREVISTO = "COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL";
+const SIN_ALBARANES = "COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND (tipo IS DISTINCT FROM 'otro' OR total IS NOT NULL) AND NOT ticket_mensual_pendiente";
+const DOCUMENTO_CON_PAGO_PREVISTO = "COALESCE(tipo,'factura') IN ('factura','ticket') AND factura_mensual_id IS NULL AND NOT ticket_mensual_pendiente";
 
 // La línea de un albarán se descuenta SOLO si ese albarán ya está conciliado con una factura y
 // esa factura trae su propio detalle. Si la factura es un resumen sin líneas («según albaranes
@@ -3279,11 +3330,11 @@ function facturasWhere(query = {}) {
   // Varios tipos a la vez ("factura,albaran"): el filtro es de casillas, no de una sola
   // opción, y pedir albaranes Y tickets a la vez es lo normal.
   if (query.vista === "albaranes") {
-    cond.push("tipo = 'albaran'");
-    if (query.vinculo === "pendiente") cond.push(`NOT ${ALBARAN_VINCULADO_SQL}`);
-    if (query.vinculo === "vinculado") cond.push(ALBARAN_VINCULADO_SQL);
+    cond.push("(tipo = 'albaran' OR ticket_mensual_pendiente)");
+    if (query.vinculo === "pendiente") cond.push(`NOT ${ALBARAN_VINCULADO_SQL} AND factura_mensual_id IS NULL`);
+    if (query.vinculo === "vinculado") cond.push(`(${ALBARAN_VINCULADO_SQL} OR factura_mensual_id IS NOT NULL)`);
   } else if (query.vista === "facturas") {
-    cond.push("COALESCE(tipo,'factura') <> 'albaran'");
+    cond.push("COALESCE(tipo,'factura') <> 'albaran' AND NOT ticket_mensual_pendiente");
   }
   if (tipo && query.vista !== "albaranes") {
     const tipos = String(tipo).split(",").map((t) => t.trim()).filter(Boolean);
@@ -3423,18 +3474,25 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
       catch(e){return res.status(400).json({error:e.message});}
     }
     try{ajustesFiscales({...antes,...req.body});}catch(e){return res.status(400).json({error:e.message});}
+    const importesModificados=['base_imponible','cuota_iva','total','recargo_equivalencia','retencion','otros_cargos']
+      .some(k=>req.body[k]!==undefined && (req.body[k]==='' || req.body[k]==null
+        ? antes[k]!=null : antes[k]==null || Number(req.body[k])!==Number(antes[k])));
+    const ivaEditado=req.body.iva_desglose!==undefined;
     let ivaValidado;
-    if(req.body.iva_desglose!==undefined) {
+    if(ivaEditado){
       ivaValidado=validarIva(req.body.iva_desglose,{...antes,...req.body});
       if(!ivaValidado.ok)return res.status(400).json({error:ivaValidado.aviso});
-      req.body.porcentaje_iva=porcentajeDeIvaValidado(ivaValidado);
+    } else if(importesModificados) {
+      ivaValidado=validarIva(antes.iva_desglose,{...antes,...req.body});
     }
+    if(ivaValidado?.ok)req.body.porcentaje_iva=porcentajeDeIvaValidado(ivaValidado);
     const sets = [], vals = [];
     for (const k of allowed) if (req.body[k] !== undefined) { sets.push(`${k} = ?`); vals.push(k==='cargos_base'?JSON.stringify(req.body[k]):req.body[k] === "" ? null : req.body[k]); }
-    if(ivaValidado) {
-      sets.push('iva_desglose = ?', "iva_estado = 'manual'", 'iva_aviso = NULL');vals.push(JSON.stringify(ivaValidado.partes));
-    } else if(['base_imponible','cuota_iva','total','recargo_equivalencia','retencion','otros_cargos'].some(k=>req.body[k]!==undefined && Number(req.body[k])!==Number(antes[k]))) {
-      sets.push("iva_estado = 'revisar'", "iva_aviso = 'Importes modificados: revisa el desglose de IVA.'");
+    if(ivaValidado?.ok) {
+      sets.push('iva_desglose = ?', ivaEditado || antes.iva_estado==='manual' ? "iva_estado = 'manual'" : "iva_estado = 'ok'", 'iva_aviso = NULL');
+      vals.push(JSON.stringify(ivaValidado.partes));
+    } else if(ivaValidado) {
+      sets.push("iva_estado = 'revisar'", 'iva_aviso = ?');vals.push(ivaValidado.aviso);
     }
     if(!sets.length&&(reglaLocal||req.body.confirmar_avisos===true))sets.push('id=id');
     if (!sets.length) return res.json({ ok: true });
@@ -4004,6 +4062,11 @@ rutasPaginas(app,{auth:requireAuth(["direccion","contabilidad"]),db:{get:dbGet,a
  transaccion:transaccionPaginas,conBloqueo:fn=>recepcionFacturas.conBloqueo(fn),paginas:paginasFacturas});
 registrarCalidadLectura(app,{auth:requireAuth(["direccion","contabilidad"]),db:{get:dbGet,all:dbAll},transaccion:transaccionPaginas,
  ambito:(req,columnas)=>filtroRevision({locales:localesScope(req),empresa:req.query.empresa,tipo:req.query.tipo},columnas),puedeAcceder:puedeAccederLocal});
+const RESERVA_AUTO_SQL = `EXISTS(SELECT 1 FROM facturas_recepciones p WHERE p.id IN(3147,3025)
+ AND (p.resultado->>'facturaId'=f.id::text OR (NULLIF(p.hash,'') IS NOT NULL AND p.hash=f.file_hash)))`;
+registrarAutoRegistro(app,{auth:requireAuth(["direccion","contabilidad"]),
+ db:{get:dbGet,all:dbAll,run:dbRun},transaccion:transaccionPaginas,reservadaFactura:RESERVA_AUTO_SQL,
+ scope:localesScope,actor:req=>String(req.user.nombre||req.user.username||req.user.id),conBloqueo:fn=>recepcionFacturas.conBloqueo(fn)});
 app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
     const antes = /^\d+$/.test(String(req.query.antes || '')) ? String(req.query.antes) : null;
@@ -4379,7 +4442,7 @@ app.post("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "co
   try {
     const f=await dbGet('SELECT local FROM facturas_recepciones WHERE id=?',[req.params.id]);
     if(!f || !puedeAccederLocal(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
-    await recepcionFacturas.aprobar(req.params.id,req.body.datos || {},{local:localRevisionRecepcion(req),autor:String(req.user?.id || req.user?.username || req.user?.nombre || req.user?.rol || 'usuario'),motivo:req.body.motivo,confirmado:req.body.confirmado,aceptarAvisos:req.body.aceptarAvisos,formato:req.body.formato,falsoAviso:req.body.falsoAviso});
+    await recepcionFacturas.aprobar(req.params.id,req.body.datos || {},{local:localRevisionRecepcion(req),autor:String(req.user?.id || req.user?.username || req.user?.nombre || req.user?.rol || 'usuario'),motivo:req.body.motivo,confirmado:req.body.confirmado,aceptarAvisos:req.body.aceptarAvisos,formato:req.body.formato,falsoAviso:req.body.falsoAviso,reparto:req.body.reparto});
     res.json({ok:true});
   } catch(e) {res.status(400).json({ok:false,error:e.recibido ? 'Hay otra lectura en curso. Vuelve a confirmar en un momento.' : e.message});}
 });
@@ -4435,7 +4498,7 @@ app.get("/api/facturas/documento/:id", requireAuth(["direccion", "contabilidad"]
     await actualizarCuadreVisibleTickets([row]);
     delete row.drive_thumb;
     row.estado_pago=estadoPago(row,instanteMadrid(new Date()).fecha);
-    res.json({ok:true,data:row});
+    res.json({ok:true,data:revisarFacturas([row],instanteMadrid(new Date()).fecha)[0]});
   } catch(e){next(e);}
 });
 
@@ -4521,7 +4584,14 @@ app.get("/api/facturas/:id/archivo", requireAuth(["direccion", "contabilidad"]),
     if (!f) return res.status(404).json({ ok: false, error: "Factura no encontrada" });
     if (!puedeAccederFactura(req, f.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
     if (!f.drive_url) return res.status(404).json({ ok: false, error: "Esta factura no tiene archivo guardado" });
-    const a = await archivoDeFactura(f);
+    const pdf=await dbGet(`SELECT original FROM facturas_recepciones r
+      WHERE estado='duplicado' AND mime='application/pdf' AND original IS NOT NULL AND local=?
+      AND id NOT IN(3147,3025) AND resultado->'autoRegistro'->>'compraId'=?
+      AND NOT EXISTS (SELECT 1 FROM facturas_recepciones p WHERE p.estado='registrado'
+        AND p.mime='application/pdf' AND p.resultado->>'facturaId'=?)
+      ORDER BY id DESC LIMIT 1`,[f.local,String(f.id),String(f.id)]);
+    const a=pdf?{mime:'application/pdf',datos:pdf.original}:await archivoDeFactura(f);
+    res.setHeader('Cache-Control','private, no-store');
     if (!a) return res.status(502).json({ ok: false, error: "No se pudo leer el archivo de Drive" });
     const ext = (a.mime.split("/")[1] || "pdf").replace("jpeg", "jpg");
     res.setHeader("Content-Type", a.mime);
@@ -6517,7 +6587,7 @@ async function comprasDeLocal(query, local) {
          count(*) FILTER (WHERE l.cantidad IS NOT NULL)::int AS concantidad,
          count(*) FILTER (WHERE l.importe IS NOT NULL)::int AS conimporte,
          SUM(l.cantidad)::float AS cantidad,
-         SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado'))::float AS importe,
+         SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND NOT f.ticket_mensual_pendiente AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado'))::float AS importe,
          MIN(${PRECIO_NETO_SQL})::float AS preciomin,
          MAX(${PRECIO_NETO_SQL})::float AS preciomax,
          MIN(f.fecha) AS primera,
@@ -6557,7 +6627,7 @@ async function comprasDeLocal(query, local) {
 
     // Y cuánto se ha apartado a mano por no ser un producto. Mismo motivo: se dice.
     const apartadas = await dbGet(
-      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')),0)::float AS gasto
+      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND NOT f.ticket_mensual_pendiente AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')),0)::float AS gasto
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         ${whereApartadas}`, parLin);
 
@@ -6580,7 +6650,7 @@ async function comprasDeLocal(query, local) {
     // saliera de las líneas, las categorías de gasto estructural darían siempre cero.
     const etiquetas = await dbAll(`SELECT prov_clave AS proveedor, categoria, subcategoria FROM facturas_proveedor_cats`).catch(() => []);
     const porProveedor = await dbAll(
-      `SELECT f.proveedor, COALESCE(SUM(f.total),0)::float AS importe FROM facturas f ${whereFac} AND COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado') GROUP BY f.proveedor`, parFac);
+      `SELECT f.proveedor, COALESCE(SUM(f.total),0)::float AS importe FROM facturas f ${whereFac} AND COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND NOT f.ticket_mensual_pendiente AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado') GROUP BY f.proveedor`, parFac);
     const idxCat = new Map();
     for (const e of etiquetas) {
       if (!idxCat.has(e.proveedor)) idxCat.set(e.proveedor, []);
@@ -8092,15 +8162,20 @@ app.post('/api/facturas/referencias-historicas',requireAuth(['direccion']),async
   }catch(e){next(e);}
 });
 
-async function vincularAlbaranesAlRegistrar(id) {
+async function vincularAlbaranesAlRegistrar(id,{auto=false,fechas=[]}={}) {
   try {
     await conciliarCompra({id, autor:"Referencia impresa al registrar", puedeAcceder:()=>true,
       candidatasExactas:async (db,f)=>{
-        if (!f.nif || !referenciasParaCotejo(f).length) return {filas:[], descartados:new Set()};
+        if (!f.nif || (!referenciasParaCotejo(f).length&&!fechas.length)) return {filas:[], descartados:new Set()};
         const filas = await db.all(`SELECT f.*, ${RESERVADA_CONCILIACION} AS reservada
           FROM facturas f WHERE tipo='albaran' AND local=? AND empresa=?
           ORDER BY id FOR UPDATE`,[f.local,f.empresa]);
         const descartados = new Set((await db.all("SELECT albaran_id FROM facturas_conciliacion_descartes WHERE factura_id=?",[f.id])).map(a=>String(a.albaran_id)));
+        if(auto){
+          const plan=planAlbaranesAuto({...f,fechas_albaranes:fechas},filas,descartados);
+          if(!plan?.ids)return {filas:[],descartados};
+          return {filas,descartados,diferencia:plan.diferencia,referencias:plan.referencias};
+        }
         return {filas,descartados};
       }});
   } catch(e) {
@@ -8134,11 +8209,11 @@ app.get('/api/facturas/:id/tickets-mensuales',requireAuth(['direccion','contabil
       FROM facturas f WHERE f.factura_mensual_id=? OR
         (f.tipo='ticket' AND f.factura_mensual_id IS NULL AND f.local=? AND f.empresa=? AND LEFT(f.fecha,7)=?)
       ORDER BY f.fecha,f.id`,[id,f.local,f.empresa,mes]);
-    const datos=({id,fecha,numero_factura,total})=>({id,fecha,numero_factura,total});
+    const datos=({id,fecha,numero_factura,total,conciliado_banco})=>({id,fecha,numero_factura,total,conciliado_banco});
     res.setHeader('Cache-Control','private, no-store');
     res.json({ok:true,habilitada:true,mes,periodoFijo:Boolean(f.periodo_facturado),total:f.total,
       ligados:filas.filter(t=>!t.reservada && t.factura_mensual_id===id && puedeAccederLocal(req,t.local)).map(datos),
-      disponibles:filas.filter(t=>!t.factura_mensual_id && !t.conciliado_banco && ticketDeFactura(f,t,mes)).map(datos)});
+      disponibles:filas.filter(t=>!t.factura_mensual_id && ticketDeFactura(f,t,mes)).map(datos)});
   }catch(e){next(e);}
 });
 
@@ -8162,8 +8237,7 @@ app.put('/api/facturas/:id/tickets-mensuales',requireAuth(['direccion','contabil
       if (altas.some(t=>!ticketDeFactura(f,filas.find(row=>row.id===t),mes)) ||
           (altas.length && actuales.some(t=>tickets.includes(t.id) && t.fecha?.slice(0,7)!==mes)))
         return {status:409,error:'Comprueba el proveedor, el titular, el local, el mes y que el ticket siga libre.'};
-      if (altas.length && await db.get('SELECT 1 FROM banco_conciliaciones WHERE factura_id=ANY(?) LIMIT 1',[altas]))
-        return {status:409,error:'Uno de los tickets tiene una conciliación bancaria. Revisa ese pago antes de vincularlo.'};
+      // El vínculo documental conserva las conciliaciones y los datos de pago de los tickets.
       if (bajas.length) await db.run('UPDATE facturas SET factura_mensual_id=NULL WHERE id=ANY(?)',[bajas]);
       if (altas.length) await db.run('UPDATE facturas SET factura_mensual_id=? WHERE id=ANY(?)',[id,altas]);
       if (altas.length || bajas.length) await db.run(`INSERT INTO fic_auditoria

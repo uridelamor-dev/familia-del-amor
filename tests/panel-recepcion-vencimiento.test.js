@@ -25,7 +25,7 @@ async function abrir({fallo=false,borrador=null}={}) {
   esc:v=>String(v),facPrepararModalRevision(){},fetch:async()=>({ok:false}),token:()=>'',facSelectorProveedor(){},facLineasRecepcion:()=>()=>null,
   apiSend:async(...args)=>{writes.push(args);if(fallo)throw Error('Comprueba el vencimiento');},toast:m=>errors.push(m),facTerminarRevision:async()=>cerrados++});
  const helpers=source.slice(source.indexOf('function facDecimalRevision('),source.indexOf('function facLineasRecepcion('));
- vm.runInContext(helpers+fn,ctx);await ctx.facRevisionRecepcion(205);
+ vm.runInContext(source.slice(source.indexOf('function facResumenIvaMultiple('),source.indexOf('function facEditorIva('))+helpers+fn,ctx);await ctx.facRevisionRecepcion(205);
  assert.deepEqual(errors,[]);
  assert.ok(acciones.some(b=>b.textContent==='Dejar en espera de confirmación'));
  return {get,html,writes,cerrados:()=>cerrados};
