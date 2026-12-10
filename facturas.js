@@ -2,7 +2,7 @@ import {leerReglasLocal, proponerLocalCompra} from './src/modules/facturas/regla
 import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
 import {planRelectura,ampliacionesDocumento,instruccionesFoco,orientarImagenLectura} from './src/modules/facturas/lectura-dirigida.js';
-import {pistasFormato,instruccionesFormato,instruccionesPlantillaProveedor} from './src/modules/facturas/memoria-formato.js';
+import {FORMATO_DDI,pistasFormato,instruccionesFormato,instruccionesPlantillaProveedor} from './src/modules/facturas/memoria-formato.js';
 import { compararDetalle } from './src/modules/facturas/contraste-detalle.js';
 import { leerCargosBase } from './src/modules/facturas/cargos-base.js';
 import { esDocumentoPrevioFactura, tituloFacturaCombinado } from './src/modules/facturas/tipo-documento.js';
@@ -119,6 +119,7 @@ markdown, con esta estructura exacta
     { "codigo_proveedor": "referencia literal del artículo o null", "unidad_compra": "unidad de compra literal o null", "unidad_precio": "unidad del precio literal o null", "iva_pct": number, "ibee": number, "punto_verde": number, "clase_linea": "producto" | "cargo", "formato_literal":"contenido del envase literalmente impreso o null", "descripcion": "string", "cantidad": number, "bultos": number, "unidad": "string", "precio_unitario": number, "importe": number, "descuento_pct": number, "descuento_euros": number, "importe_neto": number, "lectura_dudosa": boolean }
   ]
 }
+Si el NIF B67210948 figura como emisor, aplica esta pauta solo a ese documento: ${FORMATO_DDI}
 ZONAS: tipo debe ser cabecera, totales o detalle. Coordenadas normalizadas 0–1 desde la esquina superior izquierda de la página completa; señala solo zonas visibles, con número real de página. Si no puedes ubicarlas, devuelve zonas:[]. No son nuevas páginas.
 CATÁLOGO: copia código de artículo, unidad de compra y unidad de precio de las columnas impresas. En descripción conserva el nombre y tamaño, y separa descuentos, IBEE y punto verde. Copia el IVA por línea solo si el tipo está acreditado en el papel. Porte, servicio logístico y envase retornable cobrados son cargos, no mercancía. Una tasa informativa queda en su campo y nunca suma otra vez.
 UNIDADES Y FORMATOS: distingue la cantidad de envases del contenido de cada envase y la unidad del precio. Un producto llamado 1 KG no demuestra que se facture por kilos. Copia formato_literal solo si el original imprime el contenido por caja/envase. No deduzcas tamaños por división del importe. Lee siempre encabezados y descuentos; importe_neto es el total después del descuento, no vuelvas a descontarlo.
@@ -213,9 +214,9 @@ Ese 2 describe el envase, no sustituye la cantidad facturada de la columna Unida
   Si cantidad × precio no concuerda con el importe, vuelve a leer las cabeceras y esa fila. No cambies números para hacer cuadrar la cuenta ni calcules un precio ficticio para justificar una cantidad dudosa. Conserva los datos legibles; los ambiguos deben ser null y "lectura_dudosa" debe ser true. Marca también true si no puedes distinguir las columnas con seguridad; false solo si la lectura es clara.
 - "precio_unitario" e "importe": los de esa línea, TAL CUAL aparecen (antes de descuento). Si el papel incluye IVA en los precios, conserva esos importes, no los conviertas ni confundas su subtotal con la base imponible.
 - DESCUENTOS. Muchas facturas traen columnas «DTO. %» y «TOTAL» además de «IMPORTE»: el
-  importe es el bruto y el total es lo que se paga de verdad. Si las ves, pon el porcentaje en
-  "descuento_pct" y ese total de la línea en "importe_neto". Si no hay descuento, pon null en
-  las dos. Es importante: sin esto se guarda un precio que nadie paga.
+  importe es el bruto y el total es lo que se paga de verdad. Un descuento porcentual va en
+  "descuento_pct", uno en euros en "descuento_euros". Copia el neto impreso en "importe_neto".
+  Si no hay descuento, deja ambos campos de descuento en null.
 - Usa PUNTO decimal, nunca coma. No pongas separador de miles.
 - NO incluyas notas sin operación económica (recogida de cajas, mercancía pendiente de servir), ni referencias de albarán aisladas. Conserva los abonos reales y los artículos gratuitos con su cantidad y su importe cero.
 - NO incluyas como líneas los subtotales, descuentos globales, portes, la base imponible, el IVA ni el total.

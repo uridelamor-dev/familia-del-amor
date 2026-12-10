@@ -359,6 +359,7 @@ describe("la ficha de una factura", () => {
     vm.runInContext(
       panel.slice(panel.indexOf('function facResumenIvaMultiple('),panel.indexOf('function facEditorIva('))
       +panel.slice(panel.indexOf('function facAjustesFiscales('),panel.indexOf('async function facAbrirFacturaVinculada('))
+      +panel.slice(panel.indexOf('function facDecimalRevision('),panel.indexOf('function facDesgloseRevision('))
       +'let filas=[]; const editorIva={resumen:()=>facResumenIvaMultiple(filas)};'
       +panel.slice(inicio,panel.indexOf('  function actualizarPasos()',inicio)),ctx);
     const escribir=(k,v)=>{controles[k].value=v;vm.runInContext('pintarSuma()',ctx);};

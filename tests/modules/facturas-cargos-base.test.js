@@ -29,3 +29,15 @@ test('huella preserva documentos legacy y caduca al modificar cargos',()=>{
  assert.notEqual(huellaAuditoria(f,[]),huellaAuditoria({...f,cargos_base:[cargo]},[]));
  assert.equal(huellaAuditoria({...f,cargos_base:[cargo]},[]),huellaAuditoria({...f,cargos_base:JSON.stringify([cargo])},[]));
 });
+
+test('DDI Lloret 7822120575: los importes de línea y S.L. reconstruyen la base, no el total con IVA',()=>{
+ const importes10=[12.12,24.24,25.94,24.24,34.58,18.18,25.94,24.24,17.29];
+ const importes21=[43.73,211.65,21.87,21.87,105.82,58.43,70.55,176.37,58.43,141.10,33.09,58.44,141.10,141.10,41.67,58.43,211.65,35.27];
+ const b10=validarSuma(importes10.map(importe=>({importe})),206.77,'factura');
+ const b21=validarSuma(importes21.map(importe=>({importe})),1663.05,'factura',{
+  cargos_base:[{descripcion:'S.L.',importe:32.48,porcentaje_iva:21}]
+ });
+ assert.equal(b10.diferencia,0);
+ assert.equal(b21.diferencia,0);
+ assert.equal(Math.round((b10.suma+b21.suma+20.68+349.24)*100),223974);
+});

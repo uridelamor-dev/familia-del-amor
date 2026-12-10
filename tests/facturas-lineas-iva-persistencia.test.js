@@ -31,7 +31,7 @@ async function guardar(body,{acceso=true,factura={},detalle}={}){
   }
   return {rows:[]};
  }};
- vm.runInNewContext(ruta,{app:{patch(_p,_a,h){handler=h;}},requireAuth:()=>()=>{},dbGet:async()=>({...f}),
+ vm.runInNewContext(ruta,{app:{patch(_p,_a,h){handler=h;}},requireAuth:()=>()=>{},dbGet:async()=>({...f}),RESERVADA_CONCILIACION:"FALSE",
   actualizarAvisosTrasCorreccion,validarCargosBase,leerCargosBase,isoConOffset:()=>'2026-11-16T12:00:00Z',vencimientoManualValido:()=>true,normNif:v=>String(v),nifValido:()=>true,esNifPropio:()=>false,puedeAccederFactura:()=>acceso,ajustesFiscales:()=>0,
   pool:{connect:async()=>client},toPositional:x=>x,validarSuma,mensajeValidacion,huellaRevision,validarIva,porcentajeDeIvaValidado,
   recordarProveedorRevision:async()=>{aprendizajes++;},ficAuditar:async()=>{},reubicarEnDrive:async()=>{},
@@ -148,4 +148,14 @@ test('corregir el total revalida el desglose guardado sin repetir sus cuotas',as
  assert.equal(r.f.iva_estado,'ok');
  assert.deepEqual(JSON.parse(r.f.iva_desglose),partes);
  assert.deepEqual(JSON.parse(r.f.revisar),['Fecha ambigua']);
+});
+
+test('recalcula un aviso antiguo de total sin eliminar las dudas de lectura',()=>{
+ const nota='Las dos lecturas no coinciden en numero factura.';
+ const antes={local:'Lloret',base_imponible:100,cuota_iva:10,otros_cargos:3,total:113,
+   revisar:JSON.stringify(['Base + IVA difiere del total: comprobar ajustes u original',nota])};
+ assert.deepEqual(JSON.parse(actualizarAvisosTrasCorreccion(antes,antes,{revisarImportes:true})),[nota]);
+ const nuevo=actualizarAvisosTrasCorreccion(antes,{...antes,total:114},{revisarImportes:true});
+ assert.match(JSON.parse(nuevo)[0],/total dice 114[.]00/);
+ assert.equal(JSON.parse(nuevo)[1],nota);
 });

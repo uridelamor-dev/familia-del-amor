@@ -4,6 +4,7 @@ import {validarFormato} from './memoria-formato.js';
 import { crearRecuperacionValidacion } from './recuperar-validacion.js';
 import { nombreRecepcionArchivo } from './archivo-drive.js';
 import { datosRevision, controlesLectura } from './validacion-lectura.js';
+import { conLecturasComprobadas } from './revision-confirmaciones.js';
 import { ADJUNTOS_DECORATIVOS_VERIFICADOS } from './adjuntos-verificados.js';
 import { diagnosticarRecepcion } from './error-recepcion.js';
 import { conPlazoFactura } from "./red.js";
@@ -151,7 +152,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     const mismaAprobacion = fila => {
       const previa = fila?.resultado?.aprobacion || fila?.resultado?.revisionPrevia?.aprobacion;
       return previa?.autor === autor && previa
-        && isDeepStrictEqual(previa.despues, datosRevision(previa.antes, cambios))
+        && isDeepStrictEqual(previa.despues, conLecturasComprobadas(datosRevision(previa.antes, cambios),previa.confirmaciones))
         && isDeepStrictEqual(previa.formato, formatoConfirmado)
         && (previa.reparto??null)===(reparto??null)
         && isDeepStrictEqual(previa.imputacion??null,imputacion??null)
@@ -168,7 +169,8 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     if (f.resultado?.avisos?.some(a => a.codigo === 'varias_facturas')) {
       throw new Error('Separa las facturas del original antes de confirmar.');
     }
-    const datos = datosRevision(f.resultado?.datos, cambios);
+    const confirmaciones=f.resultado?.borrador?.confirmaciones;
+    const datos = conLecturasComprobadas(datosRevision(f.resultado?.datos, cambios),confirmaciones);
     if(reparto!=null && (reparto!=='empresa' || datos.nif_receptor!=='B70799135' || !local))
       throw new Error('Selecciona el local de archivo para el gasto común de la SLU.');
     const avisos=await validarRevision(datos);
@@ -179,7 +181,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     if(falsoAviso && ((local !== undefined && local !== f.local) || Object.keys(cambios).some(k=>JSON.stringify(datos[k]??null)!==JSON.stringify(f.resultado?.datos?.[k]??null))))throw new Error('Si has corregido datos no se puede marcar la lectura original como falso aviso.');
     const destino = local ?? f.local;
     const movimiento = destino !== f.local ? { localAnterior:f.local, localConfirmado:destino } : {};
-    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,...movimiento,reparto,imputacion,recordarTitular,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
+    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,...movimiento,reparto,imputacion,recordarTitular,confirmaciones,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
     // La lectura deja la fila en revisión. Encolar no necesita el candado de OCR.
     // La versión de fila evita pisar una unión, un descarte u otra revisión simultánea.
     const guardada = await db.run(

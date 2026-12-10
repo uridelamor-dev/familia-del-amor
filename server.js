@@ -17,8 +17,8 @@ import { CATALOGO_PRECIOS_SCHEMA, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./sr
 import { INVENTARIO_MENSUAL_SCHEMA, resumenInventario, conteoValido, compararVentasInventario } from "./src/modules/inventario/mensual.js";
 import { unidadComparable } from "./src/modules/facturas/precio-referencia.js";
 import { datosRevision } from './src/modules/facturas/validacion-lectura.js';
+import { guardarCorreccionRecepcion, verCorreccionRecepcion } from './src/modules/facturas/revision-confirmaciones.js';
 import {CALIDAD_LECTURA_SCHEMA,registrarCalidadLectura} from './src/modules/facturas/calidad-lectura.js';
-import {clasificarRevision} from './src/modules/facturas/motivos-revision.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
 import { horasDisponibles, horarioConfirmado, LOCALES_RESERVA, cierreNavidad, avisoCierreNavidad } from './src/modules/reservas/disponibilidad.js';
 import { AVISO_ANTELACION_RESERVA } from './src/modules/reservas/habilidad-sara.js';
@@ -67,7 +67,7 @@ import {crearDecisionesHistorico,cabeceraHistorica} from './src/modules/facturas
 import { REPASO_HISTORICO_SCHEMA, crearRepasoHistorico } from './src/modules/facturas/repaso-historico.js';
 import {AUDITORIA_COMPLETA_SCHEMA,cargarDistintivos,registrarAuditoriaCompleta} from './src/modules/facturas/auditoria-completa.js';
 import { TANDAS_SCHEMA, TANDAS_RESULTADO_SCHEMA, avisoReenvioFactura, citarOriginalFactura, crearTandas } from './src/modules/facturas/tandas-whatsapp.js';
-import { leerDocumentoVerificado, driveDescargar } from './facturas.js';
+import { leerDocumentoVerificado, driveDescargar, extraerDatosDocumento } from './facturas.js';
 import {crearAvisosSolicitudes} from './src/modules/tienda/solicitudes.js';
 import {crearMensuales,desplazarMes} from './src/modules/informes/mensuales.js';
 import {leerMesVentas} from './src/modules/informes/ventas-mensuales.js';
@@ -3452,7 +3452,7 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
   try {
     const soloPanel=req.body?.soloPanel===true;
     if(soloPanel&&req.user.rol!=='direccion')return res.status(403).json({error:'Solo Dirección puede guardar sin sincronizar.'});
-    const antes = await dbGet(`SELECT f.* FROM facturas f WHERE id = ? ${soloPanel?'AND NOT '+RESERVADA_CONCILIACION:''}`, [req.params.id]);
+    const antes = await dbGet(`SELECT f.* FROM facturas f WHERE id = ? AND id NOT IN(3147,3025) AND NOT ${RESERVADA_CONCILIACION}`, [req.params.id]);
     if(soloPanel&&!antes)return res.status(404).json({error:'Compra no disponible para esta revisión.'});
     const allowed = ["proveedor", "nif", "concepto", "fecha", "numero_factura", "tipo", "base_imponible", "porcentaje_iva", "cuota_iva", "total", "recargo_equivalencia", "retencion", "otros_cargos", "local", "empresa", "periodo_facturado", "vencimiento", "lineas_iva_incluido", "cargos_base"];
     if(req.body.lineas_iva_incluido !== undefined && (typeof req.body.lineas_iva_incluido !== 'boolean' || req.body.confirmar_iva_lineas !== true))
@@ -3557,7 +3557,9 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
       if(req.body.nif!==undefined && String(req.body.nif??'').replace(/[\s.\-/]/g,'').toUpperCase()!==String(antes.nif??'').replace(/[\s.\-/]/g,'').toUpperCase())
         await recordarProveedorRevision((sql,p)=>client.query(sql,p),{...antes,...req.body},req.user.username||req.user.nombre);
       const datosActuales=(await client.query('SELECT * FROM facturas WHERE id=$1',[req.params.id])).rows[0];
-      const avisosVigentes=actualizarAvisosTrasCorreccion(antes,datosActuales);
+      const avisosVigentes=actualizarAvisosTrasCorreccion(antes,datosActuales,{
+        localRevisado:!!req.body.local, revisarImportes:ivaEditado || ['base_imponible','cuota_iva','total'].some(k=>Object.hasOwn(req.body,k))
+      });
       if(avisosVigentes!==antes.revisar)await run('UPDATE facturas SET revisar=? WHERE id=?',[avisosVigentes,datosActuales.id]);
       if(req.body.confirmar_avisos===true){
         const actual=(await client.query('SELECT * FROM facturas WHERE id=$1',[req.params.id])).rows[0];
@@ -4137,10 +4139,10 @@ app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]),
       ORDER BY id DESC LIMIT 20`, params);
     const data=filas.slice(0,50).map(({resultado,mime,...f})=>{
       const nifProvisional=!!resultado?.nifProvisional;
-      const datos=(nifProvisional && resultado?.borrador?.datos) || resultado?.datos;
+      const {datos,revision,localConfirmado}=verCorreccionRecepcion({...f,resultado});
       const visible={...resultado,datos};
-      return {...f,proveedor:datos?.proveedor,aprobada:!!resultado?.aprobacion,nifProvisional,
-        revision:clasificarRevision({...f,resultado:visible}),nombre:nombreRecepcion({...f,mime,resultado:visible})};
+      return {...f,local:localConfirmado ? datos.local : f.local,proveedor:datos.proveedor,aprobada:!!resultado?.aprobacion,
+        nifProvisional,revision,nombre:nombreRecepcion({...f,mime,resultado:visible})};
     });
     const cartas=verEspera||verNif?[]:await dbAll(`SELECT id,local,nombre,resultado->'resolucion'->>'compraId' AS compra_id
      FROM facturas_recepciones WHERE resultado->'resolucion'->>'accion'='carta_pago' AND id NOT IN (3147,3025) ${filtro}
@@ -4320,28 +4322,62 @@ app.post('/api/facturas/recepciones/:id/separar-pdf',requireAuth(['direccion','c
 });
 app.post("/api/facturas/recepciones/:id/borrador", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
+    if (['3147','3025'].includes(String(req.params.id))) return res.status(409).json({ok:false,error:'Recepción reservada.'});
     const f=await dbGet("SELECT local,estado,resultado,xmin::text AS version FROM facturas_recepciones WHERE id=?", [req.params.id]);
     if(!f || !puedeAccederLocal(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
     if(!['revision','paginas'].includes(f.estado)) return res.status(409).json({ok:false,error:'El documento ya no está pendiente de revisión.'});
     const cambios=req.body?.datos;
     if(!cambios || typeof cambios!=='object' || Array.isArray(cambios)) return res.status(400).json({ok:false,error:'Datos del borrador no válidos.'});
-    let datos;
+    let borrador;
     try {
-      const local=localRevisionRecepcion(req);
-      datos=datosRevision(f.resultado?.datos,cambios);
-      if(local !== undefined) datos.local = local;
-    }
-    catch(e) { return res.status(400).json({ok:false,error:e.message}); }
-    const borrador=JSON.stringify({
-      datos, autor:String(req.user.id || req.user.username || req.user.rol), fecha:new Date().toISOString()
-    });
+      borrador=guardarCorreccionRecepcion(f.resultado,cambios,{
+        local:localRevisionRecepcion(req), campos:req.body.confirmarCampos,
+        autor:String(req.user.id || req.user.username || req.user.rol), fecha:new Date().toISOString()
+      });
+      const nif=borrador.datos.nif_proveedor;
+      if (Object.hasOwn(cambios,'nif_proveedor') && nif && (nif!==(f.resultado?.borrador?.datos || f.resultado?.datos)?.nif_proveedor
+        || req.body.confirmarCampos?.includes('nif_proveedor'))
+        && esNifPropio(nif,await dbAll('SELECT cif FROM facturas_locales'))) {
+        throw new Error('Ese NIF corresponde a uno de nuestros titulares. Comprueba el NIF del emisor en el original.');
+      }
+    } catch(e) { return res.status(400).json({ok:false,error:e.message}); }
     const actualizado=await dbRun(`UPDATE facturas_recepciones
       SET resultado=jsonb_set(COALESCE(resultado,'{}'::jsonb),'{borrador}',?::jsonb),actualizado=NOW()
-      WHERE id=? AND estado IN ('revision','paginas') AND xmin::text=? RETURNING id`,[borrador,req.params.id,f.version]);
+      WHERE id=? AND estado IN ('revision','paginas') AND xmin::text=? RETURNING id,resultado`,[JSON.stringify(borrador),req.params.id,f.version]);
     if(!actualizado?.id) return res.status(409).json({ok:false,error:'El documento cambió mientras guardabas. Vuelve a abrirlo.'});
-    res.json({ok:true});
+    res.json({ok:true,id:actualizado.id,...verCorreccionRecepcion({...f,resultado:actualizado.resultado})});
   } catch(e) {next(e);}
 });
+async function propuestaDetalleCompra(buffer,mime,leer=extraerDatosDocumento) {
+  let imagen={buffer,mime};
+  if (/^image\/(?:png|jpeg|webp)$/i.test(mime)) {
+    try {
+      const sharp=(await import('sharp')).default;
+      imagen={buffer:await sharp(buffer).rotate().greyscale().normalise().png().toBuffer(),mime:'image/png'};
+    } catch { /* Conservar la imagen original si falla la mejora de contraste. */ }
+  }
+  const d=await leer(imagen.buffer,imagen.mime,{revision:true,camposRevision:['lineas']});
+  if (!Array.isArray(d.lineas)) return [];
+  const campos=['descripcion','cantidad','bultos','unidad','precio_unitario','importe',
+    'importe_neto','descuento_pct','descuento_euros','formato_literal'];
+  return d.lineas.filter(l=>typeof l?.descripcion==='string' && l.descripcion.trim())
+    .slice(0,200).map(l=>Object.fromEntries(campos.map(k=>[k,l[k] ?? null])));
+}
+
+app.post("/api/facturas/recepciones/:id/detalle/propuesta", requireAuth(["direccion","contabilidad"]), async (req,res,next)=>{
+  try {
+    const id=req.params.id;
+    if (['3147','3025'].includes(String(id))) return res.status(409).json({ok:false,error:'Recepción reservada.'});
+    const f=await dbGet("SELECT local,estado,mime,original,resultado->'avisos' AS avisos FROM facturas_recepciones WHERE id=?",[id]);
+    if (!f || !puedeAccederLocal(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento.'});
+    if (f.estado!=='revision' || !f.original || f.avisos?.some(a=>['varias_facturas','paginas_ausentes'].includes(a.codigo))) {
+      return res.status(409).json({ok:false,error:'Necesitas el original completo de un solo documento en revisión.'});
+    }
+    const lineas=await propuestaDetalleCompra(f.original,f.mime);
+    res.json({ok:true,lineas});
+  } catch(error) { next(error); }
+});
+
 app.post("/api/facturas/recepciones/:id/nif-provisional", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
     const id = req.params.id;
@@ -4411,19 +4447,20 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
       const ajuste=completarIva(f.resultado.datos);
       if(ajuste) {
         f.resultado.ajustes=[...(f.resultado.ajustes || []),ajuste];
-        f.resultado.avisos=(f.resultado.avisos || []).filter(a=>(a.campo || a.clave)!=='porcentaje_iva');
+        f.resultado.avisos=(f.resultado.avisos || []).filter(a=>(a.campo || a.clave)!=='porcentaje_iva' || /^Las dos lecturas no coinciden/.test(a.texto));
       }
     }
-    const revision = clasificarRevision({...f, resultado: {...f.resultado,
-      datos: f.resultado?.borrador?.datos || f.resultado?.datos}});
+    const {revision,avisos,lecturas,localConfirmado} = verCorreccionRecepcion(f);
     const acceso=localesAccesibles(req);
     const propuesta=proponerLocalCompra(f.resultado?.borrador?.datos || f.resultado?.datos,await leerReglasLocal(dbGet));
     const locales=propuesta ? propuesta.locales.filter(l=>acceso.includes(l)) : acceso;
+    const localBorrador=f.resultado?.borrador?.local;
+    if(localConfirmado && acceso.includes(localBorrador) && !locales.includes(localBorrador))locales.push(localBorrador);
     const localPropuesto=propuesta && locales.includes(propuesta.local) ? {local:propuesta.local,motivo:propuesta.motivo} : null;
     const datos=f.resultado?.borrador?.datos || f.resultado?.datos || {};
     const ficha=datos.proveedor?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]):null;
-    const tipoPropuesto=f.resultado?.borrador ? datos.tipo : tipoPorTitulo(datos);
-    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,revision,nombre:nombreRecepcion(f),locales,localPropuesto,tipoPropuesto,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
+    const tipoPropuesto=datos.tipo!==f.resultado?.datos?.tipo ? datos.tipo : tipoPorTitulo(datos);
+    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,avisos,lecturas,localConfirmado,revision,nombre:nombreRecepcion(f),locales,localPropuesto,tipoPropuesto,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
   } catch(e) {next(e);}
 });
 app.post("/api/facturas/recepciones/:id/pedir-foto", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
@@ -9226,6 +9263,18 @@ app.post("/api/facturas/repaso/lineas", requireAuth(["direccion", "contabilidad"
 });
 
 // El detalle de una factura concreta, para poder mirarlo cuando algo no cuadra.
+app.post("/api/facturas/:id/detalle/propuesta", requireAuth(["direccion","contabilidad"]), async (req,res,next)=>{
+  try {
+    const f=await dbGet(`SELECT f.local,f.drive_url FROM facturas f
+      WHERE f.id=? AND f.id NOT IN (3147,3025) AND NOT ${RESERVADA_CONCILIACION}`,[req.params.id]);
+    if (!f || !puedeAccederFactura(req,f.local)) return res.status(403).json({ok:false,error:'El documento no está disponible.'});
+    const archivo=idDeDriveUrl(f.drive_url);
+    if (!archivo) return res.status(409).json({ok:false,error:'No hay un original enlazado para volver a leer.'});
+    const {buffer,mimeType}=await driveDescargar(await getDriveAccessToken(),archivo);
+    res.json({ok:true,lineas:await propuestaDetalleCompra(buffer,mimeType)});
+  } catch(error) { next(error); }
+});
+
 app.get("/api/facturas/:id/lineas", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const f = await dbGet('SELECT * FROM facturas WHERE id = ?', [Number(req.params.id)]);

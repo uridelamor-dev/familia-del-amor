@@ -6,7 +6,7 @@ import { conEsquema, disponible, motivoSalto } from '../helpers/pgtmp.js';
 import { RECEPCION_SCHEMA, crearRecepcion } from '../../src/modules/facturas/recepcion.js';
 import { datosRevision } from '../../src/modules/facturas/validacion-lectura.js';
 import { PAGINAS_SCHEMA, PAGINAS_ELEGIBLES_SQL } from '../../src/modules/facturas/paginas.js';
-import { clasificarRevision } from '../../src/modules/facturas/motivos-revision.js';
+import { guardarCorreccionRecepcion, verCorreccionRecepcion } from '../../src/modules/facturas/revision-confirmaciones.js';
 import { sospecharDuplicado } from '../../facturas.js';
 import { repasarLote } from '../../src/modules/facturas/repaso.js';
 import { NUMERO_VERIFICADO_SQL, CUENTA_EN_TOTALES } from '../../src/modules/facturas/duplicados.js';
@@ -18,8 +18,8 @@ test('P0: borrador, descarte y enlace de duplicado preservan originales e import
  const db=await conEsquema();
  try{
   await db.raw(RECEPCION_SCHEMA);
-  await db.raw('CREATE TABLE facturas (id bigint PRIMARY KEY,local text,total numeric)');
-  await db.run('INSERT INTO facturas VALUES (42,?,53.18),(43,?,42.00)',['Lloret','Girona']);
+  await db.raw('CREATE TABLE facturas (id bigint PRIMARY KEY,local text,total numeric,tipo text DEFAULT \'factura\')');
+  await db.run('INSERT INTO facturas(id,local,total) VALUES (42,?,53.18),(43,?,42.00)',['Lloret','Girona']);
   const foto=Buffer.from('original de prueba');
   const datos={tipo:'albaran',proveedor:'Bon Pa',nif_proveedor:'B63190037',fecha:'2026-11-27',
    numero_factura:'2020019549',base_imponible:77.70,porcentaje_iva:4,cuota_iva:3.11,total:80.81};
@@ -30,8 +30,8 @@ test('P0: borrador, descarte y enlace de duplicado preservan originales e import
   const routes=new Map();
   const script=source.slice(source.indexOf('function localRevisionRecepcion('),
    source.indexOf('app.post("/api/facturas/recepciones/:id/espera"'));
-  vm.runInNewContext(script,{app:{post:(path,_auth,handler)=>routes.set(path.split('/').at(-1),handler)},
-   requireAuth:()=>null,localesAccesibles:()=>['Lloret','Girona'],dbGet:db.get,dbRun:db.run,datosRevision,puedeAccederLocal:(_req,local)=>local==='Lloret'});
+  vm.runInNewContext(script,{app:{get(){},put(){},post:(path,_auth,handler)=>routes.set(path.split('/').at(-1),handler)},
+   requireAuth:()=>null,localesAccesibles:()=>['Lloret','Girona'],dbGet:db.get,dbRun:db.run,datosRevision,guardarCorreccionRecepcion,verCorreccionRecepcion,puedeAccederLocal:(_req,local)=>local==='Lloret'});
   const post=async (path,id,body)=>{
    const res={code:200,status(n){this.code=n;return this;},json(payload){this.payload=payload;}};
    await routes.get(path)({params:{id},body,user:{id:'contabilidad'}},res,e=>{throw e;});
@@ -81,6 +81,77 @@ test('P0: borrador, descarte y enlace de duplicado preservan originales e import
   }
   assert.equal(Number((await db.get('SELECT SUM(total) AS total FROM facturas')).total),95.18);
   assert.equal(await post('borrador',2319,{datos:cambios}),409);
+ }finally{await db.fin();}
+});
+
+test('Contabilidad conserva local e importes por separado y resuelve solo la lectura elegida',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try{
+  await db.raw(RECEPCION_SCHEMA);
+  await db.raw("CREATE TABLE facturas_locales(cif TEXT); INSERT INTO facturas_locales VALUES ('B70799135')");
+  const datos={tipo:'factura',proveedor:'Proveedor de prueba',nif_proveedor:'B63190037',
+   local:'Lloret',numero_factura:'AB-10',fecha:'2026-12-01',base_imponible:100,cuota_iva:14,total:112,
+   campos_dudosos:['numero_factura','fecha']};
+  const segunda={...datos,numero_factura:'AB-11',fecha:'2026-12-02'};
+  const avisos=[
+   {campo:'local',texto:'Las lecturas difieren en el local que indica la dirección de entrega.'},
+   {campo:'numero_factura',texto:'Las dos lecturas no coinciden en numero factura.'},
+   {campo:'fecha',texto:'Las dos lecturas no coinciden en fecha.'},
+   {campo:'imagen',codigo:'paginas_ausentes',texto:'Faltan páginas.'}
+  ];
+  await db.run(`INSERT INTO facturas_recepciones(id,clave,hash,local,canal,nombre,mime,original,estado,resultado)
+    VALUES (1,'c','h','Lloret','Email','original.pdf','application/pdf',?,'revision',?::jsonb)`,
+    [Buffer.from('original de prueba'),JSON.stringify({datos,segunda,avisos})]);
+  let handler;
+  const inicio=source.indexOf('app.post("/api/facturas/recepciones/:id/borrador"');
+  vm.runInNewContext(source.slice(inicio,source.indexOf('\n});',inicio)+4),{
+   app:{post:(_p,_a,h)=>handler=h},requireAuth:()=>null,dbGet:db.get,dbRun:db.run,dbAll:db.all,
+   puedeAccederLocal:(_r,l)=>l==='Lloret',guardarCorreccionRecepcion,verCorreccionRecepcion,
+   localRevisionRecepcion:r=>{if(r.body.local==='Ajeno')throw Error('Sin permiso');return r.body.local;},
+   esNifPropio:(n,titulares)=>titulares.some(t=>t.cif===n)
+  });
+  const guardar=async(body,id=1)=>{
+   const res={code:200,status(code){this.code=code;return this;},json(out){this.out=out;}};
+   await handler({body,params:{id},user:{rol:'contabilidad'}},res,error=>{throw error;});
+   return res;
+  };
+  assert.equal((await guardar({datos:{},local:'Ajeno'})).code,400);
+  assert.equal((await guardar({datos:{},local:'Girona'},3147)).code,409);
+  assert.equal((await guardar({datos:{nif_proveedor:'B70799135'}})).code,400);
+  const proveedor=await guardar({datos:{proveedor:'Bon Pa 2003, S.L.',nif_proveedor:'B63190037'}});
+  assert.equal(proveedor.out.datos.proveedor,'Bon Pa 2003, S.L.');
+  const guardado=await db.get('SELECT resultado FROM facturas_recepciones WHERE id=1');
+  assert.equal(guardado.resultado.borrador.datos.proveedor,'Bon Pa 2003, S.L.');
+  assert.equal(guardado.resultado.datos.proveedor,'Proveedor de prueba');
+  assert.equal((await guardar({datos:{total:'114,00'}})).code,400);
+  assert.equal((await guardar({datos:{total:114}})).out.datos.total,114);
+  assert.equal((await guardar({datos:{},local:'Girona'})).out.datos.local,'Girona');
+  const local=(await guardar({datos:{},local:'Lloret'})).out;
+  assert.equal(local.localConfirmado,true);
+  assert.equal(local.datos.total,114);
+  assert.ok(!local.avisos.some(a=>a.campo==='local'));
+  const elegido=(await guardar({datos:{numero_factura:'AB-11'},confirmarCampos:['numero_factura']})).out;
+  assert.deepEqual(elegido.avisos.map(a=>a.campo),['fecha','imagen']);
+  assert.equal(elegido.lecturas.find(l=>l.campo==='numero_factura').primera,'AB-10');
+  assert.equal(elegido.lecturas.find(l=>l.campo==='numero_factura').segunda,'AB-11');
+  assert.equal(elegido.datos.numero_factura,'AB-11');
+  const manual=(await guardar({datos:{numero_factura:'AB-12'},confirmarCampos:['numero_factura']})).out;
+  assert.equal(manual.datos.numero_factura,'AB-12');
+  assert.ok(manual.lecturas.find(l=>l.campo==='numero_factura').confirmada);
+  const fila=await db.get('SELECT * FROM facturas_recepciones WHERE id=1');
+  assert.equal(fila.estado,'revision');
+  assert.equal(fila.resultado.datos.numero_factura,'AB-10');
+  assert.equal(fila.resultado.segunda.numero_factura,'AB-11');
+  assert.deepEqual(fila.original,Buffer.from('original de prueba'));
+  const mismo=(await guardar({datos:{numero_factura:'AB-10'},confirmarCampos:['numero_factura']})).out;
+  assert.equal(mismo.datos.numero_factura,'AB-10');
+  const cola=crearRecepcion({db,lock:async()=>assert.fail('El lector está ocupado'),procesar:async()=>{},
+   validarRevision:d=>{assert.deepEqual(d.campos_dudosos,['fecha']);return [];}});
+  const decisiones={autor:'contabilidad',confirmado:true};
+  await cola.aprobar(1,{numero_factura:'AB-10',total:114},decisiones);
+  await cola.aprobar(1,{numero_factura:'AB-10',total:114},decisiones);
+  assert.equal((await db.get('SELECT estado FROM facturas_recepciones WHERE id=1')).estado,'pendiente');
  }finally{await db.fin();}
 });
 
@@ -145,7 +216,7 @@ test('la cola de revisión cuenta solo recepciones que requieren una acción', a
       app: { get: (_ruta, _auth, f) => { listar = f; } }, requireAuth: () => null,
       filtroRevision: () => ({ sql: '', params: [] }), localesScope: () => [],
       dbGet: db.get, dbAll: db.all, PAGINAS_ELEGIBLES_SQL,
-      clasificarRevision, nombreRecepcion: f => f.nombre,
+      verCorreccionRecepcion, nombreRecepcion: f => f.nombre,
     });
     async function consultar(query) {
       let resultado;

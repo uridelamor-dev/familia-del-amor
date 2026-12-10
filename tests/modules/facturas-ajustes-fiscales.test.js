@@ -40,7 +40,7 @@ test('libro anual exporta recargo separado una vez sin mover columnas existentes
 test('modal acepta total con recargo y mantiene visible un descuadre real',()=>{
  const code=readFileSync(new URL('../../public/panel/app.js',import.meta.url),'utf8');
  const ctx=vm.createContext({facRevisarTxt:()=>[]});
- vm.runInContext(code.slice(code.indexOf('function facCamposRevision('),code.indexOf('function facMarcarRevision(')),ctx);
+ vm.runInContext(code.slice(code.indexOf('function facDecimalRevision('),code.indexOf('function facDesgloseRevision(')) + code.slice(code.indexOf('function facCamposRevision('),code.indexOf('function facMarcarRevision(')),ctx);
  assert.equal(ctx.facCamposRevision({...f,proveedor:'Joric',nif:'B55291504',numero_factura:'2606074',porcentaje_iva:10},true).total,undefined);
  assert.ok(ctx.facCamposRevision({...f,total:170},true).total.length);
 });
