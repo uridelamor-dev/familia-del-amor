@@ -1,3 +1,5 @@
+import {AMBITO_EVENTOS,reconocerEmpresaEventos,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
+import {claveProveedor} from './categorias.js';
 import {normNif} from './emisor.js';
 import {leerReglasLocal, TITULARES_LOCALES} from './reglas-local-compra.js';
 import {conciliarDocumentos} from './conciliar-decision.js';
@@ -33,9 +35,20 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   return pendiente('lectura',aviso.texto);
  }
  const nif=normNif(datos.nif_proveedor);
- const [maestro,reglas,reglasEntrega,historial]=nif?await Promise.all([
-  db.get(`SELECT 1 FROM facturas_proveedor_alias WHERE ${cifSql('nif')}=?
-    UNION ALL SELECT 1 FROM facturas_proveedor_fichas WHERE ${cifSql("datos->>'nif'")}=? LIMIT 1`,[nif,nif]),
+ const [ficha,eventosConfirmada]=await Promise.all([
+  db.get('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]),
+  db.get("SELECT to_regclass('compras_otras_empresas') AS tabla").then(t=>t?.tabla
+   ?db.get("SELECT nif FROM compras_otras_empresas WHERE clave='viva-la-pepa'"):null),
+ ]);
+ const eventos=reconocerEmpresaEventos(datos,segunda,eventosConfirmada);
+ const imputacion=reglaImputacion({ficha:ficha?.datos,nif,titular:normNif(datos.nif_receptor)});
+ const contrasteEmisor=segunda.evidencia_emisor?.nif_literal || segunda.nif_proveedor;
+ const sinNifAcreditado=!nif&&!normNif(contrasteEmisor)
+  &&primera.evidencia_emisor?.nif_literal===null&&segunda.evidencia_emisor?.nif_literal===null
+  &&primera.calidad_imagen==='legible'&&segunda.calidad_imagen==='legible';
+ const [maestro,reglas,reglasEntrega,historial]=await Promise.all([
+  nif?db.get(`SELECT 1 FROM facturas_proveedor_alias WHERE ${cifSql('nif')}=?
+    UNION ALL SELECT 1 FROM facturas_proveedor_fichas WHERE ${cifSql("datos->>'nif'")}=? LIMIT 1`,[nif,nif]):null,
   db.get("SELECT to_regclass('compras_reglas_aprendidas') AS tabla").then(r=>r?.tabla
    ?db.all('SELECT id,datos FROM compras_reglas_aprendidas WHERE nif=? AND retirado IS NULL ORDER BY id',[nif]):[]),
   leerReglasLocal(db.get),
@@ -43,32 +56,48 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
     COALESCE(r.resultado->'datos'->>'nif_receptor',l.cif) AS receptor,r.resultado->'datos'->>'codigo_cliente' AS codigo
     FROM facturas f LEFT JOIN facturas_locales l ON l.local=f.local
     LEFT JOIN LATERAL(SELECT resultado FROM facturas_recepciones WHERE resultado->>'facturaId'=f.id::text ORDER BY id DESC LIMIT 1) r ON TRUE
-    WHERE ${cifSql('f.nif')}=? AND COALESCE(f.dup_estado,'') NOT IN ('duplicado','duda')
-    ORDER BY f.id DESC`,[nif])
- ]):[null,[],undefined,[]];
+    WHERE (${cifSql('f.nif')}=? AND ?<>'' OR ${cifSql('f.nif')}='' AND LOWER(TRIM(f.proveedor))=LOWER(TRIM(?)))
+    AND COALESCE(f.dup_estado,'') NOT IN ('duplicado','duda')
+    ORDER BY f.id DESC`,[nif,nif,datos.proveedor||''])
+ ]);
  const memoria=reglas.map(({id,datos})=>({...datos,id}));
  const fiables=historial.filter(h=>!h.reservada&&!protegida(h.id));
  const tipo=tipoPorTitulo(datos);
- const plan=decidirAutoRegistro({...f,datos,segunda,avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
+ const altaProveedor=Boolean((!maestro&&nif&&nif===normNif(contrasteEmisor)&&
+   normNif(primera.evidencia_emisor?.nif_literal)===nif&&normNif(segunda.evidencia_emisor?.nif_literal)===nif)
+   ||sinNifAcreditado);
+ const plan=decidirAutoRegistro({...f,datos,segunda:{...segunda,nif_proveedor:contrasteEmisor},avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
   creado:diaMadrid(f.creado)},{
-   hoy:diaMadrid(ahora),maestro:!!maestro,reglasEntrega,reglas:memoria,historial:fiables,duplicados:historial.filter(h=>!protegida(h.id)),
+   hoy:diaMadrid(ahora),maestro:!!maestro,altaProveedor,sinNifAcreditado,eventos,nifEventos:eventosConfirmada?.nif,imputacion,reglasEntrega,reglas:memoria,historial:fiables,duplicados:historial.filter(h=>!protegida(h.id)),
    patrones:[...fiables.filter(h=>h.tipo===tipo).map(h=>patronNumero(h.numero_factura)),...memoria.filter(r=>r.tipo===tipo).map(r=>r.patron)]
  });
  if(plan.accion!=='registrar')return plan;
  const avisos=(r.avisos||[]).filter(a=>{
   const campo=a.campo||a.clave;
-  if(campo==='fecha'||campo==='local')return false;
+  if(campo==='fecha'||campo==='local'||campo==='numero_factura')return false;
+  if(campo==='nif_proveedor'&&(maestro||altaProveedor))return false;
+  if((campo==='nif_receptor'||campo==='empresa')&&eventos)return false;
   return campo!=='tipo'||tipoPorTitulo(datos)===datos.tipo;
  });
  if(avisos.length)return {...pendiente('lectura',avisos[0].texto),campo:avisos[0].campo||avisos[0].clave};
+ if(plan.comun){
+  const resuelto=await planRepartoCompra(db,{d:plan.datos,regla:imputacion});
+  if(!resuelto)return pendiente('reparto');
+  plan.imputacion=resuelto;
+  plan.motivo+=' · reparto '+(resuelto.criterio==='ventas'?'por ventas de '+resuelto.mes:'a partes iguales');
+ }
+ if(plan.eventos)return plan;
  const referencias=referenciasAlbaranValidas(plan.datos.referencias_albaranes);
  if(plan.datos.tipo==='factura'&&(referencias.length||fechasAlbaranesImpresas(plan.datos).length)) {
   const cuenta=await db.get('SELECT empresa FROM facturas_locales WHERE local=?',[plan.local]);
   if(!cuenta)return pendiente('local','El local de entrega no tiene titular dado de alta');
   const albaranes=await db.all(`SELECT f.*,${reservadaFactura} AS reservada FROM facturas f WHERE f.local=? AND f.empresa=? AND f.tipo='albaran' AND ${cifSql('f.nif')}=?`,[plan.local,cuenta.empresa,nif]);
-  const uniones=planAlbaranesAuto({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)));
+  const uniones=planAlbaranesAuto({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)),new Set(),{admitirFaltantes:true});
   if(uniones?.accion==='revisar')return uniones;
-  if(uniones)plan.albaranes=uniones;
+  if(uniones){
+   plan.albaranes=uniones;
+   if(uniones.faltantes?.length)plan.motivo+=' · quedan '+uniones.faltantes.length+' albaranes por llegar';
+  }
  }
  return plan;
 }
@@ -113,13 +142,17 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
   try{await fn(req,res);}catch(e){if(e.status)return res.status(e.status).json({error:e.message});next(e);}
  };
  const revisar=(tx,req,bloquear=false)=>planPendientesAuto(tx,{...opciones,locales:scope(req),bloquear});
- const resumir=filas=>Object.fromEntries(['registrar','duplicado','descartar','reintentar','revisar'].map(accion=>[accion,filas.filter(f=>f.accion===accion).length]));
+ const resumir=filas=>({
+  ...Object.fromEntries(['registrar','duplicado','descartar','reintentar','provisional','revisar'].map(accion=>[accion,filas.filter(f=>f.accion===accion).length])),
+  repartir:filas.filter(f=>f.accion==='registrar'&&f.imputacion).length,
+  eventos:filas.filter(f=>f.accion==='registrar'&&f.eventos).length,
+ });
  app.get(ruta+'/vista-previa',auth,wrap(async(req,res)=>{
   const filas=await revisar(db,req);
   res.setHeader('Cache-Control','private, no-store');
   res.json({ok:true,huella:firmaPrevista(filas),resumen:resumir(filas),
    enlaces:filas.filter(f=>f.accion==='registrar').reduce((n,f)=>n+(f.albaranes?.ids.length||0),0),
-   data:filas.map(({id,nombre,accion,motivo,local,compraId,albaranes})=>({id,nombre,accion,motivo,local,compraId,albaranes}))});
+   data:filas.map(({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos})=>({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos}))});
  }));
  app.post(ruta+'/aplicar',auth,wrap(async(req,res)=>{
   const resultado=await conBloqueo(()=>transaccion(async tx=>{
@@ -133,12 +166,12 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
      continue;
     }
     const auto={accion:f.accion,codigo:f.codigo,motivo:f.motivo,autor:actor(req),fecha:new Date().toISOString(),
-     compraId:f.compraId,local:f.local,albaranes:f.albaranes,recepcionOriginal:f.recepcionOriginal};
+     compraId:f.compraId,local:f.local,albaranes:f.albaranes,imputacion:f.imputacion,eventos:f.eventos,recepcionOriginal:f.recepcionOriginal};
     const encolar=['registrar','reintentar'].includes(f.accion);
     await tx.run(`UPDATE facturas_recepciones SET estado=?,error=NULL,local=COALESCE(?,local),
       resultado=COALESCE(resultado,'{}'::jsonb)||?::jsonb,proximo=NOW(),${encolar?'intentos=0,':''} actualizado=NOW() WHERE id=?`,
-     [encolar?'pendiente':f.accion==='duplicado'?'duplicado':'descartado',f.local??null,
-      JSON.stringify({autoRegistro:auto,...(f.accion==='registrar'?{planAuto:{datos:f.datos,local:f.local}}:{})}),f.id]);
+     [encolar?'pendiente':f.accion==='duplicado'?'duplicado':f.accion==='provisional'?'provisional':'descartado',f.local??null,
+      JSON.stringify({autoRegistro:auto,...(f.accion==='registrar'?{planAuto:{datos:f.datos,local:f.local}}:f.accion==='provisional'?{datos:f.datos}:{})}),f.id]);
    }
    return resumir(filas);
   }));
@@ -156,7 +189,7 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
      count(*)::int AS total FROM facturas_recepciones WHERE estado IN('revision','paginas','error')
      AND creado>=NOW()-INTERVAL '7 days' AND id NOT IN(3147,3025) ${filtro} GROUP BY 1 ORDER BY total DESC,causa LIMIT 5`,params),
    db.all(`SELECT id,estado,resultado->'autoRegistro'->>'motivo' AS motivo,resultado->>'facturaId' AS compra
-     FROM facturas_recepciones WHERE estado IN('registrado','duplicado','descartado') AND resultado->'autoRegistro' IS NOT NULL
+     FROM facturas_recepciones WHERE estado IN('registrado','duplicado','descartado','provisional') AND resultado->'autoRegistro' IS NOT NULL
      AND id NOT IN(3147,3025) ${filtro} ORDER BY actualizado DESC LIMIT 20`,params)
   ]);
   res.json({ok:true,semanas,causas,recientes});
@@ -203,16 +236,16 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
  }));
  app.put(ruta+'/reglas/:id',auth,wrap(async(req,res)=>{
   if(scope(req).length)return res.status(403).json({error:'Editar reglas compartidas requiere acceso a todos los locales'});
-  const {local,receptor,codigo,direccion,tipo,patron,ivas}=req.body||{};
+  const {local,receptor,codigo,direccion,tipo,patron,ivas,recordarTitular}=req.body||{};
   if(!TITULARES_LOCALES[receptor]?.includes(local)||!['albaran','factura','ticket','otro','abono'].includes(tipo)
     ||typeof patron!=='string'||!patron.includes('#')||patron.length>100||!/^[A-Z# ./_:-]+$/.test(patron)
     ||!Array.isArray(ivas)||ivas.some(v=>!Number.isFinite(v)||v<0||v>100)
     ||[codigo,direccion].some(v=>typeof v!=='string'||v.length>150))return res.status(400).json({error:'Comprueba el local, el tipo, el patrón y los tipos de IVA'});
   const id=await transaccion(async tx=>{
-   const antes=await tx.run('UPDATE compras_reglas_aprendidas SET retirado=NOW() WHERE id=? AND retirado IS NULL RETURNING nif',[req.params.id]);
+   const antes=await tx.run('UPDATE compras_reglas_aprendidas SET retirado=NOW() WHERE id=? AND retirado IS NULL RETURNING nif,datos',[req.params.id]);
    if(!antes)return null;
    return tx.run('INSERT INTO compras_reglas_aprendidas(nif,datos,autor) VALUES (?,?::jsonb,?) RETURNING id',
-    [antes.nif,JSON.stringify({local,receptor,codigo,direccion,tipo,patron,ivas}),actor(req)]);
+    [antes.nif,JSON.stringify({...antes.datos,local,receptor,codigo,direccion,tipo,patron,ivas,recordarTitular:recordarTitular??antes.datos.recordarTitular}),actor(req)]);
   });
   if(!id)return res.status(409).json({error:'La regla ha cambiado'});
   res.json({ok:true,id:id.id});
@@ -225,12 +258,12 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
  }));
 }
 
-export async function guardarReglaRecepcion(db,{datos,local,autor,id}){
+export async function guardarReglaRecepcion(db,{datos,local,autor,id,recordarTitular=false,imputacion}){
  if(protegida(id))return;
  const receptor=normNif(datos.nif_receptor), nif=normNif(datos.nif_proveedor);
  if(!nif||TITULARES_LOCALES[nif]||!TITULARES_LOCALES[receptor]?.includes(local))return;
  const regla={local,receptor,tipo:datos.tipo,codigo:String(datos.codigo_cliente||''),direccion:String(datos.direccion_entrega||''),
-  patron:patronNumero(datos.numero_factura),ivas:[...new Set((datos.iva_desglose||[]).map(r=>Number(r.tipo)))],recepcionId:id};
+  patron:patronNumero(datos.numero_factura),ivas:[...new Set((datos.iva_desglose||[]).map(r=>Number(r.tipo)))],recepcionId:id,recordarTitular,imputacion};
  if(!regla.patron.includes('#'))return;
  const json=JSON.stringify(regla);
  await db.run(`INSERT INTO compras_reglas_aprendidas(nif,datos,autor)

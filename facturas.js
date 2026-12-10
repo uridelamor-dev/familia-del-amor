@@ -98,6 +98,7 @@ markdown, con esta estructura exacta
   "nif_receptor": "string",
   "local_receptor": "string",
   "fechas_albaranes": ["aaaa-mm-dd solo cuando una fecha se imprime como referencia de un albarán concreto, no un rango ni la fecha de factura"],
+  "referencia_proforma": "número literal de presupuesto o proforma que esta factura cita, o null",
   "codigo_cliente": "código de cliente del receptor, literal si está impreso, o null",
   "direccion_entrega": "dirección literal identificada expresamente como entrega, o null",
   "pedido_por": "local literal en el recuadro Pedido por o Demanat per, o null",
@@ -125,6 +126,7 @@ TIPO DE DOCUMENTO: manda el título principal literal, no las etiquetas de refer
 NÚMERO DEL DOCUMENTO: numero_factura es también el número del albarán cuando tipo="albaran". Busca «Nº albarán», «Núm. albarán» o «Número de documento» y copia la referencia completa con sus barras, guiones y ceros. Ejemplo: Nº albarán 2026/47159 → numero_factura="2026/47159". No lo confundas con número de cliente, pedido o trazabilidad. Si no se ve, devuelve null y marca numero_factura en campos_dudosos; no inventes «s/n».
 ABONOS: copia el título literal de la cabecera en titulo_documento. Un documento titulado Abono o Nota de crédito reduce la compra: representa sus bases, cuotas, totales e importes de devolución con signo negativo aunque el papel imprima magnitudes positivas. No deduzcas un abono de una mención en concepto, forma de pago o referencia. Una factura rectificativa puede aumentar o reducir: si no es explícito, marca total como dudoso. Si el archivo contiene factura y abono con números distintos, no los mezcles: marca numero_factura y total como dudosos para separarlos.
 REFERENCIAS DE ENTREGA: solo para factura, copia las menciones literales a albaranes que se facturan aquí, p. ej. «Albarà M26/048188». Incluye la etiqueta y el número completo, en todos los folios. Excluye pedidos, referencias de pago, números de factura y albaranes que no forman parte de la factura. Si no se ven, devuelve [].
+DOCUMENTOS MULTIPÁGINA: identifica la página del total final, toma de ella los importes y descarta subtotales de arrastre. No uses el acumulado de una página intermedia como total.
 DESGLOSE FISCAL: copia en iva_desglose cada base, tipo porcentual y cuota del resumen fiscal del documento, incluidos tipos cero. Si hay varios tipos, porcentaje_iva es null; base_imponible y cuota_iva son las sumas. Nunca uses un tipo medio ni deduzcas el reparto a partir del total. No mezcles recargo de equivalencia, retenciones ni otros impuestos con IVA. Copia sus importes en retencion, recargo_equivalencia y otros_cargos solo si aparecen expresamente; si no, null. Si no puedes identificar todas las bases con seguridad, devuelve iva_desglose: [].
 TOTAL DEL DOCUMENTO: lee el cuadro final de Totales, incluso si está separado del producto. El importe neto de una línea no es el total de la compra. Ejemplo Peix Ros: línea 81,00; cuadro Base 81,00, IVA 10% 8,10, Total 89,10 → base_imponible=81, cuota_iva=8.10, porcentaje_iva=10, total=89.10. No pongas IVA cero porque no aparezca junto al producto. Copia en evidencia_total la etiqueta literal, el importe_texto impreso y su ubicación; no presentes una columna Importe o Neto como Total. Si no se ve el cuadro final, deja los campos ausentes a null y marca la duda; un albarán puede estar sin valorar, pero no se inventa un total con sus líneas.
 QUIÉN EMITE Y QUIÉN RECIBE. Es el error más fácil de cometer y el más caro:
@@ -807,17 +809,17 @@ export async function repararTodosLosSheets(deps) {
  * poder ejecutarlo, un `ReferenceError` colado entre el INSERT y el detalle estuvo nueve días
  * rompiendo cada factura que entraba sin que ningún test dijera nada.
  */
-export async function procesarFactura({ buffer, mimeType, filename, local, caption, canal = "WhatsApp", getToken, dbGet, dbAll, dbRun, backupFn, leerDocumento = (buffer,mime) => leerDocumentoVerificado(buffer,mime,{dbAll}) }) {
+export async function procesarFactura({ buffer, mimeType, filename, local, caption, canal = "WhatsApp", empresaExterna, getToken, dbGet, dbAll, dbRun, backupFn, leerDocumento = (buffer,mime) => leerDocumentoVerificado(buffer,mime,{dbAll}) }) {
   // El local SIEMPRE se guarda con el nombre del establecimiento, nunca como llegue.
   // De no hacerlo acabaron conviviendo «La Tapeta - Lloret», «Lloret» y «BLANES» en la
   // misma columna, y filtrando por el nombre bueno faltaban facturas.
   {
-    const canon = canonizarLocal(local);
+    const canon = empresaExterna ? local : canonizarLocal(local);
     if (!canon) throw new Error(`«${local}» no es ningún establecimiento. Revisa a qué local está vinculado este canal de entrada.`);
     // Y si ese establecimiento es una barra de un centro, la factura es del CENTRO. La
     // Cooperativa comparte el grupo de facturas con La Tapeta; lo que entra por
     // él es gasto del centro Blanes: misma sociedad, mismo CIF, mismo libro de facturas recibidas.
-    local = localCentro(canon, "compras");
+    if (!empresaExterna) local = localCentro(canon, "compras");
   }
   // 1. Hash para detección de duplicados
   const fileHash = createHash("sha256").update(buffer).digest("hex");
@@ -844,7 +846,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     await completarNifConocido(datos, dbAll);
   }
   const avisoNif = revisarNifProveedor(datos);
-  if (avisoNif) throw new RevisionDocumento(datos, [avisoNif]);
+  if (avisoNif && !(datos._autoregistro && datos._sinNif)) throw new RevisionDocumento(datos, [avisoNif]);
   const coher = await revisarCoherenciaFactura(datos, dbAll, { hoy: hoyISOFactura(), recibida: hoyISOFactura() });
   console.log(`[Facturas] Datos extraídos para ${local}:`, JSON.stringify(datos));
 
@@ -864,8 +866,8 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   // 4. Obtener token de Drive y empresa del local
   const token = await getToken();
   const localRow = await dbGet("SELECT empresa, cif, local_contable FROM facturas_locales WHERE local = ?", [local]);
-  const empresa = localRow?.empresa || "Sin empresa asignada";
-  const localContable = localRow?.local_contable || local; // nombre unificado para Drive/Sheets
+  const empresa = empresaExterna?.nombre || localRow?.empresa || "Sin empresa asignada";
+  const localContable = empresaExterna ? "Documentos" : localRow?.local_contable || local; // nombre unificado para Drive/Sheets
 
   // 5. Estructura de carpetas: Raíz → Empresa → Local → Mes
   const cfgRaiz = await dbGet("SELECT value FROM config WHERE key = 'drive_facturas_root_id'");
@@ -921,8 +923,8 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   const ins = await dbRun(
     `INSERT INTO facturas (local, empresa, tipo, fecha, numero_factura, proveedor, nif, concepto,
       base_imponible, porcentaje_iva, cuota_iva, total, recargo_equivalencia, retencion, otros_cargos, drive_url, sheet_id, file_hash, canal,
-      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, pagado, fecha_pago, pago_medio, pago_origen, pago_nota, pago_justificante, sheet_synced, iva_desglose, iva_estado, iva_aviso, ticket_mensual_pendiente)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) RETURNING id`,
+      dup_estado, dup_de, dup_motivos, revisar, vencimiento, vencimiento_origen, fecha_pistas, periodo_facturado, periodo_origen, pago_automatico, pago_revision, referencias_albaranes, pagado, fecha_pago, pago_medio, pago_origen, pago_nota, pago_justificante, sheet_synced, iva_desglose, iva_estado, iva_aviso, ticket_mensual_pendiente, imputacion_aplicada, reparto)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?::jsonb, ?) RETURNING id`,
     [local, empresa, tipoRegistro, datos.fecha, datos.numero_factura, datos.proveedor,
      datos.nif_proveedor, datos.concepto, datos.base_imponible, datos.porcentaje_iva,
      datos.cuota_iva, datos.total, datos.recargo_equivalencia??null, datos.retencion??null, datos.otros_cargos??null, driveFile.url, sheetId, fileHash, canal,
@@ -934,7 +936,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
      /^\d{4}-(0[1-9]|1[0-2])$/.test(datos.periodo_facturado||"") ? datos.periodo_facturado : null, "documento", Number(datos.tipo==='factura' && Boolean(Number(condicion?.domiciliado))),pagoRevision, JSON.stringify(referenciasAlbaranValidas(datos.referencias_albaranes)),
      pagoDireccion?.pagado??0,pagoDireccion?.fecha_pago??null,pagoDireccion?reglaDireccion.medio:reglaLocal?.forma==='tarjeta'?'tarjeta':['recibo','banco','transferencia'].includes(reglaLocal?.forma)?'banco':null,
      pagoDireccion?.pagado?'regla_direccion_20261201':null,pagoDireccion?.nota??null,
-     pagoDireccion?.pagado?'Forma de pago en efectivo según decisión de Dirección 01/12/2026':null, ...ivaAlRegistrar({...datos,tipo:tipoRegistro}, datos.iva_desglose),Boolean(datos._autoregistro && tipoRegistro==='ticket' && normNif(datos.nif_proveedor)==='A25445131')]
+     pagoDireccion?.pagado?'Forma de pago en efectivo según decisión de Dirección 01/12/2026':null, ...ivaAlRegistrar({...datos,tipo:tipoRegistro}, datos.iva_desglose),Boolean(datos._autoregistro && tipoRegistro==='ticket' && normNif(datos.nif_proveedor)==='A25445131'),JSON.stringify(datos._imputacion??null),datos._imputacion?'empresa':null]
   );
   if (enDuda) console.warn(`[Facturas] posible duplicado de #${sospecha.contra.id}: ${resumenMotivos(sospecha.motivos)}`);
   const facturaId = ins?.id;
@@ -963,10 +965,10 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
     }
   } catch (e) { console.error("[Facturas] no se pudo guardar el detalle:", e.message); }
 
-  await reubicarEnDrive({factura:{...datos,id:facturaId,empresa,local,drive_url:driveFile.url},getToken,dbGet,dbRun,dbAll});
+  if(!empresaExterna)await reubicarEnDrive({factura:{...datos,id:facturaId,empresa,local,drive_url:driveFile.url},getToken,dbGet,dbRun,dbAll});
 
   // 9. Proyectar al Sheet (NO fatal). Si algo falla, queda sheet_synced=0 y lo recoge el reintento.
-  try {
+  if(!empresaExterna)try {
     const anual = await sincronizarAnuales({getToken,dbGet,dbAll,dbRun}, {local,fecha:datos.fecha});
     const guardada = await dbGet('SELECT sheet_id FROM facturas WHERE id = ?', [facturaId]);
     const libro = anual.libros.find(l => l.id === guardada?.sheet_id);

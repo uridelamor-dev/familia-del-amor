@@ -1,3 +1,4 @@
+import {AMBITO_EVENTOS, EMPRESA_EVENTOS, reconocerEmpresaEventos, calcularRepartoCompra, reglaImputacion} from '../../src/modules/facturas/imputacion-compras.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
@@ -83,4 +84,60 @@ test('una fecha impresa solo resuelve el vínculo si identifica un único albar�
  assert.deepEqual(planAlbaranesAuto(f,[a]).ids,[7]);
  assert.equal(planAlbaranesAuto(f,[a,{...a,id:8}]).codigo,'albaranes');
  assert.equal(planAlbaranesAuto(f,[{...a,local:'La Tapeta - Girona'}]).codigo,'albaranes');
+});
+
+test('Eurocompte SLU se reparte por las ventas del mes y asigna todos los céntimos',()=>{
+ const locales=[blanes,'La Tapeta - Lloret','La Tapeta - Girona'];
+ const regla=reglaImputacion({nif:'B17972860',titular:'B70799135'});
+ assert.equal(regla.criterio,'ventas');
+ const dato={...doc,proveedor:'ASSESSORIA EUROCOMPTE LLORET SL',nif_proveedor:'B17972860'};
+ assert.equal(decidirAutoRegistro({datos:dato,segunda:dato,creado:hoy},{...contexto,imputacion:regla}).comun,true);
+ const ventas=locales.map((local,i)=>({local,ventas:[20,30,50][i]}));
+ const r=calcularRepartoCompra({...regla,total:241.27,locales,ventas,mes:'2026-11'});
+ assert.deepEqual(r.partes.map(p=>p.centimos),[4825,7238,12064]);
+ assert.equal(calcularRepartoCompra({...regla,total:241.27,locales,ventas:ventas.slice(1),mes:'2026-11'}),null);
+ assert.equal(reglaImputacion({nif:'B17972860',titular:'46533801V'}),null);
+ assert.equal(calcularRepartoCompra({total:-100,locales,criterio:'iguales'}).partes.reduce((n,p)=>n+p.centimos,0),-10000);
+});
+
+test('Mercadona SLU sin prueba de entrega pregunta solo qué local',()=>{
+ const d={...doc,proveedor:'Mercadona',direccion_fiscal:'Muralla 28'};
+ const r=decidir(d);
+ assert.equal(r.motivo,'¿Qué local?');
+ assert.equal(r.locales.length,3);
+ assert.equal(localParaAutoRegistro(d,{reglas:[{recordarTitular:true,receptor:'B70799135',local:blanes}]}).local,blanes);
+});
+
+test('Viva la Pepa: el NIF lo aportan las dos lecturas del receptor y no se asigna a un establecimiento',()=>{
+ // El NIF conocido en estos datos de prueba también figura en la plantilla fiscal del repositorio.
+ const d={...doc,nombre_receptor:EMPRESA_EVENTOS,nif_receptor:'B13834312'};
+ const eventos=reconocerEmpresaEventos(d,d,null);
+ assert.equal(eventos.nif,d.nif_receptor);
+ assert.equal(reconocerEmpresaEventos(d,{...d,nif_receptor:null},null),null);
+ const r=decidirAutoRegistro({datos:d,segunda:d,creado:hoy},{...contexto,eventos});
+ assert.equal(r.local,AMBITO_EVENTOS);
+ assert.equal(r.accion,'registrar');
+});
+
+test('Tornamorell: el NIF válido impreso se registra; si falta queda vacío y no se infiere',()=>{
+ const d={...doc,proveedor:'Tornamorell',nif_receptor:'46535781L'};
+ const decidir=(datos,cfg)=>decidirAutoRegistro({datos,segunda:datos,creado:hoy},{...contexto,maestro:false,patrones:[],...cfg});
+ assert.equal(decidir(d,{altaProveedor:true}).accion,'registrar');
+ assert.equal(decidir({...d,nif_proveedor:'B60599460'},{altaProveedor:true}).codigo,'emisor');
+ const sin={...d,nif_proveedor:null};
+ const r=decidir(sin,{altaProveedor:true,sinNifAcreditado:true});
+ assert.equal(r.accion,'registrar');
+ assert.equal(r.datos.nif_proveedor,null);
+ assert.equal(decidir(sin,{altaProveedor:true}).codigo,'emisor');
+});
+
+test('IASO Proforma no entra en gasto y un albarán todavía por llegar no bloquea la factura',()=>{
+ const d={...doc,proveedor:'IASO',direccion_entrega:'Muralla 28',titulo_documento:'Proforma PRV-18'};
+ const plan=decidir(d);
+ assert.equal(plan.accion,'provisional');
+ const f={...doc,nif:emisor,local:blanes,empresa:'SLU',referencias_albaranes:['CV326/141487']};
+ const r=planAlbaranesAuto(f,[],new Set(),{admitirFaltantes:true});
+ assert.equal(r.faltantes.length,1);assert.deepEqual(r.ids,[]);
+ const a={...f,id:7,tipo:'albaran',numero_factura:'CV326/141487'};
+ assert.deepEqual(planAlbaranesAuto(f,[a]).ids,[7]);
 });

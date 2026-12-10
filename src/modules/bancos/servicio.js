@@ -1,3 +1,4 @@
+import {EMPRESA_EVENTOS} from '../facturas/imputacion-compras.js';
 import {REGLAS_CONCILIACION_SCHEMA, reglaTpv, reglaFactura, registrarResultadoRegla, corregirReglaDeMovimiento, combinacionExactaUnica, sinAvisosParaAutomatico, validarCriterioConciliacion, sugerenciaReglaEditada} from './reglas-conciliacion.js';
 import {leerNorma43,leerExtractoPdf,mapaFormatos,detectarPeriodoExtracto} from "./formatos.js";
 import {puedeAccederBancos} from '../usuarios/contabilidad-global.js';
@@ -127,7 +128,11 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
  const wrap=fn=>async(req,res)=>{try{res.json({ok:true,...await fn(req)});}catch(e){if(e.code==='40001'||e.code==='23505')return res.status(409).json({ok:false,error:'Los datos cambiaron. Actualiza y vuelve a comprobar las coincidencias.'});if(e.code==='P3001')return res.status(409).json({ok:false,error:e.message});console.error('[Bancos]',e.message);res.status(e.status||500).json({ok:false,error:e.status?e.message:'No se pudo completar la operación. No repitas sin actualizar el panel.'});}};
  const ruta='/api/bancos';
  const titularesGrupo=async db=>(await db.query('SELECT empresa FROM banco_cuentas UNION SELECT empresa FROM facturas_locales WHERE empresa IS NOT NULL')).rows.map(r=>r.empresa);
- app.get(ruta,permiso,wrap(async()=>({cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
+ const hayEmpresaEventos=async()=>{
+  const tabla=(await pool.query("SELECT to_regclass('compras_otras_empresas') AS tabla")).rows[0];
+  return tabla?.tabla&&!!(await pool.query("SELECT 1 FROM compras_otras_empresas WHERE clave='viva-la-pepa'")).rows.length;
+ };
+ app.get(ruta,permiso,wrap(async()=>({otrasEmpresas:await hayEmpresaEventos()?[EMPRESA_EVENTOS]:[],cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
  app.get(ruta+'/anos',permiso,wrap(async()=>({data:(await pool.query(`
   SELECT DISTINCT extract(year FROM fecha)::int AS ano FROM banco_movimientos WHERE NOT anulado
   UNION SELECT DISTINCT extract(year FROM periodo_inicio)::int AS ano FROM banco_importaciones WHERE estado='confirmada' AND periodo_inicio IS NOT NULL
@@ -164,7 +169,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
  app.post(ruta+'/cuentas',permiso,wrap(async req=>{
   const {nombre,empresa,banco,ultimos4}=req.body||{};
   if(!String(nombre||'').trim()||String(nombre).length>100||!bancosAdmitidos.includes(banco)||!/^\d{4}$/.test(String(ultimos4||'')))throw error('Indica nombre, banco y los últimos cuatro dígitos de la cuenta.');
-  if(!(await pool.query('SELECT 1 FROM facturas_locales WHERE empresa=$1',[empresa])).rows.length)throw error('Elige una empresa de la configuración de locales.');
+  if(!(empresa===EMPRESA_EVENTOS&&await hayEmpresaEventos())&&!(await pool.query('SELECT 1 FROM facturas_locales WHERE empresa=$1',[empresa])).rows.length)throw error('Elige una empresa de la configuración de locales.');
   const r=await pool.query('INSERT INTO banco_cuentas(nombre,empresa,banco,ultimos4,creado_por) VALUES($1,$2,$3,$4,$5) ON CONFLICT(empresa,banco,ultimos4) DO NOTHING RETURNING id',[nombre.trim(),empresa,banco,ultimos4,req.user.username]);
   if(!r.rows.length)throw error('Esa cuenta ya está registrada.',409);return {id:r.rows[0].id};
  }));

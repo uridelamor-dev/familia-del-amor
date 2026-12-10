@@ -38,14 +38,14 @@ async function loadBancos(){
   const [c,anos]=await Promise.all([apiRaw('/api/bancos'),apiRaw('/api/bancos/anos').catch(()=>({data:[]}))]);
   if(CURRENT!=='bancos'||version!==BANCO.version)return;
   BANCO.config=c;BANCO.anos=(anos.data||[]).filter(Number.isInteger);
-  if(!c.empresas.includes(BANCO.empresa))BANCO.empresa=c.empresas.length===1?c.empresas[0]:'';
+  if(![...c.empresas,...(c.otrasEmpresas||[])].includes(BANCO.empresa))BANCO.empresa=c.empresas.length===1?c.empresas[0]:'';
   const cuentas=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   if(!cuentas.some(x=>String(x.id)===String(BANCO.cuenta)))BANCO.cuenta=cuentas[0]?.id||'';
   const enlace=/^#bancos\/(subir|cuenta|revisar)\?(.*)$/.exec(location.hash);
   const datos=enlace?new URLSearchParams(enlace[2]):null;
   if (enlace) {
    const seleccion=c.cuentas.find(x=>String(x.id)===datos.get("cuenta"));
-   if (seleccion && c.empresas.includes(seleccion.empresa)) {
+   if (seleccion && [...c.empresas,...(c.otrasEmpresas||[])].includes(seleccion.empresa)) {
     BANCO.empresa=seleccion.empresa;BANCO.cuenta=seleccion.id;
    }
    if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(datos.get("mes")||"")) BANCO.mes=datos.get("mes");
@@ -57,7 +57,7 @@ async function loadBancos(){
    <button class="btn primary" id="banSubir">Subir extracto</button></div>
    <p class="mut">Aquí ves qué extractos faltan y qué movimientos quedan por revisar. Elige una cuenta y un mes para empezar.</p>
    <section class="card ban-card ban-panel-control" aria-label="Cuenta y movimientos">
-    <div class="ban-filtros-principales"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label></div>
+    <div class="ban-filtros-principales"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}${c.otrasEmpresas?.length?`<optgroup label="Otras empresas">${c.otrasEmpresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</optgroup>`:''}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Sin cuentas para este titular</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label></div>
     <div id="banResumen" role="status"></div><div id="banCobertura"></div>
     <div class="ban-accesos">
      <details id="banPendientesPanel" class="ban-desplegable" hidden><summary>Pendientes <span class="ban-contador" id="banPendientesTotal"></span></summary>
@@ -171,7 +171,8 @@ function banMesesRecientes(hoy=new Date().toLocaleDateString("sv-SE",{timeZone:"
 async function banEstadoCuentas(){
  const caja=document.getElementById('banEstadoCuentas');
  if(!caja||!BANCO.mes)return;
- if(!BANCO.config.cuentas.length) { caja.textContent='No hay cuentas añadidas. Abre Importaciones y ayuda y pulsa Añadir cuenta.';return; }
+ const cuentas=(BANCO.config.cuentas||[]).filter(x=>!(BANCO.config.otrasEmpresas||[]).includes(x.empresa)||BANCO.empresa===x.empresa);
+ if(!cuentas.length) { caja.textContent='No hay cuentas añadidas. Abre Importaciones y ayuda y pulsa Añadir cuenta.';return; }
  const mesSeleccionado=BANCO.mes;
  const recientes=banMesesRecientes();
  const ultimoAno=Number(recientes[1].slice(0,4));
@@ -187,9 +188,9 @@ async function banEstadoCuentas(){
   const celdas=new Map(bloques.flatMap(b=>b.data).map(r=>[r.cuenta_id+'|'+r.mes,r]));
   const antiguos=Array.from({length:12},(_,i)=>ano+'-'+String(i+1).padStart(2,'0')).filter(m=>m<recientes[0]);
   const pendientes=x=>Math.max(0,Number(x?.total||0)-Number(x?.resueltos||0));
-  const conteo=meses=>BANCO.config.cuentas.reduce((n,c)=>n+meses.reduce((s,m)=>s+pendientes(celdas.get(c.id+'|'+m)),0),0);
+  const conteo=meses=>cuentas.reduce((n,c)=>n+meses.reduce((s,m)=>s+pendientes(celdas.get(c.id+'|'+m)),0),0);
   const tabla=(meses,destacar)=>meses.length?`<div class="ban-scroll"><table><thead><tr><th>Cuenta</th>
-   ${meses.map(m=>`<th>${esc(fechaMesLargo(m))}</th>`).join('')}</tr></thead><tbody>${BANCO.config.cuentas.map(c=>`<tr>
+   ${meses.map(m=>`<th>${esc(fechaMesLargo(m))}</th>`).join('')}</tr></thead><tbody>${cuentas.map(c=>`<tr>
    <th>${esc(c.banco)} •••• ${esc(c.ultimos4)}<small class="ban-secundario">${esc(c.empresa)}</small></th>
    ${meses.map(m=>{
     const x=celdas.get(c.id+'|'+m), revisar=pendientes(x), sin=Number(x?.sin_extracto||0);
@@ -639,7 +640,7 @@ function banParejaHtml(p){
  return `<small class="ban-secundario"><a href="${esc(enlace)}">Pareja: ${esc(p.banco)} ${esc(p.ultimos4)} · ${esc(fechaCorta(p.fecha))} · ${signo}${banEuro(p.importe)}</a></small>`;
 }
 function banCrearCuenta(continuar=false){
- const c=BANCO.config,ov=modal('Añadir cuenta bancaria',`${continuar?'<p>Primero registra la cuenta de la que procede el extracto. Solo tendrás que hacerlo una vez; después podrás subir el archivo.</p>':''}<form id="banNueva" class="ban-form"><label>Nombre para reconocerla<input name="nombre" maxlength="100" placeholder="Sabadell · cuenta principal" required></label><label>Banco<select name="banco"><option>Sabadell</option><option>CaixaBank</option><option>BBVA</option><option>Santander</option><option>Otro banco</option></select></label><label>Empresa o titular fiscal<select name="empresa" required><option value="">Elige empresa</option>${c.empresas.map(e=>`<option ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Últimos cuatro dígitos<input name="ultimos4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label><p class="mut">Solo cuentas en euros. No introduzcas contraseñas ni el IBAN completo. La empresa no se podrá cambiar después de importar.</p><p role="alert" id="banErr"></p><button class="btn primary">Guardar cuenta</button></form>`);
+ const c=BANCO.config,ov=modal('Añadir cuenta bancaria',`${continuar?'<p>Primero registra la cuenta de la que procede el extracto. Solo tendrás que hacerlo una vez; después podrás subir el archivo.</p>':''}<form id="banNueva" class="ban-form"><label>Nombre para reconocerla<input name="nombre" maxlength="100" placeholder="Sabadell · cuenta principal" required></label><label>Banco<select name="banco"><option>Sabadell</option><option>CaixaBank</option><option>BBVA</option><option>Santander</option><option>Otro banco</option></select></label><label>Empresa o titular fiscal<select name="empresa" required><option value="">Elige empresa</option>${[...c.empresas,...(c.otrasEmpresas||[])].map(e=>`<option ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></label><label>Últimos cuatro dígitos<input name="ultimos4" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required></label><p class="mut">Solo cuentas en euros. No introduzcas contraseñas ni el IBAN completo. La empresa no se podrá cambiar después de importar.</p><p role="alert" id="banErr"></p><button class="btn primary">Guardar cuenta</button></form>`);
  ov.querySelector('form').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const r=await apiSend('POST','/api/bancos/cuentas',Object.fromEntries(new FormData(e.target)));BANCO.empresa=e.target.elements.empresa.value;BANCO.cuenta=r.id;ov.remove();await loadBancos();if(continuar)banImportar();}catch(err){ov.querySelector('#banErr').textContent=err.message;}finally{b.disabled=false;}};
 }
 function banImportar(desdeEnlace=false){

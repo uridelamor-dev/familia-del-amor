@@ -107,7 +107,7 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       const {rows:[r]}=await pool.query('SELECT huella,original,versiones FROM nominas_archivo WHERE id=$1',[archivo.id]);
       if(!r)continue;
       const lectura=JSON.parse(descifrar(r.versiones,'lectura:'+r.huella).toString());
-      const nuevas=leerNominas(await leer(descifrar(r.original,'original:'+r.huella)),'').documentos;
+      const nuevas=leerNominas(await leer(descifrar(r.original,'original:'+r.huella)),'',{otrasEmpresas:await otrasEmpresas(pool)}).documentos;
       const porPagina=new Map(nuevas.map(d=>[d.pagina,d]));
       for(const doc of lectura.documentos)if(doc.formato.startsWith('recibo')){
         const nuevo=porPagina.get(doc.pagina);
@@ -215,7 +215,7 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       if(existente.rowCount){entradas.push({indice,digest});continue;}
       if(!Buffer.isBuffer(archivo.pdf)||archivo.pdf.length>20*1024*1024||archivo.pdf.subarray(0,5).toString()!=='%PDF-')
         throw error('Selecciona un PDF de hasta 20 MB.');
-      const lectura=await leer(archivo.pdf).then(paginas=>leerNominas(paginas,archivo.nombre)).catch(()=>
+      const lectura=await leer(archivo.pdf).then(async paginas=>leerNominas(paginas,archivo.nombre,{otrasEmpresas:await otrasEmpresas(pool)})).catch(()=>
         ({documentos:[],avisos:[{motivo:'No se pudo interpretar el PDF de nómina.'}]}));
       const paginasRecibo=lectura.documentos.filter(d=>d.formato.startsWith('recibo')&&d.nif).map(d=>d.pagina);
       const recibos=await separar(archivo.pdf,paginasRecibo);
@@ -269,13 +269,17 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,'periodo verificado',String(id));
     });
   }
+  async function otrasEmpresas(db){
+    const t=(await db.query("SELECT to_regclass('compras_otras_empresas') AS tabla")).rows[0];
+    return t?.tabla?(await db.query("SELECT nombre,nif FROM compras_otras_empresas WHERE clave='viva-la-pepa'")).rows:[];
+  }
   async function listar(actor,detalle=false) {
     const archivos=await leerArchivo(pool);
     if(detalle)await completarDias(archivos);
     const resultado=await conCuadre(pool,estado(archivos));
     const {rows}=await pool.query('SELECT fiscal,periodo,cerrado_en FROM nominas_control WHERE cerrado_en IS NOT NULL');
     if(actor)await registrar(pool,actor,'consulta mes');
-    return {...resultado,resultados:resultado.resultados.map(g=>({...g,cerrado:rows.some(r=>r.fiscal===g.fiscal&&r.periodo===g.periodo)}))};
+    return {...resultado,otrasEmpresas:(await otrasEmpresas(pool)).map(e=>e.nombre),resultados:resultado.resultados.map(g=>({...g,cerrado:rows.some(r=>r.fiscal===g.fiscal&&r.periodo===g.periodo)}))};
   }
   async function costesPorLocal(empresa,periodo) {
     const grupo=estado(await leerArchivo(pool)).resultados.find(g=>g.empresa===empresa&&g.periodo===periodo);

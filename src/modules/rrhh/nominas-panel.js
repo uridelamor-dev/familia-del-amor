@@ -21,7 +21,7 @@ export function permisoNominas(usuario, { direccion = [], administracion = [] } 
 
 export function resumenNominasVisible(analisis, permiso) {
   if (!permiso) return null;
-  return {
+  return {otrasEmpresas:analisis.otrasEmpresas||[],
     empresas:empresasNominas,
     avisos: analisis.avisos.map(({ archivo, pagina, motivo }) => ({ archivo, pagina, motivo })),
     pendientes:(analisis.pendientes||[]).map(({id,motivo,periodos,admitePeriodo,empresas})=>

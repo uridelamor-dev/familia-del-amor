@@ -1,3 +1,4 @@
+import {EMPRESA_EVENTOS} from '../facturas/imputacion-compras.js';
 import { createHash } from 'node:crypto';
 
 // Procesa la capa de texto en columnas. Los originales y los datos personales no salen del proceso.
@@ -123,7 +124,7 @@ function resumenB(lineas) {
   const total=lineas.find(l=>/^\s*Total\s+(?:46533801|46535781)\s/i.test(l));
   return {trabajadores,subtotales,total:total?dinero(total).at(-1):null};
 }
-export function leerNominas(paginas,archivo) {
+export function leerNominas(paginas,archivo,{otrasEmpresas=[]}={}) {
   const documentos=[],avisos=[];
   let formatoAnterior;
   paginas.forEach((pagina,i)=>{
@@ -134,7 +135,9 @@ export function leerNominas(paginas,archivo) {
     if(formatoAnterior&&formato!==formatoAnterior)avisos.push({pagina:i+1,motivo:'El archivo mezcla recibos y resúmenes'});
     formatoAnterior=formato;
     if(formato==='resumenB'&&/^\s*Total general\s/m.test(pagina)&&!/\b46533801\b|\b46535781\b/.test(pagina))return;
-    const h=encabezado(lineas,formato),titular=titulares.get(h.fiscal);
+    const h=encabezado(lineas,formato);
+    const otra=otrasEmpresas.find(e=>e.nif===h.fiscal&&e.nombre===EMPRESA_EVENTOS);
+    const titular=titulares.get(h.fiscal)||(otra?{nombre:otra.nombre,plantilla:formato.slice(-1),codigo:h.codigo,locales:{}}:null);
     if(!titular||!formato.endsWith(titular.plantilla)||(h.codigo&&h.codigo!==titular.codigo)||!h.periodo){
       avisos.push({pagina:i+1,motivo:'Titular, formato o periodo sin identificar o contradictorios'});return;
     }
@@ -145,7 +148,7 @@ export function leerNominas(paginas,archivo) {
     if(formato.startsWith('recibo')){
       if(!datos.nif||!datos.empleado||datos.liquido==null||datos.devengado==null||datos.deducciones==null||
         datos.devengado-datos.deducciones!==datos.liquido)avisos.push({pagina:i+1,motivo:'Faltan datos del recibo o el líquido no cuadra'});
-      if(formato==='reciboB'&&!datos.local)avisos.push({pagina:i+1,motivo:'CCC sin local asignado'});
+      if(formato==='reciboB'&&!datos.local&&!otra)avisos.push({pagina:i+1,motivo:'CCC sin local asignado'});
     }
     const huella=createHash('sha256').update(lineas.map(l=>l.trim().replace(/\s+/g,' ')).join('\n')).digest('hex');
     documentos.push({pagina:i+1,formato,empresa:titular.nombre,fiscal:h.fiscal,periodo:h.periodo,huella,...datos});
@@ -242,8 +245,8 @@ export function cotejarNominas(lecturas,{mesActual=null}={}) {
         const centros=[...new Set(filas.map(r=>r.centro).filter(Boolean))];
         if(centros.length===1){
           const titular=titulares.get(g.fiscal);
-          for(const r of recibos){r.local=titular.locales[centros[0]]||null;r.subcentro=titular.subcentros?.[centros[0]]||null;}
-          if(!recibos.every(r=>r.local))localAvisos.push('Centro sin local asignado: '+centros[0]);
+          for(const r of recibos){r.local=titular?.locales[centros[0]]||null;r.subcentro=titular?.subcentros?.[centros[0]]||null;}
+          if(titular&&!recibos.every(r=>r.local))localAvisos.push('Centro sin local asignado: '+centros[0]);
         }
       }
       if([...porResumen.keys()].some(e=>!porEmpleado.has(e)))localAvisos.push('Hay trabajadores en el resumen sin recibo');

@@ -1,6 +1,6 @@
 // Sólo el título principal copiado literalmente: nunca palabras en referencias o conceptos.
 const normal = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
-export const esDocumentoPrevioFactura = d => ['factura proforma','proforma','presupuesto'].includes(normal(d?.titulo_documento));
+export const esDocumentoPrevioFactura = d => /^(?:factura proforma|proforma|presupuesto|pressupost)(?![a-z])/.test(normal(d?.titulo_documento));
 export const tituloFacturaCombinado = valor => {
  const titulo = normal(valor);
  return /\bfactura\b/.test(titulo) && /\balbaran?\b/.test(titulo)

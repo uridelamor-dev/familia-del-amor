@@ -61,7 +61,7 @@ test('Blanes: vincular en diciembre no altera el gasto de noviembre ni de diciem
      (1,'Blanes','factura','2026-11-21',108.65,NULL,NULL,NULL,NULL,'Proveedor Mixto'),
      (2,'Blanes','albaran','2026-11-24',333.39,NULL,NULL,NULL,NULL,'Coca Cola'),
      (3,'Blanes','albaran','2026-11-24',2928.96,NULL,NULL,NULL,NULL,'Sin etiqueta'),
-     (4,'Girona','albaran','2026-11-24',999.99,NULL,NULL,NULL,NULL,'Coca Cola'); ALTER TABLE facturas ADD COLUMN factura_mensual_id INTEGER`);
+     (4,'Girona','albaran','2026-11-24',999.99,NULL,NULL,NULL,NULL,'Coca Cola'); ALTER TABLE facturas ADD COLUMN factura_mensual_id INTEGER, ADD COLUMN imputacion_aplicada JSONB`);
   const consultar=rutaGastos(db.all,null,'Blanes');
   const noviembre=()=>consultar('2026-11-01','2026-11-30');
   const diciembre=()=>consultar('2026-12-01','2026-12-31');

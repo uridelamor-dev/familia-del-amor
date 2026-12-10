@@ -8597,6 +8597,7 @@ let FAC303 = { empresa: "", trimestre: "", data: null, error: "" };
 // OJO al tocar esto: aquí va TODO lo que el panel de filtros deja elegir. Si una clave se
 // queda fuera, el chip aparece en pantalla y la lista vuelve sin filtrar — o sea, el filtro
 // miente. Le pasó a `proveedor`. Hay un test que compara esta lista con FAC_FILTROS.
+const EMPRESA_COMPRAS_EVENTOS='Viva la Pepa Costa Brava, S.L.';
 const FAC_FILTROS = ["categoria", "subcategoria", "local", "empresa", "proveedor", "estado", "tipo", "vinculo", "q", "from", "to"];
 function facQS(localForzado) {
   const qs = new URLSearchParams();
@@ -8732,6 +8733,8 @@ function facHeader() {
   const listado = FACTAB === "facturas" || FACTAB === "albaranes";
   const acciones = !listado ? "" : `
     <div class="field filter-search"><label for="facQ">Buscar</label><input type="search" id="facQ" placeholder="Buscar proveedor, concepto, nº…" value="${esc(FACF.q)}"></div>
+    ${!amb&&!viendoVarios()? `<details class="fac-review-other-actions"><summary>Otras empresas</summary>
+      <button class="btn" data-act="fac-empresa-eventos">${FACF.empresa===EMPRESA_COMPRAS_EVENTOS?'Volver a los establecimientos':esc(EMPRESA_COMPRAS_EVENTOS)}</button></details>`:''}
     <button class="btn" data-act="fac-filtros">${ic("filtro", 16)} Filtros${facFiltrosActivos().length ? `<span class="filter-count">${facFiltrosActivos().length}</span>` : ""}</button>
     ${['direccion','contabilidad'].includes(USER?.rol) ? '<details class="fac-review-other-actions"><summary>Más opciones</summary><div><button class="btn" data-act="fac-repaso-unico">Revisar lecturas antiguas</button><button class="btn" data-act="fac-calidad-lectura">Comprobar documentos ya guardados</button><button class="btn" data-act="fac-cambios-total">Qué cambió en el total</button></div></details>' : ''}
     ${USER?.rol==='direccion'?'<button class="btn" data-act="fac-reglas-local">Reglas de local</button>':''}
@@ -8803,6 +8806,7 @@ function renderFacturas(list, pend, stats, empresas) {
     <details class="cont-review-notice" id="facAvisos">
       <summary class="btn" id="facRevisionTitulo">Pendientes de revisión</summary>
       <div class="toolbar"><button type="button" class="btn sm" data-act="fac-reaplicar-reglas">Reaplicar reglas a pendientes</button>
+        <button type="button" class="btn sm" data-act="fac-provisionales">Proformas y presupuestos</button>
         <button type="button" class="btn sm" data-act="fac-reglas-aprendidas">Reglas aprendidas</button>
         <button type="button" class="btn sm" data-act="fac-metricas-registro">Actividad de registro automático</button></div>
       <div id="facRecepciones" aria-live="polite"></div>
@@ -9042,7 +9046,7 @@ async function facCargarCategorias() {
       const parts=await Promise.all(locales.map(local=>apiRaw("/api/facturas/categorias?"+new URLSearchParams({...PROV_RANGE,...(local?{local}:{})}))));
       const merged=new Map();
       for(const part of parts)for(const p of part.proveedores||[]){const key=p.clave||p.proveedor;if(!merged.has(key))merged.set(key,{...p,facturas:0,gasto:0});const out=merged.get(key);out.facturas+=Number(p.facturas)||0;out.gasto+=Number(p.gasto)||0;}
-      datos={...parts[0],proveedores:[...merged.values()]};
+      datos={...parts[0],proveedores:[...merged.values()],sinNif:[...new Set(parts.flatMap(p=>p.sinNif||[]))]};
     }
   } catch (e) { if(!vigente())return; caja.innerHTML=errorCard(e.message); return; }
   if(!vigente())return;
@@ -9052,7 +9056,7 @@ async function facCargarCategorias() {
 function proveedoresFiltrados() {
   const cats=filterValues(PROVF.categoria),subs=filterValues(PROVF.subcategoria);
   const norm=v=>String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-  return (FCATS?.proveedores||[]).filter(p=>{
+  return (FCATS?.proveedores||[]).filter(p=>PROVF.actividad!=='sin_nif'||FCATS.sinNif?.includes(p.clave||p.proveedor)).filter(p=>{
     const pares=p.categorias||[];
     return (!PROVF.q || norm(p.proveedor+" "+pares.map(parTxt).join(" ")).includes(norm(PROVF.q)))
       && (!cats.length && !subs.length || pares.some(c=>(!cats.length||cats.includes(c.categoria))&&(!subs.length||subs.includes(c.subcategoria))))
@@ -9188,6 +9192,12 @@ function pintarProveedores() {
     acceso.onclick=()=>{Object.assign(PROVF,{q:"",categoria:"",subcategoria:"",actividad:"sin_categoria"});pintarProveedores();};
     toolbar.append(acceso);
   }
+  if(FCATS?.sinNif?.length){
+    const aviso=document.createElement('button');aviso.type='button';aviso.className='btn sm';
+    aviso.textContent=`${FCATS.sinNif.length} proveedores sin NIF`;
+    aviso.onclick=()=>{Object.assign(PROVF,{q:'',categoria:'',subcategoria:'',actividad:'sin_nif'});pintarProveedores();};
+    toolbar.append(aviso);
+  }
   const seleccion=document.createElement('div');seleccion.className='toolbar prov-selection';
   seleccion.innerHTML=`<span>${PROV_SEL.size} seleccionados</span><button class="btn sm" id="provUnirSeleccion" ${PROV_SEL.size<2?'disabled':''}>Unir</button><button class="btn sm" id="provExportarSeleccion" ${!PROV_SEL.size?'disabled':''}>Exportar selección</button><button class="btn sm" id="provLimpiarSeleccion" ${!PROV_SEL.size?'disabled':''}>Quitar selección</button>`;
   toolbar.append(seleccion);
@@ -9206,7 +9216,7 @@ function pintarProveedores() {
   toolbar.querySelector("#provQ").oninput=e=>{PROVF.q=e.target.value;const pos=e.target.selectionStart;pintarProveedores();const input=document.getElementById("provQ");input.focus();input.setSelectionRange(pos,pos);};
   toolbar.querySelector("#provOrden").onchange=e=>{PROVF.orden=e.target.value;pintarProveedores();};
   toolbar.querySelector("#provFiltros").onclick=()=>{
-    const ov=drawer("Filtros · Proveedores",categoryFilterHtml(FCATS.catalogo||[],PROVF)+`<div class="drw-g"><label for="provActividad">Actividad en el periodo</label><select id="provActividad">${[["","Todos"],["con","Con compras"],["sin","Sin compras"],["sin_categoria","Sin categoría"]].map(([v,t])=>`<option value="${v}" ${PROVF.actividad===v?"selected":""}>${t}</option>`).join("")}</select></div>`,{onLimpiar:resetFilterDraft,onAplicar:d=>{Object.assign(PROVF,readCategoryFilters(d),{actividad:d.querySelector("#provActividad").value});d.cerrar();pintarProveedores();}});bindCategoryFilters(ov);
+    const ov=drawer("Filtros · Proveedores",categoryFilterHtml(FCATS.catalogo||[],PROVF)+`<div class="drw-g"><label for="provActividad">Actividad en el periodo</label><select id="provActividad">${[["","Todos"],["con","Con compras"],["sin","Sin compras"],["sin_categoria","Sin categoría"],["sin_nif","Sin NIF"]].map(([v,t])=>`<option value="${v}" ${PROVF.actividad===v?"selected":""}>${t}</option>`).join("")}</select></div>`,{onLimpiar:resetFilterDraft,onAplicar:d=>{Object.assign(PROVF,readCategoryFilters(d),{actividad:d.querySelector("#provActividad").value});d.cerrar();pintarProveedores();}});bindCategoryFilters(ov);
   };
   toolbar.querySelector("#provLimpiar")?.addEventListener("click",()=>{Object.assign(PROVF,{q:"",categoria:"",subcategoria:"",actividad:""});pintarProveedores();});
   toolbar.querySelectorAll("[data-prov-quitar]").forEach(el=>el.onclick=()=>{PROVF[el.dataset.provQuitar]="";if(el.dataset.provQuitar==="categoria")PROVF.subcategoria="";pintarProveedores();});
@@ -9335,7 +9345,13 @@ async function proveedorDetalle(nombre) {
  const d=j.datos||{};
  const field=(label,key,type="text")=>`<div class="field"><label>${label}<input type="${type}" data-pcampo="${key}" value="${esc(d[key]||"")}"></label></div>`;
  const condicion=(c={})=>`<div class="card" data-condicion style="padding:14px;margin-bottom:12px"><div class="form-grid"><div class="field"><label>Local<select data-ck="local"><option value="">Elegir local</option>${visiblesFE(null,LOCALES).map(l=>`<option ${c.local===l?'selected':''} value="${esc(l)}">${esc(l)}</option>`).join('')}</select></label></div>${[['Días para pedir','dias_pedido'],['Hora límite','hora_limite'],['Días de entrega','dias_entrega'],['Plazo de entrega','plazo'],['Pedido mínimo (€)','pedido_minimo']].map(([lab,k])=>`<div class="field"><label>${lab}<input data-ck="${k}" type="${k==='hora_limite'?'time':'text'}" value="${esc(c[k]||'')}"></label></div>`).join('')}</div><button class="btn sm" data-quitar-cond>Quitar local</button></div>`;
- const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('Dirección fiscal','direccion')}</div><h3>Contacto para pedidos</h3><div class="form-grid">${field('Nombre','contacto_pedidos')}${field('WhatsApp','telefono_pedidos','tel')}${field('Email','email_pedidos','email')}<label>Canal <select data-pcampo="canal_pedidos"><option value="">Según contacto</option><option value="whatsapp" ${d.canal_pedidos==="whatsapp"?"selected":""}>WhatsApp</option><option value="email" ${d.canal_pedidos==="email"?"selected":""}>Correo electrónico</option></select></label></div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div><details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><section data-prov-documentos><h3>Cómo llegan los documentos</h3><div class="form-grid">
+ const selector=(label,k,opciones)=>`<label class="field">${label}<select data-pcampo="${k}">${opciones.map(([v,t])=>`<option value="${esc(v)}" ${(d[k]||'')===v?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
+ const imputacion=`<section><h3>Imputación</h3><div class="form-grid">
+   ${selector('Cómo se reparte el gasto','imputacion_modo',[['','Sin regla'],['documento','Según documento'],['fijo','Local fijo'],['comun','Gasto común con reparto']])}
+   ${selector('Titular','imputacion_titular',[['','Según el NIF del documento'],['B70799135','Del Amor Uriel SLU'],['46533801V','Pilar Ayllón Torres'],['46535781L','Mateu Del Amor Salinas'],['77620565G','Uriel Del Amor Ayllón']])}
+   ${selector('Local fijo','imputacion_local',[['','Elegir local'],...visiblesFE(null,LOCALES).map(l=>[l,l])])}
+   ${selector('Criterio para gasto común','imputacion_criterio',[['','Elegir criterio'],['iguales','A partes iguales'],['ventas','Proporcional a las ventas del mes']])}</div></section>`;
+ const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('Dirección fiscal','direccion')}</div><h3>Contacto para pedidos</h3><div class="form-grid">${field('Nombre','contacto_pedidos')}${field('WhatsApp','telefono_pedidos','tel')}${field('Email','email_pedidos','email')}<label>Canal <select data-pcampo="canal_pedidos"><option value="">Según contacto</option><option value="whatsapp" ${d.canal_pedidos==="whatsapp"?"selected":""}>WhatsApp</option><option value="email" ${d.canal_pedidos==="email"?"selected":""}>Correo electrónico</option></select></label></div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div>${imputacion}<details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><section data-prov-documentos><h3>Cómo llegan los documentos</h3><div class="form-grid">
  <label><input type="checkbox" data-pcampo="factura_tickets_mensual" ${d.factura_tickets_mensual==='si'?'checked':''}> Este proveedor envía una factura mensual de los tickets</label>
  <label><input type="checkbox" data-pcampo="factura_agrupa_albaranes" ${d.factura_agrupa_albaranes==='si'?'checked':''}> Este proveedor envía facturas que agrupan albaranes</label></div>
  <p class="mut">Se aplica a los documentos nuevos.</p></section><h3>Contactos</h3>${[['Comercial','comercial'],['Administración','administracion'],['Reparto','reparto']].map(([lab,k])=>`<details class="card fold"><summary><h3>${lab}</h3><span>${esc(d['contacto_'+k]||'Sin contacto')}</span></summary><div class="form-grid" style="padding:16px">${field('Nombre','contacto_'+k)}${field('Teléfono','telefono_'+k,'tel')}${field('Correo','email_'+k,'email')}</div></details>`).join('')}<h3>Pedidos y entregas por local</h3><div id="prCond">${(d.condiciones||[]).map(condicion).join('')}</div><button class="btn" id="prAdd">Añadir local</button><div class="field" style="margin-top:16px"><label>Notas<textarea data-pcampo="notas">${esc(d.notas||'')}</textarea></label></div></div></details><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="prSave">Guardar ficha</button></div>`);
@@ -10934,7 +10950,9 @@ function facFicha(id, documento = null) {
         </section>
 
         <section class="fic-g" data-fic-paso="importes"><h4 class="fic-gt">4. Importes <span data-fic-estado class="pill"></span></h4>
-          <div class="form-grid">${fld("Base (€)", "base_imponible", "number")}${fld("IVA %", "porcentaje_iva", "number")}${fld("Cuota (€)", "cuota_iva", "number")}${fld("Total del documento (€)", "total", "number")}</div>
+          ${f.imputacion_aplicada?.partes?.length?`<details class="fold"><summary>Reparto del gasto · ${esc(f.imputacion_aplicada.mes)}</summary>
+          <ul>${f.imputacion_aplicada.partes.map(p=>`<li>${esc(nombreCortoLocal(p.local))} · ${esc(eur2(p.centimos/100))}</li>`).join('')}</ul></details>`:''}
+        <div class="form-grid">${fld("Base (€)", "base_imponible", "number")}${fld("IVA %", "porcentaje_iva", "number")}${fld("Cuota (€)", "cuota_iva", "number")}${fld("Total del documento (€)", "total", "number")}</div>
           ${/* La comprobación que hace el resto del sistema, aquí y en vivo: base + cuota = total.
                 Si no cuadra se dice mientras se escribe, que es cuando sirve de algo. */""}
           <details class="fold" ${['recargo_equivalencia','retencion','otros_cargos'].some(k=>Number(f[k]))?'open':''}><summary>Recargos, retenciones y otros importes</summary>
@@ -11655,12 +11673,12 @@ async function facReaplicarReglas(){
  const caja=ov.querySelector('[data-auto]');
  try {
   const d=await apiRaw(FAC_AUTO_RUTA+'/vista-previa');
-  const etiquetas={registrar:'Registrar',duplicado:'Apartar duplicado',descartar:'Descartar',reintentar:'Reintentar lectura',revisar:'Conservar en revisión'};
+  const etiquetas={registrar:'Registrar',duplicado:'Apartar duplicado',descartar:'Descartar',reintentar:'Reintentar lectura',provisional:'Conservar como provisional',revisar:'Conservar en revisión',repartir:'Con reparto incluido',eventos:'Para Viva la Pepa'};
   const cambios=d.data.some(f=>f.accion!=='revisar');
   caja.innerHTML=`<p>Vista previa. ${d.enlaces} albaranes se podrían enlazar.</p>
    <ul>${Object.entries(d.resumen).map(([k,v])=>`<li>${esc(etiquetas[k])} · ${num(v)}</li>`).join('')}</ul>
    <div style="max-height:360px;overflow:auto"><table class="tab"><thead><tr><th>Recepción</th><th>Acción</th><th>Motivo</th></tr></thead><tbody>
-   ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.local?' · '+esc(f.local):''}</td></tr>`).join('')}</tbody></table></div>
+   ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.eventos?' · '+esc(f.eventos.nombre):f.local?' · '+esc(f.local):''}</td></tr>`).join('')}</tbody></table></div>
    <p role="status"></p><button type="button" data-aplicar class="btn primary" ${cambios?'':'disabled'}>Aplicar estos cambios</button>`;
   caja.querySelector('[data-aplicar]').onclick=async e=>{
    const boton=e.currentTarget;
@@ -11671,6 +11689,15 @@ async function facReaplicarReglas(){
     await facRefresh({mantenerRevision:true});
    }catch(error){caja.querySelector('[role=status]').textContent=error.message;boton.disabled=false;}
   };
+ }catch(e){caja.textContent=e.message;}
+}
+async function facProvisionales(){
+ const ov=modal('Proformas y presupuestos','<div data-proformas>Cargando…</div>');
+ const caja=ov.querySelector('[data-proformas]');
+ try{
+  const {data}=await apiRaw('/api/facturas/provisionales?'+facRevisionQS());
+  caja.innerHTML=data.map(f=>`<div class="row"><span class="grow">${esc(f.nombre)} · ${f.definitiva?'Factura #'+esc(f.definitiva):'Provisional, a la espera de factura definitiva'}</span>
+    <button type="button" class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button></div>`).join('')||'<p>No hay proformas en este ámbito.</p>';
  }catch(e){caja.textContent=e.message;}
 }
 async function facMetricasRegistro(){
@@ -12130,6 +12157,19 @@ async function facRevisionRecepcion(id) {
       form.querySelector('#revLocal')?.closest('.field').insertAdjacentHTML('beforeend',
         '<label><input id="revRepartoEmpresa" type="checkbox"> Gasto común de la SLU, repartido entre sus locales</label>');
     }
+    if(f.revision?.campo==='local'){
+      const selector=form.querySelector('#revLocal');
+      const caja=selector?.closest('.field');
+      if(caja){
+        const botones=document.createElement('div');botones.className='toolbar';
+        botones.innerHTML=`<strong>¿Qué local?</strong>${[...selector.options].filter(o=>o.value).map(o=>`<button type="button" class="btn sm" data-elegir-local="${esc(o.value)}">${esc(o.textContent)}</button>`).join('')}
+          <label><input id="revRecordarTitular" type="checkbox"> Recordar para este proveedor y este titular</label>`;
+        caja.append(botones);
+        botones.querySelectorAll('[data-elegir-local]').forEach(b=>b.onclick=()=>{
+          selector.value=b.dataset.elegirLocal;selector.dispatchEvent(new Event('change',{bubbles:true}));selector.focus();
+        });
+      }
+    }
     const campoDudoso=f.revision?.campo;
     if(campoDudoso) {
       const campo=campoDudoso==='local'?form.querySelector('#revLocal'):form.querySelector('#rev-'+campoDudoso);
@@ -12348,7 +12388,7 @@ async function facRevisionRecepcion(id) {
         clearTimeout(temporizadorBorrador);
         const datos=leerDatos();
         await guardadoEnCurso.catch(()=>{});
-        await apiSend('POST',`/api/facturas/recepciones/${encodeURIComponent(id)}/revision`,{datos,...seleccionLocal(),confirmado:ov.querySelector('#revConfirmado').checked,aceptarAvisos:ov.querySelector('#revExcepcion').checked,formato:{importes:ov.querySelector('#revFormatoImportes').value,unidades:ov.querySelector('#revFormatoUnidades').value},falsoAviso:ov.querySelector('#revFalsoAviso').checked});
+        await apiSend('POST',`/api/facturas/recepciones/${encodeURIComponent(id)}/revision`,{datos,...seleccionLocal(),confirmado:ov.querySelector('#revConfirmado').checked,aceptarAvisos:ov.querySelector('#revExcepcion').checked,recordarTitular:ov.querySelector('#revRecordarTitular')?.checked===true,formato:{importes:ov.querySelector('#revFormatoImportes').value,unidades:ov.querySelector('#revFormatoUnidades').value},falsoAviso:ov.querySelector('#revFalsoAviso').checked});
         toast('Revisión confirmada. Pendiente de registro.'); await facTerminarRevision(ov);
       } catch(err){
         ov.querySelector('#revError').textContent=err.message;
@@ -20692,14 +20732,17 @@ function loadNominas() {
   const opt=(valor,texto)=>`<option value="${esc(valor)}">${esc(texto)}</option>`;
   const pintar = (datos=datosMes) => {
     datosMes=datos;
-    const {avisos,meses,empresas,pendientes=[]}=datos;
+    const {avisos,meses,empresas,pendientes=[],otrasEmpresas=[]}=datos;
     const periodoAnterior=desdeGuia?.get("mes")||selectorMes.value,empresaAnterior=desdeGuia?.get("empresa")||selectorEmpresa.value;
     desdeGuia=null;
     const periodos=[...new Set([new Date().toISOString().slice(0,7),...meses.map(m=>m.periodo),...pendientes.flatMap(p=>p.periodos)])].sort().reverse();
     selectorMes.innerHTML=periodos.map(p=>opt(p,fechaMesLargo(p))).join("");
     selectorMes.value=periodos.includes(periodoAnterior)?periodoAnterior:[...meses.map(m=>m.periodo)].sort().at(-1)||periodos[0];
-    selectorEmpresa.innerHTML=empresas.map(e=>opt(e,e)).join("");
-    selectorEmpresa.value=empresas.includes(empresaAnterior)?empresaAnterior:empresas[0];
+    const habituales=empresas.filter(e=>!otrasEmpresas.includes(e));
+    const todas=[...habituales,...otrasEmpresas];
+    selectorEmpresa.innerHTML=habituales.map(e=>opt(e,e)).join("")+
+      (otrasEmpresas.length?`<optgroup label="Otras empresas">${otrasEmpresas.map(e=>opt(e,e)).join('')}</optgroup>`:'');
+    selectorEmpresa.value=todas.includes(empresaAnterior)?empresaAnterior:habituales[0];
     const periodo=selectorMes.value,empresa=selectorEmpresa.value;
     const porEmpresa=new Map(meses.filter(x=>x.periodo===periodo).map(x=>[x.empresa,x]));
     const m=porEmpresa.get(empresa)||{empresa,periodo,avisos:[],locales:[],recibos:0,trabajadores:0};
@@ -20734,7 +20777,7 @@ function loadNominas() {
       ${l.subcentros?.length?` <button type="button" class="linkbtn" data-desglosar aria-expanded="false">${l.subcentros.some(s=>s.nombre==="La Cooperativa")?"incl. La Cooperativa":"Desglose"}</button>`:""}</th>
       <td>${l.trabajadores}</td>${[l.coste,l.liquido,l.pagado,l.diferencia].map(n=>`<td>${esc(euros(n))}</td>`).join("")}</tr>`;
     resultado.innerHTML=`
-      <div class="nominas-estados">${empresas.map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
+      <div class="nominas-estados">${todas.filter(e=>!otrasEmpresas.includes(e)||e===empresa).map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
       <div class="nominas-cifras">${[
         ["Coste empresa",euros(m.coste),""],
         ["A pagar",euros(m.liquidoResumen??m.liquido),m.liquidoResumen!=null&&m.liquidoResumen!==m.liquido?"Según resumen de nómina":"Líquido"],
@@ -21385,6 +21428,8 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-fusionar") facFusionarPendientes();
   else if (act === "fac-calidad-lectura") facCalidadLectura();
   else if (act === "fac-repaso-unico") facRepasoUnico(false).catch(e=>toast(e.message));
+  else if (act === "fac-empresa-eventos") {FACF.empresa=FACF.empresa===EMPRESA_COMPRAS_EVENTOS?'':EMPRESA_COMPRAS_EVENTOS;loadFacturas();}
+  else if (act === "fac-provisionales") facProvisionales();
   else if (act === "fac-reaplicar-reglas") facReaplicarReglas();
   else if (act === "fac-reglas-aprendidas") facReglasAprendidas();
   else if (act === "fac-metricas-registro") facMetricasRegistro();

@@ -1,3 +1,4 @@
+import {AMBITO_EVENTOS, EMPRESA_EVENTOS, IMPUTACION_COMPRAS_SCHEMA} from './src/modules/facturas/imputacion-compras.js';
 import { AUTOREGISTRO_SCHEMA, planAlbaranesAuto } from './src/modules/facturas/autoregistro.js';
 import { registrarAutoRegistro, planRecepcionAuto, guardarReglaRecepcion } from './src/modules/facturas/autoregistro-rutas.js';
 import { RevisionDocumento as RevisionAuto } from './src/modules/facturas/validacion-lectura.js';
@@ -390,7 +391,7 @@ import { TANDA as REL_TANDA, CADA_HORAS as REL_HORAS, tocaRepasar, estadoTrasFal
 const REL = { ultimo: "lineas_ultimo_repaso", leidas: "lineas_ultimo_leidas",
   quedan: "lineas_ultimo_quedan", rendidas: "lineas_ultimo_rendidas" };
 import { compararPreciosConciliados, coberturaAlbaranesPagados, esCompraDirecta, mismoAmbitoCompra, sonAbonoYFactura } from "./src/modules/facturas/conciliacion-detalle.js";
-import { referenciasAlbaranValidas, referenciasParaCotejo } from "./src/modules/facturas/referencias-albaran.js";
+import { claveReferenciaAlbaran, referenciasAlbaranValidas, referenciasParaCotejo } from "./src/modules/facturas/referencias-albaran.js";
 import { resumenConciliacion } from "./src/modules/facturas/conciliacion.js";
 import { MISMO_PROVEEDOR as MISMO_PROV } from "./src/modules/facturas/duplicados.js";
 import { paginasAusentes } from './src/modules/facturas/contraste-detalle.js';
@@ -528,18 +529,19 @@ const recepcionFacturas = crearRecepcion({
   procesar: async o => {
    const f=o.recepcion;
    const db={get:dbGet,all:dbAll,run:dbRun};
-   const procesar=(datos,local)=> (local ? procesarFacturaOriginal : procesarFacturaSinLocalOriginal)({
-    ...o,local,getToken:getDriveAccessToken,dbGet,dbAll,dbRun,backupFn:null,
+   const procesar=(datos,local,empresaExterna)=> (local ? procesarFacturaOriginal : procesarFacturaSinLocalOriginal)({
+    ...o,local,empresaExterna,getToken:getDriveAccessToken,dbGet,dbAll,dbRun,backupFn:null,
     leerDocumento:async()=>structuredClone(datos),
    });
    if(o.datosAprobados) {
-    const resultado=await procesar({...o.datosAprobados,_revisionHumana:true},o.local);
+    const aprobacion=f.resultado.aprobacion;
+    const reparto=aprobacion.imputacion;
+    const resultado=await procesar({...o.datosAprobados,_revisionHumana:true,_imputacion:reparto},o.local);
     if(resultado?.facturaId){
-     if(f.resultado?.aprobacion?.reparto==='empresa'&&normNif(o.datosAprobados.nif_receptor)==='B70799135')
-      await dbRun("UPDATE facturas SET reparto='empresa' WHERE id=?",[resultado.facturaId]);
      await vincularAlbaranesAlRegistrar(resultado.facturaId);
      if(!f.resultado?.avisosTrasRevision?.length)await guardarReglaRecepcion(db,{
-      id:f.id,datos:o.datosAprobados,local:o.local,autor:f.resultado.aprobacion.autor,
+      id:f.id,datos:o.datosAprobados,local:o.local,autor:aprobacion.autor,
+      recordarTitular:aprobacion.recordarTitular===true,imputacion:reparto?{modo:'comun',criterio:reparto.criterio}:undefined,
      }).catch(()=>console.warn('[Compras] no se pudo recordar la regla confirmada'));
     }
     return resultado;
@@ -560,7 +562,8 @@ const recepcionFacturas = crearRecepcion({
    }
    const plan=await planRecepcionAuto(db,{...f,resultado:lectura},{reservadaFactura:RESERVADA_CONCILIACION});
    const auto={accion:plan.accion,codigo:plan.codigo,motivo:plan.motivo,compraId:plan.compraId,
-    fecha:new Date().toISOString(),autor:estadoPrevio.autoRegistro?.autor||'Reglas de Compras',local:plan.local,albaranes:plan.albaranes};
+    fecha:new Date().toISOString(),autor:estadoPrevio.autoRegistro?.autor||'Reglas de Compras',local:plan.local,albaranes:plan.albaranes,imputacion:plan.imputacion,eventos:plan.eventos};
+   if(plan.accion==='provisional')return {datos:plan.datos,provisional:true,autoRegistro:auto};
    if(plan.accion==='duplicado'||plan.accion==='descartar')
     return {datos:plan.datos,duplicado:plan.accion==='duplicado',descartado:plan.accion==='descartar',autoRegistro:auto};
    if(plan.accion!=='registrar') {
@@ -572,10 +575,20 @@ const recepcionFacturas = crearRecepcion({
     }
     throw error;
    }
-   const datos={...plan.datos,_autoregistro:true};
+   const datos={...plan.datos,nif_proveedor:normNif(plan.datos.nif_proveedor)||null,
+    nif_receptor:normNif(plan.datos.nif_receptor),_autoregistro:true,_sinNif:plan.sinNif,_imputacion:plan.imputacion};
    if(datos.tipo==='abono')Object.assign(datos,datosRevision(datos,{tipo:'abono'}));
-   const resultado=await procesar(datos,plan.local);
-   if(resultado?.facturaId&&plan.albaranes)await vincularAlbaranesAlRegistrar(resultado.facturaId,{auto:true,fechas:plan.albaranes.fechas});
+   if(plan.altaProveedor&&datos.nif_proveedor)await recordarProveedorRevision((sql,p)=>pool.query(sql,p),datos,auto.autor);
+   if(plan.eventos)await dbRun(`INSERT INTO compras_otras_empresas(clave,nombre,nif,recepcion_origen)
+     VALUES ('viva-la-pepa',?,?,?) ON CONFLICT(clave) DO NOTHING`,[plan.eventos.nombre,plan.eventos.nif,f.id]);
+   const resultado=await procesar(datos,plan.local,plan.eventos);
+   if(resultado?.facturaId){
+    try {
+     if(datos.tipo==='factura'&&datos.referencia_proforma)await enlazarProformaDefinitiva(db,datos,resultado.facturaId,plan.local);
+     if(datos.tipo==='albaran'&&datos.numero_factura)await enlazarAlbaranTardio(datos,resultado,plan.local);
+     if(plan.albaranes?.ids.length)await vincularAlbaranesAlRegistrar(resultado.facturaId,{auto:true,fechas:plan.albaranes.fechas});
+    }catch(error){console.warn('[Compras] registro guardado; enlace documental pendiente',resultado.facturaId,error.code||error.name);}
+   }
    const publicados={...resultado,autoRegistro:auto};
    if(publicados.datos)publicados.datos={...publicados.datos,codigo_cliente:datos.codigo_cliente,nif_receptor:datos.nif_receptor};
    return publicados;
@@ -2417,6 +2430,7 @@ async function initDB() {
 
     await client.query(RECEPCION_SCHEMA);
     await client.query(AUTOREGISTRO_SCHEMA);
+    await client.query(IMPUTACION_COMPRAS_SCHEMA);
     await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
     await client.query(CIERRE_MES_SCHEMA);
     await client.query(CALIDAD_LECTURA_SCHEMA);
@@ -3320,6 +3334,7 @@ function facturasWhere(query = {}) {
   const { local, empresa, tipo, from, to, q, proveedor } = query;
   const estado = query.vista === "albaranes" ? "" : query.estado;
   const cond = [SIN_DUDAS], params = [];
+  if(empresa!=='Viva la Pepa Costa Brava, S.L.')cond.push("local <> 'empresa:viva-la-pepa'");
   if (local) { cond.push("local = ?"); params.push(local); }
   if (empresa) { cond.push("empresa = ?"); params.push(empresa); }
   if (proveedor) { cond.push("proveedor = ?"); params.push(proveedor); }
@@ -3559,6 +3574,20 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
       await client.query('COMMIT');
     }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
     await ficAuditar('facturas',req.params.id,'correccion',req.user.nombre||req.user.username,{local:antes?.local,detalle:{antes,campos:allowed.filter(k=>req.body[k]!==undefined),despues:await dbGet('SELECT * FROM facturas WHERE id = ?',[req.params.id])}});
+    if(!soloPanel&&req.body.confirmar_avisos===true){
+      try{
+        const r=await dbGet(`SELECT r.id,r.resultado->'datos' AS lectura, f.tipo,f.numero_factura,f.nif,f.local,f.iva_desglose,f.imputacion_aplicada
+          FROM facturas f JOIN facturas_recepciones r ON r.resultado->>'facturaId'=f.id::text
+          WHERE f.id=? AND f.id NOT IN(3147,3025) AND NOT ${RESERVADA_CONCILIACION}
+          AND r.id NOT IN(3147,3025) ORDER BY r.id DESC LIMIT 1`,[req.params.id]);
+        if(r?.lectura)await guardarReglaRecepcion({run:dbRun},{
+          id:r.id,datos:{...r.lectura,nif_proveedor:r.nif,numero_factura:r.numero_factura,tipo:r.tipo,
+            iva_desglose:typeof r.iva_desglose==='string'?JSON.parse(r.iva_desglose):r.iva_desglose},
+          local:r.local,autor:req.user.nombre||req.user.username,recordarTitular:!!reglaLocal,
+          imputacion:r.imputacion_aplicada?{modo:'comun',criterio:r.imputacion_aplicada.criterio}:undefined,
+        });
+      }catch(e){console.warn('[Compras] corrección guardada; regla pendiente',e.code||e.name);}
+    }
     res.json({ ok: true });
     if(soloPanel)return;
     // Re-proyectar (fondo, no fatal): la pestaña vieja y la nueva si cambió local/fecha, + maestro.
@@ -4067,6 +4096,16 @@ const RESERVA_AUTO_SQL = `EXISTS(SELECT 1 FROM facturas_recepciones p WHERE p.id
 registrarAutoRegistro(app,{auth:requireAuth(["direccion","contabilidad"]),
  db:{get:dbGet,all:dbAll,run:dbRun},transaccion:transaccionPaginas,reservadaFactura:RESERVA_AUTO_SQL,
  scope:localesScope,actor:req=>String(req.user.nombre||req.user.username||req.user.id),conBloqueo:fn=>recepcionFacturas.conBloqueo(fn)});
+app.get('/api/facturas/provisionales', requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ try{
+  const locales=localesScope(req);
+  const filas=await dbAll(`SELECT id,nombre,local,resultado->'datos'->>'numero_factura' AS numero,
+    resultado->>'facturaDefinitiva' AS definitiva FROM facturas_recepciones
+    WHERE estado='provisional' AND id NOT IN(3147,3025) ${locales.length?'AND local=ANY(?)':''}
+    ORDER BY id DESC LIMIT 100`,locales.length?[locales]:[]);
+  res.json({ok:true,data:filas.filter(f=>f.local!==AMBITO_EVENTOS||req.query.empresa===EMPRESA_EVENTOS)});
+ }catch(e){next(e);}
+});
 app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
     const antes = /^\d+$/.test(String(req.query.antes || '')) ? String(req.query.antes) : null;
@@ -4085,8 +4124,8 @@ app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]),
       AND a.id IN (SELECT id FROM facturas_recepciones WHERE ${PAGINAS_ELEGIBLES_SQL})
       AND b.id IN (SELECT id FROM facturas_recepciones WHERE ${PAGINAS_ELEGIBLES_SQL}))`;
     const filas = await dbAll(`SELECT id,canal,local,nombre,mime,resultado,estado,intentos,error,creado,original IS NOT NULL AS tiene_original,(SELECT p.id FROM facturas_paginas p WHERE p.estado='revision' AND ${parejaVigente} AND facturas_recepciones.id IN (p.primera,p.segunda) ORDER BY p.id DESC LIMIT 1) AS paginas_id FROM facturas_recepciones
-      WHERE estado NOT IN ('registrado','duplicado','descartado','sustituido') ${filtro} AND ${filtroCola} ${antes ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT 51`, [...params,...(antes ? [antes] : [])]);
-    const conteo = await dbGet(`SELECT COUNT(*) FILTER (WHERE ${filtroCola}) AS total, COUNT(*) FILTER (WHERE ${filtroCola} AND ${requiereRevision}) AS errores, COUNT(*) FILTER (WHERE ${enEspera}) AS en_espera, COUNT(*) FILTER (WHERE ${nifPendiente}) AS nif_pendientes FROM facturas_recepciones WHERE estado NOT IN ('registrado','duplicado','descartado','sustituido') ${filtro}`,params);
+      WHERE estado NOT IN ('registrado','duplicado','descartado','sustituido','provisional') ${filtro} AND ${filtroCola} ${antes ? 'AND id < ?' : ''} ORDER BY id DESC LIMIT 51`, [...params,...(antes ? [antes] : [])]);
+    const conteo = await dbGet(`SELECT COUNT(*) FILTER (WHERE ${filtroCola}) AS total, COUNT(*) FILTER (WHERE ${filtroCola} AND ${requiereRevision}) AS errores, COUNT(*) FILTER (WHERE ${enEspera}) AS en_espera, COUNT(*) FILTER (WHERE ${nifPendiente}) AS nif_pendientes FROM facturas_recepciones WHERE estado NOT IN ('registrado','duplicado','descartado','sustituido','provisional') ${filtro}`,params);
     const propuestas=verEspera || verNif ? [] : await dbAll(`SELECT p.id,p.estado,p.pruebas->>'motivo' AS motivo FROM facturas_paginas p
       WHERE ((p.estado='revision' AND ${parejaVigente}) OR (p.estado='unidas' AND p.creado>NOW()-INTERVAL '7 days'))
       AND EXISTS(SELECT 1 FROM facturas_recepciones WHERE id IN (p.primera,p.segunda) ${filtro}) ORDER BY (p.estado='revision') DESC,p.id DESC LIMIT 50`,params);
@@ -4442,7 +4481,17 @@ app.post("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "co
   try {
     const f=await dbGet('SELECT local FROM facturas_recepciones WHERE id=?',[req.params.id]);
     if(!f || !puedeAccederLocal(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
-    await recepcionFacturas.aprobar(req.params.id,req.body.datos || {},{local:localRevisionRecepcion(req),autor:String(req.user?.id || req.user?.username || req.user?.nombre || req.user?.rol || 'usuario'),motivo:req.body.motivo,confirmado:req.body.confirmado,aceptarAvisos:req.body.aceptarAvisos,formato:req.body.formato,falsoAviso:req.body.falsoAviso,reparto:req.body.reparto});
+    let imputacion;
+    if(req.body.reparto==='empresa'){
+      const d=req.body.datos||{};
+      const ficha=await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(d.proveedor)]);
+      const regla=reglaImputacion({ficha:ficha?.datos,nif:d.nif_proveedor,titular:normNif(d.nif_receptor)});
+      imputacion=await planRepartoCompra({all:dbAll},{d,regla:regla?.modo==='comun'?regla:{
+        criterio:'ventas',origen:'Gasto común elegido en la revisión',
+      }});
+      if(!imputacion)return res.status(400).json({ok:false,error:'Faltan los importes o las ventas del mes para guardar el reparto.'});
+    }
+    await recepcionFacturas.aprobar(req.params.id,req.body.datos || {},{local:localRevisionRecepcion(req),autor:String(req.user?.id || req.user?.username || req.user?.nombre || req.user?.rol || 'usuario'),motivo:req.body.motivo,confirmado:req.body.confirmado,aceptarAvisos:req.body.aceptarAvisos,formato:req.body.formato,falsoAviso:req.body.falsoAviso,reparto:req.body.reparto,imputacion,recordarTitular:req.body.recordarTitular===true});
     res.json({ok:true});
   } catch(e) {res.status(400).json({ok:false,error:e.recibido ? 'Hay otra lectura en curso. Vuelve a confirmar en un momento.' : e.message});}
 });
@@ -4877,7 +4926,7 @@ app.get("/api/facturas/stats", requireAuth(["direccion", "contabilidad"]), async
     // Ámbito de establecimiento: el del selector del panel (?local=), salvo que el usuario
     // tenga uno fijado (encargado), que manda siempre. Sin ámbito = todo el grupo.
     const local = localScope(req) || String(req.query.local || "").trim();
-    const andLocal = local ? " AND local = ?" : "";
+    const andLocal = local ? " AND local = ?" : " AND local <> 'empresa:viva-la-pepa'";
     const p = local ? [String(año), local] : [String(año)];
     const [mensual, topProveedores, porLocal, resumenAnual] = await Promise.all([
       dbAll(
@@ -4925,7 +4974,7 @@ app.get("/api/facturas/stats", requireAuth(["direccion", "contabilidad"]), async
     const deEmpresa = await dbAll(
       `SELECT empresa, ROUND(SUM(COALESCE(total,0))::NUMERIC, 2) AS total
          FROM facturas
-        WHERE ${SIN_ALBARANES} AND reparto = 'empresa' AND TO_CHAR(fecha::date, 'YYYY') = ?
+        WHERE ${SIN_ALBARANES} AND reparto = 'empresa' AND imputacion_aplicada IS NULL AND TO_CHAR(fecha::date, 'YYYY') = ?
         GROUP BY empresa`, [String(año)]).catch(() => []);
     let repartos = [], sinRepartir = [];
     if (deEmpresa.length) {
@@ -4940,6 +4989,15 @@ app.get("/api/facturas/stats", requireAuth(["direccion", "contabilidad"]), async
       porLocal.push(...r.porLocal);
       // Con un local en el filtro, solo interesa el suyo.
       if (local) { const suyo = porLocal.filter((x) => x.local === local); porLocal.length = 0; porLocal.push(...suyo); }
+    }
+    const guardados=await dbAll(`SELECT t.local,SUM(t.centimos)::float/100 AS total
+     FROM facturas f CROSS JOIN LATERAL jsonb_to_recordset(f.imputacion_aplicada->'partes') t(local text,centimos bigint)
+     WHERE ${SIN_ALBARANES} AND TO_CHAR(f.fecha::date,'YYYY')=? ${local?'AND t.local=?':''}
+     GROUP BY t.local`,p);
+    for(const g of guardados){
+     const existente=porLocal.find(r=>r.local===g.local);
+     if(existente)existente.total=Math.round((Number(existente.total)+g.total)*100)/100;
+     else porLocal.push({...g,num:0});
     }
     res.json({ ok: true, data: { mensual, topProveedores, porLocal, resumenAnual, repartos, sinRepartir, año, local: local || null } });
   } catch (e) { res.json({ ok: false, error: e.message }); }
@@ -8162,7 +8220,35 @@ app.post('/api/facturas/referencias-historicas',requireAuth(['direccion']),async
   }catch(e){next(e);}
 });
 
-async function vincularAlbaranesAlRegistrar(id,{auto=false,fechas=[]}={}) {
+async function enlazarProformaDefinitiva(db,datos,id,local){
+ const nif=normNif(datos.nif_proveedor), referencia=String(datos.referencia_proforma||'').trim();
+ if(!nif||!referencia||referencia.length>120)return;
+ const filas=await db.all(`SELECT r.id FROM facturas_recepciones r WHERE estado='provisional'
+   AND r.id NOT IN(3147,3025) AND r.local=?
+   AND resultado->'datos'->>'nif_receptor'=? AND resultado->'datos'->>'nif_proveedor'=?
+   AND upper(trim(resultado->'datos'->>'numero_factura'))=upper(?)
+   AND resultado->>'facturaDefinitiva' IS NULL
+   AND NOT EXISTS(SELECT 1 FROM facturas_recepciones p WHERE p.id IN(3147,3025) AND p.hash=r.hash)`,
+ [local,datos.nif_receptor,nif,referencia]);
+ if(filas.length===1)await db.run(`UPDATE facturas_recepciones SET
+   resultado=resultado||jsonb_build_object('facturaDefinitiva',?::int),actualizado=NOW()
+   WHERE id=? AND estado='provisional' AND resultado->>'facturaDefinitiva' IS NULL`,[id,filas[0].id]);
+}
+async function enlazarAlbaranTardio(datos,resultado,local){
+ const clave=claveReferenciaAlbaran(datos.numero_factura);
+ if(!clave)return;
+ const candidatas=await dbAll(`SELECT f.*,${RESERVADA_CONCILIACION} AS reservada,
+   r.resultado->'autoRegistro'->'albaranes'->'fechas' AS fechas
+   FROM facturas f LEFT JOIN facturas_recepciones r ON r.resultado->>'facturaId'=f.id::text
+   WHERE f.local=? AND f.empresa=? AND f.nif=? AND f.tipo='factura' AND f.id NOT IN(3147,3025)
+    AND (f.referencias_albaranes IS NOT NULL OR r.resultado->'autoRegistro'->'albaranes'->'fechas' IS NOT NULL)`,
+  [local,resultado.empresa,normNif(datos.nif_proveedor)]);
+ const posibles=candidatas.filter(f=>!f.reservada&&facturaVinculable(f)&&
+   (referenciasParaCotejo(f).includes(clave)||Array.isArray(f.fechas)&&f.fechas.includes(datos.fecha)));
+ if(posibles.length!==1)return;
+ await vincularAlbaranesAlRegistrar(posibles[0].id,{auto:true,fechas:posibles[0].fechas||[],avisar:true});
+}
+async function vincularAlbaranesAlRegistrar(id,{auto=false,fechas=[],avisar=false}={}) {
   try {
     await conciliarCompra({id, autor:"Referencia impresa al registrar", puedeAcceder:()=>true,
       candidatasExactas:async (db,f)=>{
@@ -8173,7 +8259,13 @@ async function vincularAlbaranesAlRegistrar(id,{auto=false,fechas=[]}={}) {
         const descartados = new Set((await db.all("SELECT albaran_id FROM facturas_conciliacion_descartes WHERE factura_id=?",[f.id])).map(a=>String(a.albaran_id)));
         if(auto){
           const plan=planAlbaranesAuto({...f,fechas_albaranes:fechas},filas,descartados);
-          if(!plan?.ids)return {filas:[],descartados};
+          if(!plan?.ids){
+            if(avisar&&plan?.codigo==='albaranes'&&plan.motivo.startsWith('Diferencia entre bases:'))
+             await db.run(`UPDATE facturas SET revisar=(CASE WHEN COALESCE(revisar,'') LIKE '[%' THEN revisar::jsonb ELSE '[]'::jsonb END
+               ||jsonb_build_array(?::text))::text WHERE id=?
+               AND strpos(COALESCE(revisar,''),?)=0`,[plan.motivo,f.id,plan.motivo]);
+            return {filas:[],descartados};
+          }
           return {filas,descartados,diferencia:plan.diferencia,referencias:plan.referencias};
         }
         return {filas,descartados};
@@ -8380,15 +8472,18 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
     const [etiquetas, provs, productosLeidos] = await Promise.all([
       dbAll(`SELECT prov_clave, proveedor, categoria, subcategoria FROM facturas_proveedor_cats ORDER BY proveedor, categoria, subcategoria`),
       dbAll(`SELECT proveedor, count(*) FILTER (WHERE en_periodo)::int AS facturas,
-                     COALESCE(SUM(total) FILTER (WHERE en_periodo),0)::float AS gasto
-               FROM (SELECT proveedor,total,(${dentro}) AS en_periodo FROM facturas
-                     WHERE ${SIN_ALBARANES} AND proveedor IS NOT NULL AND proveedor <> '') f
+                     COALESCE(SUM(total) FILTER (WHERE en_periodo),0)::float AS gasto,
+                     COALESCE(BOOL_OR(NULLIF(trim(nif),'') IS NOT NULL),false) AS tiene_nif
+               FROM (SELECT proveedor,nif,total,(${dentro}) AS en_periodo FROM facturas
+                     WHERE ${SIN_ALBARANES} AND local <> 'empresa:viva-la-pepa' AND proveedor IS NOT NULL AND proveedor <> '') f
               GROUP BY proveedor ORDER BY gasto DESC`, params),
       dbAll(`SELECT f.proveedor,l.descripcion,count(DISTINCT f.id)::int AS documentos
               FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
               WHERE (${dentro.replace(/\b(fecha|local)\b/g,'f.$1')}) AND l.descripcion ~* '(huevo|(^|[^a-z])ous?([^a-z]|$)|jam[oó]n|pernil|queso|formatge)'
               GROUP BY f.proveedor,l.descripcion`,params),
     ]);
+    const sinNif=new Set(provs.filter(p=>!p.tiene_nif).map(p=>claveProveedor(p.proveedor)));
+    for(const p of provs)if(p.tiene_nif)sinNif.delete(claveProveedor(p.proveedor));
     const pruebaProducto=new Map();
     for(const l of productosLeidos){
       const k=claveProveedor(l.proveedor);
@@ -8411,7 +8506,7 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
       })
       .sort((a, b) => b.gasto - a.gasto);
     const sinEtiquetar = lista.filter((p) => !p.categorias.length);
-    res.json({ ok: true, catalogo: CATALOGO, proveedores: lista,
+    res.json({ ok: true, sinNif:[...sinNif], catalogo: CATALOGO, proveedores: lista,
       sinEtiquetar: sinEtiquetar.length,
       // El gasto que hay detrás de lo que falta por etiquetar: es lo que dice si el aviso
       // urge o da igual. «3 proveedores sin categoría» no dice nada; «14.000 € sin repartir» sí.
@@ -10093,7 +10188,7 @@ const addDaysISO = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUT
 
 // Métricas del dashboard por RANGO de fechas [from,to] (reservas + ventas). Las ventas se consultan
 // EN VIVO a Ágora (cualquier rango, sin tope de histórico); si el TPV está cerrado, usa ventas_diarias.
-const FACTURADO_DASHBOARD = `${SIN_ALBARANES} AND ${SIN_DUDAS}`;
+const FACTURADO_DASHBOARD = `${SIN_ALBARANES} AND ${SIN_DUDAS} AND local <> 'empresa:viva-la-pepa'`;
 app.get('/api/dashboard/gastos',requireAuth(['direccion','encargado','contabilidad']),async(req,res)=>{
  try{
   const {from,to}=req.query;
@@ -10107,26 +10202,27 @@ app.get('/api/dashboard/gastos',requireAuth(['direccion','encargado','contabilid
    dbAll(`SELECT local,COALESCE(SUM(total),0)::float total,COUNT(*)::int cantidad,
       COUNT(*) FILTER (WHERE total IS NULL)::int sin_importe
     FROM facturas a
-    WHERE ${SIN_DUDAS} AND tipo='albaran' AND fecha >= ? AND fecha <= ?${ambito}
+    WHERE ${SIN_DUDAS} AND local <> 'empresa:viva-la-pepa' AND tipo='albaran' AND fecha >= ? AND fecha <= ?${ambito}
       AND NOT EXISTS (
        SELECT 1 FROM facturas f WHERE f.id::text=a.conciliado_con
         AND COALESCE(f.tipo,'factura')='factura' AND COALESCE(f.dup_estado,'') <> 'duda'
       )
     GROUP BY local`,params),
    gastoDeEmpresaPorLocal(from,to,{estricto:true}),
-   dbAll(`SELECT local,reparto,empresa,proveedor,ROUND(COALESCE(SUM(total),0),2)::float total,
+   dbAll(`SELECT local,reparto,empresa,proveedor,imputacion_aplicada,ROUND(COALESCE(SUM(total),0),2)::float total,
       COUNT(*) FILTER (WHERE total IS NULL)::int sin_importe
     FROM facturas WHERE ${FACTURADO_DASHBOARD} AND fecha >= ? AND fecha <= ?
       AND (reparto='empresa' OR ${barras.length?"local = ANY(?)":"local IS DISTINCT FROM ?"})
-    GROUP BY local,reparto,empresa,proveedor`,params),
+    GROUP BY local,reparto,empresa,proveedor,imputacion_aplicada`,params),
    dbAll("SELECT prov_clave AS proveedor,categoria,subcategoria FROM facturas_proveedor_cats"),
   ]);
   const pendientes=gastoDesglosado(albaranes,null,locales);
   const cantidad=albaranes.reduce((s,r)=>s+r.cantidad,0);
   const sinImporte=albaranes.reduce((s,r)=>s+r.sin_importe,0);
   const directas=entregas.filter(r=>r.reparto!=='empresa');
-  const comunes=entregas.filter(r=>r.reparto==='empresa');
-  const imputadas=comunes.length?await repartirEntregasDashboard(comunes,from,to):[];
+  const comunes=entregas.filter(r=>r.reparto==='empresa'&&!r.imputacion_aplicada);
+  const imputadas=[...(comunes.length?await repartirEntregasDashboard(comunes,from,to):[]),
+   ...entregas.flatMap(r=>(r.imputacion_aplicada?.partes||[]).map(p=>({local:p.local,proveedor:r.proveedor,total:p.centimos/100})))];
   if (!barras.length) empresa?.porLocal.delete(LOCAL_PRUEBAS_RESERVAS);
   const movimientos=[...directas,...imputadas.filter(fila=>fila.local!==LOCAL_PRUEBAS_RESERVAS)];
   const gastoEntrega={
@@ -10208,11 +10304,20 @@ app.get("/api/dashboard/periodo", requireAuth(["direccion", "encargado", "contab
 // pantalla que ya iba lenta. Devuelve null si no hay nada de empresa en el rango, y entonces no
 // se paga ninguna consulta extra.
 async function gastoDeEmpresaPorLocal(from, to, {estricto=false} = {}) {
-  const deEmpresa = await dbAll(
-    `SELECT empresa, COALESCE(SUM(total),0)::float AS total FROM facturas
-      WHERE ${FACTURADO_DASHBOARD} AND reparto = 'empresa' AND fecha >= ? AND fecha <= ? GROUP BY empresa`,
-    [from, to]).catch(e => {if(estricto)throw e;return [];});
-  return repartirGastoDashboard(deEmpresa,from,to,{estricto});
+  const [deEmpresa,guardados]=await Promise.all([
+    dbAll(`SELECT empresa, COALESCE(SUM(total),0)::float AS total FROM facturas
+      WHERE ${FACTURADO_DASHBOARD} AND reparto='empresa' AND imputacion_aplicada IS NULL
+      AND fecha>=? AND fecha<=? GROUP BY empresa`,[from,to]).catch(e=>{if(estricto)throw e;return [];}),
+    dbAll(`SELECT p.local,SUM(p.centimos)::float/100 AS total
+      FROM facturas CROSS JOIN LATERAL jsonb_to_recordset(imputacion_aplicada->'partes') p(local text,centimos bigint)
+      WHERE ${FACTURADO_DASHBOARD.replace("AND local <>","AND facturas.local <>")} AND fecha>=? AND fecha<=? GROUP BY p.local`,
+      [from,to]).catch(e=>{if(estricto)throw e;return [];}),
+  ]);
+  const legacy=await repartirGastoDashboard(deEmpresa,from,to,{estricto});
+  if(!guardados.length)return legacy;
+  const porLocal=legacy?.porLocal||new Map();
+  for(const p of guardados)porLocal.set(p.local,Math.round(((porLocal.get(p.local)||0)+p.total)*100)/100);
+  return {porLocal,texto:'Reparto guardado por documento',sinRepartir:legacy?.sinRepartir||[]};
 }
 async function repartirGastoDashboard(deEmpresa,from,to,{estricto=false}={}) {
   if (!deEmpresa.length) return null;

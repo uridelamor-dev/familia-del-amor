@@ -117,7 +117,7 @@ describe("dar de alta una factura llega hasta el final", () => {
 });
 
 describe("el bloque de «gasto de empresa» está en su función", () => {
-  test("`reparto` solo se usa donde se recibe", async () => {
+  test("el alta usa el reparto por documento cuando ya está calculado", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../facturas.js", import.meta.url), "utf8");
     const iProc = src.indexOf("export async function procesarFactura(");
@@ -128,8 +128,8 @@ describe("el bloque de «gasto de empresa» está en su función", () => {
     const fin = src.indexOf("// ── Migración retroactiva", iProc);
     assert.ok(fin > iProc, "no se encuentra el final de procesarFactura");
     const cuerpoProc = src.slice(iProc, fin);
-    assert.ok(!/\breparto\b/.test(cuerpoProc),
-      "`reparto` no es parámetro de procesarFactura: usarlo ahí es un ReferenceError en cada alta");
+    assert.match(cuerpoProc,/datos\._imputacion/);
+    assert.match(cuerpoProc,/imputacion_aplicada, reparto/);
     assert.match(src.slice(iAsig), /if \(reparto === "empresa" && facturaId\)/);
   });
 });

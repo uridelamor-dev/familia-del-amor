@@ -61,7 +61,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
         await db.run("UPDATE facturas_recepciones SET estado='descartado',resultado=?::jsonb,error=NULL,actualizado=NOW() WHERE id=?",[JSON.stringify(resultado),id]);
         return resultado;
       }
-      if (f.estado === 'registrado' || f.estado === 'descartado' || f.estado === 'sustituido') return f.resultado;
+      if (['registrado','descartado','sustituido','provisional'].includes(f.estado)) return f.resultado;
       if (f.estado === 'duplicado') { const e = new Error('Este documento ya está registrado'); e.isDuplicate = true; throw e; }
       if (f.estado === 'paginas') throw errorRecibido(id);
       if (f.estado === 'revision') { const e=errorRecibido(id); e.message='Documento guardado para revisión en Compras. Todavía no está contabilizado.'; throw e; }
@@ -74,7 +74,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
         const nombre=nombreRecepcion(f);
         await db.run('UPDATE facturas_recepciones SET nombre=? WHERE id=?',[nombre,id]);
         const r = await conPlazoFactura(() => procesar({recepcion:f,buffer:f.original,mimeType:f.mime,filename:f.nombre,local:f.local,canal:f.canal,origen:f.canal,datosAprobados:f.resultado?.aprobacion ? f.resultado.datos : null}));
-        await db.run(`UPDATE facturas_recepciones SET estado=?, resultado=?::jsonb, nombre=?, original=CASE WHEN ? OR contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END, error=NULL, actualizado=NOW(),local=COALESCE(?,local) WHERE id=?`, [r?.duplicado?'duplicado':r?.descartado ? 'descartado' : 'registrado',JSON.stringify({...r, revalidacion:f.resultado?.revalidacion, revisionPrevia:f.resultado?.aprobacion ? f.resultado : undefined}),nombreRecepcion({...f,resultado:r}),r?.descartado === true || Boolean(r?.autoRegistro),r?.autoRegistro?.local??null,id]);
+        await db.run(`UPDATE facturas_recepciones SET estado=?, resultado=?::jsonb, nombre=?, original=CASE WHEN ? OR contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END, error=NULL, actualizado=NOW(),local=COALESCE(?,local) WHERE id=?`, [r?.provisional?'provisional':r?.duplicado?'duplicado':r?.descartado ? 'descartado' : 'registrado',JSON.stringify({...r, revalidacion:f.resultado?.revalidacion, revisionPrevia:f.resultado?.aprobacion ? f.resultado : undefined}),nombreRecepcion({...f,resultado:r}),r?.descartado === true || Boolean(r?.autoRegistro),r?.autoRegistro?.local??null,id]);
         return r;
       } catch(e) {
         if(e.revisionDocumento) {
@@ -142,7 +142,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
       for (const f of filas) { try { await ejecutar(f.id); } catch(e) { if (!e.recibido && !e.isDuplicate) console.error('[Recepción] no se pudo recuperar el documento', f.id); } }
     } finally { trabajando = false; }
   }
-  async function aprobar(id,cambios,{autor,motivo,confirmado,aceptarAvisos,formato,falsoAviso=false, local, reparto }={}) {
+  async function aprobar(id,cambios,{autor,motivo,confirmado,aceptarAvisos,formato,falsoAviso=false, local, reparto, imputacion, recordarTitular=false }={}) {
     if (protegida(id))throw new Error('Recepción reservada');
     if (confirmado !== true) throw new Error('Confirma que has comprobado el original');
     const formatoConfirmado = validarFormato(formato);
@@ -154,6 +154,8 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
         && isDeepStrictEqual(previa.despues, datosRevision(previa.antes, cambios))
         && isDeepStrictEqual(previa.formato, formatoConfirmado)
         && (previa.reparto??null)===(reparto??null)
+        && isDeepStrictEqual(previa.imputacion??null,imputacion??null)
+        && Boolean(previa.recordarTitular)===Boolean(recordarTitular)
         && previa.falsoAviso === (falsoAviso === true)
         && (local === undefined || fila.local === local);
     };
@@ -177,7 +179,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     if(falsoAviso && ((local !== undefined && local !== f.local) || Object.keys(cambios).some(k=>JSON.stringify(datos[k]??null)!==JSON.stringify(f.resultado?.datos?.[k]??null))))throw new Error('Si has corregido datos no se puede marcar la lectura original como falso aviso.');
     const destino = local ?? f.local;
     const movimiento = destino !== f.local ? { localAnterior:f.local, localConfirmado:destino } : {};
-    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,...movimiento,reparto,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
+    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,...movimiento,reparto,imputacion,recordarTitular,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
     // La lectura deja la fila en revisión. Encolar no necesita el candado de OCR.
     // La versión de fila evita pisar una unión, un descarte u otra revisión simultánea.
     const guardada = await db.run(
