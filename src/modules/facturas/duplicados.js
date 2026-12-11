@@ -117,11 +117,13 @@ export function comparar(a, b, { ventanaDias = 10, recepcion = false } = {}) {
 
   const nif = normNif(a.nif);
   const numeroLiteral = v => String(v ?? '').trim().toUpperCase();
-  const documentoIgual = !!a.tipo && a.tipo === b.tipo && !!numeroLiteral(a.numero_factura)
+  const documentoIgual = !!a.tipo && a.tipo === b.tipo && !numeroDocumentoAusente(a.numero_factura)
     && numeroLiteral(a.numero_factura) === numeroLiteral(b.numero_factura);
   const emisorValido = nif === normNif(b.nif) && nifComprobable(nif)
     && !["B70799135", "46535781L", "46533801V"].includes(nif);
-  const coincide = recepcion ? documentoIgual && emisorValido && fechaIgual : numIgual && (fechaIgual || d == null);
+  const mismoAmbito=(!a.local || !b.local || a.local===b.local) && (!a.empresa || !b.empresa || a.empresa===b.empresa);
+  const sinNifContradictorio=!normNif(a.nif)||!normNif(b.nif)||normNif(a.nif)===normNif(b.nif);
+  const coincide = recepcion ? documentoIgual && mismoAmbito && (emisorValido || sinNifContradictorio && a.local && a.local===b.local && (!a.nif || !b.nif) && Boolean(norm(a.proveedor) && norm(a.proveedor)===norm(b.proveedor))) : numIgual && (fechaIgual || d == null);
   if (coincide && impIgual) {
     return { veredicto: "duplicada", motivos, puntos };
   }

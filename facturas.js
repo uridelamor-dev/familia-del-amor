@@ -1,3 +1,6 @@
+import { separarCargosLeidos } from './src/modules/facturas/cargos-base.js';
+import { ALIAS_COMERCIALES, ALIAS_FICHA_SQL, aplicarAliasComercial } from './src/modules/facturas/proveedor-fiscal.js';
+import { aplicarEvidenciaCompra, esAvisoFactura } from './src/modules/facturas/evidencia-cabecera.js';
 import {leerReglasLocal, proponerLocalCompra} from './src/modules/facturas/reglas-local-compra.js';
 import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
@@ -77,6 +80,10 @@ markdown, con esta estructura exacta
   "es_documento_compra": true | false | null,
   "confianza_clasificacion": "alta" | "baja",
   "clase_adjunto": "documento" | "logo" | "firma" | "imagen_corporativa" | "icono_social" | "voucher_datafono" | "certificado_seguro" | "extracto_cuenta" | "dudoso",
+  "texto_aviso": "copia literal del aviso breve con enlace, solo cuando el original entero es un aviso de factura sin número ni importes; si no, null",
+  "evidencia_numero": {"etiqueta": "etiqueta literal junto al número que has leído", "texto": "referencia literal completa"} | null,
+  "numero_pedido": "número de pedido impreso, separado del número de este documento, o null",
+  "cargos_impresos": [{"descripcion": "etiqueta literal del cargo", "importe": "importe neto impreso en euros", "porcentaje_iva": "tipo de IVA impreso del cargo o null"}],
   "nota_manuscrita": "texto literal de una anotación sobre abono o incidencia de entrega, o null",
   "orientacion_texto": {"giro_horario": number, "confianza": "alta" | "baja"} | null,
   "calidad_imagen": "legible" | "ilegible" | "recortada",
@@ -124,6 +131,7 @@ ZONAS: tipo debe ser cabecera, totales o detalle. Coordenadas normalizadas 0–1
 CATÁLOGO: copia código de artículo, unidad de compra y unidad de precio de las columnas impresas. En descripción conserva el nombre y tamaño, y separa descuentos, IBEE y punto verde. Copia el IVA por línea solo si el tipo está acreditado en el papel. Porte, servicio logístico y envase retornable cobrados son cargos, no mercancía. Una tasa informativa queda en su campo y nunca suma otra vez.
 UNIDADES Y FORMATOS: distingue la cantidad de envases del contenido de cada envase y la unidad del precio. Un producto llamado 1 KG no demuestra que se facture por kilos. Copia formato_literal solo si el original imprime el contenido por caja/envase. No deduzcas tamaños por división del importe. Lee siempre encabezados y descuentos; importe_neto es el total después del descuento, no vuelvas a descontarlo.
 TIPO DE DOCUMENTO: manda el título principal literal, no las etiquetas de referencias. Un documento titulado «Factura» con un campo «Albarán» sigue siendo factura. Ejemplo DDI: título Factura, Número 7822113451 y Albarán 829464418: tipo="factura", numero_factura="7822113451"; 829464418 es sólo la entrega referenciada. Un albarán que menciona una factura mensual sigue siendo albarán. Un único título principal «ALBARÁN / FACTURA» es una factura; copia el título combinado literalmente. Si hay varias facturas independientes, identifica sus cabeceras por separado. Factura proforma y presupuesto son "otro", no factura fiscal. No clasifiques por tener IVA ni por el nombre del archivo. Si falta un título legible y no puedes distinguir el tipo, o hay títulos contradictorios/varios documentos, marca "tipo" en campos_dudosos; no resuelvas por intuición.
+CARGOS DEL ORIGINAL: conserva las columnas o filas de envases, portes, cánones, punto verde o S.L. de DDI en cargos_impresos si indican un cargo monetario integrado en la base. No dupliques el cargo como línea de producto, no conviertas porcentajes en euros y deja el IVA vacío si el cuadro fiscal no permite atribuirlo. Nunca deduzcas un cargo de la diferencia entre las líneas y el total.
 NÚMERO DEL DOCUMENTO: numero_factura es también el número del albarán cuando tipo="albaran". Busca «Nº albarán», «Núm. albarán» o «Número de documento» y copia la referencia completa con sus barras, guiones y ceros. Ejemplo: Nº albarán 2026/47159 → numero_factura="2026/47159". No lo confundas con número de cliente, pedido o trazabilidad. Si no se ve, devuelve null y marca numero_factura en campos_dudosos; no inventes «s/n».
 ABONOS: copia el título literal de la cabecera en titulo_documento. Un documento titulado Abono o Nota de crédito reduce la compra: representa sus bases, cuotas, totales e importes de devolución con signo negativo aunque el papel imprima magnitudes positivas. No deduzcas un abono de una mención en concepto, forma de pago o referencia. Una factura rectificativa puede aumentar o reducir: si no es explícito, marca total como dudoso. Si el archivo contiene factura y abono con números distintos, no los mezcles: marca numero_factura y total como dudosos para separarlos.
 REFERENCIAS DE ENTREGA: solo para factura, copia las menciones literales a albaranes que se facturan aquí, p. ej. «Albarà M26/048188». Incluye la etiqueta y el número completo, en todos los folios. Excluye pedidos, referencias de pago, números de factura y albaranes que no forman parte de la factura. Si no se ven, devuelve [].
@@ -445,12 +453,18 @@ export async function sospecharDuplicado(dbAll, datos, { ventanaDias = 10 } = {}
   try {
     const filas = await dbAll(
       `SELECT id, proveedor, nif, tipo, fecha, numero_factura, base_imponible::float AS base_imponible,
-              total::float AS total, local, drive_url, dup_estado, ${NUMERO_VERIFICADO_SQL} AS numero_verificado
+              total::float AS total, local, empresa, drive_url, dup_estado, ${NUMERO_VERIFICADO_SQL} AS numero_verificado
          FROM facturas
         WHERE (LOWER(proveedor) = LOWER(?) OR (? <> '' AND REGEXP_REPLACE(REGEXP_REPLACE(UPPER(nif), '[^A-Z0-9]', '', 'g'), '^(NIFES|ES|NIF)', '') = ?))
-          ${f ? "AND fecha BETWEEN (?::date - ?::int)::text AND (?::date + ?::int)::text" : ""}
-        ORDER BY id DESC LIMIT 60`,
-      f ? [prov, nif, normNif(nif), f, ventanaDias, f, ventanaDias] : [prov, nif, normNif(nif)]);
+          AND COALESCE(dup_estado,'') NOT IN ('duplicada','duplicado','duda')
+          AND id NOT IN (3147,3025)
+          AND NOT EXISTS (SELECT 1 FROM facturas_recepciones r WHERE r.id IN (3147,3025)
+           AND (r.resultado->>'facturaId'=facturas.id::text OR (r.hash IS NOT NULL AND r.hash=facturas.file_hash)))
+          AND ((?<>'' AND upper(trim(numero_factura))=upper(?))
+           OR (?::date IS NOT NULL AND fecha BETWEEN (?::date - ?::int)::text AND (?::date + ?::int)::text))
+        ORDER BY (upper(trim(numero_factura))=upper(?)) DESC NULLS LAST,id DESC LIMIT 60`,
+      [prov,nif,normNif(nif),String(datos.numero_factura||'').trim(),String(datos.numero_factura||'').trim(),
+       f,f,ventanaDias,f,ventanaDias,String(datos.numero_factura||'').trim()]);
     return buscarParecida({ ...datos, nif: nif || datos.nif }, filas, { ventanaDias, recepcion:true });
   } catch (e) {
     // Que falle la comprobación no puede impedir que entre la factura: se registra y sigue.
@@ -515,7 +529,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   // deterministe que existe de qué año hay escrito en el papel: los dígitos exactos que puso el
   // emisor. Es lo que permite decir «ese año no está en el documento» sin volver a leer nada.
   let pistasFechaOriginal = null, evidenciaAbono = null, paginasOriginal = null;
-  let referenciasPdf = [];
+  let referenciasPdf = [], textoPdf = "";
   if(isPdf)try{paginasOriginal=(await PDFDocument.load(buffer)).getPageCount();}catch{}
   let ampliaciones=[];
   if(plan)try{ampliaciones=await ampliacionesDocumento(imagenLectura,mimeType,plan);}catch{}
@@ -527,6 +541,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
     const capa = extraerTextoPdf(buffer);
     if (capa.hayTexto) {
       contenido.push({ type: "text", text: bloqueTextoParaClaude(capa.texto) });
+      textoPdf=capa.texto;
       pistasFechaOriginal = pistasDeFecha(capa.texto);
       evidenciaAbono = pistasAbono(capa.texto);
       referenciasPdf = leerReferenciasAlbaran(capa.texto);
@@ -567,6 +582,8 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   if(plan)r.valor._relecturaDirigida={zonas:ampliaciones.map(a=>a.zona),fallback:ampliaciones.length===0,pistas};
   if (evidenciaAbono) r.valor._evidenciaAbono = evidenciaAbono;
   if (r.recortado || response.stop_reason === "max_tokens") r.valor._lecturaIncompleta = true;
+  r.valor=separarCargosLeidos(aplicarEvidenciaCompra(r.valor,textoPdf));
+  if(esAvisoFactura(textoPdf||r.valor.texto_aviso,r.valor))r.valor.clase_adjunto='aviso_factura';
   if (tituloFacturaCombinado(r.valor.titulo_documento)) r.valor.tipo = 'factura';
   const menciones = Array.isArray(r.valor.referencias_albaran_literales) ? r.valor.referencias_albaran_literales : [];
   r.valor.referencias_albaranes = r.valor.tipo === "factura"
@@ -606,6 +623,7 @@ export async function comprobarRevisionHumana(datos, {dbAll} = {}) {
 export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatosDocumento,dbAll,usarMemoria=true}={}) {
   const inicio=Date.now();
   const inicial = await leer(buffer,mimeType);
+  if(inicial.clase_adjunto==='aviso_factura')return inicial;
   let original = inicial;
   let copia = buffer;
   const giro = inicial.orientacion_texto;
@@ -654,7 +672,9 @@ export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatos
     fichas.push(...confirmadas);
   }
   const propios=nombresPropios(LOCALES);
-  const preparado=prepararContraste([original,segundaOriginal],fichas,nuestras,propios);
+  const alias=usarMemoria ? [...ALIAS_COMERCIALES,...(dbAll ? await dbAll(ALIAS_FICHA_SQL) : [])] : [];
+  const aplicarAlias=datos=>aplicarAliasComercial(datos,alias);
+  const preparado=prepararContraste([original,segundaOriginal].map(aplicarAlias),fichas,nuestras,propios);
   const [datos,segunda]=preparado.lecturas;
   const comprobar=async d=>{
     const coher=await revisarCoherenciaFactura(d,dbAll,{hoy:hoyISOFactura(),exigirHistorial:true,usarMemoria});
@@ -685,7 +705,7 @@ export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatos
     auditoria.relecturaDirigida=tercera._relecturaDirigida||{plan,pistas};
     auditoria.duracion_ms=Date.now()-inicio;
     auditoria.tercera=tercera;
-    const contraste=prepararContraste([original,segundaOriginal,tercera],fichas,nuestras,propios);
+    const contraste=prepararContraste([original,segundaOriginal,tercera].map(aplicarAlias),fichas,nuestras,propios);
     const elegida=elegirLecturaContrastada(...contraste.lecturas);
     if(elegida && !avisosOriginal(tercera).length && !(await comprobar(elegida)).length
       && ![original,segundaOriginal,tercera].some(esDocumentoPrevioFactura)
@@ -829,6 +849,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
 
   // 2. Extraer datos con Claude
   const datos = await leerDocumento(buffer, mimeType);
+  if(datos.clase_adjunto==='aviso_factura')return {descartado:true,clasificacion:'Aviso de factura',motivo:'Aviso de factura con enlace al documento.'};
   if (esAdjuntoDecorativo(datos)) return {descartado:true,motivo:"Adjunto corporativo sin información de compra"};
   if (canal === 'WhatsApp' && !datos._revisionHumana && !datos._autoregistro) {
     const propuesta = proponerLocalCompra(datos,await leerReglasLocal(dbGet));
@@ -859,7 +880,7 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   // Sospecha de duplicado. Antes solo se cazaba el archivo idéntico y el mismo número exacto;
   // se colaba la misma factura fotografiada dos veces, porque el archivo cambia y el número se
   // lee mal. Ver src/modules/facturas/duplicados.js.
-  const sospecha = await sospecharDuplicado(dbAll, datos);
+  const sospecha = await sospecharDuplicado(dbAll, {...datos,local});
   if (sospecha && sospecha.veredicto === "duplicada") {
     throw new FacturaDuplicadaError(sospecha.contra, "parecido", sospecha.motivos);
   }
@@ -957,6 +978,8 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
         // estarían dentro de su propia referencia y una subida se taparía a sí misma.
         const referencias = await referenciasDeProveedor(dbAll, datos.proveedor,
           normalizarLineas(datos.lineas).map(l=>claveCatalogo(datosCatalogo(datos.lineas[l.orden],l,false),datos.nif_proveedor,claveProducto(limpiarDescripcionCatalogo(l.descripcion)))));
+        if(leerCargosBase(datos.cargos_base).length)
+          await dbRun('UPDATE facturas SET cargos_base=?::jsonb WHERE id=?',[JSON.stringify(leerCargosBase(datos.cargos_base)),facturaId]);
         const r = await guardarLineas(dbRun, facturaId, datos, new Date().toISOString(),
           { referencias, proveedor: datos.proveedor });
         if (r.aviso) console.warn(`[Facturas] #${facturaId} detalle: ${r.aviso}`);
@@ -1202,6 +1225,7 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
 
   // 2. Extraer datos con Claude (incluye nif_receptor)
   const datos = await leerDocumento(buffer, mimeType);
+  if(datos.clase_adjunto==='aviso_factura')return {descartado:true,clasificacion:'Aviso de factura',motivo:'Aviso de factura con enlace al documento.'};
   if (esAdjuntoDecorativo(datos)) return {descartado:true,motivo:"Adjunto corporativo sin información de compra"};
   await revisarEmisorReceptor(datos, dbAll);   // ver por qué en revisarEmisorReceptor
   await aplicarNombreProveedor(datos, dbAll);

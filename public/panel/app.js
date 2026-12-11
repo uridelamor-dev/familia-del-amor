@@ -9127,46 +9127,20 @@ function facSelectorProveedor(ov,selector,{soloReferencia=false}={}) {
  input.insertAdjacentElement('afterend',aviso);
  const guardar=[...ov.querySelectorAll('#ficSave, #prAsignar, button[type="submit"]')];
  let bloqueados=null;
- const usarNifFicha=document.createElement('button');
- usarNifFicha.type='button';
- usarNifFicha.className='btn sm';
- usarNifFicha.textContent='Usar NIF de la ficha';
- usarNifFicha.hidden=true;
- if(soloReferencia && nif)nif.after(usarNifFicha);
- const consultarReferencia=async()=>{
-  const nombre=input.value.trim(), version=++revision;
-  aviso.textContent='';
-  usarNifFicha.hidden=true;
-  if(!nombre)return;
-  try {
-   const ficha=await apiRaw('/api/facturas/proveedor?nombre='+encodeURIComponent(nombre));
-   if(version!==revision || input.value.trim()!==nombre)return;
-   const cif=facNifProveedorElegido(ficha);
-   aviso.textContent=cif?'NIF de la ficha: '+cif+' · Comprueba el NIF del emisor en el original.'
-     :'La ficha no tiene un NIF único confirmado.';
-   if(cif && nif && version===revision){
-    usarNifFicha.hidden=cif===nif.value;
-    usarNifFicha.onclick=()=>{
-     if(version!==revision || input.value.trim()!==nombre)return;
-     nif.value=cif;
-     nif.dispatchEvent(new Event('input',{bubbles:true}));
-     usarNifFicha.hidden=true;
-    };
-   }
-  }catch{
-   if(version===revision)aviso.textContent='No se pudo consultar el NIF de la ficha.';
-  }
- };
  if(soloReferencia) {
+  nif?.addEventListener('input',()=>{
+   if(ov._nifMaestro!==nif.value)ov._proveedorMaestro=null;
+  });
+  input.addEventListener('input',()=>{
+   if(ov._proveedorMaestro!==input.value.trim())ov._proveedorMaestro=null;
+  });
   input.addEventListener('change',()=>{
-   if(proveedorAnterior!==input.value.trim() && nif){
+   if(proveedorAnterior!==input.value.trim() && ov._proveedorMaestro!==input.value.trim() && nif){
     proveedorAnterior=input.value.trim();
     nif.value='';
     nif.dispatchEvent(new Event('input',{bubbles:true}));
    }
-   consultarReferencia();
   });
-  consultarReferencia();
  } else input.addEventListener('change',async()=>{
   const nombre=input.value.trim();if(nombre===proveedorAnterior&&!bloqueados)return;
   const version=++revision;
@@ -9206,7 +9180,29 @@ function facSelectorProveedor(ov,selector,{soloReferencia=false}={}) {
    const q=sel.querySelector('#elegirProveedorQ'),lista=sel.querySelector('#elegirProveedorLista');
    const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
    const pintar=()=>{const visibles=proveedores.filter(p=>norm(p.nombre+' '+p.nif).includes(norm(q.value)));sel.querySelector('#elegirProveedorCount').textContent=visibles.length+' proveedores';lista.innerHTML=visibles.map(p=>`<button type="button" class="supplier-option ${p.nombre===input.value?'selected':''}" data-elegir="${esc(p.nombre)}"><span class="supplier-avatar" aria-hidden="true">${esc(p.nombre.slice(0,2).toUpperCase())}</span><span class="supplier-option-copy"><strong>${esc(p.nombre)}</strong><small>${p.nif?'NIF '+esc(p.nif):'Sin NIF confirmado'}</small></span><span class="supplier-option-end">${p.nombre===input.value?'Actual':'Elegir →'}</span></button>`).join('')||'<p class="supplier-picker-empty">No encontramos ese proveedor. Prueba con otro nombre o NIF.</p>';};
-   q.oninput=pintar;lista.onclick=e=>{const b=e.target.closest('[data-elegir]');if(!b)return;input.value=b.dataset.elegir;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));sel.remove();input.focus();};pintar();q.focus();
+   q.oninput=pintar;
+   lista.onclick=e=>{
+    const b=e.target.closest('[data-elegir]');
+    if(!b)return;
+    const proveedor=proveedores.find(p=>p.nombre===b.dataset.elegir);
+    if(!proveedor)return;
+    ov._proveedorMaestro=proveedor.nombre;
+    ov._nifMaestro=proveedor.nif||'';
+    proveedorAnterior=proveedor.nombre;
+    input.value=proveedor.nombre;
+    if(nif){
+     nif.value=proveedor.nif||'';
+     nif.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    aviso.textContent=proveedor.nif?'NIF de la ficha completado.':proveedor.invalido?'El NIF de la ficha necesita corregirse.':'La ficha no tiene NIF.';
+    for(const nodo of ov.querySelectorAll('.fac-review-heading li, .alert p, [data-revision-campo]')) {
+     if(/nombre.*(?:memoria|ficha).*NIF/i.test(nodo.textContent))nodo.hidden=true;
+    }
+    sel.remove();
+    input.focus();
+   };
+   pintar();q.focus();
   }catch(e){toast(e.message);}finally{boton.disabled=false;}
  };
 }
@@ -9221,6 +9217,26 @@ function pintarProveedores() {
   const heading=document.createElement("h3");heading.className="supplier-result-heading";
   heading.textContent=`${proveedoresFiltrados().length} proveedores · Facturas y gasto · ${!PROV_RANGE.from&&!PROV_RANGE.to?"Todo el histórico":(PROV_RANGE.from||"Inicio")+" – "+(PROV_RANGE.to||"Hoy")}`;
   fold.querySelector("summary").replaceWith(heading);fold.querySelector("p")?.remove();
+  const nifRevision=document.createElement('button');
+  nifRevision.className='btn sm';
+  nifRevision.textContent='NIF inválidos o sin completar';
+  heading.after(nifRevision);
+  nifRevision.onclick=async()=>{
+    try {
+      const datos=await apiRaw('/api/facturas/proveedores-unir?detalles=1');
+      const personas=(datos.detalles||[]).filter(p=>p.invalido||!p.nif);
+      const ov=modal('NIF inválidos o sin completar', '<div class="rows"></div>');
+      const filas=ov.querySelector('.rows');
+      for(const p of personas){
+        const boton=document.createElement('button');
+        boton.className='btn';
+        boton.textContent=p.nombre+' · '+(p.invalido?'NIF inválido '+p.invalido:'Sin NIF');
+        boton.onclick=()=>{ov.remove();proveedorDetalle(p.nombre);};
+        filas.append(boton);
+      }
+      if(!personas.length)filas.textContent='Todas las fichas tienen un NIF válido.';
+    }catch(error){toast(error.message);}
+  };
   const toolbar=document.createElement("div");toolbar.innerHTML=`<div class="toolbar filter-toolbar"><div class="field filter-search"><label for="provQ">Buscar</label><input type="search" id="provQ" placeholder="Buscar proveedor…" value="${esc(PROVF.q)}"></div><div class="field filter-sort"><label for="provOrden">Ordenar por</label><select id="provOrden"><option value="nombre" ${PROVF.orden==="nombre"?"selected":""}>Nombre</option><option value="gasto" ${PROVF.orden==="gasto"?"selected":""}>Mayor gasto</option></select></div>${filterButton('id="provFiltros"',filterValues(PROVF.categoria).length+filterValues(PROVF.subcategoria).length+(PROVF.actividad?1:0))}</div><div class="fchips">${["categoria","subcategoria","actividad"].filter(k=>PROVF[k]).map(k=>`<button class="fchip" data-prov-quitar="${k}">${esc(k==="actividad"?({con:"Con compras",sin:"Sin compras",sin_categoria:"Sin categoría"}[PROVF[k]]):PROVF[k])} ×</button>`).join("")}${PROVF.q||PROVF.categoria||PROVF.subcategoria||PROVF.actividad?'<button class="linkbtn" id="provLimpiar">Limpiar filtros</button>':""}</div>`;
   const sinCategoria=proveedoresFiltrados().filter(p=>!(p.categorias||[]).length).length;
   if(sinCategoria) {
@@ -9382,7 +9398,7 @@ function fpReglasHtml(j) {
 async function proveedorDetalle(nombre) {
  let j;
  try { j=await apiRaw("/api/facturas/proveedor-ficha?nombre="+encodeURIComponent(nombre)); }catch(e){return toast(e.message);}
- const d=j.datos||{};
+ const d={...j.datos,nif:j.datos?.nif||j.fiscal?.nif||''};
  const field=(label,key,type="text")=>`<div class="field"><label>${label}<input type="${type}" data-pcampo="${key}" value="${esc(d[key]||"")}"></label></div>`;
  const condicion=(c={})=>`<div class="card" data-condicion style="padding:14px;margin-bottom:12px"><div class="form-grid"><div class="field"><label>Local<select data-ck="local"><option value="">Elegir local</option>${visiblesFE(null,LOCALES).map(l=>`<option ${c.local===l?'selected':''} value="${esc(l)}">${esc(l)}</option>`).join('')}</select></label></div>${[['Días para pedir','dias_pedido'],['Hora límite','hora_limite'],['Días de entrega','dias_entrega'],['Plazo de entrega','plazo'],['Pedido mínimo (€)','pedido_minimo']].map(([lab,k])=>`<div class="field"><label>${lab}<input data-ck="${k}" type="${k==='hora_limite'?'time':'text'}" value="${esc(c[k]||'')}"></label></div>`).join('')}</div><button class="btn sm" data-quitar-cond>Quitar local</button></div>`;
  const selector=(label,k,opciones)=>`<label class="field">${label}<select data-pcampo="${k}">${opciones.map(([v,t])=>`<option value="${esc(v)}" ${(d[k]||'')===v?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
@@ -9391,7 +9407,7 @@ async function proveedorDetalle(nombre) {
    ${selector('Titular','imputacion_titular',[['','Según el NIF del documento'],['B70799135','Del Amor Uriel SLU'],['46533801V','Pilar Ayllón Torres'],['46535781L','Mateu Del Amor Salinas'],['77620565G','Uriel Del Amor Ayllón']])}
    ${selector('Local fijo','imputacion_local',[['','Elegir local'],...visiblesFE(null,LOCALES).map(l=>[l,l])])}
    ${selector('Criterio para gasto común','imputacion_criterio',[['','Elegir criterio'],['iguales','A partes iguales'],['ventas','Proporcional a las ventas del mes']])}</div></section>`;
- const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('Dirección fiscal','direccion')}</div><h3>Contacto para pedidos</h3><div class="form-grid">${field('Nombre','contacto_pedidos')}${field('WhatsApp','telefono_pedidos','tel')}${field('Email','email_pedidos','email')}<label>Canal <select data-pcampo="canal_pedidos"><option value="">Según contacto</option><option value="whatsapp" ${d.canal_pedidos==="whatsapp"?"selected":""}>WhatsApp</option><option value="email" ${d.canal_pedidos==="email"?"selected":""}>Correo electrónico</option></select></label></div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div>${imputacion}<details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><section data-prov-documentos><h3>Cómo llegan los documentos</h3><div class="form-grid">
+ const ov=modal(esc(nombre),`<div class="toolbar"><button class="btn" id="prDocs">Ver facturas</button><button class="btn" id="prProductos">Ver productos y precios</button><button class="btn" id="prUnir">Unir con otro proveedor</button></div><h3>Datos fiscales</h3><div class="form-grid">${field('Razón social','razon_social')}${field('NIF del proveedor','nif')}${field('Nombres comerciales (separados por punto y coma)','alias_comerciales')}${field('Dirección fiscal','direccion')}</div><h3>Contacto para pedidos</h3><div class="form-grid">${field('Nombre','contacto_pedidos')}${field('WhatsApp','telefono_pedidos','tel')}${field('Email','email_pedidos','email')}<label>Canal <select data-pcampo="canal_pedidos"><option value="">Según contacto</option><option value="whatsapp" ${d.canal_pedidos==="whatsapp"?"selected":""}>WhatsApp</option><option value="email" ${d.canal_pedidos==="email"?"selected":""}>Correo electrónico</option></select></label></div><div id="prFiscalInline">Cargando NIF y condiciones de pago…</div>${imputacion}<details class="prov-secondary"><summary>Contactos, entregas y notas <span>Ver detalles</span></summary><div class="prov-secondary-body"><section data-prov-documentos><h3>Cómo llegan los documentos</h3><div class="form-grid">
  <label><input type="checkbox" data-pcampo="factura_tickets_mensual" ${d.factura_tickets_mensual==='si'?'checked':''}> Este proveedor envía una factura mensual de los tickets</label>
  <label><input type="checkbox" data-pcampo="factura_agrupa_albaranes" ${d.factura_agrupa_albaranes==='si'?'checked':''}> Este proveedor envía facturas que agrupan albaranes</label></div>
  <p class="mut">Se aplica a los documentos nuevos.</p></section><h3>Contactos</h3>${[['Comercial','comercial'],['Administración','administracion'],['Reparto','reparto']].map(([lab,k])=>`<details class="card fold"><summary><h3>${lab}</h3><span>${esc(d['contacto_'+k]||'Sin contacto')}</span></summary><div class="form-grid" style="padding:16px">${field('Nombre','contacto_'+k)}${field('Teléfono','telefono_'+k,'tel')}${field('Correo','email_'+k,'email')}</div></details>`).join('')}<h3>Pedidos y entregas por local</h3><div id="prCond">${(d.condiciones||[]).map(condicion).join('')}</div><button class="btn" id="prAdd">Añadir local</button><div class="field" style="margin-top:16px"><label>Notas<textarea data-pcampo="notas">${esc(d.notas||'')}</textarea></label></div></div></details><div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="prSave">Guardar ficha</button></div>`);
@@ -10379,14 +10395,18 @@ function facPillVinculo(f, compacto = false) {
 
 function facEstadoImporte(f) {
   if (f.tipo === "albaran" && f.total == null &&
-      (f.lineas_estado === "sin_valorar" || (f.base_imponible == null && f.cuota_iva == null))) return "Sin valorar";
-  if (f.lineas_estado === "descuadre" && !facResumenDocumental(f)) return "Descuadre";
+      (f.lineas_estado === "sin_valorar" || (f.base_imponible == null && f.cuota_iva == null))) return f.albaran_vinculado===true ? "Sin valorar" : "Sin valorar · Pendiente de su factura";
+  if ([f.base_imponible,f.cuota_iva,f.total].every(v=>v!=null && v!=='' && Number.isFinite(Number(v)))) {
+    const diferencia=Number(f.base_imponible)+Number(f.cuota_iva)+Number(f.recargo_equivalencia||0)
+      +Number(f.otros_cargos||0)-Number(f.retencion||0)-Number(f.total);
+    if(Math.abs(Math.round(diferencia*100))>2)return "Descuadre";
+  }
   return "";
 }
 
 function facAvisoImporte(f) {
   const estado=facEstadoImporte(f);
-  return estado ? `<span class="pill ${estado==="Descuadre"?"warn":""}" title="${esc(estado==="Sin valorar"?"El original indica entregas sin importe.":f.lineas_aviso||"El detalle leído no cuadra con el documento.")}">${estado}</span>` : "";
+  return estado ? `<span class="pill ${estado==="Descuadre"?"warn":""}" title="${esc(estado==="Descuadre"?"Los importes del cuadro fiscal no suman el total del documento.":"El original indica entregas sin importe.")}">${estado}</span>` : "";
 }
 
 function facTablaHtml(list) {
@@ -10942,7 +10962,7 @@ function facFicha(id, documento = null) {
   const localSel = `<div class="field"><label>Local</label><select data-fic="local"><option value="">—</option>${visiblesFE(null, LOCALES).map((l) => `<option value="${esc(l)}" ${f.local === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
   const revisar = facRevisarTxt(f);
   const estadoImporte = facEstadoImporte(f);
-  const revisarLineas = f.lineas_estado === "dudas" || estadoImporte === "Descuadre";
+  const revisarLineas = ["dudas","descuadre","error"].includes(f.lineas_estado);
 
   // Lo que ya se sabía de esta factura y no se enseñaba: si está pagada o cuándo vence, si su
   // detalle no cuadra y si tiene documentos vinculados.
@@ -11866,11 +11886,14 @@ async function facCargarRecepciones(antes = null, navegacion = "primera") {
   const propuestasActivas = propuestas.filter(p => p.estado === 'revision');
   const mensaje = filas.length ? `Página ${num(numeroPagina)} · ${num(filas.length)} documentos`
     : antes ? 'No quedan documentos en esta página.' : 'No hay documentos pendientes en esta cola.';
+  const avisosFactura=pagina.avisosFactura||[];
+  const filaAviso=f=>`<div class="row"><span class="grow">Aviso de factura · ${esc(String(f.creado||'').slice(0,10))}</span>${f.tiene_original?`<button class="btn sm" data-act="fac-recepcion-original" data-id="${Number(f.id)}" data-nombre="Aviso de factura">Original</button>`:''}</div>`;
   const cartas=pagina.cartas||[];
   caja.innerHTML = `<p class="mut">${mensaje}</p>
+    ${avisosFactura.length?`<details class="card ban-card"><summary>Avisos de factura</summary>${avisosFactura.map(filaAviso).join('')}</details>`:''}
     ${cartas.length?`<details class="card ban-card"><summary>Cartas de pago y recibos · ${cartas.length}</summary>${cartas.map(c=>`<div class="row"><span class="grow">${esc(c.nombre||'Carta #'+c.id)} · ${c.compra_id?'Factura #'+esc(c.compra_id):'Pendiente de vincular'}</span><button type="button" class="btn sm" data-act="fac-recepcion-original" data-id="${Number(c.id)}" data-nombre="${esc(c.nombre||'Carta de pago')}">Original</button>${c.compra_id?'':`<button type="button" class="btn sm" data-vincular-carta="${Number(c.id)}">Vincular factura</button>`}</div>`).join('')}</details>`:''}
     ${propuestasActivas.map(p => `<div class="row fac-review-row"><div class="grow"><div class="t1">Posibles páginas del mismo documento</div><div class="t2">${esc(p.motivo || 'Comprueba los originales juntos')}</div></div><button class="btn sm" data-act="fac-paginas" data-id="${esc(p.id)}">Revisar páginas</button></div>`).join('')}
-    <div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(!f.nombre || f.nombre === "noname" ? "Adjunto sin nombre · #" + f.id : f.nombre)}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span></div><div class="t2"><strong>${esc(f.nifProvisional ? 'Pide el NIF del proveedor.' : FAC_RECEPCIONES_ESPERA ? 'Comprueba si ya llegó la confirmación.' : f.aprobada && f.estado==='error' ? 'Reintenta el registro.' : f.revision?.accion || 'Comprueba los datos con el original.')}</strong></div></div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${/whatsapp/i.test(f.canal||"") && f.tiene_original!==false && !["3147","3025"].includes(String(f.id))?`<button class="btn sm" data-act="fac-incidencia-recepcion" data-id="${esc(f.id)}" data-proveedor="${esc(f.proveedor||"")}">Incidencia</button>`:""}${f.revision?.pedirFoto && /whatsapp/i.test(f.canal||'')?`<button class="btn sm" data-act="fac-pedir-foto-cola" data-id="${esc(f.id)}">Pedir foto nueva</button>`:''}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">${f.revision?.campo?'Corregir':'Revisar datos'}</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px">${filas.length ? '<button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button>' : ""}<button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
+    <div class="rows">${facAgruparRecepciones(filas, f => `<div class="row fac-review-row" data-recepcion-fila="${Number(f.id)}">${!f.nifProvisional&&f.tiene_original!==false&&['pendiente','revision','error'].includes(f.estado)?`<input type="checkbox" class="fac-pagina-elegida" value="${esc(f.id)}" aria-label="Seleccionar documento ${esc(f.id)}">`:''}<div class="grow" style="min-width:0;overflow-wrap:anywhere"><div class="t1">${esc(f.proveedor || 'Documento recibido')}</div><div class="t2">${esc(f.canal)} · ${esc(f.local || 'Por asignar')} · <span class="pill warn">${esc(f.nifProvisional ? "Provisional · Solicitar NIF" : f.aprobada && ['pendiente','leyendo','error'].includes(f.estado) ? (f.estado==='error'?'Error de registro':'Confirmado · pendiente de registro') : estados[f.estado] || f.estado)}</span></div><div class="t2"><strong>${esc(f.nifProvisional ? 'Pide el NIF del proveedor.' : FAC_RECEPCIONES_ESPERA ? 'Comprueba si ya llegó la confirmación.' : f.aprobada && f.estado==='error' ? 'Reintenta el registro.' : f.revision?.accion || 'Comprueba los datos con el original.')}</strong></div></div><div style="display:flex;flex-wrap:wrap;gap:6px;max-width:120px">${f.tiene_original === false ? '<span class="mut">Sube un archivo válido para continuar.</span>' : `<button class="btn sm" data-act="fac-recepcion-original" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}">Original</button>`}${/whatsapp/i.test(f.canal||"") && f.tiene_original!==false && !["3147","3025"].includes(String(f.id))?`<button class="btn sm" data-act="fac-incidencia-recepcion" data-id="${esc(f.id)}" data-proveedor="${esc(f.proveedor||"")}">Incidencia</button>`:""}${f.revision?.pedirFoto && /whatsapp/i.test(f.canal||'')?`<button class="btn sm" data-act="fac-pedir-foto-cola" data-id="${esc(f.id)}">Pedir foto nueva</button>`:''}${f.paginas_id?`<button class="btn primary sm" data-act="fac-paginas" data-id="${esc(f.paginas_id)}">Revisar páginas</button>`:''}${['revision','paginas'].includes(f.estado) && f.tiene_original!==false ? `<button class="btn primary sm" data-act="fac-recepcion-revision" data-id="${esc(f.id)}">${f.revision?.campo?'Corregir':'Revisar datos'}</button>` : ''}${f.tiene_original !== false && f.estado==='error' ? `<button class="btn sm" data-act="fac-recepcion-reintentar" data-id="${esc(f.id)}">Reintentar</button>` : ''}</div></div>`)}</div><div class="toolbar" style="padding:16px">${filas.length ? '<button class="btn sm" data-act="fac-paginas-seleccion">Unir dos documentos como páginas</button>' : ""}<button class="btn sm" data-act="fac-recepcion-primera">Actualizar · primera página</button>${antes ? '<button class="btn sm" data-act="fac-recepcion-anterior">Anterior</button>' : ''}${pagina.siguiente ? `<button class="btn sm" data-act="fac-recepcion-siguiente" data-cursor="${esc(pagina.siguiente)}">Siguiente</button>` : ''}</div>`;
   caja.querySelectorAll('[data-vincular-carta]').forEach(b=>b.onclick=()=>{
    const ov=modal('Vincular carta de pago',`<form><label class="field">ID de factura <input name="id" required inputmode="numeric" pattern="[0-9]+"></label><p role="status"></p><button type="button" class="btn" data-comprobar>Comprobar factura</button><button type="submit" class="btn primary" disabled>Vincular</button></form>`);
    const form=ov.querySelector('form'),entrada=form.elements.id,estado=form.querySelector('p'),guardar=form.querySelector('[type=submit]');
@@ -11910,7 +11933,7 @@ async function facOriginalRecepcion(id,nombre,{descargar=false,paginas}={}) {
     const blob=await r.blob();
     const mime=blob.type.split(';')[0];
     if(!descargar && (mime==='application/pdf' || mime.startsWith('image/'))){
-      const ov=modal(nombre||'Original de la compra','<div data-original-compra></div>');
+      const ov=modal('Original de la compra','<div data-original-compra></div>');
       facVistaDocumento(ov.querySelector('[data-original-compra]'),URL.createObjectURL(blob),mime);
       return;
     }
@@ -12096,13 +12119,17 @@ async function facRevisionRecepcion(id) {
     const f=j.data;
     if(String(f?.id)!==String(id))throw new Error('El documento abierto no coincide con la recepción seleccionada. Vuelve a abrirlo.');
     if (!['revision','paginas'].includes(f.estado)) throw new Error('El documento ya no está pendiente de revisión.');
-    const d=f.resultado?.borrador?.datos || f.resultado?.datos || {}, segunda=f.resultado?.segunda || {};
+    const d=f.resultado?.borrador?.datos || f.resultado?.datos || {};
     const campos=[['titulo_documento','Título impreso en el original'],['proveedor','Proveedor'],['nif_proveedor','NIF del proveedor'],['nif_receptor','NIF del receptor (titular de la compra)'],['fecha','Fecha de emisión'],['vencimiento','Vencimiento escrito en el original'],['numero_factura','Número de documento'],['base_imponible','Base imponible'],['porcentaje_iva','IVA (%)'],['cuota_iva','Cuota IVA'],['retencion','Retención'],['recargo_equivalencia','Recargo de equivalencia'],['otros_cargos','Otros importes (IPS, consorcio u otros)'],['total','Total']];
     const numericos=new Set(['base_imponible','porcentaje_iva','cuota_iva','retencion','recargo_equivalencia','otros_cargos','total']);
-    const avisos=f.avisos || f.resultado?.avisos || [];
-    const ov=modal('Revisar documento', `<p>Compara los datos con el original. Hasta que confirmes, este documento no entra en los totales.</p><div class="grid g2"><div><div id="revOriginal" style="min-height:180px">Cargando original…</div><button type="button" class="btn sm" id="revDescargar">Descargar original</button><p><button type="button" class="btn sm" id="revPedirFoto">El original no se lee: pedir otra foto</button></p><p id="revFotoEstado" role="status">${esc(f.aviso_grupo?.solicitud_estado ? "Solicitud de foto: " + f.aviso_grupo.solicitud_estado : "")}</p></div><form id="revForm"><div class="alert" style="overflow-wrap:anywhere">${[...new Set(avisos.map(a=>a.texto))].map(t=>`<p>${esc(t)}</p>`).join('')}</div><div class="field"><label for="revTipo">Tipo de documento</label><select id="revTipo" name="tipo">${[['factura','Factura'],['abono','Abono'],['ticket','Factura simplificada o ticket'],['albaran','Albarán'],['otro','Recibo u otro documento']].map(([t,label])=>`<option value="${t}" ${(f.tipoPropuesto||d.tipo)===t?'selected':''}>${label}</option>`).join('')}</select></div>${Array.isArray(f.locales) ? `<div class="field"><label for="revLocal">Local</label><select id="revLocal" name="local" required>
-      <option value="">Seleccionar establecimiento…</option>${f.locales.map(local=>`<option value="${esc(local)}" ${(f.resultado?.borrador?.local || d.local || f.localPropuesto?.local || f.local)===local?'selected':''}>${esc(nombreCortoLocal(local))}</option>`).join('')}</select></div>` : ''}${campos.map(([k,label])=>`<div class="field"><label for="rev-${k}">${label}</label><input id="rev-${k}" name="${k}" type="${['fecha','vencimiento'].includes(k)?'date':numericos.has(k)?'number':'text'}" ${numericos.has(k)?'step="any"':''} value="${esc(d[k]??'')}" ${['proveedor','fecha'].includes(k)?'required':''}><small class="mut">Segunda lectura: ${esc(segunda[k]??'No leído')}${k==='vencimiento' ? ' · Déjalo vacío si el original no indica una fecha; no la deduzcas de Efectivo o Contado.' : ''}${k==='nif_proveedor' && d._origenNif ? ' · ' + esc(d._origenNif) : ''}</small></div>`).join('')}<label><input id="revConfirmado" type="checkbox" required> He comparado con el original.</label><p id="revBloqueo" hidden><label><input id="revExcepcion" type="checkbox"> He comprobado el aviso y el original confirma estos datos.</label></p><p id="revError" role="alert"></p><div class="toolbar"><button type="button" class="btn" id="revGuardarSalir">Dejar para más tarde</button><button class="btn primary" type="submit">Registrar</button></div></form></div>`);
-    facPrepararModalRevision(ov,f.revision?.accion || 'Comprueba los datos con el original.','fac-recepcion-revision',id,{...d,_localConfirmado:f.localConfirmado || (f.local && !avisos.some(a=>(a.campo||a.clave)==='local') && f.revision?.campo!=='local')},avisos);
+    const avisoVisible=a=>!/^Las (?:dos )?lecturas (?:no coinciden|discrepan)/i.test(a.texto||'')
+      && (!maestroModal?._proveedorMaestro || !/nombre.*(?:memoria|ficha).*NIF/i.test(a.texto||''));
+    let maestroModal;
+    const avisos=(f.avisos || f.resultado?.avisos || []).filter(avisoVisible);
+    const ov=modal('Revisar documento', `<p>Compara los datos con el original. Hasta que confirmes, este documento no entra en los totales.</p><div class="grid g2"><div><div id="revOriginal" style="min-height:180px">Cargando original…</div><button type="button" class="btn sm" id="revDescargar">Descargar original</button><p><button type="button" class="btn sm" id="revPedirFoto">El original no se lee: pedir otra foto</button></p><p id="revFotoEstado" role="status">${esc(f.aviso_grupo?.solicitud_estado ? "Solicitud de foto: " + f.aviso_grupo.solicitud_estado : "")}</p></div><form id="revForm"><div class="alert" style="overflow-wrap:anywhere">${[...new Set(avisos.map(a=>a.texto))].map(t=>`<p>${esc(t)}</p>`).join('')}</div><div class="field"><label for="revTipo">Tipo de documento</label><select id="revTipo" name="tipo">${[['factura','Factura'],['abono','Abono'],['ticket','Factura simplificada o ticket'],['albaran','Albarán'],['otro','Recibo u otro documento']].map(([t,label])=>`<option value="${t}" ${(f.tipoPropuesto||d.tipo)===t?'selected':''}>${label}</option>`).join('')}</select></div>${Array.isArray(f.locales) ? `<div class="field"><label for="revLocal">Local</label><select id="revLocal" name="local">
+      <option value="">Seleccionar establecimiento…</option>${f.locales.map(local=>`<option value="${esc(local)}" ${(f.resultado?.borrador?.local || d.local || f.localPropuesto?.local || f.local)===local?'selected':''}>${esc(nombreCortoLocal(local))}</option>`).join('')}</select></div>` : ''}${campos.map(([k,label])=>`<div class="field"><label for="rev-${k}">${label}</label><input id="rev-${k}" name="${k}" type="${['fecha','vencimiento'].includes(k)?'date':numericos.has(k)?'number':'text'}" ${numericos.has(k)?'step="any"':''} value="${esc(d[k]??'')}" ${['proveedor','fecha'].includes(k)?'required':''}><small class="mut">${k==='vencimiento' ? ' · Déjalo vacío si el original no indica una fecha; no la deduzcas de Efectivo o Contado.' : ''}${k==='nif_proveedor' && d._origenNif ? ' · ' + esc(d._origenNif) : ''}</small></div>`).join('')}<label><input id="revConfirmado" type="checkbox" required> He comparado con el original.</label><p id="revBloqueo" hidden><label><input id="revExcepcion" type="checkbox"> He comprobado el aviso y el original confirma estos datos.</label></p><p id="revError" role="alert"></p><div class="toolbar"><button type="button" class="btn" id="revGuardarSalir">Dejar para más tarde</button><button class="btn primary" type="submit">Registrar</button></div></form></div>`);
+    maestroModal=ov;
+    facPrepararModalRevision(ov,'Comprueba los datos con el original.','fac-recepcion-revision',id,{...d,_localConfirmado:f.localConfirmado || (f.local && !avisos.some(a=>(a.campo||a.clave)==='local') && f.revision?.campo!=='local')},avisos);
     const tipoRevision = f.tipoPropuesto || d.tipo;
     if (['factura','abono','ticket','albaran','otro'].includes(tipoRevision))ov.querySelector('#revTipo').value=tipoRevision;
     const pie = ov.querySelector('.fac-review-footer');
@@ -12219,6 +12246,29 @@ async function facRevisionRecepcion(id) {
     }
     const leerLineas=facLineasRecepcion(ov,d.lineas||[],(f.revision?.lineas || []).filter(n=>n<=(d.lineas?.length||0)));
     facSelectorProveedor(ov,'#rev-proveedor',{soloReferencia:true});
+    if(f.nifFichaPropuesto) {
+      const boton=document.createElement('button');
+      boton.type='button';
+      boton.className='btn sm';
+      boton.textContent='Actualizar NIF de la ficha con '+f.nifFichaPropuesto;
+      const nif=ov.querySelector('#rev-nif_proveedor');
+      const proveedor=ov.querySelector('#rev-proveedor');
+      nif.after(boton);
+      boton.onclick=async()=>{
+        if(proveedor.value.trim()!==d.proveedor)return toast('Selecciona el proveedor del original.');
+        boton.disabled=true;
+        try {
+          const r=await apiSend('POST','/api/facturas/recepciones/'+encodeURIComponent(id)+'/nif-ficha',{proveedor:d.proveedor,nif:f.nifFichaPropuesto});
+          nif.value=r.nif;
+          ov._proveedorMaestro=proveedor.value.trim();
+          ov._nifMaestro=r.nif;
+          nif.dispatchEvent(new Event('input',{bubbles:true}));
+          boton.remove();
+          toast('Ficha del proveedor actualizada');
+        }catch(error){toast(error.message);boton.disabled=false;}
+      };
+    }
+
     const fichaProveedor = document.createElement('details');
     fichaProveedor.innerHTML = '<summary>Guardar proveedor en el maestro</summary><label><input type="checkbox"> He comprobado el nombre fiscal y el NIF en el original.</label><button type="button" class="btn sm">Guardar proveedor</button><p role="status"></p>';
     ov.querySelector('#rev-nif_proveedor').closest('.field').after(fichaProveedor);
@@ -12286,7 +12336,6 @@ async function facRevisionRecepcion(id) {
       selectorLocal?.closest('.field').insertAdjacentHTML('beforeend',
         '<label><input id="revRecordarTitular" type="checkbox"> Recordar al registrar para este proveedor y este titular</label>');
     }
-    let localEditado=Boolean(f.localConfirmado);
 
     const campoDudoso=f.revision?.campo;
     if(campoDudoso) {
@@ -12295,25 +12344,30 @@ async function facRevisionRecepcion(id) {
     }
     const seleccionLocal=()=> {
       const local=form.querySelector('#revLocal')?.value;
-      if(form.querySelector('#revRepartoEmpresa')?.checked)return {local,reparto:'empresa'};
-      return local && (localEditado || local !== f.local) ? {local} : {};
+      if(form.querySelector('#revRepartoEmpresa')?.checked)return {reparto:'empresa'};
+      return local ? {local} : {};
     };
-    const leerDatos=()=>{
+    const leerDatos=(incompleto=false)=>{
       const datos={tipo:ov.querySelector('#revTipo').value};
       if (ivaIncluido.checked !== (f.resultado?.datos?.lineas_iva_incluido === true)) {
         datos.lineas_iva_incluido = ivaIncluido.checked;
       }
-      const lineasCorregidas=leerLineas();if(lineasCorregidas!==null)datos.lineas=lineasCorregidas;
+      const leer=fn=>{try{return fn();}catch(e){if(!incompleto)throw e;}};
+      const lineasCorregidas=leer(leerLineas);if(lineasCorregidas!=null)datos.lineas=lineasCorregidas;
       else if(f.resultado?.borrador && Array.isArray(d.lineas))datos.lineas=d.lineas;
-      for(const [k] of campos){const v=ov.querySelector('#rev-'+k).value;datos[k]=v===''?null:numericos.has(k)?facDecimalRevision(v):v;}
-      const desglose = leerDesglose();
-      const resumen=facResumenIvaMultiple(desglose);
+      for(const [k] of campos){
+        const v=ov.querySelector('#rev-'+k).value;
+        const valor=leer(()=>v===''?null:numericos.has(k)?facDecimalRevision(v):v);
+        if(valor!==undefined)datos[k]=valor;
+      }
+      const desglose=leer(leerDesglose);
+      const resumen=facResumenIvaMultiple(desglose||[]);
       if(resumen){
         datos.base_imponible=resumen.base;
         datos.cuota_iva=resumen.cuota;
         datos.porcentaje_iva=null;
       }
-      datos.iva_desglose = desglose;
+      if(desglose)datos.iva_desglose=desglose;
       const referencias=form.querySelector('#revReferencias');
       if(referencias)datos.referencias_albaranes=referencias.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
       return datos;
@@ -12451,21 +12505,30 @@ async function facRevisionRecepcion(id) {
     if(f.localConfirmado && selectorLocal?.value)estadoLocal.textContent=localGuardado(selectorLocal.value);
     selectorLocal?.closest('.field').append(estadoLocal);
     selectorLocal?.addEventListener('change',()=>{
-      localEditado=true;
-      ov._localRevisionConfirmado?.(false);
+      ov._localRevisionConfirmado?.(Boolean(selectorLocal.value));
       estadoLocal.textContent=selectorLocal.value
-        ? nombreCortoLocal(selectorLocal.value)+' seleccionado · pendiente de guardar.'
+        ? nombreCortoLocal(selectorLocal.value)+' seleccionado.'
         : 'Selecciona un establecimiento.';
     });
+    const repartoEmpresa=form.querySelector('#revRepartoEmpresa');
+    if(repartoEmpresa){
+      repartoEmpresa.checked=f.resultado?.borrador?.reparto==='empresa';
+      const actualizarReparto=()=>{
+        selectorLocal.disabled=repartoEmpresa.checked;
+        estadoLocal.textContent=repartoEmpresa.checked?'Gasto común de la SLU.':selectorLocal.value ? nombreCortoLocal(selectorLocal.value)+' seleccionado.' : '';
+        ov._localRevisionConfirmado?.(repartoEmpresa.checked || !!selectorLocal.value);
+      };
+      repartoEmpresa.addEventListener('change',actualizarReparto);
+      actualizarReparto();
+    }
     const avisosIniciales=form.querySelector('.alert');
     const actualizarRevisionGuardada=r=>{
       if(!r?.avisos)return;
-      ov._avisosRevision=r.avisos;
-      ov._localRevisionConfirmado?.(r.localConfirmado ? r.datos?.local===selectorLocal?.value :
-        !localEditado && Boolean(f.local) && !r.avisos.some(a=>(a.campo||a.clave)==='local'));
-      const mensajes=[...new Set([r.revision?.accion,...r.avisos.map(a=>a.texto)].filter(Boolean))];
+      ov._avisosRevision=r.avisos.filter(avisoVisible);
+      ov._localRevisionConfirmado?.(Boolean(repartoEmpresa?.checked || selectorLocal?.value));
+      const mensajes=[...new Set(ov._avisosRevision.map(a=>a.texto).filter(Boolean))];
       if(avisosIniciales) {
-        avisosIniciales.innerHTML=[...new Set(r.avisos.map(a=>a.texto))].map(t=>'<p>'+esc(t)+'</p>').join('');
+        avisosIniciales.innerHTML=[...new Set(ov._avisosRevision.map(a=>a.texto))].map(t=>'<p>'+esc(t)+'</p>').join('');
         avisosIniciales.closest('details').hidden=!r.avisos.length;
       }
       const encabezado=ov.querySelector('.fac-review-heading');
@@ -12488,156 +12551,56 @@ async function facRevisionRecepcion(id) {
       guardadoEnCurso=guardadoEnCurso.then(guardar,guardar);
       return guardadoEnCurso;
     };
-    const guardarBorrador=async()=>{
+    const guardarBorrador=async(incompleto=false)=>{
       clearTimeout(temporizadorBorrador);
-      const datos=leerDatos();
-      const r=await persistirBorrador(datos,seleccionLocal());
-      if(r?.datos && String(r.datos.proveedor ?? '')!==String(datos.proveedor ?? '').trim().slice(0,300)) {
+      const datos=leerDatos(incompleto);
+      const r=await persistirBorrador(datos,{...seleccionLocal(),confirmarCampos:camposComprobados(datos),incompleto});
+      if(!incompleto && r?.datos && String(r.datos.proveedor ?? '')!==String(datos.proveedor ?? '').trim().slice(0,300)) {
         throw new Error('El proveedor no se guardó con el valor que has seleccionado. Comprueba el borrador.');
       }
       ov.querySelector('#revError').textContent='';
-      if(r?.localConfirmado && r.datos?.local===selectorLocal?.value)estadoLocal.textContent=localGuardado(r.datos.local);
+      if(!repartoEmpresa?.checked && r?.localConfirmado && r.datos?.local===selectorLocal?.value)estadoLocal.textContent=localGuardado(r.datos.local);
       return r;
     };
-    const entradaProveedor=form.querySelector('#rev-proveedor');
-    const proveedorGuardado=document.createElement('small');
-    proveedorGuardado.setAttribute('role','status');
-    const guardarProveedor=document.createElement('button');
-    guardarProveedor.type='button';
-    guardarProveedor.className='btn sm';
-    guardarProveedor.textContent='Guardar proveedor en borrador';
-    entradaProveedor.closest('.field').append(guardarProveedor,proveedorGuardado);
-    guardarProveedor.onclick=async()=>{
-      const proveedor=entradaProveedor.value.trim();
-      if(!proveedor){proveedorGuardado.textContent='Indica el proveedor del original.';return;}
-      const nif_proveedor=form.querySelector('#rev-nif_proveedor').value.trim()||null;
-      guardarProveedor.disabled=true;
-      try{
-        const r=await persistirBorrador({proveedor,nif_proveedor},{});
-        if(r?.datos?.proveedor!==proveedor.slice(0,300))throw new Error('No se pudo comprobar el proveedor guardado.');
-        proveedorGuardado.textContent='Proveedor guardado: '+r.datos.proveedor+'.';
-        await facCargarRecepciones(FAC_RECEPCIONES_ANTES,'actualizar');
-      }catch(error){proveedorGuardado.textContent=error.message;}
-      finally{guardarProveedor.disabled=false;}
-    };
-    if (selectorLocal) {
-      const boton=document.createElement('button');
-      boton.type='button';
-      boton.className='btn sm';
-      boton.textContent='Guardar local';
-      estadoLocal.before(boton);
-      boton.onclick=async()=>{
-        if(!selectorLocal.value){estadoLocal.textContent='Selecciona un establecimiento.';return;}
-        boton.disabled=true;
-        const local=selectorLocal.value;
-        try {
-          await persistirBorrador({}, {local});
-          estadoLocal.textContent=local===selectorLocal.value?localGuardado(local):'Has seleccionado otro local sin guardar.';
-          if(local===selectorLocal.value)localEditado=true;
-          await facCargarRecepciones(FAC_RECEPCIONES_ANTES,'actualizar');
-        } catch(error) {
-          estadoLocal.textContent='Local sin guardar. '+error.message;
-        } finally {
-          boton.disabled=false;
-        }
-      };
-    }
-    const guardarImportes=document.createElement('button');
-    guardarImportes.type='button';
-    guardarImportes.className='btn sm';
-    guardarImportes.textContent='Guardar importes';
-    const estadoImportes=document.createElement('small');
-    estadoImportes.setAttribute('role','status');
-    cuadre.after(guardarImportes,estadoImportes);
-    guardarImportes.onclick=async()=>{
-      guardarImportes.disabled=true;
-      try{
-        const datos=Object.fromEntries([...numericos].map(k=>[k,facDecimalRevision(form.querySelector('#rev-'+k).value)]));
-        await persistirBorrador({...datos,iva_desglose:leerDesglose()},{});
-        estadoImportes.textContent='Importes guardados.';
-        await facCargarRecepciones(FAC_RECEPCIONES_ANTES,'actualizar');
-      }catch(error){estadoImportes.textContent='Importes sin guardar. '+error.message;}
-      finally{guardarImportes.disabled=false;}
-    };
-    form.addEventListener('change',async e=>{
-      const campo=e.target.id?.replace(/^rev-/,'');
-      if(!numericos.has(campo) || e.target.readOnly || ['3147','3025'].includes(String(id)))return;
-      try{
-        const dato=facDecimalRevision(e.target.value);
-        if(['base_imponible','porcentaje_iva','cuota_iva','recargo_equivalencia'].includes(campo) && leerDesglose().length)return;
-        await persistirBorrador({[campo]:dato},{});
-        estadoImportes.textContent='Importe guardado.';
-      }catch(error){estadoImportes.textContent='Importe sin guardar. '+error.message;}
-    });
+    const comprobados=new Map();
     for(const lectura of f.lecturas || []) {
+      if(lectura.confirmada)continue;
       const campo=lectura.campo;
-      if(campo==='iva_desglose'){
-        const detalle=form.querySelector('[data-filas-iva]').closest('details');
-        const panel=document.createElement('div');
-        panel.className='fac-revision-note';
-        const estado=document.createElement('p');
-        estado.setAttribute('role','status');
-        if(lectura.confirmada)estado.textContent='Desglose comprobado y guardado.';
-        for(const [nombre,filas] of [['Primera lectura',lectura.primera],['Segunda lectura',lectura.segunda]]){
-          const texto=document.createElement('p');
-          texto.textContent=nombre+': '+(Array.isArray(filas)&&filas.length ? filas.map(fila=>
-            [fila.tipo==null?'Sin tipo':fila.tipo+' %',fila.base==null?'Sin base':'base '+eur2(fila.base),
-              fila.cuota==null?'Sin cuota':'cuota '+eur2(fila.cuota)].join(' · ')).join(' / ') : 'Sin desglose');
-          panel.append(texto);
-        }
-        const boton=document.createElement('button');
-        boton.type='button';
-        boton.className='btn sm';
-        boton.textContent='Guardar desglose comprobado';
-        panel.append(boton,estado);
-        detalle.append(panel);
-        boton.onclick=async()=>{
-          boton.disabled=true;
-          try{
-            await persistirBorrador({iva_desglose:leerDesglose()},{confirmarCampos:['iva_desglose']});
-            estado.textContent='Desglose comprobado y guardado.';
-          }catch(error){estado.textContent='Desglose sin guardar. '+error.message;}
-          finally{boton.disabled=false;}
-        };
-        continue;
-      }
+      const bloque=campo==='iva_desglose' ? form.querySelector('[data-filas-iva]')?.closest('details') : null;
       const entrada=form.querySelector('#rev-'+campo) || (campo==='tipo'?form.querySelector('#revTipo'):null);
-      if(!entrada || entrada.readOnly || (['base_imponible','porcentaje_iva','cuota_iva'].includes(campo) && ov._resumenIvaMultiple))continue;
+      if(!bloque && (!entrada || entrada.readOnly))continue;
       const panel=document.createElement('div');
       panel.className='fac-revision-note';
-      const original=a=>a==null||a===''?'Sin dato':String(a);
-      panel.innerHTML='<small>Primera lectura: '+esc(original(lectura.primera))+' · Segunda lectura: '+esc(original(lectura.segunda))+'</small>'
-        +'<div class="toolbar"><button type="button" class="btn sm">Usar primera</button><button type="button" class="btn sm">Usar segunda</button>'
-        +'<button type="button" class="btn sm">Confirmar valor del original</button></div><small role="status"></small>';
+      panel.innerHTML='<small>Comprueba este dato en el original.</small><div class="toolbar">'
+        +'<button type="button" class="btn sm">Es correcto</button><button type="button" class="btn sm">Corregir</button></div><small role="status"></small>';
       const estado=panel.querySelector('[role=status]');
-      if(lectura.confirmada)estado.textContent='Valor comprobado y guardado.';
-      const antiguo=entrada.closest('.field').querySelector('small');
-      if(antiguo?.textContent.startsWith('Segunda lectura:'))antiguo.hidden=true;
-      entrada.closest('.field').append(panel);
-      entrada.addEventListener('input',()=>{estado.textContent='';});
-      const botones=[...panel.querySelectorAll('button')];
-      const confirmar=async(valor)=>{
-        if(entrada.readOnly){estado.textContent='Edita este importe en el desglose de IVA.';return;}
-        botones.forEach(b=>b.disabled=true);
-        entrada.value=valor??'';
-        try{
-          const dato=numericos.has(campo)?facDecimalRevision(entrada.value):entrada.value.trim()||null;
-          const r=await persistirBorrador({[campo]:dato},{confirmarCampos:[campo]});
-          const guardado=r?.lecturas?.find(l=>l.campo===campo);
-          estado.textContent=guardado?.confirmada?'Valor comprobado y guardado.':'Comprueba el valor en el original.';
-          if(guardado?.confirmada){
-            entrada.removeAttribute('aria-invalid');
-            entrada.classList.remove('cont-field-missing');
-          }
-          refrescarImportes();
-          actualizarPasos();
-        }catch(error){estado.textContent='Valor sin guardar. '+error.message;}
-        finally{botones.forEach(b=>b.disabled=false);}
+      const [correcto,corregir]=panel.querySelectorAll('button');
+      const objetivo=bloque || entrada.closest('.field');
+      objetivo.append(panel);
+      if(!['3147','3025'].includes(String(id)))fetch('/api/facturas/recepciones/'+encodeURIComponent(id)+'/recorte?campo='+encodeURIComponent(campo),{
+        headers:{Authorization:'Bearer '+token()}
+      }).then(r=>r.ok?r.blob():null).then(blob=>{
+        if(!blob || !panel.isConnected)return;
+        const recorte=document.createElement(blob.type==='application/pdf'?'iframe':'img');
+        recorte.title='Recorte del original';
+        recorte.setAttribute('alt','Recorte del original');
+        recorte.style.cssText='display:block;width:100%;max-height:210px;object-fit:contain;border:0';
+        const url=URL.createObjectURL(blob);
+        recorte.src=url;
+        panel.prepend(recorte);
+        ov.querySelector('[data-close]')?.addEventListener('click',()=>URL.revokeObjectURL(url),{once:true});
+      }).catch(()=>{});
+      const valor=()=>JSON.stringify(leerDatos(true)[campo]??null);
+      correcto.onclick=()=>{comprobados.set(campo,valor());estado.textContent='Comprobado.';};
+      corregir.onclick=()=>{
+        comprobados.delete(campo);
+        estado.textContent='Edita el dato y pulsa «Es correcto».';
+        if(bloque)bloque.open=true;
+        (entrada || bloque.querySelector('input'))?.focus();
       };
-      botones[0].onclick=()=>confirmar(lectura.primera);
-      botones[1].onclick=()=>confirmar(lectura.segunda);
-      botones[2].onclick=()=>confirmar(entrada.value);
+      objetivo.addEventListener('input',()=>{comprobados.delete(campo);estado.textContent='';});
     }
+    const camposComprobados=datos=>[...comprobados].filter(([campo,valor])=>JSON.stringify(datos[campo]??null)===valor).map(([campo])=>campo);
     const programarBorrador=()=>{
       clearTimeout(temporizadorBorrador);
       temporizadorBorrador=setTimeout(async()=>{
@@ -12689,15 +12652,38 @@ async function facRevisionRecepcion(id) {
     resolver.textContent='Duplicado o no es una compra';
     resolver.onclick=()=>facResolverRecepcion(id,ov);
     opciones.append(resolver);
+    const esperarFactura=document.createElement('button');
+    esperarFactura.type='button';
+    esperarFactura.className='btn';
+    esperarFactura.textContent='Pendiente de su factura';
+    const actualizarEspera=()=>{esperarFactura.hidden=form.querySelector('#revTipo').value!=='albaran'
+      || ['total','base_imponible','cuota_iva'].some(c=>form.querySelector('#rev-'+c).value.trim()) || !!form.querySelector('[data-filas-iva] input')?.value;};
+    opciones.append(esperarFactura);
+    form.addEventListener('input',actualizarEspera);
+    form.addEventListener('change',actualizarEspera);
+    actualizarEspera();
+    esperarFactura.onclick=async()=>{
+      esperarFactura.disabled=true;
+      try {
+        clearTimeout(temporizadorBorrador);
+        await guardadoEnCurso.catch(()=>{});
+        const datos=leerDatos();
+        const r=await apiSend('POST','/api/facturas/recepciones/'+encodeURIComponent(id)+'/revision',{
+          datos,...seleccionLocal(),esperarFactura:true,confirmado:true,proveedorMaestro:ov._proveedorMaestro,confirmarCampos:camposComprobados(datos)
+        });
+        toast(r.estado==='registrado'?'Albarán pendiente de su factura':r.estado==='duplicado'?'El albarán ya estaba registrado':'Guardado. El archivo está en curso.');
+        await facTerminarRevision(ov);
+      }catch(error){ov.querySelector('#revError').textContent=error.message;esperarFactura.disabled=false;}
+    };
     const guardarSalir=ov.querySelector('#revGuardarSalir');
     guardarSalir.onclick=async()=>{
       guardarSalir.disabled=true;
       try {
-        await guardarBorrador();
+        await guardarBorrador(true);
         await facTerminarRevision(ov);
       } catch(err){
-        ov.querySelector('#revError').textContent=err.message;
-        guardarSalir.disabled=false;
+        toast('El borrador no se pudo guardar.');
+        await facTerminarRevision(ov);
       }
     };
     ov.querySelector('#revForm').onsubmit=async e=>{
@@ -12706,8 +12692,10 @@ async function facRevisionRecepcion(id) {
         clearTimeout(temporizadorBorrador);
         const datos=leerDatos();
         await guardadoEnCurso.catch(()=>{});
-        await apiSend('POST',`/api/facturas/recepciones/${encodeURIComponent(id)}/revision`,{datos,...seleccionLocal(),confirmado:ov.querySelector('#revConfirmado').checked,aceptarAvisos:ov.querySelector('#revExcepcion').checked,recordarTitular:ov.querySelector('#revRecordarTitular')?.checked===true,formato:{importes:ov.querySelector('#revFormatoImportes').value,unidades:ov.querySelector('#revFormatoUnidades').value},falsoAviso:ov.querySelector('#revFalsoAviso').checked});
-        toast('Revisión confirmada. Pendiente de registro.'); await facTerminarRevision(ov);
+        const registro=await apiSend('POST',`/api/facturas/recepciones/${encodeURIComponent(id)}/revision`,{datos,proveedorMaestro:ov._proveedorMaestro,confirmarCampos:camposComprobados(datos),...seleccionLocal(),confirmado:ov.querySelector('#revConfirmado').checked,aceptarAvisos:ov.querySelector('#revExcepcion').checked,recordarTitular:ov.querySelector('#revRecordarTitular')?.checked===true,formato:{importes:ov.querySelector('#revFormatoImportes').value,unidades:ov.querySelector('#revFormatoUnidades').value},falsoAviso:ov.querySelector('#revFalsoAviso').checked});
+        if(['registrado','duplicado'].includes(registro.estado))
+          document.querySelector?.('[data-recepcion-fila="'+Number(id)+'"]')?.remove();
+        toast(registro.estado==='registrado'?'Registrado':registro.estado==='duplicado'?'Ya estaba registrado':registro.estado==='error'?'No se pudo registrar. El documento sigue guardado.':'Guardado. El registro está en curso.'); await facTerminarRevision(ov);
       } catch(err){
         ov.querySelector('#revError').textContent=err.message;
         ov.querySelector('#revBloqueo').hidden=!/aviso|excepci[oó]n/i.test(err.message);

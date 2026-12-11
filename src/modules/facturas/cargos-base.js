@@ -18,3 +18,31 @@ export function leerCargosBase(valor) {
 export function sumaCargosBase(valor,conIva=false) {
  return leerCargosBase(valor).reduce((s,c)=>s+Math.round(c.importe*100)+(conIva?Math.round(redondearImporte(c.importe*c.porcentaje_iva/100)*100):0),0)/100;
 }
+
+// Solo etiquetas de cargo, no artículos cuyos nombres contienen esas palabras.
+const etiquetaCargo = texto => /^(?:envases?(?: retornables?)?|embalajes?|portes?|gastos de (?:envio|transporte)|transporte|canon(?: ambiental| de envases?)?|punto verde|s\.?\s*l\.?)$/i
+ .test(String(texto||'').normalize('NFD').replace(/\p{M}/gu,'').trim());
+export function separarCargosLeidos(datos) {
+ const cargos=[];
+ const filas=[];
+ const ivaUnico=datos.porcentaje_iva!=null && (!datos.iva_desglose || datos.iva_desglose.length<=1)
+  ? Number(datos.porcentaje_iva) : null;
+ const candidatos=Array.isArray(datos.cargos_impresos)?datos.cargos_impresos.slice(0,30):[];
+ const sumar=c=>{
+  if(!etiquetaCargo(c?.descripcion) || c?.porcentaje_iva==null)return false;
+  try {
+   const [cargo]=validarCargosBase([c]);
+   cargos.push(cargo);
+   return true;
+  }catch{return false;}
+ };
+ for(const c of candidatos)sumar(c);
+ for(const l of datos.lineas||[]){
+  const tipo=l?.porcentaje_iva ?? ivaUnico;
+  const importe=datos.lineas_iva_incluido===true ? l?.importe_neto : (l?.importe_neto ?? l?.importe);
+  const impreso=cargos.some(c=>etiquetaCargo(l?.descripcion) && l.descripcion.trim().toLowerCase()===c.descripcion.toLowerCase()
+   && Number(importe)===c.importe && tipo===c.porcentaje_iva);
+  if(!impreso&&!sumar({descripcion:l?.descripcion,importe,porcentaje_iva:tipo}))filas.push(l);
+ }
+ return cargos.length ? {...datos,cargos_base:cargos,lineas:filas} : datos;
+}

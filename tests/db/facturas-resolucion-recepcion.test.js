@@ -260,14 +260,14 @@ test('Grau: referencias contrastadas 338476 y 338689 solo generan información; 
     await db.raw(RECEPCION_SCHEMA);
     await db.raw(`CREATE TABLE facturas (id int PRIMARY KEY, proveedor text, nif text, tipo text,
       fecha text, numero_factura text, base_imponible numeric, total numeric, local text,
-      drive_url text, dup_estado text, file_hash text)`);
+      drive_url text, dup_estado text, file_hash text, empresa text)`);
     const nombre = 'Vins i Licors Grau, S.A.';
     const documento = { proveedor: nombre, nif: 'A17127630', tipo: 'factura',
       fecha: '2026-10-26', numero_factura: '338476', base_imponible: 278.70, total: 337.23,
       _revisionHumana: true };
     const entrada = () => sospecharDuplicado(db.all, documento);
     const guardar = async (id, numero, fecha, verificado) => {
-      await db.run(`INSERT INTO facturas VALUES (?,?,'A17127630','factura',?,?,278.70,337.23,'Girona',NULL,NULL,?)`,
+      await db.run(`INSERT INTO facturas (id,proveedor,nif,tipo,fecha,numero_factura,base_imponible,total,local,drive_url,dup_estado,file_hash) VALUES (?,?,'A17127630','factura',?,?,278.70,337.23,'Girona',NULL,NULL,?)`,
         [id,nombre,fecha,numero,'archivo-'+id]);
       if (verificado) {
         const resultado = { datos: { numero_factura: numero, _contraste: { estado: 'lectura_validada' } } };

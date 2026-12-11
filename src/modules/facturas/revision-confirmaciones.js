@@ -36,9 +36,12 @@ function discrepancias(resultado) {
   }));
 }
 
-export function guardarCorreccionRecepcion(resultado = {}, cambios, { local, campos, autor, fecha }) {
+export function guardarCorreccionRecepcion(resultado = {}, cambios, { local, reparto, campos, autor, fecha, incompleto=false }) {
   const previo = resultado.borrador || {};
-  const datos = datosRevision(previo.datos || resultado.datos, cambios);
+  const anterior = previo.datos || resultado.datos;
+  const datos = incompleto ? Object.entries(cambios).reduce((d,[campo,valor])=>{
+    try{return datosRevision(d,{[campo]:valor});}catch{return d;}
+  },anterior || {}) : datosRevision(anterior,cambios);
   if (local !== undefined) datos.local = local;
   if (campos !== undefined && (!Array.isArray(campos) || campos.length > 30)) {
     throw new Error('Selección de lecturas no válida.');
@@ -51,7 +54,7 @@ export function guardarCorreccionRecepcion(resultado = {}, cambios, { local, cam
       confirmaciones[campo] = { valor: datos[campo] ?? null, autor, fecha };
     } else if (anterior && iguales(anterior.valor,datos[campo])) confirmaciones[campo] = anterior;
   }
-  return {...previo, datos, autor, fecha, confirmaciones,
+  return {...previo, datos, autor, fecha, confirmaciones, ...(reparto===undefined?{}:{reparto}),
     ...(camposTotal.some(k=>Object.hasOwn(cambios,k)) || Object.hasOwn(cambios,'iva_desglose') ? {importesGuardados:true} : {}),
     ...(local === undefined ? {} : {local, localConfirmado:{autor,fecha}})};
 }

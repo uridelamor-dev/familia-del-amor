@@ -32,17 +32,24 @@ export function nifTitularAuto(valor,nifEventos=NIF_EVENTOS_CONTRASTE){
 
 const nombres=[EMPRESA_EVENTOS,'Del Amor Uriel SLU','Uriel del Amor Ayllón','Mateu Del Amor Salinas',
  'Del Amor Salinas Mateo','Pilar Ayllón Torres',...Object.values(TITULARES_LOCALES).flat().map(x=>x.split(' - ')[0])];
-export function contextoIdentidadAuto(fichas=[],nuestras=[],eventos){
+export function contextoIdentidadAuto(fichas=[],nuestras=[],eventos,alias=[]){
  const nifEventos=eventos?.nif || NIF_EVENTOS_CONTRASTE;
  const propios=new Set([...nombres,...nuestras.map(t=>t.empresa)].map(nombreFiscalAuto).filter(Boolean));
- const maestro=new Map();
+ const maestro=new Map(), canonicos=new Map();
+ for(const a of alias) {
+  const clave=nombreFiscalAuto(a.alias);
+  if(!clave||!nifValido(a.nif))continue;
+  if(!maestro.has(clave))maestro.set(clave,new Set());
+  maestro.get(clave).add(normNif(a.nif));
+  canonicos.set(clave,a.proveedor);
+ }
  for(const ficha of fichas){
   const nombre=nombreFiscalAuto(ficha.proveedor),nif=normNif(ficha.nif);
   if(!nombre||!nifValido(nif)||candidatosTitular(nif,nifEventos).length)continue;
   if(!maestro.has(nombre))maestro.set(nombre,new Set());
   maestro.get(nombre).add(nif);
  }
- return {propios,maestro,nifEventos};
+ return {propios,maestro,nifEventos,canonicos};
 }
 
 export function inferirTitularSinNif(datos,canal,local,reglas=REGLAS_LOCAL_BASE){
@@ -99,7 +106,7 @@ export function identificarAuto(primera,segunda,contexto=contextoIdentidadAuto()
  const ficha=ids.size===1?[...ids][0]:'';
  const conflicto=ids.size>1 || impresos.size>1 || Boolean(ficha && [...impresos].some(nif=>nif!==ficha));
  const proveedor=candidatos.find(c=>contexto.maestro.get(nombreFiscalAuto(c.nombre))?.has(ficha))?.nombre || candidatos[0]?.nombre || '';
- return {grupo:Boolean(grupo),receptor,eventos,proveedor,nif:ficha||(impresos.size===1?[...impresos][0]:''),
+ return {grupo:Boolean(grupo),receptor,eventos,proveedor:!conflicto && contexto.canonicos?.get(nombreFiscalAuto(proveedor)) || proveedor,nif:ficha||(impresos.size===1?[...impresos][0]:''),
   maestro:!!ficha,conflicto,corrupcionEmisor,receptorConflictivo:titulares.size>1||titularAmbiguo,
   alta:candidatos.length===2&&!!candidatos[0].nif&&candidatos.every(c=>c.literal&&c.nif===candidatos[0].nif
      &&nombreFiscalAuto(c.nombre)===nombreFiscalAuto(candidatos[0].nombre)),

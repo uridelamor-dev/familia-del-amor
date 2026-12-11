@@ -4,7 +4,7 @@ import {validarFormato} from './memoria-formato.js';
 import { crearRecuperacionValidacion } from './recuperar-validacion.js';
 import { nombreRecepcionArchivo } from './archivo-drive.js';
 import { datosRevision, controlesLectura } from './validacion-lectura.js';
-import { conLecturasComprobadas } from './revision-confirmaciones.js';
+import { conLecturasComprobadas, guardarCorreccionRecepcion } from './revision-confirmaciones.js';
 import { ADJUNTOS_DECORATIVOS_VERIFICADOS } from './adjuntos-verificados.js';
 import { diagnosticarRecepcion } from './error-recepcion.js';
 import { conPlazoFactura } from "./red.js";
@@ -91,7 +91,11 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
           const recibido=errorRecibido(id); recibido.message=e.message; throw recibido;
         }
         if (e.isDuplicate) {
-          await db.run(`UPDATE facturas_recepciones SET estado='duplicado', original=CASE WHEN contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END, error=NULL, actualizado=NOW() WHERE id=?`, [id]);
+          const resolucion=e.original?.id ? {accion:'duplicado',compraId:e.original.id,motivo:'Mismo documento ya registrado.'} : null;
+          await db.run(`UPDATE facturas_recepciones SET estado='duplicado',
+            resultado=CASE WHEN ?::jsonb IS NULL THEN resultado ELSE COALESCE(resultado,'{}'::jsonb)||jsonb_build_object('resolucion',?::jsonb) END,
+            original=CASE WHEN ? OR contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END,error=NULL,actualizado=NOW() WHERE id=?`,
+          [JSON.stringify(resolucion),JSON.stringify(resolucion),Boolean(resolucion),id]);
           throw e;
         }
         const n = Number(f.intentos || 0) + 1;
@@ -144,7 +148,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
       for (const f of filas) { try { await ejecutar(f.id); } catch(e) { if (!e.recibido && !e.isDuplicate) console.error('[Recepción] no se pudo recuperar el documento', f.id); } }
     } finally { trabajando = false; }
   }
-  async function aprobar(id,cambios,{autor,motivo,confirmado,aceptarAvisos,formato,falsoAviso=false, local, reparto, imputacion, recordarTitular=false }={}) {
+  async function aprobar(id,cambios,{autor,motivo,confirmado,aceptarAvisos,formato,falsoAviso=false, local, reparto, imputacion, recordarTitular=false, confirmarCampos, proveedorMaestro, esperarFactura=false }={}) {
     if (protegida(id))throw new Error('Recepción reservada');
     if (confirmado !== true) throw new Error('Confirma que has comprobado el original');
     const formatoConfirmado = validarFormato(formato);
@@ -153,7 +157,7 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     const mismaAprobacion = fila => {
       const previa = fila?.resultado?.aprobacion || fila?.resultado?.revisionPrevia?.aprobacion;
       return previa?.autor === autor && previa
-        && isDeepStrictEqual(previa.despues, conLecturasComprobadas(datosRevision(previa.antes, cambios),previa.confirmaciones))
+        && isDeepStrictEqual(previa.cambios ?? previa.despues, previa.cambios ? cambios : conLecturasComprobadas(datosRevision(previa.antes, cambios),previa.confirmaciones))
         && isDeepStrictEqual(previa.formato, formatoConfirmado)
         && (previa.reparto??null)===(reparto??null)
         && isDeepStrictEqual(previa.imputacion??null,imputacion??null)
@@ -170,19 +174,25 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     if (f.resultado?.avisos?.some(a => a.codigo === 'varias_facturas')) {
       throw new Error('Separa las facturas del original antes de confirmar.');
     }
-    const confirmaciones=f.resultado?.borrador?.confirmaciones;
-    const datos = conLecturasComprobadas(datosRevision(f.resultado?.datos, cambios),confirmaciones);
-    if(reparto!=null && (reparto!=='empresa' || datos.nif_receptor!=='B70799135' || !local))
+    const borrador=guardarCorreccionRecepcion(f.resultado,cambios,{local,campos:confirmarCampos,autor,fecha:ahora().toISOString()});
+    const {confirmaciones}=borrador;
+    const datos=conLecturasComprobadas(borrador.datos,confirmaciones);
+    if(proveedorMaestro)datos._proveedorMaestro=true;
+    if(reparto!=null && (reparto!=='empresa' || datos.nif_receptor!=='B70799135' || !imputacion?.partes?.length))
       throw new Error('Selecciona el local de archivo para el gasto común de la SLU.');
-    const avisos=await validarRevision(datos);
+    const destino = reparto==='empresa' ? imputacion.partes[0].local : local ?? f.local;
+    if(destino)datos.local=destino;
+    if(esperarFactura && (datos.tipo!=='albaran'||!destino||['total','base_imponible','cuota_iva'].some(k=>datos[k]!=null)))
+      throw new Error('Selecciona el local y comprueba que es un albarán sin importes.');
+    const avisos=(await validarRevision(datos)).filter(a=>
+      (!destino || (a.campo||a.clave)!=='local') && (!esperarFactura || (a.campo||a.clave)!=='lineas'));
     const bloqueos=avisos.filter(a=>a.codigo !== "titulo_combinado" && ["fecha","proveedor","tipo","nif_proveedor"].includes(a.campo));
     if(bloqueos.length) throw new Error([...new Set(bloqueos.map(a=>a.texto))].join(" "));
     if(avisos.length && aceptarAvisos!==true) throw new Error("Corrige estos avisos o confirma expresamente la excepción. "+[...new Set(avisos.map(a=>a.texto))].join(" "));
     if(formatoConfirmado && (avisos.length || !datos.nif_proveedor))throw new Error('Resuelve todos los avisos y confirma el NIF antes de recordar un formato.');
     if(falsoAviso && ((local !== undefined && local !== f.local) || Object.keys(cambios).some(k=>JSON.stringify(datos[k]??null)!==JSON.stringify(f.resultado?.datos?.[k]??null))))throw new Error('Si has corregido datos no se puede marcar la lectura original como falso aviso.');
-    const destino = local ?? f.local;
     const movimiento = destino !== f.local ? { localAnterior:f.local, localConfirmado:destino } : {};
-    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,...movimiento,reparto,imputacion,recordarTitular,confirmaciones,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
+    const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,cambios,...movimiento,reparto,imputacion,recordarTitular,confirmaciones,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};
     // La lectura deja la fila en revisión. Encolar no necesita el candado de OCR.
     // La versión de fila evita pisar una unión, un descarte u otra revisión simultánea.
     const guardada = await db.run(

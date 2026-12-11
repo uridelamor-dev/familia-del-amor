@@ -1,3 +1,4 @@
+import { ALIAS_COMERCIALES, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
 import {reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
 import {normNif} from './emisor.js';
@@ -10,7 +11,7 @@ import {admiteTitularPorEntrega, decidirAutoRegistro, firmaPrevista, patronNumer
 import {contextoIdentidadAuto,identificarAuto,inferirTitularSinNif} from './autoregistro-identidad.js';
 
 async function leerIdentidadAuto(db){
- const [fichas,nuestras,eventos]=await Promise.all([
+ const [fichas,nuestras,eventos,aliasFichas]=await Promise.all([
   db.all(`SELECT proveedor,nif FROM facturas_proveedor_alias WHERE nif IS NOT NULL
     AND (clave NOT LIKE 'revision-nif-%' OR clave LIKE 'revision-nif-confirmado-%')
     UNION SELECT COALESCE(NULLIF(datos->>'razon_social',''),NULLIF(datos->>'proveedor',''),NULLIF(datos->>'nombre',''),clave),datos->>'nif' FROM facturas_proveedor_fichas
@@ -18,8 +19,9 @@ async function leerIdentidadAuto(db){
   db.all('SELECT DISTINCT empresa FROM facturas_locales WHERE empresa IS NOT NULL'),
   db.get("SELECT to_regclass('compras_otras_empresas') AS tabla").then(t=>t?.tabla
     ?db.get("SELECT nif FROM compras_otras_empresas WHERE clave='viva-la-pepa'"):null),
+  db.all(ALIAS_FICHA_SQL),
  ]);
- return contextoIdentidadAuto(fichas,nuestras,eventos);
+ return contextoIdentidadAuto(fichas,nuestras,eventos,[...ALIAS_COMERCIALES,...aliasFichas]);
 }
 
 const origenDato = r => r.contraste?.primera || r.datos;

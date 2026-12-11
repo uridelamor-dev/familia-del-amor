@@ -140,3 +140,52 @@ test('P2: la nota manuscrita queda como tarea después de registrar la compra', 
  assert.equal(f.seguimiento_nota,'Abonar 4');
  assert.equal(f.seguimiento_cierre,null);
 }));
+
+test('4795 Eurocompte reparte 412,03 € sin seleccionar un local de archivo', async t=>preparar(t,async db=>{
+ const {calcularRepartoCompra}=await import('../../src/modules/facturas/imputacion-compras.js');
+ const datos={tipo:'factura',proveedor:'Eurocompte',nif_proveedor:'B17972860',nif_receptor:'B70799135',
+  fecha:'2026-12-01',numero_factura:'EUR-4795',total:412.03};
+ const local='La Tapeta - Blanes';
+ const imputacion=calcularRepartoCompra({total:datos.total,locales:[local,'La Tapeta - Lloret'],ventas:[],criterio:'iguales',mes:'2026-12'});
+ await db.run("INSERT INTO facturas_recepciones(id,clave,hash,canal,nombre,mime,original,estado,resultado) VALUES (4795,'4795','4795','Email','Documento','application/pdf',?,'revision',?::jsonb)",[archivo.buffer,JSON.stringify({datos})]);
+ const r=crearRecepcion({db,lock:async(_hash,fn)=>fn(),validarRevision:async()=>[{campo:'local',texto:'Falta asignar el local o la empresa.'}],
+  procesar:async o=>{
+   assert.equal(o.local,local);
+   assert.equal(o.datosAprobados.total,412.03);
+   assert.equal(o.recepcion.resultado.aprobacion.imputacion.partes.reduce((s,p)=>s+p.centimos,0),41203);
+   return {facturaId:20};
+  }});
+ await r.aprobar(4795,datos,{autor:'Contabilidad',confirmado:true,reparto:'empresa',imputacion});
+ await r.ejecutar(4795);
+ assert.equal((await db.get('SELECT estado FROM facturas_recepciones WHERE id=4795')).estado,'registrado');
+}));
+
+test('4962 Vila Foods sin importes espera su factura y entra por referencia exacta', async t=>preparar(t,async db=>{
+ const {cotejarNumeros}=await import('../../src/modules/facturas/albaranes-vinculos.js');
+ const {planAlbaranesAuto}=await import('../../src/modules/facturas/autoregistro.js');
+ const datos={tipo:'albaran',proveedor:'CARNS VILA S.L.',nif_proveedor:'B17391384',fecha:'2026-12-08',
+  numero_factura:'VILA-4962',base_imponible:null,cuota_iva:null,total:null};
+ const local='La Tapeta - Lloret';
+ await db.run("INSERT INTO facturas_recepciones(id,clave,hash,canal,nombre,mime,original,estado,resultado) VALUES (4962,'4962','4962','Email','Documento','image/jpeg',?,'revision',?::jsonb)",[archivo.buffer,JSON.stringify({datos})]);
+ const r=cola(db,async o=>{
+  assert.equal(o.datosAprobados.total,null);
+  assert.equal(o.local,local);
+  const a={...o.datosAprobados,id:40,local,empresa:'SLU',nif:datos.nif_proveedor};
+  const f={id:41,tipo:'factura',local,empresa:'SLU',nif:a.nif,total:399,referencias_albaranes:[a.numero_factura]};
+  assert.deepEqual(cotejarNumeros(f,[a]).coincidencias,[a]);
+  assert.deepEqual(planAlbaranesAuto(f,[a]).ids,[40]);
+  return {facturaId:a.id};
+ });
+ await r.aprobar(4962,datos,{autor:'Contabilidad',confirmado:true,local,esperarFactura:true});
+ await r.ejecutar(4962);
+ assert.equal((await db.get('SELECT estado FROM facturas_recepciones WHERE id=4962')).estado,'registrado');
+}));
+
+test('4964 Grau: la foto coincide con el PDF registrado aunque el OCR calcule otra fecha',async t=>preparar(t,async db=>{
+ const {sospecharDuplicado}=await import('../../facturas.js');
+ await db.raw("CREATE TABLE facturas(id serial PRIMARY KEY,proveedor text,nif text,tipo text,fecha text,numero_factura text,base_imponible numeric,total numeric,local text,empresa text,drive_url text,dup_estado text,file_hash text)");
+ await db.run("INSERT INTO facturas(proveedor,tipo,fecha,numero_factura,total,local,file_hash) VALUES ('Grau','factura','2026-10-10','27-344450',121,'Blanes','pdf-registrado')");
+ const resultado=await sospecharDuplicado(db.all,{proveedor:'Grau',tipo:'factura',fecha:'2026-12-10',numero_factura:'27-344450',total:121,local:'Blanes'});
+ assert.equal(resultado?.veredicto,'duplicada');
+ assert.equal(resultado?.contra.id,1);
+}));

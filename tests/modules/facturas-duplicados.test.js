@@ -154,7 +154,7 @@ describe("cableado: lo dudoso no puede colarse en ningún total", () => {
     // Perder una factura por un fallo al buscar duplicados sería el remedio peor que la
     // enfermedad: se registra el error y se sigue.
     const i = facturas.indexOf("export async function sospecharDuplicado(");
-    assert.match(facturas.slice(i, i + 1800), /catch \(e\) \{[\s\S]{0,200}return null;/);
+    assert.match(facturas.slice(i, facturas.indexOf('export class FacturaDuplicadaError',i)), /catch \(e\) \{[\s\S]{0,200}return null;/);
   });
 
   test("resolver duplicados conserva el original y registra la decisión en una transacción", () => {

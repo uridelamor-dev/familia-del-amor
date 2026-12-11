@@ -220,6 +220,8 @@ export function planAlbaranesAuto(f,filas,descartes=new Set(),{admitirFaltantes=
   seleccion.push(candidatos[0]);
  }
  if(faltantes.length&&admitirFaltantes)return {ids:[],faltantes,fechas};
+ if(referencias.length && seleccion.length && seleccion.every(a=>[a.total,a.base_imponible,a.cuota_iva].every(v=>v==null||v==='')))
+  return {ids:seleccion.map(a=>a.id),diferencia:null};
  const base=cents(f.base_imponible), importes=seleccion.map(a=>cents(a.base_imponible));
  if(!Number.isFinite(base)||!importes.every(Number.isFinite))return pendiente('albaranes','Falta la base de algún albarán citado');
  const diferencia=base-importes.reduce((n,v)=>n+v,0);
