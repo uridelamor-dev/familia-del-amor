@@ -11735,18 +11735,24 @@ async function facReaplicarReglas(){
  const caja=ov.querySelector('[data-auto]');
  try {
   const d=await apiRaw(FAC_AUTO_RUTA+'/vista-previa');
-  const etiquetas={registrar:'Registrar',duplicado:'Apartar duplicado',descartar:'Descartar',reintentar:'Reintentar lectura',provisional:'Conservar como provisional',revisar:'Conservar en revisión',repartir:'Con reparto incluido',eventos:'Para Viva la Pepa'};
-  const cambios=d.data.some(f=>f.accion!=='revisar');
+  const etiquetas={registrar:'Registrar',duplicado:'Apartar duplicado',descartar:'Propuestos para descartar',reintentar:'Reintentar lectura',provisional:'Conservar como provisional',revisar:'Conservar en revisión',repartir:'Con reparto incluido',eventos:'Para Viva la Pepa'};
+  const cambios=d.data.some(f=>!['revisar','descartar'].includes(f.accion));
   caja.innerHTML=`<p>Vista previa. ${d.enlaces} albaranes se podrían enlazar.</p>
    <ul>${Object.entries(d.resumen).map(([k,v])=>`<li>${esc(etiquetas[k])} · ${num(v)}</li>`).join('')}</ul>
    <div style="max-height:360px;overflow:auto"><table class="tab"><thead><tr><th>Recepción</th><th>Acción</th><th>Motivo</th></tr></thead><tbody>
-   ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.eventos?' · '+esc(f.eventos.nombre):f.local?' · '+esc(f.local):''}</td></tr>`).join('')}</tbody></table></div>
+   ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${f.accion==='descartar'?`<label><input type="checkbox" data-descartar="${esc(f.id)}"> Descartar recepción #${esc(f.id)}</label>`:esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.eventos?' · '+esc(f.eventos.nombre):f.local?' · '+esc(f.local):''}</td></tr>`).join('')}</tbody></table></div>
    <p role="status"></p><button type="button" data-aplicar class="btn primary" ${cambios?'':'disabled'}>Aplicar estos cambios</button>`;
-  caja.querySelector('[data-aplicar]').onclick=async e=>{
+  const aplicar=caja.querySelector('[data-aplicar]');
+  const seleccion=()=>[...caja.querySelectorAll('[data-descartar]:checked')].map(input=>input.dataset.descartar);
+  caja.addEventListener('change',()=>{aplicar.disabled=!cambios&&!seleccion().length;});
+  aplicar.onclick=async e=>{
    const boton=e.currentTarget;
-   if(!await confirmModal('¿Aplicar los cambios de esta vista previa?',{ok:'Aplicar'}))return;
+   const descartes=seleccion();
+   if(!await confirmModal(descartes.length
+    ? '¿Aplicar la vista previa y descartar las recepciones '+descartes.map(id=>'#'+id).join(', ')+'?'
+    : '¿Aplicar los cambios de esta vista previa?',{ok:'Aplicar'}))return;
    boton.disabled=true;
-   try{await apiSend('POST',FAC_AUTO_RUTA+'/aplicar',{huella:d.huella});
+   try{await apiSend('POST',FAC_AUTO_RUTA+'/aplicar',{huella:d.huella,descartes});
     ov.remove();toast('Reglas aplicadas. Los nuevos registros se procesarán en la cola.');
     await facRefresh({mantenerRevision:true});
    }catch(error){caja.querySelector('[role=status]').textContent=error.message;boton.disabled=false;}
@@ -14064,13 +14070,26 @@ async function escEditar(local,receta=null) {
   await buscar();
 }
 
+function productosDetallePendiente(){
+ const ov=modal('Productos por revisar','<div data-productos-revision role="status">Cargando documentos…</div>');
+ const caja=ov.querySelector('[data-productos-revision]');
+ api('/api/facturas/productos/por-revisar').then(({pendientes,documentos})=>{
+  caja.innerHTML=`<p>${num(pendientes)} documentos con el detalle por revisar.</p>${documentos.map(d=>`
+   <div class="row"><div class="grow"><b>${esc(d.proveedor||'Proveedor pendiente')}</b>
+   · ${esc(d.numero_factura||'#'+d.id)} · ${esc(nombreCortoLocal(d.local))}<p>${esc(d.lineas_aviso||'Comprueba las líneas del original.')}</p></div>
+   <button type="button" class="btn sm" data-ver-detalle="${esc(d.id)}">Revisar</button></div>`).join('')}`;
+  caja.querySelectorAll('[data-ver-detalle]').forEach(b=>b.onclick=()=>facAbrirDocumento(encodeURIComponent(b.dataset.verDetalle),ov));
+ }).catch(error=>{caja.textContent=error.message;});
+}
+
 async function loadProductos() {
   const view = document.getElementById("view");
   facScope();   // el establecimiento lo fija el selector de la barra, como en el resto
   // Sin filtro de fechas por defecto: se ve TODO lo comprado, y el que quiera acotar lo acota.
   // Antes se metían seis meses por su cuenta y la pantalla abría con un filtro puesto que nadie
   // había pedido — y con unas cifras que parecían el total y no lo eran.
-  view.innerHTML = productosHeader() + `<div id="dicRes"></div><div id="compRes"><p class="mut">Cargando…</p></div>`;
+  view.innerHTML = productosHeader() + `<p><button type="button" class="btn" id="productosDetallePendiente">Productos por revisar</button></p><div id="dicRes"></div><div id="compRes"><p class="mut">Cargando…</p></div>`;
+  document.getElementById("productosDetallePendiente").onclick=productosDetallePendiente;
   document.getElementById("escAbrir")?.addEventListener("click", () => escListado());
   await refrescarCompras();
 

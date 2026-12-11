@@ -75,11 +75,12 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
         const nombre=nombreRecepcion(f);
         await db.run('UPDATE facturas_recepciones SET nombre=? WHERE id=?',[nombre,id]);
         const r = await conPlazoFactura(() => procesar({recepcion:f,buffer:f.original,mimeType:f.mime,filename:f.nombre,local:f.local,canal:f.canal,origen:f.canal,datosAprobados:f.resultado?.aprobacion ? f.resultado.datos : null}));
-        await db.run(`UPDATE facturas_recepciones SET estado=?, resultado=?::jsonb, nombre=?, original=CASE WHEN ? OR contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END, error=NULL, actualizado=NOW(),local=COALESCE(?,local) WHERE id=?`, [r?.provisional?'provisional':r?.duplicado?'duplicado':r?.descartado ? 'descartado' : 'registrado',JSON.stringify({...r, revalidacion:f.resultado?.revalidacion, revisionPrevia:f.resultado?.aprobacion ? f.resultado : undefined}),nombreRecepcion({...f,resultado:r}),r?.descartado === true || Boolean(r?.autoRegistro),r?.autoRegistro?.local??null,id]);
+        await db.run(`UPDATE facturas_recepciones SET estado=?, resultado=?::jsonb, nombre=?, original=CASE WHEN ? OR contexto->>'grupo' IS NOT NULL THEN original ELSE NULL END, error=NULL, actualizado=NOW(),local=COALESCE(?,local) WHERE id=?`, [r?.provisional?'provisional':r?.duplicado?'duplicado':r?.descartado ? 'descartado' : 'registrado',JSON.stringify({...r, borrador:f.resultado?.borrador, revalidacion:f.resultado?.revalidacion, revisionPrevia:f.resultado?.aprobacion ? f.resultado : undefined}),nombreRecepcion({...f,resultado:r}),r?.descartado === true || Boolean(r?.autoRegistro),r?.autoRegistro?.local??null,id]);
         return r;
       } catch(e) {
         if(e.revisionDocumento) {
           if(f.resultado?.revalidacion)e.resultado.revalidacion=f.resultado.revalidacion;
+          if(f.resultado?.borrador)e.resultado.borrador=f.resultado.borrador;
           const nota = [e.resultado.datos, e.resultado.segunda, e.resultado.contraste?.tercera]
             .map(lectura => lectura?.nota_manuscrita)
             .find(texto => typeof texto === 'string' && texto.trim());

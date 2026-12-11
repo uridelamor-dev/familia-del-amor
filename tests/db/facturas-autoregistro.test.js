@@ -16,11 +16,11 @@ test('vista previa de Compras en PostgreSQL: solo lectura, PDF preferido, reserv
   await db.raw(`CREATE TABLE facturas(id serial PRIMARY KEY,numero_factura text,tipo text,empresa text,local text,nif text,proveedor text,total numeric,
     dup_estado text,file_hash text,base_imponible numeric);
     CREATE TABLE facturas_locales(local text,empresa text,cif text);
-    CREATE TABLE facturas_proveedor_alias(nif text);
+    CREATE TABLE facturas_proveedor_alias(nif text,proveedor text,clave text);
     CREATE TABLE facturas_proveedor_fichas(clave text,datos jsonb);
     CREATE TABLE config(key text,value text);
     CREATE TABLE ventas_diarias(local text,dia text,ventas numeric);
-    INSERT INTO facturas_proveedor_alias VALUES ('B60599461');
+    INSERT INTO facturas_proveedor_alias VALUES ('B60599461','Proveedor impreso','proveedor impreso');
     INSERT INTO facturas_locales VALUES ('La Tapeta - Blanes','SLU','B70799135');
     INSERT INTO facturas(numero_factura,tipo,empresa,local,nif,total,base_imponible) VALUES
       ('C-0099','factura','SLU','La Tapeta - Blanes','B60599461',121,100);`);
@@ -30,13 +30,15 @@ test('vista previa de Compras en PostgreSQL: solo lectura, PDF preferido, reserv
    fecha:new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date()),
    base_imponible:100,cuota_iva:21,porcentaje_iva:21,total:121,iva_desglose:[{base:100,tipo:21,cuota:21}]};
   const lectura={datos,segunda:datos};
-  const venta={...datos,nif_proveedor:'B70799135',numero_factura:'A967'};
+  const venta={...datos,proveedor:'Del Amor Uriel SLU',nif_proveedor:'B70799135',nif_receptor:'B60599461',numero_factura:'A967'};
   const insertar=(id,mime,resultado,hash=String(id))=>db.run(`INSERT INTO facturas_recepciones
     (id,clave,hash,canal,local,nombre,mime,estado,original,resultado)
     VALUES (?,?,?,'Manual','La Tapeta - Blanes','Documento',?,'revision',?,?::jsonb) RETURNING id`,
     [id,String(id),hash,mime,Buffer.from('original'),JSON.stringify(resultado)]);
-  await insertar(4484,'image/jpeg',lectura);
-  await insertar(4485,'application/pdf',lectura);
+  const skello={...datos,numero_factura:'ES-2026-12-04-44576'};
+  await insertar(4484,'image/jpeg',{datos:{...skello,fecha:'2010-01-01'},segunda:skello});
+  await db.run("INSERT INTO facturas(numero_factura,tipo,empresa,local,nif,total,base_imponible) VALUES('ES-2026-11-04-44500','factura','SLU','La Tapeta - Blanes','B60599461',121,100)");
+  await insertar(4485,'application/pdf',{datos:skello,segunda:skello,borrador:{datos:{proveedor:'Borrador por verificar'}},avisos:[{campo:'lineas',texto:'Una fila no cuadra.'}]});
   await insertar(3147,'application/pdf',lectura);
   await insertar(3025,'application/pdf',lectura);
   await insertar(3026,'application/pdf',lectura,'3025');
@@ -64,7 +66,15 @@ test('vista previa de Compras en PostgreSQL: solo lectura, PDF preferido, reserv
   assert.equal((await llamar('post','/aplicar',{huella:'obsoleta'})).codigo,409);
   assert.deepEqual(await originales(),antes);
   assert.equal((await llamar('post','/aplicar',{huella:previa.huella})).codigo,200);
+  const sinDescartar=await originales();
+  assert.equal(sinDescartar.find(f=>Number(f.id)===9000).estado,'revision');
+  const soloDescarte=(await llamar('get','/vista-previa')).respuesta;
+  assert.equal((await llamar('post','/aplicar',{huella:soloDescarte.huella,descartes:['4485']})).codigo,409);
+  assert.equal((await llamar('post','/aplicar',{huella:soloDescarte.huella,descartes:['9000']})).codigo,200);
   const despues=await originales();
+  const encolada=despues.find(f=>Number(f.id)===4485).resultado;
+  assert.equal(encolada.borrador.datos.proveedor,'Borrador por verificar');
+  assert.equal(encolada.planAuto.datos._detallePorRevisar,'Una fila no cuadra.');
   for(const id of [3147,3025,3026])assert.deepEqual(despues.find(f=>Number(f.id)===id),antes.find(f=>Number(f.id)===id));
   for(const [id,estado] of [[4484,'duplicado'],[4485,'pendiente'],[9000,'descartado']]){
    const f=despues.find(f=>Number(f.id)===id);

@@ -560,12 +560,14 @@ const recepcionFacturas = crearRecepcion({
      lectura=e.resultado;
     }
    }
-   const plan=await planRecepcionAuto(db,{...f,resultado:lectura},{reservadaFactura:RESERVADA_CONCILIACION});
+   const previsto=await planRecepcionAuto(db,{...f,resultado:lectura},{reservadaFactura:RESERVADA_CONCILIACION});
+   const plan=previsto.accion==='descartar'
+    ? {...previsto,accion:'revisar',campo:'proveedor',motivo:'Posible documento emitido por el grupo. Confírmalo en la vista previa.'}
+    : previsto;
    const auto={accion:plan.accion,codigo:plan.codigo,motivo:plan.motivo,compraId:plan.compraId,
     fecha:new Date().toISOString(),autor:estadoPrevio.autoRegistro?.autor||'Reglas de Compras',local:plan.local,albaranes:plan.albaranes,imputacion:plan.imputacion,eventos:plan.eventos};
    if(plan.accion==='provisional')return {datos:plan.datos,provisional:true,autoRegistro:auto};
-   if(plan.accion==='duplicado'||plan.accion==='descartar')
-    return {datos:plan.datos,duplicado:plan.accion==='duplicado',descartado:plan.accion==='descartar',autoRegistro:auto};
+   if(plan.accion==='duplicado')return {datos:plan.datos,duplicado:true,autoRegistro:auto};
    if(plan.accion!=='registrar') {
     const aviso={codigo:plan.codigo,campo:plan.campo,texto:plan.motivo};
     const error=new RevisionAuto(lectura.datos,[aviso],lectura.segunda);
@@ -583,6 +585,8 @@ const recepcionFacturas = crearRecepcion({
      VALUES ('viva-la-pepa',?,?,?) ON CONFLICT(clave) DO NOTHING`,[plan.eventos.nombre,plan.eventos.nif,f.id]);
    const resultado=await procesar(datos,plan.local,plan.eventos);
    if(resultado?.facturaId){
+    if(datos._detallePorRevisar)await dbRun(`UPDATE facturas SET lineas_estado='dudas',lineas_aviso=?
+      WHERE id=? AND (lineas_estado IS NULL OR lineas_estado='ok')`,[datos._detallePorRevisar,resultado.facturaId]);
     try {
      if(datos.tipo==='factura'&&datos.referencia_proforma)await enlazarProformaDefinitiva(db,datos,resultado.facturaId,plan.local);
      if(datos.tipo==='albaran'&&datos.numero_factura)await enlazarAlbaranTardio(datos,resultado,plan.local);
@@ -3438,7 +3442,7 @@ app.get("/api/facturas", requireAuth(["direccion", "contabilidad"]), async (req,
     // La lista incluye albaranes aunque sus importes se excluyan del resumen fiscal.
     // Comparar solo `docs` ocultaba la continuación de listas mixtas de más de 500.
     const documentos = Number(t?.docs || 0) + Number(t?.albaranes || 0);
-    res.json({ ok: true, data: revisarFacturas(rows, hoyMad), totales: t || null, hayMas: documentos > rows.length });
+    res.json({ ok: true, data: revisarFacturas(rows, hoyMad, {incluirDetalle:false}), totales: t || null, hayMas: documentos > rows.length });
   } catch (e) { res.status(500).json({ ok: false, error: e.message, data: [] }); }
 });
 
@@ -8673,6 +8677,21 @@ app.get("/api/facturas/proveedores", requireAuth(["direccion", "contabilidad"]),
 // el modelo, y meter cientos en una sola petición acabaría en un tiempo de espera agotado
 // a la mitad, sin saber por dónde iba. Es idempotente: se puede repetir sin duplicar nada.
 let _releyendo = false;
+
+app.get('/api/facturas/productos/por-revisar',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ try{
+  const locales=localesScope(req);
+  const datos=await dbAll(`SELECT f.id,f.proveedor,f.numero_factura,f.local,f.fecha,f.lineas_aviso,
+   COUNT(*) OVER()::int AS pendientes
+   FROM facturas f WHERE f.lineas_estado IN ('dudas','descuadre','error')
+    AND COALESCE(f.dup_estado,'') NOT IN ('duplicada','duplicado','duda')
+    AND NOT ${RESERVADA_CONCILIACION} AND f.id NOT IN(3147,3025)
+    ${locales.length?'AND f.local=ANY(?::text[])':''}
+   ORDER BY f.fecha DESC NULLS LAST,f.id DESC LIMIT 100`,locales.length?[locales]:[]);
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({ok:true,data:{pendientes:datos[0]?.pendientes||0,documentos:datos}});
+ }catch(error){next(error);}
+});
 
 app.get("/api/facturas/lineas/pendientes", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {

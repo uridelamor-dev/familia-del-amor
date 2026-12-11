@@ -1,6 +1,7 @@
 import {AMBITO_EVENTOS, EMPRESA_EVENTOS, reconocerEmpresaEventos, calcularRepartoCompra, reglaImputacion} from '../../src/modules/facturas/imputacion-compras.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {contextoIdentidadAuto,identificarAuto,nifTitularAuto} from '../../src/modules/facturas/autoregistro-identidad.js';
 import {tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
 import {decidirAutoRegistro, fechaParaAutoRegistro, localParaAutoRegistro, planAlbaranesAuto, patronNumero, firmaPrevista} from '../../src/modules/facturas/autoregistro.js';
 
@@ -37,7 +38,7 @@ test('Bon Pa 4705: 12/04 se contrasta con la recepción de diciembre',()=>{
  assert.equal(fechaParaAutoRegistro('12/04/2026','2026-12-04',hoy).fecha,'2026-12-04');
  assert.equal(fechaParaAutoRegistro('01/02/2025','2026-12-04',hoy),null);
  assert.equal(fechaParaAutoRegistro('04/12/2015','2026-12-04',hoy,'2026-12-04').fecha,'2026-12-04');
- assert.equal(fechaParaAutoRegistro('04/12/2015','2026-12-04',hoy),null);
+ assert.equal(fechaParaAutoRegistro('04/12/2015','2026-12-04',hoy).fecha,'2026-12-04');
 });
 
 test('DDI 7822121016: respeta IVA, recargo, retención y dos céntimos de tolerancia',()=>{
@@ -50,15 +51,16 @@ test('DDI 7822121016: respeta IVA, recargo, retención y dos céntimos de tolera
 });
 
 test('Skello 4484/4485: conserva la compra de igual emisor, número, titular y total',()=>{
- const d={...doc,proveedor:'Skello',numero_factura:'S-1',direccion_entrega:'Sant Pere 84'};
+ const d={...doc,proveedor:'Skello',numero_factura:'ES-2026-12-04-44576',direccion_entrega:'Sant Pere 84'};
  const dup={id:4484,numero_factura:d.numero_factura,total:d.total,local:'La Tapeta - Lloret',receptor:d.nif_receptor,tipo:'factura'};
- const ejecutar=duplicados=>decidirAutoRegistro({id:4485,datos:d,segunda:d,creado:hoy},{...contexto,duplicados});
+ const ejecutar=(duplicados,segunda=d)=>decidirAutoRegistro({id:4485,datos:d,segunda,creado:hoy},{...contexto,duplicados});
  assert.equal(ejecutar([dup]).compraId,4484);
+ assert.equal(ejecutar([dup],{...d,total:d.total+1}).accion,'revisar');
  assert.equal(ejecutar([{...dup,receptor:'46535781L'}]).codigo,'duplicado');
 });
 
 test('A967 emitida por la SLU queda fuera de Compras y las dos recepciones reservadas se respetan',()=>{
- const d={...doc,proveedor:'DEL AMOR URIEL S.L.U.',numero_factura:'A967',nif_proveedor:'B70799135'};
+ const d={...doc,proveedor:'DEL AMOR URIEL S.L.U.',numero_factura:'A967',nif_proveedor:'B70799135',nif_receptor:'B60599461',nombre_receptor:'Cliente externo'};
  assert.equal(decidir(d).accion,'descartar');
  assert.equal(decidir(d,{id:3147}).codigo,'protegido');
  assert.equal(decidir(d,{id:3025}).codigo,'protegido');
@@ -140,4 +142,73 @@ test('IASO Proforma no entra en gasto y un albarán todavía por llegar no bloqu
  assert.equal(r.faltantes.length,1);assert.deepEqual(r.ids,[]);
  const a={...f,id:7,tipo:'albaran',numero_factura:'CV326/141487'};
  assert.deepEqual(planAlbaranesAuto(f,[a]).ids,[7]);
+});
+
+const maestras=contextoIdentidadAuto([
+ {proveedor:'Transgourmet Ibérica, S.A.U.',nif:'A17371758'},
+ {proveedor:'Bellod, S.L.',nif:'B08716300'},
+ {proveedor:'Bon Pa 2003 SL',nif:'B63190037'},
+ {proveedor:'Assessoria Eurocompte Lloret S.L.',nif:'B17972860'},
+]);
+
+test('2907 y variantes: un NIF de titular en emisor jamás acredita un descarte',()=>{
+ for(const nif of ['B70799135','B70799145','B70379915']){
+  const d={...doc,proveedor:'TRANSGOURMET IBERICA',nif_proveedor:nif,nif_receptor:null,direccion_entrega:'Muralla 28'};
+  const identidad=identificarAuto(d,d,maestras);
+  assert.equal(identidad.receptor,'B70799135');
+  assert.equal(identidad.grupo,false);
+  const plan=decidirAutoRegistro({id:2907,datos:d,segunda:d,creado:hoy},{...contexto,identidad});
+  assert.equal(plan.accion,'registrar');
+  assert.equal(plan.datos.nif_proveedor,'A17371758');
+ }
+ assert.equal(nifTitularAuto('B70199155'),'B70799135');
+ const d={...doc,proveedor:'Transgourmet Ibérica',nif_proveedor:emisor};
+ assert.equal(identificarAuto(d,d,maestras).conflicto,true);
+});
+
+test('5025 Bellod: ficha acreditada frente a NIF del receptor y fecha 12/07 corregida',()=>{
+ const d={...doc,proveedor:'Bellod',nif_proveedor:'B70379915',nif_receptor:null,fecha:'2026-07-12',direccion_entrega:'Muralla 28'};
+ const identidad=identificarAuto(d,d,maestras);
+ const r=decidirAutoRegistro({id:5025,datos:d,segunda:d,creado:hoy},{...contexto,identidad});
+ assert.equal(r.datos.nif_proveedor,'B08716300');
+ assert.equal(r.datos.nif_receptor,'B70799135');
+ assert.equal(r.datos.fecha,'2026-12-07');
+ const casos=[['2026-04-12','2026-12-04'],['2026-09-10','2026-10-09'],['2003-12-05','2026-12-05'],['2025-12-10','2026-12-10'],['2015-10-14','2026-10-14']];
+ for(const [lectura,esperada] of casos)assert.equal(fechaParaAutoRegistro(lectura,hoy,hoy)?.fecha,esperada);
+ assert.equal(fechaParaAutoRegistro('2026-09-12',hoy,hoy)?.fecha,'2026-09-12'); // 89 días: aún entra en el rango.
+ assert.equal(fechaParaAutoRegistro('2027-01-15',hoy,hoy),null);
+ assert.equal(fechaParaAutoRegistro('2025-01-15',hoy,hoy),null);
+ assert.equal(fechaParaAutoRegistro('2026-12-13',hoy,hoy)?.fecha,'2026-12-13');
+});
+
+test('Bon Pa 4965: ticket sin NIF impreso toma SLU y Lloret del WhatsApp',()=>{
+ const d={...doc,tipo:'ticket',titulo_documento:'Tiquet',proveedor:'BON PA 2003, S.L.',nif_proveedor:null,nif_receptor:null};
+ const identidad=identificarAuto(d,d,maestras);
+ const r=decidirAutoRegistro({id:4965,datos:d,segunda:d,creado:hoy,canal:'WhatsApp',local:'La Tapeta - Lloret'},{...contexto,identidad});
+ assert.equal(r.accion,'registrar');
+ assert.equal(r.datos.nif_receptor,'B70799135');
+ assert.equal(r.local,'La Tapeta - Lloret');
+ const factura={...d,tipo:'factura',titulo_documento:'Factura'};
+ assert.equal(decidirAutoRegistro({id:4965,datos:factura,segunda:factura,creado:hoy,canal:'WhatsApp',local:'La Tapeta - Lloret'},{...contexto,identidad}).codigo,'receptor');
+});
+
+test('4796 Eurocompte: Viva la Pepa leída en emisor se recupera como titular de eventos',()=>{
+ const d={...doc,proveedor:'VIVA LA PEPA COSTA BRAVA',nif_proveedor:'B13834312',
+   nombre_receptor:'ASSESSORIA EUROCOMPTE LLORET S.L.',nif_receptor:'B17972860'};
+ const identidad=identificarAuto(d,d,maestras);
+ assert.equal(identidad.receptor,'B13834312');
+ assert.equal(identidad.nif,'B17972860');
+ const r=decidirAutoRegistro({id:4796,datos:d,segunda:d,creado:hoy},{...contexto,identidad});
+ assert.equal(r.accion,'registrar');
+ assert.equal(r.local,AMBITO_EVENTOS);
+ assert.equal(r.eventos.nombre,EMPRESA_EVENTOS);
+});
+
+test('historial del mismo titular: mínimo tres y al menos el 80 %',()=>{
+ const d={...doc,proveedor:'Proveedor con historial'};
+ const filas=locales=>locales.map(local=>({local,receptor:'B70799135'}));
+ assert.equal(localParaAutoRegistro(d,{historial:filas([blanes,blanes])}).codigo,'local');
+ assert.equal(localParaAutoRegistro(d,{historial:filas([blanes,blanes,blanes])}).local,blanes);
+ assert.equal(localParaAutoRegistro(d,{historial:filas([blanes,blanes,blanes,'La Tapeta - Girona'])}).codigo,'local');
+ assert.equal(localParaAutoRegistro(d,{historial:filas([blanes,blanes,blanes,blanes,'La Tapeta - Girona'])}).local,blanes);
 });

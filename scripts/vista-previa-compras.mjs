@@ -11,7 +11,7 @@ export async function vistaPreviaCompras(client) {
   const reservadaFactura=`EXISTS(SELECT 1 FROM facturas_recepciones p WHERE p.id IN(3147,3025)
     AND (p.resultado->>'facturaId'=f.id::text OR (NULLIF(p.hash,'') IS NOT NULL AND p.hash=f.file_hash)))`;
   const filas=await planPendientesAuto(db,{reservadaFactura});
-  const detalles=filas.map(({id,accion,codigo,motivo,albaranes,imputacion,eventos})=>({id,accion,codigo,motivo,enlaces:albaranes?.ids.length||0,repartir:!!imputacion,eventos:!!eventos}));
+  const detalles=filas.map(({id,nombre,accion,codigo,motivo,albaranes,imputacion,eventos})=>({id,nombre,accion,codigo,motivo,enlaces:albaranes?.ids.length||0,repartir:!!imputacion,eventos:!!eventos}));
   return {total:detalles.length,acciones:Object.fromEntries(['registrar','duplicado','descartar','reintentar','provisional','revisar']
    .map(accion=>[accion,detalles.filter(d=>d.accion===accion).length])),
    enlaces:detalles.reduce((n,d)=>n+d.enlaces,0),repartir:detalles.filter(d=>d.repartir).length,eventos:detalles.filter(d=>d.eventos).length,detalles};

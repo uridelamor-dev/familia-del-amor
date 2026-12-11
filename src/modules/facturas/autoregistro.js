@@ -7,6 +7,7 @@ import {tipoPorTitulo, esDocumentoPrevioFactura, tituloFacturaCombinado} from '.
 import {fechaValida} from './calidad.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
 import {albaranParaFactura, cotejarNumeros} from './albaranes-vinculos.js';
+import {contextoIdentidadAuto,identificarAuto,inferirTitularSinNif} from './autoregistro-identidad.js';
 
 export const AUTOREGISTRO_SCHEMA = `
 CREATE TABLE IF NOT EXISTS compras_reglas_aprendidas (
@@ -36,7 +37,7 @@ const motivos = {
  tipo:['tipo','Confirma el tipo impreso del documento'],
  foto:['imagen','Pedir foto nueva'],
  paginas:['imagen','Identifica qué páginas faltan o pertenecen a la misma factura'],
- duplicado:['numero_factura','El número coincide con varias compras o con otro titular o local'],
+ duplicado:['numero_factura','Hay una compra con el mismo número. Comprueba el titular, el local y el importe.'],
  lectura:['original','Falta una lectura comprobable del original'],
  albaranes:['total','Comprueba los albaranes citados y su diferencia con la factura']
 };
@@ -58,20 +59,17 @@ export function fechaParaAutoRegistro(raw,recepcion,hoy,corroborada){
  };
  const iso=parse(raw), recibida=parse(recepcion);
  if(!iso||!recibida||!fechaValida(hoy))return null;
- const distancia=v=>Math.abs(Date.parse(recibida)-Date.parse(v))/86400000;
- const plausible=v=>fechaValida(v)&&v<=hoy&&distancia(v)<=60;
+ const distancia=v=>(Date.parse(v)-Date.parse(recibida))/86400000;
+ const plausible=v=>fechaValida(v)&&distancia(v)>=-90&&distancia(v)<=3;
  if(plausible(iso))return {fecha:iso,regla:'fecha de emisión'};
- const [a,m,d]=iso.split('-');
- const permutada=[a,d,m].join('-');
- const objetivo=parse(corroborada);
- const candidatos=[];
- if(plausible(permutada))candidatos.push({fecha:permutada,regla:'día y mes intercambiados'});
- if(objetivo&&plausible(objetivo)&&objetivo.slice(4)===iso.slice(4)) {
-  const diferencias=[...a].filter((v,i)=>v!==objetivo[i]).length;
-  if(diferencias===1 || (a==='2015'&&objetivo.startsWith('2026')))
-   candidatos.push({fecha:objetivo,regla:'año contrastado con otra lectura del original'});
- }
- return candidatos.sort((x,y)=>distancia(x.fecha)-distancia(y.fecha))[0]||null;
+ const [a,m,d]=iso.split('-'), anio=recibida.slice(0,4);
+ const candidatos=[
+  {fecha:[a,d,m].join('-'),regla:'día y mes intercambiados'},
+  {fecha:[anio,m,d].join('-'),regla:'año ajustado al de recepción'},
+  {fecha:[anio,d,m].join('-'),regla:'día y mes intercambiados y año de recepción'},
+ ].filter(c=>plausible(c.fecha));
+ const otra=parse(corroborada);
+ return candidatos.find(c=>c.fecha===otra)||candidatos[0]||null;
 }
 export function localParaAutoRegistro(d,{reglasEntrega,reglas=[],historial=[],canalLocal,imputacion}={}){
  const titular=normNif(d.nif_receptor), permitidos=TITULARES_LOCALES[titular]||[];
@@ -108,6 +106,14 @@ export function localParaAutoRegistro(d,{reglasEntrega,reglas=[],historial=[],ca
  if(permitidos.length===1)return {local:permitidos[0],regla:'único local del titular'};
  if(imputacion?.modo==='comun'&&permitidos.length>1)
   return {local:permitidos[0],regla:imputacion.origen,comun:true};
+ const cuentas=new Map();
+ for(const h of historial)if(normNif(h.receptor)===titular && permitidos.includes(h.local)){
+  if(!cuentas.has(h.local))cuentas.set(h.local,0);
+  cuentas.set(h.local,cuentas.get(h.local)+1);
+ }
+ const registrados=[...cuentas.values()].reduce((s,n)=>s+n,0);
+ const frecuente=[...cuentas].find(([,n])=>n*5>=registrados*4);
+ if(registrados>=3 && frecuente)return {local:frecuente[0],regla:'historial del proveedor con el titular ('+frecuente[1]+' de '+registrados+')'};
  return {...pendiente('local'),locales:permitidos};
 }
 
@@ -124,58 +130,75 @@ export function cuadraFiscalAutomatico(d){
   Math.abs(recargos-cents(d.recargo_equivalencia??0))<=2&&
   Math.abs(base+iva+recargos-cents(d.retencion??0)+cents(d.otros_cargos??0)-cents(d.total))<=2;
 }
+export const admiteTitularPorEntrega = tipo => ['albaran','ticket','otro'].includes(tipo);
+
 export function decidirAutoRegistro({id,datos,segunda,avisos=[],original=true,canal,local,creado,error}, contexto){
  if(protegida(id))return pendiente('protegido');
  if(!original)return pendiente('sin_original');
  if(!datos)return error ? {accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura del original'}:pendiente('lectura');
- const d={...datos};
- const nif=normNif(d.nif_proveedor), receptor=normNif(d.nif_receptor);
+ const identidad=contexto.identidad||identificarAuto(datos,segunda,contextoIdentidadAuto());
+ const d={...datos,proveedor:identidad.proveedor||datos.proveedor,nif_proveedor:identidad.nif||null,
+  nif_receptor:identidad.receptor||null};
+ const nif=normNif(d.nif_proveedor);
+ const eventos=contexto.eventos||identidad.eventos;
  if(avisos.some(a=>['varias_facturas','paginas_ausentes'].includes(a.codigo)))return pendiente('paginas');
  if(['ilegible','recortada'].includes(d.calidad_imagen))return pendiente('foto');
- if((TITULARES_LOCALES[nif]||contexto.nifEventos&&nif===contexto.nifEventos)&&nif===normNif(segunda?.nif_proveedor))
-  return {accion:'descartar',codigo:'venta_propia',motivo:'El NIF impreso del emisor pertenece al grupo',datos:d};
- if(!d.proveedor||nif&&!nifValido(nif)||nif&&!contexto.maestro&&!contexto.altaProveedor)return pendiente('emisor');
- if(!TITULARES_LOCALES[receptor]&&!contexto.eventos)return pendiente('receptor');
- if(segunda && ['nif_proveedor','nif_receptor','numero_factura','total'].some(k=>k.startsWith('nif')?normNif(d[k])!==normNif(segunda[k]):k==='total'?(cents(d[k])||0)!==(cents(segunda[k])||0):numero(d[k])!==numero(segunda[k])))
-  return pendiente('lectura','Las lecturas discrepan en emisor, titular, número o importe');
- if(!nif&&(!contexto.sinNifAcreditado||nombreParaCompras(d.proveedor)!==nombreParaCompras(segunda?.proveedor)))
-  return pendiente('emisor','Confirma si el original incluye un NIF de emisor');
- const titular=contexto.eventos?{local:AMBITO_EVENTOS,regla:'Titular de eventos con NIF impreso'}:
+ if(identidad.grupo)return {accion:'descartar',codigo:'venta_propia',motivo:'El nombre impreso del emisor pertenece al grupo',datos:d};
+ if(identidad.conflicto)return pendiente('emisor','El NIF impreso del emisor no coincide con la ficha. Comprueba el original.');
+ const proforma=esDocumentoPrevioFactura(d), combinado=tituloFacturaCombinado(d.titulo_documento);
+ if(!proforma&&!combinado)d.tipo=tipoPorTitulo(d);
+ if(identidad.receptorConflictivo)return pendiente('receptor','Las lecturas indican titulares distintos. Comprueba el receptor impreso.');
+ if(!d.nif_receptor&&admiteTitularPorEntrega(d.tipo))
+  d.nif_receptor=inferirTitularSinNif(d,canal,local,contexto.reglasEntrega)||null;
+ const receptor=normNif(d.nif_receptor);
+ const titular=eventos?{local:AMBITO_EVENTOS,regla:'Titular de eventos (Viva la Pepa)'}:
   localParaAutoRegistro(d,{...contexto,canalLocal:canal==='WhatsApp'?local:null});
- if(!titular.local)return titular;
- const fecha=fechaParaAutoRegistro(d.fecha,creado,contexto.hoy,segunda?.fecha);
- if(!fecha)return pendiente('fecha');
- if(esDocumentoPrevioFactura(d)){
-  if(!esDocumentoPrevioFactura(segunda)||!d.numero_factura||!nif)return pendiente('tipo','Confirma el número y emisor de la proforma');
-  return {accion:'provisional',codigo:'proforma',motivo:'Provisional, a la espera de factura definitiva',local:titular.local,datos:d};
- }
- if(tituloFacturaCombinado(d.titulo_documento))return pendiente('tipo');
- d.tipo=tipoPorTitulo(d);
- if(!['factura','ticket','albaran','abono','otro'].includes(d.tipo))return pendiente('tipo');
- d.fecha=fecha.fecha;
- const coincidencias=(contexto.duplicados||[]).filter(f=>!f.reservada&&numero(f.numero_factura)===numero(d.numero_factura)&&cents(f.total)===cents(d.total));
+ const consistente=!segunda||(numero(d.numero_factura)===numero(segunda.numero_factura)
+  &&(cents(d.total)||0)===(cents(segunda.total)||0));
+ const coincidencias=!proforma&&!combinado&&nif&&d.numero_factura?(contexto.duplicados||[]).filter(f=>
+  !f.reservada&&numero(f.numero_factura)===numero(d.numero_factura)):[];
  if(coincidencias.length){
-  const seguros=coincidencias.filter(f=>f.local===titular.local&&normNif(f.receptor)===receptor&&f.tipo===d.tipo);
-  if(seguros.length!==1||coincidencias.length!==1)return pendiente('duplicado');
+  const seguros=coincidencias.filter(f=>f.local===titular.local&&normNif(f.receptor)===receptor&&f.tipo===d.tipo
+   &&Number.isFinite(cents(d.total))&&cents(f.total)===cents(d.total));
+  if(!consistente||seguros.length!==1||coincidencias.length!==1)return pendiente('duplicado');
   return {accion:'duplicado',codigo:'nif_numero_total',motivo:'Mismo NIF, número e importe',compraId:seguros[0].id,local:titular.local,datos:d};
  }
+ const localDuplicado=titular.local||canonizarLocal(local);
+ const identidadLote=consistente&&!proforma&&!combinado&&nif&&receptor&&localDuplicado&&d.numero_factura&&Number.isFinite(cents(d.total))
+  ?JSON.stringify([nif,receptor,localDuplicado,numero(d.numero_factura),cents(d.total),d.tipo]):null;
+ const revisar=(codigo,motivo)=>({...pendiente(codigo,motivo),identidadLote});
+ if(!d.proveedor||nif&&!nifValido(nif)||nif&&!contexto.maestro&&!identidad.maestro&&!contexto.altaProveedor)return revisar('emisor');
+ if(!TITULARES_LOCALES[receptor]&&!eventos)return revisar('receptor');
+ if(!consistente)
+  return revisar('lectura','Las lecturas discrepan en número o importe');
+ if(!nif&&(!contexto.sinNifAcreditado||nombreParaCompras(d.proveedor)!==nombreParaCompras(segunda?.proveedor)))
+  return revisar('emisor','Confirma si el original incluye un NIF de emisor');
+ if(!titular.local)return {...titular,identidadLote};
+ const fecha=fechaParaAutoRegistro(d.fecha,creado,contexto.hoy,segunda?.fecha);
+ if(!fecha)return revisar('fecha');
+ if(proforma){
+  if(!esDocumentoPrevioFactura(segunda)||!d.numero_factura||!nif)return revisar('tipo','Confirma el número y emisor de la proforma');
+  return {accion:'provisional',codigo:'proforma',motivo:'Provisional, a la espera de factura definitiva',local:titular.local,datos:d};
+ }
+ if(combinado||!['factura','ticket','albaran','abono','otro'].includes(d.tipo))return revisar('tipo');
+ d.fecha=fecha.fecha;
  if(!cuadraFiscalAutomatico(d)||segunda&&!cuadraFiscalAutomatico({...segunda,tipo:d.tipo}))
-  return pendiente('fiscal');
+  return revisar('fiscal');
  const patron=patronNumero(d.numero_factura);
  const ticketGuissona=nif==='A25445131'&&d.tipo==='ticket'&&/^2627-[A-Z0-9]+-\d+$/i.test(numero(d.numero_factura));
  if(!patron.includes('#')||!ticketGuissona&&!(contexto.patrones||[]).includes(patron)&&
    !(contexto.altaProveedor&&contexto.patrones?.length===0&&segunda&&numero(d.numero_factura)===numero(segunda.numero_factura)))
-  return pendiente('numero');
+  return revisar('numero');
  const tiposIva=(d.iva_desglose||[]).map(r=>Number(r.tipo));
  const reglasFormato=(contexto.reglas||[]).filter(r=>r.tipo===d.tipo&&r.patron===patron&&r.ivas?.length);
  if(tiposIva.length&&reglasFormato.length&&!reglasFormato.some(r=>tiposIva.every(t=>r.ivas.includes(t))))
-  return pendiente('fiscal','Los tipos de IVA impresos difieren del formato confirmado de este proveedor');
+  return revisar('fiscal','Los tipos de IVA impresos difieren del formato confirmado de este proveedor');
  const pruebas=[titular.regla,fecha.regla,nif?(contexto.altaProveedor?'alta con NIF impreso y validado':'NIF del maestro'):'Emisor sin NIF impreso','cuadro fiscal y formato de número'];
  if(referenciasAlbaranValidas(d.referencias_albaranes).length)pruebas.push('referencias de albarán impresas');
- return {accion:'registrar',codigo:'confianza',motivo:pruebas.join(' · '),local:titular.local,datos:d,comun:titular.comun,eventos:contexto.eventos,altaProveedor:contexto.altaProveedor,sinNif:!nif};
+ return {accion:'registrar',codigo:'confianza',motivo:pruebas.join(' · '),local:titular.local,datos:d,comun:titular.comun,eventos,identidadLote,altaProveedor:contexto.altaProveedor,sinNif:!nif};
 }
 
-export const firmaPrevista = filas => createHash('sha256').update(JSON.stringify(filas.map(f=>[f.id,f.version,f.accion,f.motivo,f.local,f.compraId,f.albaranes,f.imputacion,f.eventos,f.datos]))).digest('hex');
+export const firmaPrevista = filas => createHash('sha256').update(JSON.stringify(filas.map(f=>[f.id,f.version,f.accion,f.motivo,f.local,f.compraId,f.recepcionOriginal,f.albaranes,f.imputacion,f.eventos,f.datos]))).digest('hex');
 
 export function fechasAlbaranesImpresas(d){
  return Array.isArray(d?.fechas_albaranes)?[...new Set(d.fechas_albaranes.filter(v=>typeof v==='string'&&v.length===10&&fechaValida(v)))].slice(0,200):[];

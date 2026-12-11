@@ -3,7 +3,7 @@ import {TITULARES_LOCALES} from './reglas-local-compra.js';
 
 export const EMPRESA_EVENTOS='Viva la Pepa Costa Brava, S.L.';
 // Segundo contraste con el NIF del pie fiscal existente. El alta toma el dato del original.
-const NIF_EVENTOS_CONTRASTE='B13834312';
+export const NIF_EVENTOS_CONTRASTE='B13834312';
 // Identificador interno de ámbito para la columna local (NOT NULL). No se da de alta como local.
 export const AMBITO_EVENTOS='empresa:viva-la-pepa';
 export const IMPUTACION_COMPRAS_SCHEMA=`

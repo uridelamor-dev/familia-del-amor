@@ -1,85 +1,96 @@
-import {AMBITO_EVENTOS,reconocerEmpresaEventos,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
+import {reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
 import {normNif} from './emisor.js';
 import {leerReglasLocal, TITULARES_LOCALES} from './reglas-local-compra.js';
 import {conciliarDocumentos} from './conciliar-decision.js';
 import {tipoPorTitulo} from './tipo-documento.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
-import {decidirAutoRegistro, firmaPrevista, patronNumero, pendiente, protegida, planAlbaranesAuto, fechasAlbaranesImpresas} from './autoregistro.js';
+import {admiteTitularPorEntrega, decidirAutoRegistro, firmaPrevista, patronNumero, pendiente, protegida, planAlbaranesAuto, fechasAlbaranesImpresas} from './autoregistro.js';
+
+import {contextoIdentidadAuto,identificarAuto,inferirTitularSinNif} from './autoregistro-identidad.js';
+
+async function leerIdentidadAuto(db){
+ const [fichas,nuestras,eventos]=await Promise.all([
+  db.all(`SELECT proveedor,nif FROM facturas_proveedor_alias WHERE nif IS NOT NULL
+    AND (clave NOT LIKE 'revision-nif-%' OR clave LIKE 'revision-nif-confirmado-%')
+    UNION SELECT COALESCE(NULLIF(datos->>'razon_social',''),NULLIF(datos->>'proveedor',''),NULLIF(datos->>'nombre',''),clave),datos->>'nif' FROM facturas_proveedor_fichas
+      WHERE datos->>'nif' IS NOT NULL`),
+  db.all('SELECT DISTINCT empresa FROM facturas_locales WHERE empresa IS NOT NULL'),
+  db.get("SELECT to_regclass('compras_otras_empresas') AS tabla").then(t=>t?.tabla
+    ?db.get("SELECT nif FROM compras_otras_empresas WHERE clave='viva-la-pepa'"):null),
+ ]);
+ return contextoIdentidadAuto(fichas,nuestras,eventos);
+}
 
 const origenDato = r => r.contraste?.primera || r.datos;
 const segundaLectura = r => r.contraste?.segunda || r.segunda;
 const cifSql = campo => `regexp_replace(upper(COALESCE(${campo},'')),'[^A-Z0-9]','','g')`;
+const esAvisoDetalle = a => /^(?:lineas?|detalle|unidades|productos)(?:$|[_ -])/i.test(a.campo||a.clave||'');
 const diaMadrid = fecha => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date(fecha));
 export const AUTO_RECEPCIONES_ELEGIBLES = `id NOT IN (3147,3025) AND NOT EXISTS (
  SELECT 1 FROM facturas_recepciones p WHERE p.id IN (3147,3025) AND p.hash=r.hash)`;
 
-export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura='FALSE'}={}){
+export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura='FALSE',identidades}={}){
  const r=f.resultado||{}, primera=origenDato(r), segunda=segundaLectura(r);
  if(protegida(f.id)||(f.hash&&await db.get('SELECT 1 FROM facturas_recepciones WHERE id IN (3147,3025) AND hash=? LIMIT 1',[f.hash])))
   return pendiente('protegido');
  if(r.autoAnulado)return pendiente('lectura','Hay una decisión manual de deshacer el registro');
- if(r.borrador||r.esperaConfirmacion||r.nifProvisional||r.aprobacion||r.resolucion)
-  return pendiente('lectura','Hay una decisión o un borrador de Contabilidad en curso');
+ if(r.esperaConfirmacion||r.nifProvisional||r.aprobacion||r.resolucion)
+  return pendiente('lectura','Hay una decisión de Contabilidad en curso');
  if(f.estado==='paginas')return pendiente('paginas');
  if(f.estado==='error' && !primera)return {accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura guardada'};
  if(!f.original&&!f.tiene_original)return pendiente('sin_original');
  if(!primera || !segunda)return pendiente('lectura','Falta contrastar la lectura del original');
- // La memoria puede ayudar a cotejar; los datos de identidad vienen de la primera lectura literal.
- const datos={...r.datos,...Object.fromEntries(['proveedor','nif_proveedor','nif_receptor','titulo_documento','direccion_entrega','pedido_por','codigo_cliente']
-  .map(k=>[k,primera[k]]))};
- datos.proveedor=primera.evidencia_emisor?.nombre_literal || datos.proveedor;
- datos.nif_proveedor=primera.evidencia_emisor?.nif_literal || datos.nif_proveedor;
- if(r.avisos?.some(a=>['nota_manuscrita','titulo_combinado'].includes(a.codigo))) {
-  const aviso=r.avisos.find(a=>['nota_manuscrita','titulo_combinado'].includes(a.codigo));
-  return pendiente('lectura',aviso.texto);
- }
- const nif=normNif(datos.nif_proveedor);
- const [ficha,eventosConfirmada]=await Promise.all([
-  db.get('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]),
-  db.get("SELECT to_regclass('compras_otras_empresas') AS tabla").then(t=>t?.tabla
-   ?db.get("SELECT nif FROM compras_otras_empresas WHERE clave='viva-la-pepa'"):null),
+ const datos={...primera,...r.datos,...Object.fromEntries(['titulo_documento','direccion_entrega','pedido_por','codigo_cliente']
+  .filter(k=>primera[k]!=null&&primera[k]!=='').map(k=>[k,primera[k]]))};
+ const identidad=identificarAuto(primera,segunda,identidades||await leerIdentidadAuto(db),r.datos);
+ const nif=identidad.nif;
+ const [ficha,reglasEntrega]=await Promise.all([
+  db.get('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(identidad.proveedor)]),
+  leerReglasLocal(db.get)
  ]);
- const eventos=reconocerEmpresaEventos(datos,segunda,eventosConfirmada);
- const imputacion=reglaImputacion({ficha:ficha?.datos,nif,titular:normNif(datos.nif_receptor)});
- const contrasteEmisor=segunda.evidencia_emisor?.nif_literal || segunda.nif_proveedor;
- const sinNifAcreditado=!nif&&!normNif(contrasteEmisor)
+ const sinNifAcreditado=!nif&&!identidad.corrupcionEmisor
   &&primera.evidencia_emisor?.nif_literal===null&&segunda.evidencia_emisor?.nif_literal===null
   &&primera.calidad_imagen==='legible'&&segunda.calidad_imagen==='legible';
- const [maestro,reglas,reglasEntrega,historial]=await Promise.all([
+ const tipo=tipoPorTitulo(datos);
+ const titular=identidad.receptor||(admiteTitularPorEntrega(tipo)&&!identidad.receptorConflictivo
+  ?inferirTitularSinNif(datos,f.canal,f.local,reglasEntrega):'');
+ const imputacion=reglaImputacion({ficha:ficha?.datos,nif,titular});
+ const [maestro,reglas,historial]=await Promise.all([
   nif?db.get(`SELECT 1 FROM facturas_proveedor_alias WHERE ${cifSql('nif')}=?
     UNION ALL SELECT 1 FROM facturas_proveedor_fichas WHERE ${cifSql("datos->>'nif'")}=? LIMIT 1`,[nif,nif]):null,
   db.get("SELECT to_regclass('compras_reglas_aprendidas') AS tabla").then(r=>r?.tabla
    ?db.all('SELECT id,datos FROM compras_reglas_aprendidas WHERE nif=? AND retirado IS NULL ORDER BY id',[nif]):[]),
-  leerReglasLocal(db.get),
   db.all(`SELECT f.id,f.numero_factura,f.tipo,f.local,f.empresa,f.total,${reservadaFactura} AS reservada,
-    COALESCE(r.resultado->'datos'->>'nif_receptor',l.cif) AS receptor,r.resultado->'datos'->>'codigo_cliente' AS codigo
+    COALESCE(NULLIF(r.resultado->'datos'->>'nif_receptor',''),l.cif) AS receptor,r.resultado->'datos'->>'codigo_cliente' AS codigo
     FROM facturas f LEFT JOIN facturas_locales l ON l.local=f.local
     LEFT JOIN LATERAL(SELECT resultado FROM facturas_recepciones WHERE resultado->>'facturaId'=f.id::text ORDER BY id DESC LIMIT 1) r ON TRUE
     WHERE (${cifSql('f.nif')}=? AND ?<>'' OR ${cifSql('f.nif')}='' AND LOWER(TRIM(f.proveedor))=LOWER(TRIM(?)))
     AND COALESCE(f.dup_estado,'') NOT IN ('duplicado','duda')
-    ORDER BY f.id DESC`,[nif,nif,datos.proveedor||''])
+    ORDER BY f.id DESC`,[nif,nif,identidad.proveedor||''])
  ]);
  const memoria=reglas.map(({id,datos})=>({...datos,id}));
  const fiables=historial.filter(h=>!h.reservada&&!protegida(h.id));
- const tipo=tipoPorTitulo(datos);
- const altaProveedor=Boolean((!maestro&&nif&&nif===normNif(contrasteEmisor)&&
-   normNif(primera.evidencia_emisor?.nif_literal)===nif&&normNif(segunda.evidencia_emisor?.nif_literal)===nif)
-   ||sinNifAcreditado);
- const plan=decidirAutoRegistro({...f,datos,segunda:{...segunda,nif_proveedor:contrasteEmisor},avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
+ const altaProveedor=Boolean((!maestro&&!identidad.maestro&&nif&&identidad.alta)||sinNifAcreditado);
+ const plan=decidirAutoRegistro({...f,datos,segunda,avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
   creado:diaMadrid(f.creado)},{
-   hoy:diaMadrid(ahora),maestro:!!maestro,altaProveedor,sinNifAcreditado,eventos,nifEventos:eventosConfirmada?.nif,imputacion,reglasEntrega,reglas:memoria,historial:fiables,duplicados:historial.filter(h=>!protegida(h.id)),
+   hoy:diaMadrid(ahora),identidad,maestro:!!maestro,altaProveedor,sinNifAcreditado,imputacion,reglasEntrega,
+   reglas:memoria,historial:fiables,duplicados:fiables,
    patrones:[...fiables.filter(h=>h.tipo===tipo).map(h=>patronNumero(h.numero_factura)),...memoria.filter(r=>r.tipo===tipo).map(r=>r.patron)]
  });
  if(plan.accion!=='registrar')return plan;
  const avisos=(r.avisos||[]).filter(a=>{
   const campo=a.campo||a.clave;
+  if(['nota_manuscrita','titulo_combinado'].includes(a.codigo))return true;
   if(campo==='fecha'||campo==='local'||campo==='numero_factura')return false;
-  if(campo==='nif_proveedor'&&(maestro||altaProveedor))return false;
-  if((campo==='nif_receptor'||campo==='empresa')&&eventos)return false;
+  if(esAvisoDetalle(a))return false;
+  if(['nif_proveedor','proveedor','emisor'].includes(campo)&&(identidad.maestro||maestro||altaProveedor))return false;
+  if(['nif_receptor','receptor','empresa'].includes(campo)&&plan.datos.nif_receptor)return false;
   return campo!=='tipo'||tipoPorTitulo(datos)===datos.tipo;
  });
- if(avisos.length)return {...pendiente('lectura',avisos[0].texto),campo:avisos[0].campo||avisos[0].clave};
+ if(avisos.length)return {...pendiente('lectura',avisos[0].texto),campo:avisos[0].campo||avisos[0].clave,identidadLote:plan.identidadLote};
+ const detalle=(r.avisos||[]).find(esAvisoDetalle);
+ if(detalle)plan.datos._detallePorRevisar=String(detalle.texto||'Comprueba el detalle impreso.').slice(0,350);
  if(plan.comun){
   const resuelto=await planRepartoCompra(db,{d:plan.datos,regla:imputacion});
   if(!resuelto)return pendiente('reparto');
@@ -106,22 +117,24 @@ export async function planPendientesAuto(tx,{locales=[],bloquear=false,...opcion
   const fila=await tx.all(`SELECT r.id,r.hash,r.local,r.canal,r.nombre,r.mime,r.estado,r.creado,r.resultado,r.error, r.original IS NOT NULL AS tiene_original,r.xmin::text AS version
    FROM facturas_recepciones r WHERE estado IN ('revision','paginas','error') AND ${AUTO_RECEPCIONES_ELEGIBLES}
    ${locales.length?'AND r.local=ANY(?::text[])':''} ORDER BY id ${bloquear?'FOR UPDATE':''}`,locales.length?[locales]:[]);
+  const identidades=await leerIdentidadAuto(tx);
   const casos=[];
   const porIdentidad=new Map();
   for(const f of fila){
-   let p=await planRecepcionAuto(tx,f,opciones);
+   let p=await planRecepcionAuto(tx,f,{...opciones,identidades});
    if(p.local && locales.length&&!locales.includes(p.local))p=pendiente('local','El destino queda fuera de tus locales');
    const caso={id:f.id,version:f.version,nombre:f.nombre,mime:f.mime,...p};
    casos.push(caso);
-   if(caso.accion==='registrar'){
-    const d=caso.datos, clave=JSON.stringify([normNif(d.nif_proveedor),normNif(d.nif_receptor),caso.local,String(d.numero_factura).trim().toUpperCase(),d.total]);
+   if(caso.identidadLote&&['registrar','revisar'].includes(caso.accion)){
+    const clave=caso.identidadLote;
     if(!porIdentidad.has(clave))porIdentidad.set(clave,[]);
     porIdentidad.get(clave).push(caso);
    }
   }
   for(const grupo of porIdentidad.values()){
    if(grupo.length<2)continue;
-   grupo.sort((a,b)=>Number(b.mime==='application/pdf')-Number(a.mime==='application/pdf')||Number(a.id)-Number(b.id));
+   grupo.sort((a,b)=>Number(b.accion==='registrar')-Number(a.accion==='registrar')
+    ||Number(b.mime==='application/pdf')-Number(a.mime==='application/pdf')||Number(a.id)-Number(b.id));
    for(const caso of grupo.slice(1))Object.assign(caso,{accion:'duplicado',codigo:'nif_numero_total',
     motivo:'Mismo emisor, número e importe que la recepción #'+grupo[0].id,recepcionOriginal:grupo[0].id});
   }
@@ -155,10 +168,18 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
    data:filas.map(({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos})=>({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos}))});
  }));
  app.post(ruta+'/aplicar',auth,wrap(async(req,res)=>{
+  const enviados=req.body?.descartes??[];
+  if(!Array.isArray(enviados)||enviados.some(id=>!/^\d+$/.test(String(id))))
+   return res.status(400).json({error:'Comprueba las recepciones marcadas para descartar.'});
+  const descartes=new Set(enviados.map(String));
   const resultado=await conBloqueo(()=>transaccion(async tx=>{
    const filas=await revisar(tx,req,true);
    if(req.body?.huella!==firmaPrevista(filas))return null;
-   for(const f of filas){
+   const descartables=new Set(filas.filter(f=>f.accion==='descartar').map(f=>String(f.id)));
+   if([...descartes].some(id=>!descartables.has(id)))return null;
+   const seleccion=filas.map(f=>f.accion==='descartar'&&!descartes.has(String(f.id))
+    ? {...f,...pendiente('emisor','Posible documento emitido por el grupo. Pendiente de decisión manual.')} : f);
+   for(const f of seleccion){
     if(f.accion==='revisar') {
      if(f.codigo!=='protegido'&&f.campo)await tx.run(`UPDATE facturas_recepciones SET
        resultado=COALESCE(resultado,'{}'::jsonb)||?::jsonb WHERE id=? AND estado='revision'`,
@@ -173,7 +194,7 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
      [encolar?'pendiente':f.accion==='duplicado'?'duplicado':f.accion==='provisional'?'provisional':'descartado',f.local??null,
       JSON.stringify({autoRegistro:auto,...(f.accion==='registrar'?{planAuto:{datos:f.datos,local:f.local}}:f.accion==='provisional'?{datos:f.datos}:{})}),f.id]);
    }
-   return resumir(filas);
+   return resumir(seleccion);
   }));
   if(!resultado)return res.status(409).json({error:'Los documentos cambiaron. Abre otra vez la vista previa.'});
   res.json({ok:true,resumen:resultado});

@@ -15,7 +15,7 @@ export function fechaValida(value) {
   const s = String(value ?? '').slice(0,10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s + 'T12:00:00Z')) && new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
 }
-export function revisarFacturas(rows, hoy) {
+export function revisarFacturas(rows, hoy, {incluirDetalle=true}={}) {
   const grupos=new Map();
   const clave=f => {
     const numero=limpio(f.numero_factura), proveedor=limpio(f.nif || f.proveedor);
@@ -42,8 +42,8 @@ export function revisarFacturas(rows, hoy) {
     }
     // La auditoría vigente cubre las dudas OCR, pero no errores o descuadres
     // recalculados: estos estados pueden cambiar sin cambiar la huella auditada.
-    const dudasLectura=f.lineas_estado==='dudas' || tieneAvisosLectura(f.revisar);
-    if((f.lineas_estado==='error' || (f.lineas_estado==='descuadre' && !resumenDocumentalVigente(f))) || (f.auditoria_completa?.vigente!==true && dudasLectura)) avisos.push('Lectura pendiente de revisión');
+    const dudasLectura=(incluirDetalle&&f.lineas_estado==='dudas') || tieneAvisosLectura(f.revisar);
+    if((incluirDetalle&&(f.lineas_estado==='error' || (f.lineas_estado==='descuadre' && !resumenDocumentalVigente(f)))) || (f.auditoria_completa?.vigente!==true && dudasLectura)) avisos.push('Lectura pendiente de revisión');
     if(['revisar','error'].includes(f.iva_estado)) avisos.push('Desglose de IVA pendiente de revisión');
     if((grupos.get(clave(f)) || 0)>1) avisos.push('Mismo proveedor y número en esta lista');
     return {...f, calidad:avisos};
