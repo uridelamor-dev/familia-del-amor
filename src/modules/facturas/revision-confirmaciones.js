@@ -37,6 +37,7 @@ function discrepancias(resultado) {
 }
 
 export function guardarCorreccionRecepcion(resultado = {}, cambios, { local, reparto, campos, autor, fecha, incompleto=false }) {
+  resultado ||= {};
   const previo = resultado.borrador || {};
   const anterior = previo.datos || resultado.datos;
   const datos = incompleto ? Object.entries(cambios).reduce((d,[campo,valor])=>{

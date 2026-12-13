@@ -45,7 +45,7 @@ export function parecidoNombre(a, b) {
   const base = Math.round((comunes / Math.max(pa.length, pb.length)) * 100);
 
   // Una letra bailada en un nombre largo es un error de lectura, no otra empresa.
-  const casi = ca.length > 8 && distancia(ca, cb, 2) <= 2 ? 85 : 0;
+  const casi = Math.min(ca.length,cb.length)>=5 && distancia(ca,cb,2)<=(Math.min(ca.length,cb.length)>=9?2:1) ? 85 : 0;
   return Math.max(base, casi);
 }
 

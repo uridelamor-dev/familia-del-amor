@@ -1,6 +1,8 @@
+import {nifValido,normNif} from './emisor.js';
 import {tipoPorTitulo} from './tipo-documento.js';
 import {fechasDelTexto} from './fecha-documento.js';
 const limpio=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const noEmision=/congel|caduc|consum.*prefer|fabric|lote|trazab|pedido|vencim|pago|impres|recepcion/;
 const texto=v=>typeof v==='string'&&v.trim().length>0;
 // Solo lee un importe literal; no obtiene el total a partir de productos ni impuestos.
 function importeLiteral(value) {
@@ -21,7 +23,6 @@ export function avisosEvidenciaCabecera(d={}) {
  if(d._exigirEvidenciaCabecera!==true)return [];
  const avisos=[],add=(campo,texto)=>avisos.push({campo,texto});
  const f=d.evidencia_fecha;
- const noEmision=/congel|caduc|consum.*prefer|fabric|lote|trazab|pedido|vencim|pago|impres|recepcion/;
  if(!f||!texto(f.etiqueta)||!texto(f.texto)||!texto(f.ubicacion))add('fecha','Falta identificar la etiqueta y ubicación de la fecha de emisión en el original.');
  else if(noEmision.test(limpio(f.etiqueta)) || /producto|lote|trazab/.test(limpio(f.ubicacion)))add('fecha','La fecha elegida procede de un pedido, lote, producto u otra fecha auxiliar; comprueba la fecha de emisión de la cabecera.');
  else {
@@ -59,25 +60,42 @@ export function aplicarEvidenciaCompra(lectura,original='') {
  const normal=v=>String(v||'').trim().toUpperCase();
  const cabecera=limpio(original).split(/\r?\n/).slice(0,55).join('\n');
  const etiqueta=d.tipo==='albaran'
-  ? /(?:\balbaran?\b|\bnota (?:de entrega|entr\.?))/
+  ? /(?:\balbaran?\b|\bnota (?:de entrega|entrega|entr\.?))/
   : /\bfactura\b/;
  const impresas=cabecera.split('\n').flatMap(linea=>{
-  const titulo=linea.trim().match(/^(?:(?:n(?:um(?:ero)?)?\.?|n[º°])\s*(?:de|d['’])?\s*)?(albaran?|factura|nota (?:de entrega|entr\.?))(?:\s*(?:n(?:um(?:ero)?)?\.?|n[º°]))?\s*[:#]?\s+([a-z0-9][a-z0-9/-]*)(?=\s|$)/i);
+  const titulo=linea.trim().match(/^(?:(?:n(?:um(?:ero)?)?\.?|n[º°])\s*(?:de|d['’])?\s*)?(albaran?|factura|nota (?:de entrega|entrega|entr\.?))(?:\s*(?:n(?:um(?:ero)?)?\.?|n[º°]))?\s*[:#]?\s+([a-z0-9][a-z0-9/-]*)(?=\s|$)/i);
   return titulo && etiqueta.test(titulo[1]) && /\d/.test(titulo[2]) ? [titulo[2].toUpperCase()] : [];
  });
  const auxiliares=[d.codigo_cliente,d.numero_pedido,
   /cliente|pedido|producto|lote|trazab/.test(limpio(d.evidencia_numero?.etiqueta))?d.evidencia_numero?.texto:null];
  const numero=normal(d.numero_factura);
- const referencias=[...new Set(impresas)];
+ const compacto=numero.replace(/[\s.:-]/g,'');
+ const esIban=valor=>{
+  const iban=valor.replace(/\s+/g,'');
+  if(!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban))return false;
+  if(iban.startsWith('ES'))return /^ES\d{22}$/.test(iban);
+  const girado=iban.slice(4)+iban.slice(0,4);
+  return [...girado].reduce((r,c)=>/\d/.test(c)?(10*r+Number(c))%97:(100*r+c.charCodeAt(0)-55)%97,0)===1;
+ };
+ const auxiliar=valor=>nifValido(valor) || [d.nif_proveedor,d.nif_receptor].some(n=>n&&normNif(n)===normNif(valor))
+   || /^(?:COPIA|DUPLICADO)$|^\d{1,2}[./-]\d{1,2}[./-](?:\d{2}|\d{4})$|^\d{4}[./-]\d{2}[./-]\d{2}$/.test(valor)
+   || esIban(valor) || /^\d{4}[A-Z]{3}$|^[A-Z]{1,2}\d{4}[A-Z]{1,2}$/.test(valor.replace(/\s+/g,''))
+   || /^(?:RIP|IBAN)[A-Z0-9]+$|^4300{2,}\d*$/.test(valor.replace(/[\s.:-]/g,''))
+   || /iban|matricula|nif|cif|tax id|r\.?i\.?p\.?|vencimiento/.test(limpio(d.evidencia_numero?.etiqueta));
+ const coca=(/coca[\s-]*cola/i.test(d.proveedor||'')||/^nota (?:de entrega|entrega|entr\.?)/.test(limpio(d.titulo_documento)))
+  && d.tipo==='albaran';
+ const numerosCoca=coca ? [...cabecera.matchAll(/\bn(?:um(?:ero)?\.?|[º°o])\s*(?:de\s+)?doc(?:umento)?\.?\s*[:#]?\s*((?:44|45)\d{8})\b/g)].map(m=>m[1]) : [];
+ const referencias=[...new Set((numerosCoca.length?numerosCoca:impresas).filter(n=>!auxiliar(n) || numerosCoca.includes(n)))];
  const dudas=new Set(Array.isArray(d.campos_dudosos)?d.campos_dudosos:[]);
  if(referencias.length===1 && ['albaran','factura'].includes(d.tipo)){
   d.numero_factura=referencias[0];
- }else if(numero && (auxiliares.some(v=>v!=null&&normal(v)===numero)
+  dudas.delete('numero_factura');
+ }else if(numero && (auxiliar(numero)||auxiliar(compacto)||auxiliares.some(v=>v!=null&&normal(v)===numero)
    || (numero.length>=4 && [d.proveedor,d.titulo_documento].some(v=>normal(v).split(/\W+/).includes(numero))))){
   d.numero_factura=null;
   dudas.add('numero_factura');
  }
- if(d.fecha && /vencim|pago/.test(limpio(d.evidencia_fecha?.etiqueta))){
+ if(d.fecha && noEmision.test(limpio(d.evidencia_fecha?.etiqueta))){
   const emisiones=cabecera.split('\n').filter(l=>/^\s*(?:fecha\s+(?:de\s+)?(?:emision|factura|expedicion)|data\s+d['’]emissio)\b/.test(l))
    .flatMap(l=>fechasDelTexto(l).map(f=>({iso:f.iso,linea:l})));
   const emision=new Set(emisiones.map(f=>f.iso));
@@ -88,6 +106,40 @@ export function aplicarEvidenciaCompra(lectura,original='') {
    dudas.delete('fecha');
   } else dudas.add('fecha');
  }
+ // Solo se reemplaza una cifra por un total expresamente rotulado, único en el original.
+ const totales=[...new Set(limpio(original).split('\n').flatMap(l=>{
+  const m=l.trim().match(/^(?:total (?:factura|documento|a pagar)|importe total|total a cobrar)\s*[:=]?\s*([-+]?\d[\d., ]*(?:eur|€)?)\s*$/);
+  const cifra=importeLiteral(m?.[1]);
+  return cifra==null?[]:[cifra];
+ }))];
+ if(totales.length===1 && d.tipo!=='abono'){
+  d.total=totales[0];
+  d.evidencia_total={etiqueta:'Total del documento',importe_texto:String(totales[0]),ubicacion:'Cuadro de totales'};
+  dudas.delete('total');
+ }
+ if(d.tipo==='ticket' && Array.isArray(d.iva_desglose) && d.iva_desglose.length===1){
+  const [iva]=d.iva_desglose;
+  const {base,tipo,cuota}=iva;
+  if([base,tipo,cuota,d.total].every(v=>typeof v==='number'&&Number.isFinite(v))
+    && Math.abs(Math.round(base*tipo)-Math.round(cuota*100))<=2
+    && Math.abs(Math.round((base+cuota+(d.otros_cargos||0)+(d.recargo_equivalencia||0)-(d.retencion||0)-d.total)*100))<=2){
+   Object.assign(d,{base_imponible:base,cuota_iva:cuota,porcentaje_iva:tipo});
+   for(const campo of ['base_imponible','cuota_iva','porcentaje_iva'])dudas.delete(campo);
+  }
+ }
  if(dudas.size || Array.isArray(d.campos_dudosos))d.campos_dudosos=[...dudas];
  return d;
+}
+
+export function claseNoCompra(d={},original='') {
+ if(esAvisoFactura(original||d.texto_aviso,d))return 'Aviso de factura';
+ const titulo=limpio(d.titulo_documento).trim();
+ const legible=d.calidad_imagen!=='recortada'&&d.calidad_imagen!=='ilegible'&&d.cobertura?.documento_completo!==false;
+ if(!legible||d.cobertura?.detalle==='incompleto'||d.numeros_facturas_independientes?.length)return null;
+ if(/^(?:open items|reclamacion (?:de )?(?:facturas|vencimientos)|relacion de facturas vencidas|aviso de impago)\b/.test(titulo))
+  return 'Reclamación de facturas vencidas';
+ if(d.total!=null||d.base_imponible!=null||d.cuota_iva!=null||d.lineas?.some(l=>l.importe!=null))return null;
+ if(/^(?:etiqueta de (?:transporte|envio)|shipping label)\b/.test(titulo))return 'Etiqueta de transporte';
+ if(/^(?:nota de pedido|pedido de compra|orden de compra)\b/.test(titulo))return 'Pedido sin importes';
+ return null;
 }

@@ -1,6 +1,7 @@
+import { nifTitularAuto } from './src/modules/facturas/autoregistro-identidad.js';
 import { separarCargosLeidos } from './src/modules/facturas/cargos-base.js';
-import { ALIAS_COMERCIALES, ALIAS_FICHA_SQL, aplicarAliasComercial } from './src/modules/facturas/proveedor-fiscal.js';
-import { aplicarEvidenciaCompra, esAvisoFactura } from './src/modules/facturas/evidencia-cabecera.js';
+import { aliasConMaestro, ALIAS_FICHA_SQL, aplicarAliasComercial } from './src/modules/facturas/proveedor-fiscal.js';
+import { aplicarEvidenciaCompra, claseNoCompra } from './src/modules/facturas/evidencia-cabecera.js';
 import {leerReglasLocal, proponerLocalCompra} from './src/modules/facturas/reglas-local-compra.js';
 import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
@@ -30,7 +31,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { normalizarLineas, validarSuma, mensajeValidacion, claveProducto } from "./src/modules/facturas/lineas.js";
 import { canonizarLocal, esLocalCanonico, LOCALES } from "./src/modules/facturas/local-canonico.js";
 import { canonico as localCentro } from "./src/modules/locales/centros.js";
-import { claveProveedor, seLeenLineas, nombreCanonico } from "./src/modules/facturas/categorias.js";
+import { claveProveedor, seLeenLineas } from "./src/modules/facturas/categorias.js";
 import { buscarParecida, resumenMotivos, NUMERO_VERIFICADO_SQL } from "./src/modules/facturas/duplicados.js";
 import { corregirEmisorReceptor, nombresPropios, esNuestra, normNif } from "./src/modules/facturas/emisor.js";
 import { revisarCoherencia, textosDe } from "./src/modules/facturas/coherencia.js";
@@ -583,7 +584,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   if (evidenciaAbono) r.valor._evidenciaAbono = evidenciaAbono;
   if (r.recortado || response.stop_reason === "max_tokens") r.valor._lecturaIncompleta = true;
   r.valor=separarCargosLeidos(aplicarEvidenciaCompra(r.valor,textoPdf));
-  if(esAvisoFactura(textoPdf||r.valor.texto_aviso,r.valor))r.valor.clase_adjunto='aviso_factura';
+  r.valor._claseNoCompra=claseNoCompra(r.valor,textoPdf);
   if (tituloFacturaCombinado(r.valor.titulo_documento)) r.valor.tipo = 'factura';
   const menciones = Array.isArray(r.valor.referencias_albaran_literales) ? r.valor.referencias_albaran_literales : [];
   r.valor.referencias_albaranes = r.valor.tipo === "factura"
@@ -594,7 +595,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
 
 function revisarNifProveedor(datos) {
   const nif = normNif(datos.nif_proveedor);
-  if (["B70799135", "46535781L", "46533801V"].includes(nif)) {
+  if (nifTitularAuto(nif)) {
     return {campo:"nif_proveedor", texto:"El NIF leído pertenece a una empresa propia. Comprueba el NIF del emisor."};
   }
   if (!nifComprobable(nif)) {
@@ -613,9 +614,10 @@ export async function comprobarRevisionHumana(datos, {dbAll} = {}) {
   // La fecha cotejada por la persona prevalece sobre la transcripción OCR anterior.
   // Una fecha futura todavía requiere una excepción explícita y no alimenta memoria.
   if(d.fecha > hoyISOFactura()) avisos.push({campo:'fecha_confirmada',texto:'La fecha confirmada es futura. Comprueba el original antes de aceptar esta excepción.'});
-  const avisoNif = revisarNifProveedor(d);
+  const avisoNif = d._albaranPendiente && d.tipo==='albaran'&&!d.nif_proveedor?null:revisarNifProveedor(d);
   if (avisoNif) avisos.push(avisoNif);
-  if(esNuestra(d.proveedor,d.nif_proveedor,nuestras,nombresPropios(LOCALES))) avisos.push({campo:'nif_proveedor',texto:'El emisor coincide con una empresa propia. Comprueba el proveedor antes de confirmar.'});
+  if(!(d._proveedorMaestro && d.nif_proveedor && !nifTitularAuto(d.nif_proveedor))
+    && esNuestra(d.proveedor,d.nif_proveedor,nuestras,nombresPropios(LOCALES))) avisos.push({campo:'nif_proveedor',texto:'El emisor coincide con una empresa propia. Comprueba el proveedor antes de confirmar.'});
   return avisos;
 }
 
@@ -623,7 +625,7 @@ export async function comprobarRevisionHumana(datos, {dbAll} = {}) {
 export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatosDocumento,dbAll,usarMemoria=true}={}) {
   const inicio=Date.now();
   const inicial = await leer(buffer,mimeType);
-  if(inicial.clase_adjunto==='aviso_factura')return inicial;
+  if(inicial._claseNoCompra==='Aviso de factura')return inicial;
   let original = inicial;
   let copia = buffer;
   const giro = inicial.orientacion_texto;
@@ -633,6 +635,7 @@ export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatos
   }
   if (copia === buffer && original.clase_adjunto !== 'icono_social' && esAdjuntoDecorativo(original)) return original;
   const segundaOriginal=await leer(copia,mimeType,{revision:true});
+  if(original._claseNoCompra && original._claseNoCompra===segundaOriginal._claseNoCompra)return original;
   // Una lectura favorable no puede descartar un problema de alcance observado en el original.
   const avisosOriginal = d => d ? controlesLectura(d).filter(a =>
     ['varias_facturas','paginas_ausentes','nota_manuscrita','titulo_combinado'].includes(a.codigo)) : [];
@@ -672,7 +675,7 @@ export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatos
     fichas.push(...confirmadas);
   }
   const propios=nombresPropios(LOCALES);
-  const alias=usarMemoria ? [...ALIAS_COMERCIALES,...(dbAll ? await dbAll(ALIAS_FICHA_SQL) : [])] : [];
+  const alias=usarMemoria ? [...aliasConMaestro(fichas),...(dbAll ? await dbAll(ALIAS_FICHA_SQL) : [])] : [];
   const aplicarAlias=datos=>aplicarAliasComercial(datos,alias);
   const preparado=prepararContraste([original,segundaOriginal].map(aplicarAlias),fichas,nuestras,propios);
   const [datos,segunda]=preparado.lecturas;
@@ -849,7 +852,11 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
 
   // 2. Extraer datos con Claude
   const datos = await leerDocumento(buffer, mimeType);
-  if(datos.clase_adjunto==='aviso_factura')return {descartado:true,clasificacion:'Aviso de factura',motivo:'Aviso de factura con enlace al documento.'};
+  if(datos._claseNoCompra||datos.clase_adjunto==='aviso_factura'){
+    const clasificacion=datos._claseNoCompra||'Aviso de factura';
+    return {datos,descartado:true,clasificacion,autoRegistro:{accion:'descartar',codigo:'informativo',motivo:clasificacion,
+      autor:'Reglas de Compras',fecha:new Date().toISOString()}};
+  }
   if (esAdjuntoDecorativo(datos)) return {descartado:true,motivo:"Adjunto corporativo sin información de compra"};
   if (canal === 'WhatsApp' && !datos._revisionHumana && !datos._autoregistro) {
     const propuesta = proponerLocalCompra(datos,await leerReglasLocal(dbGet));
@@ -864,11 +871,10 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
   }
   if(!datos._autoregistro){
     await revisarEmisorReceptor(datos, dbAll);
-    await aplicarNombreProveedor(datos, dbAll);
     await completarNifConocido(datos, dbAll);
   }
   const avisoNif = revisarNifProveedor(datos);
-  if (avisoNif && !(datos._autoregistro && datos._sinNif)) throw new RevisionDocumento(datos, [avisoNif]);
+  if (avisoNif && !(datos._autoregistro && datos._sinNif) && !(datos._revisionHumana && datos._albaranPendiente && datos.tipo==='albaran' && !datos.nif_proveedor)) throw new RevisionDocumento(datos, [avisoNif]);
   const coher = await revisarCoherenciaFactura(datos, dbAll, { hoy: hoyISOFactura(), recibida: hoyISOFactura() });
   console.log(`[Facturas] Datos extraídos para ${local}:`, JSON.stringify(datos));
 
@@ -1112,19 +1118,6 @@ function normalizarNif(nif) {
  * a «Virutas Branco», la siguiente factura entra ya bien: la lectura se equivoca siempre
  * igual, y no tiene sentido corregir lo mismo cada mes.
  */
-async function aplicarNombreProveedor(datos, dbAll) {
-  try {
-    if (!datos || datos._contraste || datos._revisionHumana || !dbAll || (!datos.proveedor && !datos.nif_proveedor)) return;
-    const alias = await dbAll(`SELECT clave, nif, proveedor FROM facturas_proveedor_alias`).catch(() => []);
-    if (!alias.length) return;
-    const bueno = nombreCanonico({ proveedor: datos.proveedor, nif: datos.nif_proveedor }, alias);
-    if (bueno && bueno !== datos.proveedor && mismoNombreFiscal(bueno,datos.proveedor)) {
-      console.log(`[Facturas] proveedor corregido por alias: «${datos.proveedor}» → «${bueno}»`);
-      datos.proveedor = bueno;
-    }
-  } catch (e) { console.error("[Facturas] aplicarNombreProveedor:", e.message); }
-}
-
 /** El día de hoy en Madrid, para contrastar fechas sin depender del huso del servidor. */
 const hoyISOFactura = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date());
 
@@ -1225,10 +1218,13 @@ export async function procesarFacturaSinLocal({ buffer, mimeType, filename, orig
 
   // 2. Extraer datos con Claude (incluye nif_receptor)
   const datos = await leerDocumento(buffer, mimeType);
-  if(datos.clase_adjunto==='aviso_factura')return {descartado:true,clasificacion:'Aviso de factura',motivo:'Aviso de factura con enlace al documento.'};
+  if(datos._claseNoCompra||datos.clase_adjunto==='aviso_factura'){
+    const clasificacion=datos._claseNoCompra||'Aviso de factura';
+    return {datos,descartado:true,clasificacion,autoRegistro:{accion:'descartar',codigo:'informativo',motivo:clasificacion,
+      autor:'Reglas de Compras',fecha:new Date().toISOString()}};
+  }
   if (esAdjuntoDecorativo(datos)) return {descartado:true,motivo:"Adjunto corporativo sin información de compra"};
   await revisarEmisorReceptor(datos, dbAll);   // ver por qué en revisarEmisorReceptor
-  await aplicarNombreProveedor(datos, dbAll);
   await completarNifConocido(datos, dbAll);
   const avisoNif = revisarNifProveedor(datos);
   if (avisoNif) throw new RevisionDocumento(datos, [avisoNif]);

@@ -5,10 +5,10 @@ import {leerDocumentoVerificado} from '../../facturas.js';
 const buena={tipo:'factura',proveedor:'ASIA HIPER STORE',nif_proveedor:'B12345674',fecha:'2026-09-10',fecha_texto:'10/09/2026',numero_factura:'123',base_imponible:100,cuota_iva:21,porcentaje_iva:21,total:121,lineas:[{descripcion:'Producto',importe:100}]};
 const dbAll=async()=>[];
 function lector(valores){let n=0;return async()=>{const v=valores[n++];if(v instanceof Error)throw v;assert.ok(v,'No debe pedir más lecturas');return structuredClone(v);};}
-test('comprueba el control del CIF antes de relajar una variante de nombre',()=>{
+test('comprueba el control del CIF y conserva ambos nombres leídos',()=>{
  assert.equal(nifComprobable('B12345674'),true);assert.equal(nifComprobable('B12345678'),false);
  const r=prepararContraste([buena,{...buena,proveedor:'ASIA HYPER STORE'}]);
- assert.equal(r.lecturas[1].proveedor,buena.proveedor);assert.equal(r.cambios.length,1);
+ assert.equal(r.lecturas[1].proveedor,'ASIA HYPER STORE');assert.equal(r.cambios.length,0);
  assert.equal(prepararContraste([buena,{...buena,nif_proveedor:'B87654321',proveedor:'ASIA HYPER STORE'}]).cambios.length,0);
 });
 test('el nombre solo y dos lecturas sin NIF no autorizan completar identidad',()=>{

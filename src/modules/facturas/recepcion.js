@@ -1,4 +1,4 @@
-import {protegida} from './autoregistro.js';
+import {cuadraFiscalAutomatico, protegida} from './autoregistro.js';
 import { isDeepStrictEqual } from 'node:util';
 import {validarFormato} from './memoria-formato.js';
 import { crearRecuperacionValidacion } from './recuperar-validacion.js';
@@ -177,19 +177,31 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
     const borrador=guardarCorreccionRecepcion(f.resultado,cambios,{local,campos:confirmarCampos,autor,fecha:ahora().toISOString()});
     const {confirmaciones}=borrador;
     const datos=conLecturasComprobadas(borrador.datos,confirmaciones);
-    if(proveedorMaestro)datos._proveedorMaestro=true;
+    if(proveedorMaestro){
+      datos._proveedorMaestro=true;
+      if(Array.isArray(datos.campos_dudosos))datos.campos_dudosos=datos.campos_dudosos.filter(c=>!['proveedor','nif_proveedor'].includes(c));
+    }
     if(reparto!=null && (reparto!=='empresa' || datos.nif_receptor!=='B70799135' || !imputacion?.partes?.length))
       throw new Error('Selecciona el local de archivo para el gasto común de la SLU.');
     const destino = reparto==='empresa' ? imputacion.partes[0].local : local ?? f.local;
     if(destino)datos.local=destino;
     if(esperarFactura && (datos.tipo!=='albaran'||!destino||['total','base_imponible','cuota_iva'].some(k=>datos[k]!=null)))
       throw new Error('Selecciona el local y comprueba que es un albarán sin importes.');
-    const avisos=(await validarRevision(datos)).filter(a=>
-      (!destino || (a.campo||a.clave)!=='local') && (!esperarFactura || (a.campo||a.clave)!=='lineas'));
+    if(esperarFactura)datos._albaranPendiente=true;
+    const avisosIniciales=await validarRevision(datos);
+    const esDetalle=a=>/^(lineas?|detalle|unidades|productos)(?:$|[_ -])/i.test(a.campo||a.clave||'');
+    const derivarDetalle=esperarFactura||cuadraFiscalAutomatico(datos);
+    if(derivarDetalle && avisosIniciales.some(esDetalle))datos._detallePorRevisar='Comprueba los productos con el original.';
+    const avisos=avisosIniciales.filter(a=>{
+      const campo=a.campo||a.clave;
+      if(destino && campo==='local'||derivarDetalle && esDetalle(a))return false;
+      if(esperarFactura && ['total','base_imponible','cuota_iva','porcentaje_iva','numero_factura','vencimiento'].includes(campo))return false;
+      return true;
+    });
     const bloqueos=avisos.filter(a=>a.codigo !== "titulo_combinado" && ["fecha","proveedor","tipo","nif_proveedor"].includes(a.campo));
     if(bloqueos.length) throw new Error([...new Set(bloqueos.map(a=>a.texto))].join(" "));
     if(avisos.length && aceptarAvisos!==true) throw new Error("Corrige estos avisos o confirma expresamente la excepción. "+[...new Set(avisos.map(a=>a.texto))].join(" "));
-    if(formatoConfirmado && (avisos.length || !datos.nif_proveedor))throw new Error('Resuelve todos los avisos y confirma el NIF antes de recordar un formato.');
+    if(formatoConfirmado && (avisosIniciales.length || !datos.nif_proveedor))throw new Error('Resuelve todos los avisos y confirma el NIF antes de recordar un formato.');
     if(falsoAviso && ((local !== undefined && local !== f.local) || Object.keys(cambios).some(k=>JSON.stringify(datos[k]??null)!==JSON.stringify(f.resultado?.datos?.[k]??null))))throw new Error('Si has corregido datos no se puede marcar la lectura original como falso aviso.');
     const movimiento = destino !== f.local ? { localAnterior:f.local, localConfirmado:destino } : {};
     const resultado={...f.resultado,datos,avisosTrasRevision:avisos,aprobacion:{autor,cambios,...movimiento,reparto,imputacion,recordarTitular,confirmaciones,formato:formatoConfirmado,falsoAviso:falsoAviso===true,fecha:ahora().toISOString(),motivo:String(motivo||'').trim().slice(0,2000)||'Corrección confirmada en Compras.',antes:f.resultado?.datos||{},despues:datos}};

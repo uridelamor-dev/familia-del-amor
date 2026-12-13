@@ -18,7 +18,7 @@ export const normNif = (s) => {
   return /^ES(?:[0-9]{8}[A-Z]|[XYZ][0-9]{7}[A-Z]|[ABCDEFGHJNPQRSUVW][0-9]{7}[0-9A-J])$/.test(n) ? n.slice(2) : n;
 };
 
-export const NIFS_PROPIOS = Object.freeze(['B70799135','46535781L','46533801V','77620565G']);
+export const NIFS_PROPIOS = Object.freeze(['B70799135','46535781L','46533801V','77620565G','B13834312']);
 export function esNifPropio(nif, titulares = []) {
   const n = normNif(nif);
   return !!n && (NIFS_PROPIOS.includes(n) || titulares.some(t => normNif(t.cif) === n));

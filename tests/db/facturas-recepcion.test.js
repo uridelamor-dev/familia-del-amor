@@ -189,3 +189,23 @@ test('4964 Grau: la foto coincide con el PDF registrado aunque el OCR calcule ot
  assert.equal(resultado?.veredicto,'duplicada');
  assert.equal(resultado?.contra.id,1);
 }));
+
+test('SERHS #4874 se puede registrar con resultado SQL NULL',async t=>preparar(t,async db=>{
+ await db.run("INSERT INTO facturas_recepciones(id,clave,hash,canal,local,nombre,mime,original,estado) VALUES(4874,'4874','4874','Email','La Tapeta - Blanes','Original','application/pdf',?,'revision')",[archivo.buffer]);
+ const datos={proveedor:'SERHS',tipo:'albaran',fecha:'2026-12-10',numero_factura:'CV326/141487'};
+ const r=cola(db,async o=>{
+  assert.equal(o.datosAprobados.numero_factura,datos.numero_factura);
+  return {facturaId:55};
+ });
+ await r.aprobar(4874,datos,{autor:'Contabilidad',confirmado:true});
+ await r.ejecutar(4874);
+ assert.equal((await db.get('SELECT estado FROM facturas_recepciones WHERE id=4874')).estado,'registrado');
+}));
+test('Can Bloi #3697 puede quedar como albarán sin NIF impreso, número o importe',async t=>preparar(t,async db=>{
+ const datos={tipo:'albaran',proveedor:'Can Bloi',fecha:'2026-12-10',total:null};
+ await db.run("INSERT INTO facturas_recepciones(id,clave,hash,canal,local,nombre,mime,original,estado,resultado) VALUES(3697,'3697','3697','Manual','La Tapeta - Blanes','Original','image/jpeg',?,'revision',?::jsonb)",[archivo.buffer,JSON.stringify({datos})]);
+ const r=cola(db,async o=>{assert.equal(o.datosAprobados.total,null);return {facturaId:40};});
+ await r.aprobar(3697,datos,{autor:'Contabilidad',confirmado:true,esperarFactura:true});
+ await r.ejecutar(3697);
+ assert.equal((await db.get('SELECT estado FROM facturas_recepciones WHERE id=3697')).estado,'registrado');
+}));

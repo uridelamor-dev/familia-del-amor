@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../public/panel/app.js',import.meta.url),'utf8');
-const start=source.indexOf('async function facRevisionRecepcion(id)');
+const start=source.indexOf('function facQuitarRecepcionVisible(id)');
 const fn=source.slice(start,source.indexOf('async function facReintentarRecepcion',start));
 async function abrir({fallo=false,borrador=null,registro='registrado'}={}) {
  const elements=new Map();let html='',cerrados=0;const writes=[],errors=[];

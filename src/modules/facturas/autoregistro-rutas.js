@@ -1,4 +1,5 @@
-import { ALIAS_COMERCIALES, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
+import { aplicarEvidenciaCompra, claseNoCompra } from './evidencia-cabecera.js';
+import { aliasConMaestro, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
 import {reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
 import {normNif} from './emisor.js';
@@ -21,7 +22,7 @@ async function leerIdentidadAuto(db){
     ?db.get("SELECT nif FROM compras_otras_empresas WHERE clave='viva-la-pepa'"):null),
   db.all(ALIAS_FICHA_SQL),
  ]);
- return contextoIdentidadAuto(fichas,nuestras,eventos,[...ALIAS_COMERCIALES,...aliasFichas]);
+ return contextoIdentidadAuto(fichas,nuestras,eventos,[...aliasConMaestro(fichas),...aliasFichas]);
 }
 
 const origenDato = r => r.contraste?.primera || r.datos;
@@ -33,18 +34,23 @@ export const AUTO_RECEPCIONES_ELEGIBLES = `id NOT IN (3147,3025) AND NOT EXISTS 
  SELECT 1 FROM facturas_recepciones p WHERE p.id IN (3147,3025) AND p.hash=r.hash)`;
 
 export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura='FALSE',identidades}={}){
- const r=f.resultado||{}, primera=origenDato(r), segunda=segundaLectura(r);
+ const r=f.resultado||{}, primeraOriginal=origenDato(r), segundaOriginal=segundaLectura(r);
  if(protegida(f.id)||(f.hash&&await db.get('SELECT 1 FROM facturas_recepciones WHERE id IN (3147,3025) AND hash=? LIMIT 1',[f.hash])))
   return pendiente('protegido');
  if(r.autoAnulado)return pendiente('lectura','Hay una decisión manual de deshacer el registro');
  if(r.esperaConfirmacion||r.nifProvisional||r.aprobacion||r.resolucion)
   return pendiente('lectura','Hay una decisión de Contabilidad en curso');
  if(f.estado==='paginas')return pendiente('paginas');
- if(f.estado==='error' && !primera)return {accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura guardada'};
+ if(f.estado==='error' && !primeraOriginal)return {accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura guardada'};
  if(!f.original&&!f.tiene_original)return pendiente('sin_original');
- if(!primera || !segunda)return pendiente('lectura','Falta contrastar la lectura del original');
- const datos={...primera,...r.datos,...Object.fromEntries(['titulo_documento','direccion_entrega','pedido_por','codigo_cliente']
-  .filter(k=>primera[k]!=null&&primera[k]!=='').map(k=>[k,primera[k]]))};
+ if(!primeraOriginal || !segundaOriginal)return pendiente('lectura','Falta contrastar la lectura del original');
+ const primera=aplicarEvidenciaCompra(primeraOriginal);
+ const segunda=aplicarEvidenciaCompra(segundaOriginal);
+ const clase=claseNoCompra(primera);
+ if(clase && clase===claseNoCompra(segunda) && !r.avisos?.some(a=>['paginas_ausentes','varias_facturas'].includes(a.codigo)))
+  return {accion:'descartar',codigo:'informativo',motivo:clase,datos:{...primera,_claseNoCompra:clase}};
+ const datos=aplicarEvidenciaCompra({...primera,...r.datos,...Object.fromEntries(['titulo_documento','direccion_entrega','pedido_por','codigo_cliente']
+  .filter(k=>primera[k]!=null&&primera[k]!=='').map(k=>[k,primera[k]]))});
  const identidad=identificarAuto(primera,segunda,identidades||await leerIdentidadAuto(db),r.datos);
  const nif=identidad.nif;
  const [ficha,reglasEntrega]=await Promise.all([

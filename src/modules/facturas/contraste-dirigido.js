@@ -1,5 +1,4 @@
 import { compararDetalle } from './contraste-detalle.js';
-import {mismoNombreFiscal} from './identidad-documento.js';
 import { completarIva } from './iva-inferido.js';
 // Conciliación conservadora: no promedia ni construye una factura mezclando importes.
 import { compararLecturas, controlesLectura, CAMPOS_REVISION } from './validacion-lectura.js';
@@ -7,10 +6,6 @@ import { normNif, nifValido, esNuestra } from './emisor.js';
 const nombre = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 
 export const nifComprobable = nifValido;
-function varianteMinima(a,b) {
-  const x=nombre(a),y=nombre(b);
-  return x.length>=10 && x.length===y.length && [...x].filter((c,i)=>c!==y[i]).length<=1;
-}
 export function prepararContraste(lecturas, fichas=[], nuestras=[], propios=[]) {
   const copias=structuredClone(lecturas);
   const cambios=[];
@@ -33,25 +28,7 @@ export function prepararContraste(lecturas, fichas=[], nuestras=[], propios=[]) 
       cambios.push({campo:'nif_proveedor',valor:nifs[0],origen:'Ficha humana corroborada por otra lectura'});
     }
   }
-  // Un nombre confirmado puede reutilizarse solo si ambas lecturas reconocen su NIF.
-  for(const d of copias) {
-    const nif=normNif(d.nif_proveedor);
-    if(!nifComprobable(nif) || esNuestra(d.proveedor,nif,nuestras,propios) || !lecturas.every(l=>normNif(l.nif_proveedor)===nif))continue;
-    const nombres=[...new Set(fichas.filter(f=>f.autor&&normNif(f.nif)===nif).map(f=>f.proveedor).filter(Boolean))];
-    if(nombres.length===1 && d.proveedor!==nombres[0] && mismoNombreFiscal(d.proveedor,nombres[0])) {
-      cambios.push({campo:'proveedor',antes:d.proveedor,valor:nombres[0],origen:'Nombre confirmado con el mismo NIF en ambas lecturas'});
-      d.proveedor=nombres[0];
-    }
-  }
-  const primero=copias[0];
-  for(const d of copias.slice(1)) {
-    if(nifComprobable(primero.nif_proveedor) && normNif(primero.nif_proveedor)===normNif(d.nif_proveedor)
-      && !esNuestra(primero.proveedor,primero.nif_proveedor,nuestras,propios)
-      && varianteMinima(primero.proveedor,d.proveedor) && primero.proveedor!==d.proveedor) {
-      cambios.push({campo:'proveedor',antes:d.proveedor,valor:primero.proveedor,origen:'Variante de una letra con mismo NIF comprobable'});
-      d.proveedor=primero.proveedor;
-    }
-  }
+  // Se conservan las transcripciones del nombre. El maestro solo contrasta el NIF.
   return {lecturas:copias,cambios};
 }
 export function camposParaRelectura(avisos) {

@@ -1,3 +1,4 @@
+import { instruccionRevision } from '../../src/modules/facturas/motivos-revision.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -31,7 +32,7 @@ test('P0: borrador, descarte y enlace de duplicado preservan originales e import
   const script=source.slice(source.indexOf('function localRevisionRecepcion('),
    source.indexOf('app.post("/api/facturas/recepciones/:id/espera"'));
   vm.runInNewContext(script,{app:{get(){},put(){},post:(path,_auth,handler)=>routes.set(path.split('/').at(-1),handler)},
-   requireAuth:()=>null,localesAccesibles:()=>['Lloret','Girona'],dbGet:db.get,dbRun:db.run,datosRevision,guardarCorreccionRecepcion,verCorreccionRecepcion,puedeAccederLocal:(_req,local)=>local==='Lloret'});
+   requireAuth:()=>null,localesAccesibles:()=>['Lloret','Girona'],dbGet:db.get,dbRun:db.run,datosRevision,guardarCorreccionRecepcion,verCorreccionRecepcion,puedeAccederLocal:(_req,local)=>local==='Lloret',puedeAccederRecepcion:(_req,local)=>local==='Lloret'});
   const post=async (path,id,body)=>{
    const res={code:200,status(n){this.code=n;return this;},json(payload){this.payload=payload;}};
    await routes.get(path)({params:{id},body,user:{id:'contabilidad'}},res,e=>{throw e;});
@@ -107,7 +108,7 @@ test('Contabilidad conserva local e importes por separado y resuelve solo la lec
   const inicio=source.indexOf('app.post("/api/facturas/recepciones/:id/borrador"');
   vm.runInNewContext(source.slice(inicio,source.indexOf('\n});',inicio)+4),{
    app:{post:(_p,_a,h)=>handler=h},requireAuth:()=>null,dbGet:db.get,dbRun:db.run,dbAll:db.all,
-   puedeAccederLocal:(_r,l)=>l==='Lloret',guardarCorreccionRecepcion,verCorreccionRecepcion,
+   puedeAccederLocal:(_r,l)=>l==='Lloret',puedeAccederRecepcion:(_r,l)=>l==='Lloret',guardarCorreccionRecepcion,verCorreccionRecepcion,
    localRevisionRecepcion:r=>{if(r.body.local==='Ajeno')throw Error('Sin permiso');return r.body.local;},
    esNifPropio:(n,titulares)=>titulares.some(t=>t.cif===n)
   });
@@ -216,7 +217,7 @@ test('la cola de revisión cuenta solo recepciones que requieren una acción', a
       app: { get: (_ruta, _auth, f) => { listar = f; } }, requireAuth: () => null,
       filtroRevision: () => ({ sql: '', params: [] }), localesScope: () => [],
       dbGet: db.get, dbAll: db.all, PAGINAS_ELEGIBLES_SQL,
-      verCorreccionRecepcion, nombreRecepcion: f => f.nombre,
+      verCorreccionRecepcion, instruccionRevision, nombreRecepcion: f => f.nombre,
     });
     async function consultar(query) {
       let resultado;
@@ -294,4 +295,60 @@ test('Grau: referencias contrastadas 338476 y 338689 solo generan información; 
   } finally {
     await db.fin();
   }
+});
+
+test('DDI #5132: cada PDF separado conserva sus páginas y queda en cola de lectura',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {PDFDocument}=await import('pdf-lib');
+ const crypto=await import('node:crypto');
+ const doc=await PDFDocument.create();
+ doc.addPage([200,400]);doc.addPage([300,400]);
+ const db=await conEsquema();
+ try{
+  await db.raw(RECEPCION_SCHEMA);
+  await db.run("INSERT INTO facturas_recepciones(id,clave,hash,canal,local,nombre,mime,original,estado) VALUES (5132,'ddi-test','ddi-test','Email','Blanes','Original','application/pdf',?,'revision')",[Buffer.from(await doc.save())]);
+  let handler;
+  const inicio=source.indexOf("app.post('/api/facturas/recepciones/:id/separar-pdf'");
+  const ruta=source.slice(inicio,source.indexOf("\n});",inicio)+4).replace("await import('pdf-lib')", "({PDFDocument:PDFTest})");
+  vm.runInNewContext(ruta,{
+   app:{post:(_p,_a,h)=>handler=h},requireAuth:()=>null,dbGet:db.get,PDFTest:PDFDocument,Buffer,Array,crypto,
+   puedeAccederRecepcion:(_r,l)=>l==='Blanes',transaccionPaginas:async fn=>{await db.raw('BEGIN');try{const r=await fn(db);await db.raw('COMMIT');return r;}catch(e){await db.raw('ROLLBACK');throw e;}},
+  });
+  const res={estado:200,status(n){this.estado=n;return this;},json(out){this.out=out;}};
+  await handler({params:{id:'5132'},body:{rangos:[{desde:1,hasta:1},{desde:2,hasta:2}]},user:{username:'silvia'}},res,error=>{throw error;});
+  assert.equal(res.estado,200);
+  const copias=await db.all("SELECT * FROM facturas_recepciones WHERE id<>5132 ORDER BY id");
+  assert.deepEqual(copias.map(f=>f.estado),['pendiente','pendiente']);
+  assert.deepEqual(await Promise.all(copias.map(async f=>(await PDFDocument.load(f.original)).getPage(0).getWidth())),[200,300]);
+  assert.deepEqual(copias.map(f=>f.contexto.desde),[1,2]);
+ }finally{await db.fin();}
+});
+
+test('4795 y 4971 pasan por la ruta real de registro manual sin local de archivo',async()=>{
+ const {reglaImputacion,planRepartoCompra,AMBITO_EVENTOS,NIF_EVENTOS_CONTRASTE}=await import('../../src/modules/facturas/imputacion-compras.js');
+ const {identidadRevisionManual}=await import('../../src/modules/facturas/proveedor-fiscal.js');
+ const {TITULARES_LOCALES}=await import('../../src/modules/facturas/reglas-local-compra.js');
+ const {normNif}=await import('../../src/modules/facturas/emisor.js');
+ assert.match(source,/import \{[^}]*planRepartoCompra, reglaImputacion\} from .*imputacion-compras/);
+ const inicio=source.indexOf('app.post("/api/facturas/recepciones/:id/revision"');
+ let registrar;
+ const decisiones=[];
+ const ventas=TITULARES_LOCALES.B70799135.map(local=>({local,ventas:100}));
+ vm.runInNewContext(source.slice(inicio,source.indexOf("\n});",inicio)+4),{
+  app:{post:(_p,_a,h)=>registrar=h},requireAuth:()=>null,
+  dbGet:async sql=>sql.includes('SELECT estado')?{estado:'registrado',resultado:{}}:{local:null},dbAll:async()=>ventas,
+  puedeAccederRecepcion:()=>true,puedeAccederLocal:()=>true,contabilidadGlobal:()=>true,localRevisionRecepcion:()=>undefined,
+  reglaImputacion,planRepartoCompra,AMBITO_EVENTOS,NIF_EVENTOS_CONTRASTE,datosRevision,normNif,identidadRevisionManual,
+  claveProveedor:v=>String(v||'').trim().toLowerCase(),ALIAS_COMERCIALES:[],
+  recepcionFacturas:{aprobar:async(id,datos,opts)=>decisiones.push({id,datos,opts}),ejecutar:async()=>{}}
+ });
+ const llamar=async(id,body)=>{
+  const res={code:200,status(n){this.code=n;return this;},json(out){this.out=out;}};
+  await registrar({params:{id},body,user:{username:'silvia'}},res,error=>{throw error;});
+  assert.equal(res.code,200,JSON.stringify(res.out));
+ };
+ await llamar(4795,{reparto:'empresa',datos:{proveedor:'Eurocompte',nif_proveedor:'B17972860',nif_receptor:'B70799135',fecha:'2026-12-10',total:412.03}});
+ await llamar(4971,{datos:{proveedor:'Eurocompte',nif_proveedor:'B17972860',nif_receptor:'B13834312'}});
+ assert.equal(decisiones[0].opts.imputacion.partes.reduce((s,p)=>s+p.centimos,0),41203);
+ assert.equal(decisiones[1].opts.local,AMBITO_EVENTOS);
 });

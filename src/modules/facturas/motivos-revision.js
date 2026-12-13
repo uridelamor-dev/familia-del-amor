@@ -1,3 +1,4 @@
+import {paginasAusentes} from './contraste-detalle.js';
 import {esDocumentoPrevioFactura} from './tipo-documento.js';
 export const MOTIVOS_REVISION={
  paginas:{titulo:'Páginas o imagen incompletas',accion:'Comprueba el original completo y sus continuaciones.'},
@@ -46,4 +47,24 @@ export function clasificarRevision(f={}) {
    .flatMap(a=>Array.from(String(a.texto||'').matchAll(/l[ií]nea\s+([1-9]\d*)\b/gi),m=>Number(m[1]))))].sort((a,b)=>a-b);
  const accion=revisarNif?'Comprueba el NIF del emisor en el membrete.':motivo.accion;
  return {principal,categorias,...motivo,accion,lineas,avisos:[...new Set(avisos.map(a=>a.texto).filter(Boolean))]};
+}
+
+export function instruccionRevision(f,revision=clasificarRevision(f)) {
+ const r=f.resultado||{},datos=r.datos||{};
+ const avisos=r.avisos||[];
+ const paginas=paginasAusentes(datos.cobertura?.numeracion_impresa);
+ if(paginas.length)return {grupo:'Pedir foto o página',texto:paginas.length===1?'Falta la página '+paginas[0]:'Faltan las páginas '+paginas.join(', '),pagina:paginas[0]};
+ if(avisos.some(a=>a.codigo==='varias_facturas'))return {grupo:'Otros',texto:'Separa las facturas del archivo'};
+ const codigo=r.autoRevision?.codigo,campo=revision.campo||r.autoRevision?.campo||'';
+ if(codigo==='duplicado'||r.autoRegistro?.accion==='duplicado')return {grupo:'Duplicados',texto:'Comprueba si ya está registrada'};
+ if(codigo==='foto'||revision.pedirFoto||['ilegible','recortada'].includes(datos.calidad_imagen))
+  return {grupo:'Pedir foto o página',texto:'Pide otra foto',foto:true};
+ if(campo==='local'||revision.principal==='local'||!f.local && revision.categorias?.includes('local'))return {grupo:'Elegir local',texto:'Elige el local'};
+ if(['emisor','identidad'].includes(codigo)||revision.principal==='identidad')return {grupo:'Proveedor nuevo',texto:'Elige el proveedor del original'};
+ if(campo==='tipo'||avisos.some(a=>(a.campo||a.clave)==='tipo'))return {grupo:'Otros',texto:'¿Es una factura o un albarán?'};
+ if(campo==='fecha'||revision.principal==='fechas')return {grupo:'Otros',texto:'Comprueba la fecha de emisión'};
+ if(campo==='numero_factura'||revision.principal==='numero')return {grupo:'Otros',texto:'Comprueba el número de documento'};
+ if(campo==='total'||revision.principal==='importes')return {grupo:'Otros',texto:'Comprueba el cuadro de importes'};
+ if(f.estado==='error')return {grupo:'Otros',texto:'Vuelve a leer el documento'};
+ return {grupo:'Otros',texto:'Comprueba los datos del original'};
 }
