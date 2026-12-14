@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
@@ -20,4 +21,9 @@ test('la versión publicada coincide con la del HTML y todos sus scripts y hojas
   const activos=[...pagina.matchAll(/(?:src|href)="([^"]+\.(?:js|css)[^"]*)"/g)].map(m=>m[1]);
   assert.ok(activos.length>=15);
   assert.ok(activos.every(url=>/\?v=[0-9a-f]{12}$/.test(url)));
+});
+
+test('el servidor de publicación tiene sintaxis válida',()=>{
+  const entrada=fileURLToPath(new URL('../../server.js',import.meta.url));
+  execFileSync(process.execPath,['--check',entrada],{stdio:'pipe'});
 });

@@ -4497,8 +4497,8 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
   try {
     const f=await dbGet(`SELECT id,local,nombre,mime,estado,resultado,(SELECT jsonb_build_object('solicitud_estado',a.solicitud_estado) FROM facturas_avisos_grupo a WHERE a.recepcion_id=facturas_recepciones.id ORDER BY (a.solicitud_estado IS NOT NULL) DESC,a.id DESC LIMIT 1) AS aviso_grupo FROM facturas_recepciones WHERE id=?`,[req.params.id]);
     if(!f || !puedeAccederRecepcion(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
-    const lecturas=[f.resultado?.datos,f.resultado?.segunda,f.resultado?.contraste?.primera,f.resultado?.contraste?.tercera];
-    const emisorVerificado=emisorEurocompteVerificado(f.id,lecturas)||emisorEurocompteEventos(f.id,lecturas);
+    const lecturasOriginales=[f.resultado?.datos,f.resultado?.segunda,f.resultado?.contraste?.primera,f.resultado?.contraste?.tercera];
+    const emisorVerificado=emisorEurocompteVerificado(f.id,lecturasOriginales)||emisorEurocompteEventos(f.id,lecturasOriginales);
     if(emisorVerificado){
       f.resultado.datos={...f.resultado.datos,...emisorVerificado};
       if(f.resultado.borrador?.datos)f.resultado.borrador.datos={...f.resultado.borrador.datos,...emisorVerificado};
