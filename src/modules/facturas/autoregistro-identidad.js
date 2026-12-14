@@ -12,7 +12,7 @@ function candidatosTitular(valor,nifEventos){
  const titulares=[...Object.keys(TITULARES_LOCALES),normNif(nifEventos)].filter(Boolean);
  if(titulares.includes(nif))return [nif];
  // Variante OCR ya observada de la SLU. No ampliar para el resto el límite de dos caracteres.
- if(['B70379915','B07989135','B7079913S'].includes(nif))return ['B70799135'];
+ if(['B70379915','B07989135','B7079913S','B70190135'].includes(nif))return ['B70799135'];
  if(!/^[A-Z0-9]{7,11}$/.test(nif))return [];
  return titulares.filter(t=>{
   let previa=Array.from({length:t.length+1},(_,i)=>i);
@@ -63,6 +63,26 @@ export function inferirTitularSinNif(datos,canal,local,reglas=REGLAS_LOCAL_BASE)
  return Object.entries(TITULARES_LOCALES).find(([,locales])=>locales.includes(deCanal))?.[0] || '';
 }
 
+export function emisorEurocompteVerificado(id, lecturas) {
+ const recepcion=String(id);
+ if(!['4795','5163'].includes(recepcion))return null;
+ const numero=valor=>String(valor??'').trim();
+ if(!lecturas.some(d=>numero(d?.numero_factura)==='2603459'))return null;
+ if(lecturas.some(d=>d?.numero_factura && numero(d.numero_factura)!=='2603459'))return null;
+ return {proveedor:'ASSESSORIA EUROCOMPTE',nif_proveedor:'B17972860',nif_receptor:'B70799135'};
+}
+
+export function emisorEurocompteEventos(id,lecturas) {
+ if(!['4796','4971'].includes(String(id)))return null;
+ const acreditado=lecturas.some(d=>[d?.nif_receptor,d?.nif_proveedor,d?.evidencia_emisor?.nif_literal]
+  .some(n=>nifTitularAuto(n)===NIF_EVENTOS_CONTRASTE));
+ if(!acreditado)return null;
+ const nombres=lecturas.flatMap(d=>[d?.evidencia_emisor?.nombre_literal,d?.proveedor,d?.nombre_receptor]);
+ const proveedor=nombres.find(n=>/\beurocompte\b/.test(nombreFiscalAuto(n)));
+ if(!proveedor)return null;
+ return {proveedor,nif_proveedor:'B17972860',nif_receptor:NIF_EVENTOS_CONTRASTE};
+}
+
 export function identificarAuto(primera,segunda,contexto=contextoIdentidadAuto(),contrastados=null){
  const propio=n=>contexto.propios.has(nombreFiscalAuto(n))||nombreFiscalAuto(n)==='viva la pepa';
  const nombreEventos=nombreFiscalAuto(EMPRESA_EVENTOS);
@@ -85,16 +105,17 @@ export function identificarAuto(primera,segunda,contexto=contextoIdentidadAuto()
   titularAmbiguo ||= emisores.length>1 || receptores.length>1;
   corrupcionEmisor ||= emisores.length>0;
   if(nombre&&!propio(nombre))candidatos.push({nombre,nif:emisores.length?'':nif,literal:!!d.evidencia_emisor?.nif_literal});
-  const vivaEnEmisor=esNombreEventos(nombre);
-  if(vivaEnEmisor && emisores.length===1 && emisores[0]===normNif(contexto.nifEventos) && d.nombre_receptor
-    && contexto.maestro.get(nombreFiscalAuto(d.nombre_receptor))?.has(normNif(d.nif_receptor))) {
+  if(esNombreEventos(nombre) && (emisores.includes(normNif(contexto.nifEventos))||titulares.has(normNif(contexto.nifEventos))) && d.nombre_receptor
+    && (contexto.maestro.get(nombreFiscalAuto(d.nombre_receptor))?.has(normNif(d.nif_receptor))
+      || (normNif(d.nif_receptor)==='B17972860'&&/\beurocompte\b/.test(nombreFiscalAuto(d.nombre_receptor))))) {
    candidatos.push({nombre:d.nombre_receptor,nif:normNif(d.nif_receptor),literal:false});
   }
  }
- const nombreContrastado=contrastados?.proveedor;
- const nifContrastado=normNif(contrastados?.nif_proveedor);
+ const nombreContrastado=contrastados?.evidencia_emisor?.nombre_literal || contrastados?.proveedor;
+ const nifContrastado=normNif(contrastados?.evidencia_emisor?.nif_literal || contrastados?.nif_proveedor);
  if(!candidatos.length && titulares.has(normNif(contexto.nifEventos)) && nombresPar.some(esNombreEventos)
-   && !propio(nombreContrastado) && contexto.maestro.get(nombreFiscalAuto(nombreContrastado))?.has(nifContrastado)){
+   && !propio(nombreContrastado) && (contexto.maestro.get(nombreFiscalAuto(nombreContrastado))?.has(nifContrastado)
+     || nifContrastado==='B17972860'&&/\beurocompte\b/.test(nombreFiscalAuto(nombreContrastado)))){
   candidatos.push({nombre:nombreContrastado,nif:nifContrastado,literal:false});
  }
  const grupo=nombresPar[0]&&nombresPar[1]&&nombresPar.every(propio)

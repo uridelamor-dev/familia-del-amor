@@ -12204,8 +12204,28 @@ async function facRevisionRecepcion(id) {
       && (!maestroModal?._proveedorMaestro || !/nombre.*(?:memoria|ficha).*NIF/i.test(a.texto||''));
     let maestroModal;
     const avisos=(f.avisos || f.resultado?.avisos || []).filter(avisoVisible);
-    const ov=modal('Revisar documento', `<p>Compara los datos con el original. Hasta que confirmes, este documento no entra en los totales.</p><div class="grid g2"><div><div id="revOriginal" style="min-height:180px">Cargando original…</div><button type="button" class="btn sm" id="revDescargar">Descargar original</button><p><button type="button" class="btn sm" id="revPedirFoto">El original no se lee: pedir otra foto</button></p><p id="revFotoEstado" role="status">${esc(f.aviso_grupo?.solicitud_estado ? "Solicitud de foto: " + f.aviso_grupo.solicitud_estado : "")}</p></div><form id="revForm"><div class="alert" style="overflow-wrap:anywhere">${[...new Set(avisos.map(a=>a.texto))].map(t=>`<p>${esc(t)}</p>`).join('')}</div><div class="field"><label for="revTipo">Tipo de documento</label><select id="revTipo" name="tipo">${[['factura','Factura'],['abono','Abono'],['ticket','Factura simplificada o ticket'],['albaran','Albarán'],['otro','Recibo u otro documento']].map(([t,label])=>`<option value="${t}" ${(f.tipoPropuesto||d.tipo)===t?'selected':''}>${label}</option>`).join('')}</select></div>${Array.isArray(f.locales) ? `<div class="field"><label for="revLocal">Local</label><select id="revLocal" name="local">
+    const ov=modal('Revisar documento', `<p>Compara los datos con el original. Hasta que confirmes, este documento no entra en los totales.</p><div class="grid g2"><div><div id="revOriginal" style="min-height:180px">Cargando original…</div><button type="button" class="btn sm" id="revDescargar">Descargar original</button><p><button type="button" class="btn sm" id="revPedirFoto">El original no se lee: pedir otra foto</button></p><p id="revFotoEstado" role="status">${esc(f.aviso_grupo?.solicitud_estado ? "Solicitud de foto: " + f.aviso_grupo.solicitud_estado : "")}</p></div><form id="revForm" method="post"><div class="alert" style="overflow-wrap:anywhere">${[...new Set(avisos.map(a=>a.texto))].map(t=>`<p>${esc(t)}</p>`).join('')}</div><div class="field"><label for="revTipo">Tipo de documento</label><select id="revTipo" name="tipo">${[['factura','Factura'],['abono','Abono'],['ticket','Factura simplificada o ticket'],['albaran','Albarán'],['otro','Recibo u otro documento']].map(([t,label])=>`<option value="${t}" ${(f.tipoPropuesto||d.tipo)===t?'selected':''}>${label}</option>`).join('')}</select></div>${Array.isArray(f.locales) ? `<div class="field"><label for="revLocal">Local</label><select id="revLocal" name="local">
       <option value="">Seleccionar establecimiento…</option>${f.locales.map(local=>`<option value="${esc(local)}" ${(f.resultado?.borrador?.local || d.local || f.localPropuesto?.local || f.local)===local?'selected':''}>${esc(nombreCortoLocal(local))}</option>`).join('')}</select></div>` : ''}${campos.map(([k,label])=>`<div class="field"><label for="rev-${k}">${label}</label><input id="rev-${k}" name="${k}" type="${['fecha','vencimiento'].includes(k)?'date':numericos.has(k)?'number':'text'}" ${numericos.has(k)?'step="any"':''} value="${esc(d[k]??'')}" ${['proveedor','fecha'].includes(k)?'required':''}><small class="mut">${k==='vencimiento' ? ' · Déjalo vacío si el original no indica una fecha; no la deduzcas de Efectivo o Contado.' : ''}${k==='nif_proveedor' && d._origenNif ? ' · ' + esc(d._origenNif) : ''}</small></div>`).join('')}<label><input id="revConfirmado" type="checkbox"> He comprobado el original y acepto los avisos que queden.</label><p id="revError" role="alert"></p><div class="toolbar"><button type="button" class="btn" id="revGuardarSalir">Dejar para más tarde</button><button class="btn primary" type="submit">Registrar</button></div></form></div>`);
+    const form=ov.querySelector('#revForm');
+    let registrar;
+    form.onsubmit=e=>{
+      e.preventDefault();
+      return registrar?.(e);
+    };
+    const caja=ov.querySelector('#revOriginal');
+    const originalCargado=(async()=>{
+      try {
+        const r=await fetch(`/api/facturas/recepciones/${encodeURIComponent(id)}/original?ver=1`,{headers:{Authorization:'Bearer '+token()}});
+        if(!r.ok)throw new Error('Original no disponible');
+        const blob=await r.blob();
+        if(!ov.isConnected)return;
+        const mime=blob.type.split(';')[0];
+        if(!mime.startsWith('image/')&&mime!=='application/pdf')throw new Error('Vista previa no disponible');
+        facVistaDocumento(caja,URL.createObjectURL(blob),mime,{paginaTotales:(Array.isArray(d.zonas)?d.zonas:[]).find(z=>z.tipo==='totales')?.pagina});
+      } catch {
+        if(ov.isConnected)caja.textContent='No se ha podido mostrar el original. Descárgalo para revisarlo.';
+      }
+    })();
     maestroModal=ov;
     facPrepararModalRevision(ov,f.instruccion?.texto||'Comprueba los datos con el original.','fac-recepcion-revision',id,{...d,_localConfirmado:f.localConfirmado || (f.local && !avisos.some(a=>(a.campo||a.clave)==='local') && f.revision?.campo!=='local')},avisos);
     const tipoRevision = f.tipoPropuesto || d.tipo;
@@ -12386,7 +12406,6 @@ async function facRevisionRecepcion(id) {
       }
     };
 
-    const form = ov.querySelector('#revForm');
     const selectorLocal=form.querySelector('#revLocal');
     if(selectorLocal && f.locales?.length) {
       const campo=selectorLocal.closest('.field');
@@ -12753,7 +12772,7 @@ async function facRevisionRecepcion(id) {
     esperarFactura.textContent='Pendiente de su factura';
     const actualizarEspera=()=>{esperarFactura.hidden=form.querySelector('#revTipo').value!=='albaran'
       || ['total','base_imponible','cuota_iva'].some(c=>form.querySelector('#rev-'+c).value.trim()) || !!form.querySelector('[data-filas-iva] input')?.value;};
-    form.querySelector('#revGuardarSalir').before(esperarFactura);
+    ov.querySelector('#revGuardarSalir').before(esperarFactura);
     form.addEventListener('input',actualizarEspera);
     form.addEventListener('change',actualizarEspera);
     actualizarEspera();
@@ -12782,8 +12801,10 @@ async function facRevisionRecepcion(id) {
         await facTerminarRevision(ov);
       }
     };
-    ov.querySelector('#revForm').onsubmit=async e=>{
-      e.preventDefault(); const boton=e.submitter; boton.disabled=true;
+    registrar=async e=>{
+      const boton=e.submitter || ov.querySelector('button[form="revForm"][type="submit"]');
+      if(!boton || boton.disabled)return;
+      boton.disabled=true;
       try {
         clearTimeout(temporizadorBorrador);
         const datos=leerDatos();
@@ -12797,18 +12818,7 @@ async function facRevisionRecepcion(id) {
         boton.disabled=false;
       }
     };
-    const caja=ov.querySelector('#revOriginal');
-    try {
-      const r=await fetch(`/api/facturas/recepciones/${encodeURIComponent(id)}/original?ver=1`,{headers:{Authorization:'Bearer '+token()}});
-      if(!r.ok)throw new Error('Original no disponible');
-      const blob=await r.blob();
-      if(!ov.isConnected)return;
-      const mime=blob.type.split(';')[0];
-      if(!mime.startsWith('image/')&&mime!=='application/pdf')throw new Error('Vista previa no disponible');
-      facVistaDocumento(caja,URL.createObjectURL(blob),mime,{paginaTotales:(Array.isArray(d.zonas)?d.zonas:[]).find(z=>z.tipo==='totales')?.pagina});
-    } catch {
-      if(ov.isConnected)caja.textContent='No se ha podido mostrar el original. Descárgalo para revisarlo.';
-    }
+    await originalCargado;
   } catch(e){toast(e.message);}
 }
 

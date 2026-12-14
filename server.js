@@ -1,5 +1,5 @@
 import { instruccionRevision } from './src/modules/facturas/motivos-revision.js';
-import { nifTitularAuto } from './src/modules/facturas/autoregistro-identidad.js';
+import { emisorEurocompteEventos, emisorEurocompteVerificado, nifTitularAuto } from './src/modules/facturas/autoregistro-identidad.js';
 import { esAvisoFactura } from './src/modules/facturas/evidencia-cabecera.js';
 import { ampliacionesDocumento, planRelectura } from './src/modules/facturas/lectura-dirigida.js';
 import { ALIAS_COMERCIALES, CORRECCIONES_MAESTRO, identidadRevisionManual, nifFichaProveedor } from './src/modules/facturas/proveedor-fiscal.js';
@@ -4497,6 +4497,15 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
   try {
     const f=await dbGet(`SELECT id,local,nombre,mime,estado,resultado,(SELECT jsonb_build_object('solicitud_estado',a.solicitud_estado) FROM facturas_avisos_grupo a WHERE a.recepcion_id=facturas_recepciones.id ORDER BY (a.solicitud_estado IS NOT NULL) DESC,a.id DESC LIMIT 1) AS aviso_grupo FROM facturas_recepciones WHERE id=?`,[req.params.id]);
     if(!f || !puedeAccederRecepcion(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
+    const lecturas=[f.resultado?.datos,f.resultado?.segunda,f.resultado?.contraste?.primera,f.resultado?.contraste?.tercera];
+    const emisorVerificado=emisorEurocompteVerificado(f.id,lecturas)||emisorEurocompteEventos(f.id,lecturas);
+    if(emisorVerificado){
+      f.resultado.datos={...f.resultado.datos,...emisorVerificado};
+      if(f.resultado.borrador?.datos)f.resultado.borrador.datos={...f.resultado.borrador.datos,...emisorVerificado};
+      const corregidos=new Set(['proveedor','nif_proveedor','nif_receptor','emisor','receptor']);
+      f.resultado.avisos=(f.resultado.avisos||[]).filter(a=>!corregidos.has(a.campo||a.clave));
+      if(corregidos.has(f.resultado.autoRevision?.campo))delete f.resultado.autoRevision;
+    }
     const ausentes=paginasAusentes(f.resultado?.datos?.cobertura?.numeracion_impresa);
     const avisoPaginas=f.resultado?.avisos?.find(a=>a.codigo==='paginas_ausentes');
     if (avisoPaginas && ausentes.length) avisoPaginas.paginas=ausentes;

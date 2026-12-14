@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {identidadRevisionManual, aplicarAliasComercial} from '../../src/modules/facturas/proveedor-fiscal.js';
 import {aplicarEvidenciaCompra, claseNoCompra} from '../../src/modules/facturas/evidencia-cabecera.js';
-import {contextoIdentidadAuto, identificarAuto} from '../../src/modules/facturas/autoregistro-identidad.js';
+import {contextoIdentidadAuto, emisorEurocompteEventos, emisorEurocompteVerificado, identificarAuto} from '../../src/modules/facturas/autoregistro-identidad.js';
 import {fechaParaAutoRegistro} from '../../src/modules/facturas/autoregistro.js';
 import {calcularRepartoCompra} from '../../src/modules/facturas/imputacion-compras.js';
 import {instruccionRevision} from '../../src/modules/facturas/motivos-revision.js';
@@ -57,4 +57,44 @@ test('Solo se apartan encabezados informativos inequívocos',()=>{
  assert.equal(claseNoCompra({titulo_documento:'Open Items',total:121}), 'Reclamación de facturas vencidas');
  assert.equal(claseNoCompra({titulo_documento:'Etiqueta de transporte'}), 'Etiqueta de transporte');
  assert.equal(claseNoCompra({titulo_documento:'Nota de pedido',total:25}), null);
+});
+
+test('4795 y 5163 recuperan el emisor confirmado solo para la referencia 2603459',()=>{
+ const leida={proveedor:'DEL AMOR URIEL, S.L.U.',nif_proveedor:'B70799135',numero_factura:'2603459'};
+ const emisor={proveedor:'ASSESSORIA EUROCOMPTE',nif_proveedor:'B17972860',nif_receptor:'B70799135'};
+ for(const id of [4795,5163])assert.deepEqual(emisorEurocompteVerificado(id,[leida,leida]),emisor);
+ assert.equal(emisorEurocompteVerificado(5164,[leida]),null);
+ assert.equal(emisorEurocompteVerificado(4795,[leida,{...leida,numero_factura:'2603460'}]),null);
+});
+
+test('5137, 5138 y 5139: el NIF B70190135 se trata como receptor',()=>{
+ for(const id of [5137,5138,5139]){
+  const proveedor=id===5139?'TTT':'Bon Pa';
+  const contexto=contextoIdentidadAuto([{proveedor,nif:'B60599461'}]);
+  const lectura={proveedor,nif_proveedor:'B70190135'};
+  const identidad=identificarAuto(lectura,lectura,contexto);
+  assert.equal(identidad.receptor,'B70799135');
+  assert.equal(identidad.nif,'B60599461');
+  assert.equal(identidad.conflicto,false);
+  assert.equal(identidad.grupo,false);
+ }
+});
+
+test('4796 y 4971 requieren el NIF receptor de Viva la Pepa, incluso con emisor invertido',()=>{
+ const lectura={proveedor:'VIVA LA PEPA',nif_proveedor:'B13834312',nombre_receptor:'ASSESSORIA EUROCOMPTE',nif_receptor:'B17972860'};
+ const resultado=identificarAuto(lectura,lectura);
+ assert.equal(resultado.eventos.nif,'B13834312');
+ assert.equal(resultado.proveedor,'ASSESSORIA EUROCOMPTE');
+ assert.equal(resultado.nif,'B17972860');
+ for(const id of [4796,4971])assert.deepEqual(emisorEurocompteEventos(id,[lectura]),{
+  proveedor:'ASSESSORIA EUROCOMPTE',nif_proveedor:'B17972860',nif_receptor:'B13834312'});
+ assert.equal(emisorEurocompteEventos(4971,[{proveedor:'VIVA LA PEPA',nif_proveedor:'B13834312'}]),null);
+ assert.equal(identificarAuto({...lectura,nif_proveedor:null},{...lectura,nif_proveedor:null}).eventos,null);
+});
+
+test('un NIF válido ajeno impide el aviso de empresa propia por parecido del nombre',async()=>{
+ const {comprobarRevisionHumana}=await import('../../facturas.js');
+ const datos={tipo:'factura',proveedor:'DEL AMOR URIEL SERVICIOS',nif_proveedor:'B17972860',fecha:'2026-12-10',numero_factura:'26-01',base_imponible:100,cuota_iva:21,porcentaje_iva:21,total:121};
+ const avisos=await comprobarRevisionHumana(datos,{dbAll:async sql=>sql.includes('facturas_locales')?[{empresa:'DEL AMOR URIEL SLU',cif:'B70799135'}]:[]});
+ assert.ok(!avisos.some(a=>a.texto.includes('empresa propia')));
 });

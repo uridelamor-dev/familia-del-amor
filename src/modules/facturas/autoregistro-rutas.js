@@ -1,6 +1,6 @@
 import { aplicarEvidenciaCompra, claseNoCompra } from './evidencia-cabecera.js';
 import { aliasConMaestro, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
-import {reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
+import {EMPRESA_EVENTOS,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
 import {normNif} from './emisor.js';
 import {leerReglasLocal, TITULARES_LOCALES} from './reglas-local-compra.js';
@@ -9,7 +9,7 @@ import {tipoPorTitulo} from './tipo-documento.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
 import {admiteTitularPorEntrega, decidirAutoRegistro, firmaPrevista, patronNumero, pendiente, protegida, planAlbaranesAuto, fechasAlbaranesImpresas} from './autoregistro.js';
 
-import {contextoIdentidadAuto,identificarAuto,inferirTitularSinNif} from './autoregistro-identidad.js';
+import {contextoIdentidadAuto,emisorEurocompteEventos,emisorEurocompteVerificado,identificarAuto,inferirTitularSinNif} from './autoregistro-identidad.js';
 
 async function leerIdentidadAuto(db){
  const [fichas,nuestras,eventos,aliasFichas]=await Promise.all([
@@ -51,7 +51,15 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   return {accion:'descartar',codigo:'informativo',motivo:clase,datos:{...primera,_claseNoCompra:clase}};
  const datos=aplicarEvidenciaCompra({...primera,...r.datos,...Object.fromEntries(['titulo_documento','direccion_entrega','pedido_por','codigo_cliente']
   .filter(k=>primera[k]!=null&&primera[k]!=='').map(k=>[k,primera[k]]))});
- const identidad=identificarAuto(primera,segunda,identidades||await leerIdentidadAuto(db),r.datos);
+ const contexto=identidades||await leerIdentidadAuto(db);
+ const lecturas=[primera,segunda,r.datos,r.contraste?.tercera];
+ const verificado=emisorEurocompteVerificado(f.id,lecturas)||emisorEurocompteEventos(f.id,lecturas);
+ const eventos=verificado?.nif_receptor===contexto.nifEventos
+  ? {nif:contexto.nifEventos,nombre:EMPRESA_EVENTOS} : null;
+ const identidad=verificado
+  ? {proveedor:verificado.proveedor,nif:verificado.nif_proveedor,receptor:verificado.nif_receptor,maestro:true,eventos}
+  : identificarAuto(primera,segunda,contexto,[r.contraste?.tercera,r.datos].find(d=>
+     /eurocompte/i.test(d?.evidencia_emisor?.nombre_literal||d?.proveedor||'') && normNif(d?.evidencia_emisor?.nif_literal||d?.nif_proveedor)==='B17972860')||r.datos);
  const nif=identidad.nif;
  const [ficha,reglasEntrega]=await Promise.all([
   db.get('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(identidad.proveedor)]),
@@ -86,6 +94,8 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
    reglas:memoria,historial:fiables,duplicados:fiables,
    patrones:[...fiables.filter(h=>h.tipo===tipo).map(h=>patronNumero(h.numero_factura)),...memoria.filter(r=>r.tipo===tipo).map(r=>r.patron)]
  });
+ if(plan.codigo==='venta_propia' && ['4795','5163','4796','4971'].includes(String(f.id)))
+  return pendiente('emisor','Comprueba el nombre de Eurocompte en el original.');
  if(plan.accion!=='registrar')return plan;
  const avisos=(r.avisos||[]).filter(a=>{
   const campo=a.campo||a.clave;
