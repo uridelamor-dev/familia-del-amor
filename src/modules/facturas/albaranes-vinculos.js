@@ -70,6 +70,13 @@ export function compararBases(f, albaranes) {
     ligado: suma / 100, falta: diferencia / 100 };
 }
 
+function entregasAvicola(f,albaranes,descartados) {
+  // Caso abierto comunicado por Contabilidad. El importe y las fechas acotan la búsqueda.
+  if(normNif(f.nif)!=='A17101882'||String(f.numero_factura||'').trim()!=='10464667')return [];
+  return albaranes.filter(a=>albaranParaFactura(f,a)&&!a.conciliado_con&&!descartados.has(String(a.id))&&
+    a.fecha>='2026-11-26'&&a.fecha<='2026-12-10'&&Math.round(Number(a.total)*100)===3900);
+}
+
 export function proponerAlbaranes(f, albaranes, descartados = new Set()) {
   const { coincidencias, ...refs } = cotejarNumeros(f, albaranes, descartados);
   if (coincidencias.length || refs.ambiguas.length || refs.noDisponibles.length) {
@@ -78,6 +85,9 @@ export function proponerAlbaranes(f, albaranes, descartados = new Set()) {
       estado: coincidencias.length === refs.referencias.length && estado === 'conciliada' ? 'cuadra' : 'parcial',
       preseleccion: coincidencias.map(a => a.id), motivos: ['Referencia impresa · mismo NIF, titular y local'] };
   }
+  const entregas=refs.referencias.length?[]:entregasAvicola(f,albaranes,descartados);
+  if(entregas.length)return {...refs,estado:'parcial',albaranes:entregas,preseleccion:[],
+    diferencia:compararBases(f,entregas).falta,motivos:['Compara los originales de las entregas de 39 € del 26/11 al 10/12. Marca las que aparecen en la factura.']};
   const mes = f.periodo_facturado || String(f.fecha || '').slice(0, 7);
   const elegibles = albaranes.filter(a => albaranParaFactura(f, a) && !a.conciliado_con &&
     !descartados.has(String(a.id)) && iso.test(a.fecha || '') && a.fecha.startsWith(mes + '-') &&

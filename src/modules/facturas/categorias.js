@@ -324,3 +324,18 @@ export function proponerCategoriaPorProductos(lineas) {
   const [a,b]=[...resultados.values()].sort((x,y)=>y.indicios-x.indicios);
   return a&&(!b||a.indicios>b.indicios)?a:null;
 }
+
+
+// Una coincidencia fiscal solo hereda categorías si las fichas etiquetadas coinciden.
+export function categoriasHeredadas(proveedores) {
+ const porNif=new Map();
+ for(const p of proveedores) {
+  if(!p.nif||!p.categorias.length)continue;
+  const categorias=p.categorias.map(({categoria,subcategoria=''})=>({categoria,subcategoria}));
+  const firma=JSON.stringify(categorias.map(c=>[c.categoria,c.subcategoria]).sort());
+  const anterior=porNif.get(p.nif);
+  if(!anterior)porNif.set(p.nif,{firma,categorias,proveedor:p.proveedor});
+  else if(anterior.firma!==firma)anterior.conflicto=true;
+ }
+ return new Map([...porNif].filter(([,p])=>!p.conflicto));
+}

@@ -61,7 +61,7 @@ async function loadBancos(){
    <details id="banEstadoPanel" class="card ban-card ban-desplegable" open><summary>Estado de todas las cuentas</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo" role="status">Cargando estado de las cuentas…</div></details>
    <section class="card ban-card ban-panel-control" aria-label="Cuenta y movimientos" ${BANCO.empresa?'':'hidden'}>
     <div class="ban-filtros-principales"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}${c.otrasEmpresas?.length?`<optgroup label="Otras empresas">${c.otrasEmpresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</optgroup>`:''}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Elige una cuenta en la tabla</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label></div>
-    <div id="banResumen" role="status"></div><div id="banCobertura"></div><div id="banClasificacionesConocidas"></div>
+    <div id="banResumen" role="status"></div><div id="banCobertura"></div><div id="banClasificacionesConocidas"></div><div id="banConciliacionesExactas"></div>
     <div class="ban-accesos">
      <details id="banPendientesPanel" class="ban-desplegable" hidden><summary>Pendientes <span class="ban-contador" id="banPendientesTotal"></span></summary>
       <div class="ban-desplegable-cuerpo">
@@ -134,6 +134,7 @@ async function banCargar(){
  BANCO.datos=r.data;BANCO.alta=[];BANCO.vistaCargada=cuenta+'|'+mes;
  if(BANCO.config.conciliacionPorBloques)banBloques(null,r.cierre);
  banVistaClasificaciones(query,esActual);
+ banVistaConciliacionesExactas(query,esActual);
  banPintar();
  lote.then(propuestas=>{if(!esActual()||!propuestas)return;BANCO.alta=propuestas.data||[];banBloques(propuestas.error,r.cierre);banPintar();});
  banMostrarAvisosFactura(query,esActual);
@@ -155,6 +156,28 @@ async function banCargar(){
  document.getElementById('banHistorial').innerHTML=r.importaciones.map(i=>`<p>${esc(i.archivo)} · ${i.desde?esc(fechaCorta(i.desde))+' – '+esc(fechaCorta(i.hasta)):'Sin periodo acreditado'} · ${Number(i.nuevos)} nuevos · ${Number(i.duplicados)} coincidencias omitidas · ${esc(i.estado)} ${i.estado==='confirmada'?`<button class="btn sm" data-anular-importacion="${i.id}">Anular importación</button>`:''}</p>`).join('')||'<p>Sin extractos confirmados para este mes.</p>';
  document.querySelectorAll('[data-anular-importacion]').forEach(b=>b.onclick=async()=>{if(!await confirmModal('¿Anular los movimientos nuevos de esta importación? Se conservará el historial. Si hay facturas conciliadas, primero deberás desvincularlas.'))return;b.disabled=true;try{await apiSend('POST','/api/bancos/anular-importacion',{id:b.dataset.anularImportacion});await banCargar();}catch(e){toast(e.message);b.disabled=false;}});
  }catch(e){toast(e.message);}
+}
+async function banVistaConciliacionesExactas(query,esActual) {
+ const caja=document.getElementById('banConciliacionesExactas');
+ try{
+  const url='/api/bancos/conciliaciones-exactas', plan=await apiRaw(url+query);
+  if(!esActual())return;
+  caja.innerHTML=plan.total?`<button class="btn" type="button">Ver ${plan.total} coincidencias de alta confianza</button>`:'';
+  const cuenta=BANCO.cuenta,mes=BANCO.mes;
+  if(plan.total)caja.querySelector('button').onclick=()=>{
+   const ov=modal('Coincidencias de alta confianza',`<p>El número de factura y el importe coinciden. Al conciliar se registra el pago con la fecha del banco.</p>
+    <div class="ban-scroll">${plan.data.map(m=>`<div class="row"><span class="grow">${esc(m.concepto)}<br>${esc(m.proveedor)} · ${esc(m.numero)}</span><b>${banEuro(-Number(m.importe))}</b></div>`).join('')}</div>
+    <p role="alert"></p><button class="btn primary" type="button">Conciliar coincidencias</button>`);
+   const btn=ov.querySelector('.primary');
+   btn.onclick=async()=>{
+    btn.disabled=true;
+    try{
+     const r=await apiSend('POST',url,{cuenta,mes,huella:plan.huella});
+     ov.remove();toast(r.total+' coincidencias conciliadas');await banCargar();
+    }catch(e){ov.querySelector('[role="alert"]').textContent=e.message;btn.disabled=false;}
+   };
+  };
+ }catch(e){if(esActual())caja.textContent='No se pudieron consultar las coincidencias de alta confianza.';}
 }
 async function banVistaClasificaciones(query,esActual) {
  const caja=document.getElementById('banClasificacionesConocidas');

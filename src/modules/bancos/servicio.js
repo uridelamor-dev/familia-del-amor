@@ -606,10 +606,75 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
    return clasificacionesConocidas(c,{cuenta,mes,guardar:true});
   });
  }));
+ const reglaReferenciaExacta='conciliacion:referencia-exacta';
+ async function planReferenciasExactas(db,{cuenta=null,mes=null,importacion=null,bloquear=false}) {
+  const {rows}=await db.query(`SELECT m.*,m.fecha::text AS fecha,c.empresa,p.propuesta
+   FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
+   LEFT JOIN LATERAL (SELECT NULL::int AS factura_id) x ON TRUE
+   ${candidatosPorCargo}
+   WHERE ($1::int IS NULL OR m.cuenta_id=$1) AND ($2::text IS NULL OR to_char(m.fecha,'YYYY-MM')=$2)
+    AND ($3::uuid IS NULL OR m.importacion_id=$3) AND NOT m.anulado AND NOT m.revisado
+    AND ${noConciliado('m')} AND p.propuesta IS NOT NULL AND c.automatizacion_pausada IS NULL
+    AND NOT EXISTS(SELECT 1 FROM banco_automaticos a WHERE a.movimiento=m.id OR a.opuesto=m.id)
+    AND NOT EXISTS(SELECT 1 FROM banco_cierres_conciliacion k WHERE k.cuenta_id=m.cuenta_id AND k.mes=to_char(m.fecha,'YYYY-MM'))
+    AND NOT EXISTS(SELECT 1 FROM banco_reglas_conciliacion r WHERE r.clave=$4 AND (r.pausada OR r.archivada_en IS NOT NULL))
+   ORDER BY m.id ${bloquear?'FOR UPDATE OF m':''}`,[cuenta,mes,importacion,reglaReferenciaExacta]);
+  if(!rows.length)return [];
+  const reglas=await reglasConcepto(db),editadas=await reglasEditadas(db),titulares=await titularesGrupo(db);
+  const nominas=await estadoNominas?.(rows)||new Map();
+  const facturas=new Map((await db.query('SELECT * FROM facturas WHERE id=ANY($1::int[])',
+   [rows.map(m=>m.propuesta.id)])).rows.map(f=>[f.id,f]));
+  const planes=[];
+  for(const m of rows){
+   const f=facturas.get(m.propuesta.id);
+   if(!f||f.empresa!==m.empresa||!sinAvisosParaAutomatico(f)||['error','revisar'].includes(f.iva_estado)||
+    entreEmpresasDocumentadas.has(Number(m.id))||destinoTitularGrupo(m,titulares)||buscarOpuestoPorConcepto(m)||
+    nominas.has(String(m.id))||estadoPropuestaNomina(m)||!sePuedeBuscarFactura(m,reglas)||sugerenciaReglaEditada(m,editadas))continue;
+   planes.push({m,f});
+  }
+  return planes;
+ }
+ function vistaReferenciasExactas(plan) {
+  const data=plan.map(({m,f})=>({id:m.id,fecha:m.fecha,concepto:m.concepto,importe:m.importe,
+   factura:f.id,proveedor:f.proveedor,numero:f.numero_factura}));
+  return {data,total:data.length,huella:hash(JSON.stringify(data))};
+ }
+ async function aplicarReferenciasExactas(c,plan) {
+  if(!plan.length)return 0;
+  await c.query(`INSERT INTO banco_reglas_conciliacion(clave,nombre,solo_propuesta) VALUES($1,$2,true)
+   ON CONFLICT(clave) DO NOTHING`,[reglaReferenciaExacta,'Factura e importe exactos']);
+  const vigente=(await c.query('SELECT pausada,archivada_en FROM banco_reglas_conciliacion WHERE clave=$1 FOR UPDATE',[reglaReferenciaExacta])).rows[0];
+  if(vigente.pausada||vigente.archivada_en)return 0;
+  const hoy=instanteMadrid(new Date()).fecha;
+  let total=0;
+  for(const {m,f} of plan){
+   if(!await permitirAutomatico(c,m.cuenta_id,Math.abs(Number(m.importe)),hoy))continue;
+   const bloqueada=(await c.query('SELECT * FROM facturas WHERE id=$1 FOR UPDATE',[f.id])).rows[0];
+   if(!bloqueada||!sinAvisosParaAutomatico(bloqueada)||bloqueada.empresa!==m.empresa||
+    bloqueada.numero_factura!==f.numero_factura||Math.round(Number(bloqueada.total)*100)!==-Number(m.importe))continue;
+   await conciliar(c,actorAutomatico,{movimiento_id:m.id,factura_ids:[f.id]});
+   await registrarAutomatico(c,m,reglaReferenciaExacta,'Factura e importe exactos',{facturas:[f.id]});
+   total++;
+  }
+  return total;
+ }
+ for(const metodo of ['get','post'])app[metodo](ruta+'/conciliaciones-exactas',permiso,wrap(async req=>{
+  const datos=metodo==='get'?req.query:req.body;
+  const cuenta=entero(datos?.cuenta),mes=datos?.mes;
+  if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
+  if(metodo==='get')return vistaReferenciasExactas(await planReferenciasExactas(pool,{cuenta,mes}));
+  return transaccion(pool,async c=>{
+   await c.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+   const plan=await planReferenciasExactas(c,{cuenta,mes,bloquear:true});
+   if(vistaReferenciasExactas(plan).huella!==datos.huella)throw error('La lista cambió. Abre otra vez la vista previa.',409);
+   return {total:await aplicarReferenciasExactas(c,plan)};
+  });
+ }));
  async function ejecutarAutomaticosDeImportacion(importacion){
   await transaccion(pool,async c=>{
    await c.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
    await clasificacionesConocidas(c,{importacion,guardar:true});
+   await aplicarReferenciasExactas(c,await planReferenciasExactas(c,{importacion,bloquear:true}));
   });
   if(!(await pool.query("SELECT 1 FROM banco_reglas_conciliacion WHERE estado='automatica' LIMIT 1")).rows.length)return;
   const {rows}=await pool.query(`SELECT m.id FROM banco_movimientos m WHERE m.importacion_id=$1

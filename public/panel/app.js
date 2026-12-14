@@ -9265,7 +9265,7 @@ function pintarProveedores() {
         fila.className='row';
         const texto=document.createElement('span');
         texto.className='grow';
-        texto.textContent=c.nombres.join(' · ')+' → '+c.proveedor+' ('+c.nif+')';
+        texto.textContent=c.nombres.join(' · ')+' → '+c.proveedor+' ('+c.nif+')'+(c.limpiezaPendiente?' · Quitar el NIF de Mateu de la ficha':'');
         const boton=document.createElement('button');
         boton.className='btn sm';
         boton.textContent=c.aplicada?'Deshacer':'Confirmar ficha';
@@ -9429,8 +9429,11 @@ function facCategoriasHtml() {
     <td class="r tnum">${eur(p.gasto)}</td>
     <td>${p.categorias.length
       ? p.categorias.map((c) => `<button type="button" class="pill cat prov-category" data-act="fac-cat-editar" data-prov="${esc(p.proveedor)}" aria-label="Cambiar categoría de ${esc(p.proveedor)}: ${esc(parTxt(c))}" style="--cat:var(--cat-${esc(colorCategoriaFE(c.categoria))})">${esc(parTxt(c))}</button>`).join(" ")
+      : p.sugerencia ? `<div>${p.sugerencia.categorias.map(c=>esc(parTxt(c))).join(' · ')}</div>
+        <div class="t2">${esc(p.sugerencia.motivo)}</div>
+        <button type="button" class="btn sm" data-act="fac-cat-confirmar" data-prov="${esc(p.proveedor)}">Confirmar</button>
+        <button type="button" class="btn sm" data-act="fac-cat-editar" data-prov="${esc(p.proveedor)}">Cambiar</button>`
       : `<button type="button" class="pill cont-field-missing prov-category" data-act="fac-cat-editar" data-prov="${esc(p.proveedor)}">Asignar categoría</button>`}
-      ${p.propuesta?`<div class="t2">Propuesta · ${esc(parTxt(p.propuesta))} · ${esc(p.propuesta.ejemplo)}</div>`:''}
       ${p.categorias.length && !p.categorias.some((c) => !CATS_SIN_LINEAS.has(c.categoria))
         ? '<div class="t2">gasto estructural · no se lee el detalle</div>' : ""}</td>
     <td class="r">
@@ -9787,11 +9790,21 @@ async function facProveedorFicha(nombre, inlineTarget = null) {
   });
 }
 
+async function facCatConfirmar(boton) {
+ const p=FCATS?.proveedores.find(x=>x.proveedor===boton.dataset.prov);
+ if(!p?.sugerencia||boton.disabled)return;
+ boton.disabled=true;
+ try{
+  await apiSend('PUT','/api/facturas/categorias',{proveedor:p.proveedor,categorias:p.sugerencia.categorias,soloSiVacia:true});
+  await facCargarCategorias();
+ }catch(e){toast(e.message);boton.disabled=false;}
+}
 function facCatEditar(proveedor) {
   const j = FCATS; if (!j) return;
   const p = (j.proveedores || []).find((x) => x.proveedor === proveedor); if (!p) return;
-  const cat0 = p.categorias[0]?.categoria || "";
-  const sub0 = p.categorias[0]?.subcategoria || "";
+  const inicial = p.categorias.length?p.categorias:p.sugerencia?.categorias||[];
+  const cat0 = inicial[0]?.categoria || "";
+  const sub0 = inicial[0]?.subcategoria || "";
 
   const opcCat = `<option value="">— sin decidir —</option>` + (j.catalogo || []).map((c) =>
     `<option value="${esc(c.nombre)}" ${c.nombre === cat0 ? "selected" : ""}>${esc(c.nombre)}${CATS_SIN_LINEAS.has(c.nombre) ? " · no se lee el detalle" : ""}</option>`).join("");
@@ -9832,7 +9845,7 @@ function facCatEditar(proveedor) {
       <span class="grow">${esc(parTxt(e))}</span>
       <button class="linkbtn" data-quita="${i}">Quitar</button></div>`).join("");
   };
-  p.categorias.slice(1).forEach((x) => extras.push(x));
+  inicial.slice(1).forEach((x) => extras.push(x));
   pintarExtras();
   ov.querySelector("#fcExtra").addEventListener("click", (e) => {
     const b = e.target.closest("[data-quita]"); if (!b) return;
@@ -22043,6 +22056,7 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-quitar-filtro") facQuitarFiltro(t.getAttribute("data-k"));
   else if (act === "fac-limpiar-filtros") facLimpiarFiltros();
   else if (act === "fac-normalizar-locales") facNormalizarLocales();
+  else if (act === "fac-cat-confirmar") facCatConfirmar(t);
   else if (act === "fac-cat-editar") facCatEditar(t.getAttribute("data-prov"));
   else if (act === "fac-provdup") {
     const g = (PROVDUP?.grupos || [])[Number(t.getAttribute("data-i"))];

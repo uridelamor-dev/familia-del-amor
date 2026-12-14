@@ -98,3 +98,13 @@ test('un NIF válido ajeno impide el aviso de empresa propia por parecido del no
  const avisos=await comprobarRevisionHumana(datos,{dbAll:async sql=>sql.includes('facturas_locales')?[{empresa:'DEL AMOR URIEL SLU',cif:'B70799135'}]:[]});
  assert.ok(!avisos.some(a=>a.texto.includes('empresa propia')));
 });
+
+import {categoriasHeredadas} from '../../src/modules/facturas/categorias.js';
+
+test('la categoría se propone por NIF si el maestro no contiene categorías contradictorias',()=>{
+ const fiscal='A17101882', categoria={categoria:'Carne y aves',subcategoria:'Huevos'};
+ const fichas=[{nif:fiscal,proveedor:'Avícola',categorias:[categoria]},
+  {nif:fiscal,proveedor:'Avícola Sant Jordi',categorias:[]}];
+ assert.deepEqual(categoriasHeredadas(fichas).get(fiscal).categorias,[categoria]);
+ assert.equal(categoriasHeredadas([...fichas,{nif:fiscal,proveedor:'Otro',categorias:[{categoria:'Bebidas'}]}]).has(fiscal),false);
+});

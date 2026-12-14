@@ -403,7 +403,7 @@ import { paginasAusentes } from './src/modules/facturas/contraste-detalle.js';
 import { esNifPropio, esNuestraPorNombre, normNif, nifValido } from "./src/modules/facturas/emisor.js";
 import { proveedoresUnibles, prepararUnion, resumenUnion, ejecutarUnion, bloquearUnionProveedores, aplicarUnion } from "./src/modules/facturas/unir-proveedores.js";
 import { validarIdentidadUnion } from "./src/modules/facturas/union-identidad.js";
-import { CATALOGO, CATEGORIAS, claveProveedor, normalizarCategoria, normalizarPar, indiceCategorias, categoriasDe, soloCategorias, gastoPorCategoria } from "./src/modules/facturas/categorias.js";
+import { CATALOGO, CATEGORIAS, claveProveedor, normalizarCategoria, normalizarPar, indiceCategorias, categoriasDe, categoriasHeredadas, soloCategorias, gastoPorCategoria } from "./src/modules/facturas/categorias.js";
 import { canonizarLocal, esLocalCanonico, agruparNoCanonicos, LOCALES as LOCALES_CANON } from "./src/modules/facturas/local-canonico.js";
 import { nombresDeLaCasa, noEsProducto } from "./src/modules/facturas/no-es-producto.js";
 import { repasarLote, resumenRepaso, pideRelecturaDeLineas, esAlcanceValido, ALCANCES_REPASO, VERSION_LINEAS } from "./src/modules/facturas/repaso.js";
@@ -7769,7 +7769,12 @@ app.get('/api/facturas/maestro/correcciones',requireAuth(['direccion','contabili
   if(!contabilidadGlobal(req.user))return res.status(403).json({error:'Se necesita acceso a todos los locales.'});
   const guardadas=await dbAll("SELECT key FROM config WHERE key LIKE 'compras_maestro_correccion:%'");
   const vigentes=new Set(guardadas.map(r=>r.key));
-  res.json({ok:true,data:CORRECCIONES_MAESTRO.map(c=>({...c,aplicada:vigentes.has('compras_maestro_correccion:'+c.id)}))});
+  const fichaSalvi=await dbAll("SELECT datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE clave=ANY(?::text[])",
+   [CORRECCIONES_MAESTRO.find(c=>c.id==='salvi').nombres.map(claveProveedor)]);
+  const limpiarSalvi=fichaSalvi.some(f=>normNif(f.nif)==='46535781L');
+  res.json({ok:true,data:CORRECCIONES_MAESTRO.map(c=>({...c,
+    aplicada:vigentes.has('compras_maestro_correccion:'+c.id)&&!(c.id==='salvi'&&limpiarSalvi),
+    limpiezaPendiente:c.id==='salvi'&&limpiarSalvi}))});
  }catch(e){next(e);}
 });
 app.post('/api/facturas/maestro/correcciones/:id',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
@@ -7789,6 +7794,13 @@ app.post('/api/facturas/maestro/correcciones/:id',requireAuth(['direccion','cont
     const guardado=JSON.parse(previo.value);
     const filas=await tx.all("SELECT * FROM facturas_proveedor_alias WHERE clave=ANY(?::text[]) ORDER BY clave FOR UPDATE",[claves]);
     if(filas.length!==claves.length||filas.some(f=>f.autor!==guardado.autor||f.creado_en!==guardado.fecha||f.nif!==c.nif||f.proveedor!==c.proveedor))return false;
+    for(const ficha of guardado.fichas||[]){
+     const actual=await tx.get("SELECT version,datos FROM facturas_proveedor_fichas WHERE clave=? FOR UPDATE",[ficha.clave]);
+     if(!actual||Number(actual.version)!==Number(ficha.version)+1||actual.datos?.nif!=='')return false;
+    }
+    for(const ficha of guardado.fichas||[])await tx.run(`UPDATE facturas_proveedor_fichas
+     SET datos=jsonb_set(datos,'{nif}',to_jsonb(?::text)),version=version+1,actualizado=NOW() WHERE clave=?`,
+     [ficha.nif,ficha.clave]);
     for(const k of claves){
      const antes=guardado.antes.find(a=>a.clave===k);
      if(antes)await tx.run("UPDATE facturas_proveedor_alias SET nif=?,proveedor=?,autor=?,creado_en=? WHERE clave=?",
@@ -7799,11 +7811,24 @@ app.post('/api/facturas/maestro/correcciones/:id',requireAuth(['direccion','cont
     await tx.run("INSERT INTO config(key,value) VALUES (?,?)",[clave+':historial:'+fecha,JSON.stringify({accion:'deshacer',autor,fecha,guardado})]);
     return true;
    }
-   if(previo)return true;
+   if(previo&&c.id!=='salvi')return true;
+   const fichas=c.id==='salvi'?(await tx.all(`SELECT clave,version,datos->>'nif' AS nif FROM facturas_proveedor_fichas
+    WHERE clave=ANY(?::text[]) ORDER BY clave FOR UPDATE`,[claves])).filter(f=>normNif(f.nif)==='46535781L'):[];
+   if(previo){
+    const guardado=JSON.parse(previo.value);
+    if(!fichas.length)return true;
+    if((guardado.fichas||[]).length)return false;
+    for(const ficha of fichas)await tx.run(`UPDATE facturas_proveedor_fichas
+      SET datos=jsonb_set(datos,'{nif}','""'::jsonb),version=version+1,actualizado=NOW() WHERE clave=?`,[ficha.clave]);
+    await tx.run("UPDATE config SET value=? WHERE key=?",[JSON.stringify({...guardado,fichas,limpieza:{autor,fecha}}),clave]);
+    return true;
+   }
+   for(const ficha of fichas)await tx.run(`UPDATE facturas_proveedor_fichas
+    SET datos=jsonb_set(datos,'{nif}','""'::jsonb),version=version+1,actualizado=NOW() WHERE clave=?`,[ficha.clave]);
    const antes=await tx.all("SELECT * FROM facturas_proveedor_alias WHERE clave=ANY(?::text[]) ORDER BY clave FOR UPDATE",[claves]);
    for(const k of claves)await tx.run(`INSERT INTO facturas_proveedor_alias(clave,proveedor,nif,autor,creado_en) VALUES(?,?,?,?,?)
      ON CONFLICT(clave) DO UPDATE SET proveedor=excluded.proveedor,nif=excluded.nif,autor=excluded.autor,creado_en=excluded.creado_en`,[k,c.proveedor,c.nif,autor,fecha]);
-   await tx.run("INSERT INTO config(key,value) VALUES (?,?)",[clave,JSON.stringify({accion:'agrupar fichas',autor,fecha,antes})]);
+   await tx.run("INSERT INTO config(key,value) VALUES (?,?)",[clave,JSON.stringify({accion:'agrupar fichas',autor,fecha,antes,fichas})]);
    return true;
   });
   if(!hecho)return res.status(409).json({error:'La ficha cambió desde que se corrigió.'});
@@ -8839,11 +8864,12 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
     const local = localScope(req);
     if(local){periodo.push("local = ANY(?)");params.push(comprasDe(local));}
     const dentro = periodo.join(" AND ") || "TRUE";
-    const [etiquetas, provs, productosLeidos] = await Promise.all([
+    const [etiquetas, provs, productosLeidos, fichasFiscal, titularesFiscal] = await Promise.all([
       dbAll(`SELECT prov_clave, proveedor, categoria, subcategoria FROM facturas_proveedor_cats ORDER BY proveedor, categoria, subcategoria`),
       dbAll(`SELECT proveedor, count(*) FILTER (WHERE en_periodo)::int AS facturas,
                      COALESCE(SUM(total) FILTER (WHERE en_periodo),0)::float AS gasto,
-                     COALESCE(BOOL_OR(NULLIF(trim(nif),'') IS NOT NULL),false) AS tiene_nif
+                     COALESCE(BOOL_OR(NULLIF(trim(nif),'') IS NOT NULL),false) AS tiene_nif,
+                     array_agg(DISTINCT NULLIF(trim(nif),'')) AS nifs
                FROM (SELECT proveedor,nif,total,(${dentro}) AS en_periodo FROM facturas
                      WHERE ${SIN_ALBARANES} AND local <> 'empresa:viva-la-pepa' AND proveedor IS NOT NULL AND proveedor <> '') f
               GROUP BY proveedor ORDER BY gasto DESC`, params),
@@ -8851,6 +8877,8 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
               FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
               WHERE (${dentro.replace(/\b(fecha|local)\b/g,'f.$1')}) AND l.descripcion ~* '(huevo|(^|[^a-z])ous?([^a-z]|$)|jam[oó]n|pernil|queso|formatge)'
               GROUP BY f.proveedor,l.descripcion`,params),
+      dbAll("SELECT clave,datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE NULLIF(datos->>'nif','') IS NOT NULL"),
+      dbAll("SELECT cif FROM facturas_locales WHERE NULLIF(cif,'') IS NOT NULL"),
     ]);
     const sinNif=new Set(provs.filter(p=>!p.tiene_nif).map(p=>claveProveedor(p.proveedor)));
     for(const p of provs)if(p.tiene_nif)sinNif.delete(claveProveedor(p.proveedor));
@@ -8866,15 +8894,24 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
     for (const p of provs) {
       const k = claveProveedor(p.proveedor);
       if (!k) continue;
-      if (!mapa.has(k)) mapa.set(k, { clave: k, proveedor: p.proveedor, nombres: [], facturas: 0, gasto: 0, categorias: idx.get(k) || [] });
+      if (!mapa.has(k)) mapa.set(k, { clave: k, proveedor: p.proveedor, nombres: [], facturas: 0, gasto: 0, categorias: idx.get(k) || [], nifs: new Set() });
       const g = mapa.get(k);
+      for(const nif of p.nifs||[])if(nif)g.nifs.add(normNif(nif));
       g.nombres.push(p.proveedor); g.facturas += p.facturas; g.gasto += p.gasto;
     }
-    const lista = [...mapa.values()].map((g) => {
-        const propuesta=proponerCategoriaPorProductos(pruebaProducto.get(g.clave)||[]);
-        return {...g,gasto:Math.round(g.gasto*100)/100,propuesta:propuesta&&!g.categorias.some(c=>c.categoria===propuesta.categoria&&c.subcategoria===propuesta.subcategoria)?propuesta:null};
-      })
-      .sort((a, b) => b.gasto - a.gasto);
+    const maestro=new Map(fichasFiscal.map(f=>[f.clave,f.nif]));
+    const preparadas=[...mapa.values()].map(({nifs,...g})=>{
+      const nif=nifFichaProveedor({ficha:maestro.get(g.clave),historicos:[...nifs]}).nif;
+      return {...g,nif:nif&&!esNifPropio(nif,titularesFiscal)?nif:''};
+    });
+    const heredadas=categoriasHeredadas(preparadas);
+    const lista=preparadas.map(({nif,...g})=>{
+      const porNif=heredadas.get(nif);
+      const porProducto=proponerCategoriaPorProductos(pruebaProducto.get(g.clave)||[]);
+      const sugerencia=g.categorias.length?null:porNif?{categorias:porNif.categorias,motivo:'Mismo NIF que '+porNif.proveedor}:
+        porProducto?{categorias:[{categoria:porProducto.categoria,subcategoria:porProducto.subcategoria}],motivo:porProducto.ejemplo}:null;
+      return {...g,gasto:Math.round(g.gasto*100)/100,sugerencia,propuesta:porProducto};
+    }).sort((a,b)=>b.gasto-a.gasto);
     const sinEtiquetar = lista.filter((p) => !p.categorias.length);
     res.json({ ok: true, sinNif:[...sinNif], catalogo: CATALOGO, proveedores: lista,
       sinEtiquetar: sinEtiquetar.length,
@@ -8901,6 +8938,11 @@ app.put("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
     }
     await client.query("BEGIN");
     const q = (sql, p = []) => client.query(toPositional(sql), p);
+    await q("SELECT pg_advisory_xact_lock(hashtext(?))",['categorias-proveedor:'+clave]);
+    if(req.body?.soloSiVacia&&(await q('SELECT 1 FROM facturas_proveedor_cats WHERE prov_clave=? LIMIT 1',[clave])).rows.length){
+      await client.query("ROLLBACK");
+      return res.status(409).json({ok:false,error:'La categoría ya se ha guardado. Vuelve a abrir la ficha.'});
+    }
     // Se reemplaza el juego entero: quitar una categoría es no mandarla.
     await q(`DELETE FROM facturas_proveedor_cats WHERE prov_clave = ?`, [clave]);
     for (const par of pares) {

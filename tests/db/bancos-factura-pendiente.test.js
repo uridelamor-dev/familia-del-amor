@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
+import {PAGOS_FASE1_SCHEMA} from '../../src/modules/facturas/pagos-fase1.js';
 import {BANCOS_SCHEMA,registrarBancos} from '../../src/modules/bancos/servicio.js';
 
 test('el filtro busca en concepto, referencia y tipo de recibo, sin distinguir acentos',async()=>{
@@ -96,5 +97,53 @@ test('la vista previa no cambia movimientos y un TPV de Lloret deja de contar al
   await call('POST','/deshacer-automatico',{id:1});
   assert.equal(await estado(),0);
   assert.equal((await call('GET','/clasificaciones-conocidas',hoja)).total,0);
+ }finally{await db.fin();}
+});
+
+test('Alta confianza exige importe, referencia y titular únicos; guarda el vínculo y lo puede deshacer',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try{
+  await db.raw(BANCOS_SCHEMA);
+  await db.raw(`CREATE TABLE facturas_recepciones(id int,resultado jsonb,hash text);
+    CREATE TABLE facturas_repercusiones(compra_id int,reparto jsonb);
+    CREATE TABLE facturas_locales(local text,empresa text);
+    CREATE TABLE facturas(id serial PRIMARY KEY,empresa text,proveedor text,numero_factura text,nif text,
+     fecha text,vencimiento text,tipo text,total numeric,pagado int DEFAULT 0,pago_automatico int,
+     fecha_pago text,pago_origen text,dup_estado text,dup_de int,factura_mensual_id int,file_hash text,
+     drive_url text,revisar text,iva_aviso text,iva_estado text,lineas_aviso text,lineas_estado text);
+    INSERT INTO facturas_locales VALUES ('Lloret','SLU'),('Blanes','Otro');
+    INSERT INTO banco_cuentas(nombre,empresa,banco,ultimos4) VALUES ('Principal','SLU','CaixaBank','2210');
+    INSERT INTO banco_importaciones(id,cuenta_id,mes,archivo,contenido,hash,mapa)
+     VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',1,'2026-11','prueba','prueba','prueba','{}');
+    INSERT INTO facturas(empresa,proveedor,numero_factura,nif,fecha,tipo,total,drive_url) VALUES
+     ('SLU','Proveedor','FAC26600','A17101882','2026-11-25','factura',39,'https://example.test/1'),
+     ('Otro','Proveedor','FAC26600','A17101882','2026-11-25','factura',39,'https://example.test/2'),
+     ('SLU','Proveedor','FAC26601','A17101882','2026-11-25','factura',50,'https://example.test/3'),
+     ('SLU','Proveedor','FAC26601','A17101882','2026-11-25','factura',50,'https://example.test/4'),
+     ('SLU','Proveedor','FAC26602','A17101882','2026-11-25','factura',60,'https://example.test/5');
+    UPDATE facturas SET iva_estado='revisar' WHERE id=5;
+    INSERT INTO banco_movimientos(cuenta_id,importacion_id,fecha,concepto,importe,huella) VALUES
+     (1,'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','2026-11-30','RECIBO FAC26600',-3900,'exacta'),
+     (1,'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','2026-11-30','RECIBO FAC26601',-5000,'dudosa'),
+     (1,'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','2026-11-30','RECIBO FAC26602',-6000,'iva');`);
+  await db.raw(PAGOS_FASE1_SCHEMA);
+  const pool={query:db.raw,connect:async()=>({query:db.raw,release(){}})},rutas=new Map(),registrar=m=>(ruta,_auth,fn)=>rutas.set(m+ruta,fn);
+  registrarBancos({get:registrar('GET'),post:registrar('POST')},{pool,auth:()=>()=>{}});
+  async function call(m,r,datos){
+   const res={code:200,status(n){this.code=n;return this;},json(v){this.body=v;}};
+   await rutas.get(m+'/api/bancos'+r)({body:datos,query:datos,user:{rol:'direccion',username:'prueba'}},res);
+   assert.equal(res.code,200,JSON.stringify(res.body));return res.body;
+  }
+  const hoja={cuenta:1,mes:'2026-11'};
+  const plan=await call('GET','/conciliaciones-exactas',hoja);
+  assert.deepEqual(plan.data.map(p=>p.factura),[1]);
+  assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM banco_conciliaciones')).n,0);
+  assert.equal((await call('POST','/conciliaciones-exactas',{...hoja,huella:plan.huella})).total,1);
+  assert.equal((await db.get('SELECT pagado FROM facturas WHERE id=1')).pagado,1);
+  assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM banco_automaticos')).n,1);
+  await call('POST','/deshacer-automatico',{id:1});
+  assert.equal((await db.get('SELECT pagado FROM facturas WHERE id=1')).pagado,0);
+  assert.equal((await call('GET','/conciliaciones-exactas',hoja)).total,0);
  }finally{await db.fin();}
 });

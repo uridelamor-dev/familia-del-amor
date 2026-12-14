@@ -132,3 +132,13 @@ test('el histórico lee una referencia DDI de las líneas y deja el vínculo com
   assert.equal((await revisar()).albaranes.length,0);
  }finally{await db.fin();}
 });
+
+test('Avícola 10464667 muestra albaranes de las dos quincenas sin marcarlos ni vincularlos',()=>{
+ const f={...factura,nif:'A17101882',numero_factura:'10464667'};
+ const a=(id,fecha,extra={})=>entrega(id,'ENT-'+id,37.5,{nif:f.nif,total:39,fecha,...extra});
+ const propuestas=proponerAlbaranes(f,[a(5,'2026-11-25'),a(6,'2026-11-26'),a(7,'2026-12-10'),
+  a(8,'2026-12-11'),a(9,'2026-12-10',{local:'Otro'}),a(10,'2026-12-09'),a(11,'2026-12-08',{conciliado_con:'2'})],new Set(['10']));
+ assert.deepEqual(propuestas.albaranes.map(x=>x.id),[6,7]);
+ assert.deepEqual(propuestas.preseleccion,[]);
+ assert.equal(propuestas.estado,'parcial');
+});
