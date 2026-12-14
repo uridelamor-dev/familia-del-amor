@@ -3,7 +3,7 @@ import { compararLecturas, datosRevision } from './validacion-lectura.js';
 import { clasificarRevision } from './motivos-revision.js';
 import { esAvisoDescuadreTotal } from './avisos-vigentes.js';
 import { cuadraTotal } from './coherencia.js';
-import { nifValido, normNif } from './emisor.js';
+import { esNifPropio, nifValido, normNif } from './emisor.js';
 
 const campoAviso = aviso => aviso.campo || aviso.clave;
 const esDesacuerdo = aviso => /^Las dos lecturas no coinciden en |^Las lecturas no coinciden en el desglose de IVA[.]$/.test(aviso.texto || '');
@@ -20,6 +20,7 @@ function avisosNifVigentes(avisos, valor) {
   const nif = normNif(valor);
   let mostrado = false;
   return avisos.flatMap(a => {
+    if(nif && !esNifPropio(nif) && /^(?:El proveedor coincide con una de nuestras empresas|El emisor coincide con una empresa propia|El NIF leído pertenece a una empresa propia|Emisor y destinatario tienen el mismo NIF)/.test(a.texto||''))return [];
     if (campoAviso(a) !== 'nif_proveedor' || (a.texto !== nifAusente && !avisosFormatoNif.has(a.texto))) return [a];
     if (mostrado || nifValido(nif)) return [];
     mostrado = true;

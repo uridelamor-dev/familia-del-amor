@@ -7,7 +7,7 @@ import {leerCSV,normalizarExtracto,huellasYaImportadas,hash,propuestas,gruposRec
 import {estadoPropuestaNomina,destinoTitularGrupo} from '../rrhh/nominas-banco.js';
 import {instanteMadrid} from '../horarios/tiempo.js';
 import {CLASIFICACION_SCHEMA,categoriasMovimiento,conLocal,conPeriodo,criterioRegla,gastos,
- modelos,REPARTIR_NOMINAS,repartirPorCoste,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,tipoFijo,datosNomina} from './clasificacion.js';
+ modelos,REPARTIR_NOMINAS,repartirPorCoste,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,tipoFijo,datosNomina,planClasificacionConocida} from './clasificacion.js';
 import {canonizarLocal} from '../facturas/local-canonico.js';
 import {periodoPago} from '../facturas/pago-empresa.js';
 import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS banco_recordatorios(mes TEXT PRIMARY KEY,estado TEXT 
 CREATE TABLE IF NOT EXISTS banco_config(id INTEGER PRIMARY KEY CHECK(id=1),primer_mes TEXT NOT NULL);
 INSERT INTO banco_config(id,primer_mes) SELECT 1,to_char(date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')+CASE WHEN extract(day FROM now() AT TIME ZONE 'Europe/Madrid')=1 THEN interval '0 months' ELSE interval '1 month' END,'YYYY-MM') ON CONFLICT DO NOTHING;
 ${CLASIFICACION_SCHEMA}
+ALTER TABLE banco_reglas_concepto ADD COLUMN IF NOT EXISTS automatico BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE banco_reglas_concepto ADD COLUMN IF NOT EXISTS local TEXT;
+ALTER TABLE banco_reglas_concepto ADD COLUMN IF NOT EXISTS modelo TEXT;
 ${FACTURAS_PENDIENTES_SCHEMA}
 ${REGLAS_CONCILIACION_SCHEMA}
 ALTER TABLE banco_movimientos ADD COLUMN IF NOT EXISTS fecha_valor DATE;
@@ -63,7 +66,7 @@ const NO_DESCARTADA = movimiento => `NOT EXISTS(SELECT 1 FROM banco_propuestas_d
 const titularesValidos = empresa => `(f.empresa=${empresa} OR EXISTS(
  SELECT 1 FROM facturas_repercusiones r CROSS JOIN LATERAL jsonb_array_elements(r.reparto) p
  WHERE r.compra_id=f.id AND p->>'empresa'=${empresa} AND p->>'puntos'='10000'))`;
-const reglasConcepto = async db => (await db.query('SELECT id,patron,signo,categoria FROM banco_reglas_concepto ORDER BY length(patron) DESC,id')).rows;
+const reglasConcepto = async db => (await db.query('SELECT id,patron,signo,categoria,automatico,local,modelo FROM banco_reglas_concepto ORDER BY length(patron) DESC,id')).rows;
 const reglasEditadas = async db => (await db.query(`SELECT clave,nombre,criterio FROM banco_reglas_conciliacion
  WHERE criterio IS NOT NULL AND NOT pausada AND archivada_en IS NULL ORDER BY length(criterio->>'patron') DESC,clave`)).rows;
 const REFERENCIA = movimiento => `(
@@ -554,7 +557,60 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
     JSON.stringify([datosPreviosMovimiento(m),...(opuesto?[datosPreviosMovimiento(opuesto)]:[])])]);
   await auditar(c,'conciliacion_automatica',m.id,actorAutomatico.user.username,{regla,motivo,...detalle});
  }
+ async function clasificacionesConocidas(db,{cuenta=null,mes=null,importacion=null,soloRegla=null,guardar=false}) {
+  const {rows}=await db.query(`SELECT m.*,m.fecha::text AS fecha,bc.empresa
+    FROM banco_movimientos m JOIN banco_cuentas bc ON bc.id=m.cuenta_id
+    WHERE ($1::int IS NULL OR m.cuenta_id=$1) AND ($2::text IS NULL OR to_char(m.fecha,'YYYY-MM')=$2)
+      AND ($3::uuid IS NULL OR m.importacion_id=$3) AND NOT m.anulado AND NOT m.revisado
+      AND NOT m.sin_factura AND m.traspaso_con IS NULL AND ${noConciliado('m')}
+      AND bc.automatizacion_pausada IS NULL
+      AND NOT EXISTS (SELECT 1 FROM banco_automaticos a WHERE a.movimiento=m.id OR a.opuesto=m.id)
+      AND NOT EXISTS (SELECT 1 FROM banco_cierres_conciliacion k WHERE k.cuenta_id=m.cuenta_id AND k.mes=to_char(m.fecha,'YYYY-MM'))
+    ORDER BY m.id ${guardar?'FOR UPDATE OF m':''}`,[cuenta,mes,importacion]);
+  const comercios=await db.query('SELECT comercio,local FROM banco_comercios_tpv');
+  const nominas=await db.query('SELECT empresa,nombre,local FROM banco_nominas_local');
+  const reglas=await reglasConcepto(db);
+  const contexto={
+   comercios:new Map(comercios.rows.map(f=>[f.comercio,f.local])),
+   nominas:new Map(nominas.rows.map(f=>[JSON.stringify([f.empresa,f.nombre]),f.local])),
+   reglas
+  };
+  const data=[];
+  for(const m of rows){
+   const plan=planClasificacionConocida(m,contexto);
+   if(!plan||(soloRegla&&plan.clave!==soloRegla))continue;
+   if(guardar){
+    await db.query(`INSERT INTO banco_reglas_conciliacion(clave,nombre,solo_propuesta) VALUES($1,$2,true)
+      ON CONFLICT(clave) DO NOTHING`,[plan.clave,plan.categoria]);
+    const regla=(await db.query('SELECT pausada,archivada_en FROM banco_reglas_conciliacion WHERE clave=$1 FOR UPDATE',[plan.clave])).rows[0];
+    if(regla.pausada||regla.archivada_en)continue;
+    await db.query(`UPDATE banco_movimientos SET categoria=$2,revisado=true,clasificacion_local=$3,
+      clasificacion_periodo=$4,clasificacion_modelo=$5,clasificacion_fecha=$6,clasificacion_comercio=$7 WHERE id=$1`,
+    [m.id,plan.categoria,plan.local,plan.periodo,plan.modelo||null,plan.fecha||null,plan.comercio||null]);
+    await registrarAutomatico(db,m,plan.clave,'Clasificación de un movimiento identificado',plan);
+   }
+   data.push({id:m.id,fecha:m.fecha,concepto:m.concepto,importe:m.importe,categoria:plan.categoria,local:plan.local});
+  }
+  return {total:data.length,data};
+ }
+ for(const metodo of ['get','post'])app[metodo](ruta+'/clasificaciones-conocidas',permiso,wrap(async req=>{
+  const datos=metodo==='get'?req.query:req.body;
+  const cuenta=entero(datos?.cuenta),mes=datos?.mes;
+  if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
+  const conHuella=plan=>({...plan,huella:hash(JSON.stringify(plan.data))});
+  if(metodo==='get')return conHuella(await clasificacionesConocidas(pool,{cuenta,mes}));
+  return transaccion(pool,async c=>{
+   await c.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+   const plan=conHuella(await clasificacionesConocidas(c,{cuenta,mes}));
+   if(plan.huella!==datos.huella)throw error('Los movimientos han cambiado. Abre otra vez la vista previa.',409);
+   return clasificacionesConocidas(c,{cuenta,mes,guardar:true});
+  });
+ }));
  async function ejecutarAutomaticosDeImportacion(importacion){
+  await transaccion(pool,async c=>{
+   await c.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+   await clasificacionesConocidas(c,{importacion,guardar:true});
+  });
   if(!(await pool.query("SELECT 1 FROM banco_reglas_conciliacion WHERE estado='automatica' LIMIT 1")).rows.length)return;
   const {rows}=await pool.query(`SELECT m.id FROM banco_movimientos m WHERE m.importacion_id=$1
    AND NOT m.anulado AND NOT m.revisado ORDER BY m.id LIMIT 200`,[importacion]);
@@ -1130,9 +1186,12 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
    [m.empresa,trabajador,local,req.user.username]);
   const regla=criterioRegla(req.body.regla);
   if(regla){
-   if(regla.length<3||categoria==='Por revisar')throw error('Indica al menos tres caracteres y una categoría para la regla.');
-   await c.query(`INSERT INTO banco_reglas_concepto(patron,signo,categoria,autor) VALUES ($1,$2,$3,$4)
-    ON CONFLICT(patron,signo) DO UPDATE SET categoria=excluded.categoria,autor=excluded.autor,actualizado=NOW()`,[regla,Number(m.importe)<0?-1:1,categoria,req.user.username]);
+   if(regla.length<3||['Por revisar','Por clasificar','Pago a proveedor','Otros'].includes(categoria))throw error('Indica al menos tres caracteres y una categoría para la regla.');
+   const guardada=(await c.query(`INSERT INTO banco_reglas_concepto(patron,signo,categoria,autor,automatico,local,modelo)
+    VALUES ($1,$2,$3,$4,true,$5,$6) ON CONFLICT(patron,signo) DO UPDATE SET categoria=excluded.categoria,
+     autor=excluded.autor,automatico=true,local=excluded.local,modelo=excluded.modelo,actualizado=NOW() RETURNING id`,
+    [regla,Number(m.importe)<0?-1:1,categoria,req.user.username,local,modelo||null])).rows[0];
+   await clasificacionesConocidas(c,{soloRegla:'clasificacion:concepto:'+guardada.id,guardar:true});
   }
   await auditar(c,'clasificar',id,req.user.username,{categoria,local,periodo,modelo,nota,reparto});return {};
  })));

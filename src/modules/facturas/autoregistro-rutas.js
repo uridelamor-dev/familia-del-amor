@@ -25,6 +25,8 @@ async function leerIdentidadAuto(db){
  return contextoIdentidadAuto(fichas,nuestras,eventos,[...aliasConMaestro(fichas),...aliasFichas]);
 }
 
+import {cotejarNumeros} from './albaranes-vinculos.js';
+
 const origenDato = r => r.contraste?.primera || r.datos;
 const segundaLectura = r => r.contraste?.segunda || r.segunda;
 const cifSql = campo => `regexp_replace(upper(COALESCE(${campo},'')),'[^A-Z0-9]','','g')`;
@@ -122,8 +124,12 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   if(!cuenta)return pendiente('local','El local de entrega no tiene titular dado de alta');
   const albaranes=await db.all(`SELECT f.*,${reservadaFactura} AS reservada FROM facturas f WHERE f.local=? AND f.empresa=? AND f.tipo='albaran' AND ${cifSql('f.nif')}=?`,[plan.local,cuenta.empresa,nif]);
   const uniones=planAlbaranesAuto({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)),new Set(),{admitirFaltantes:true});
-  if(uniones?.accion==='revisar')return uniones;
-  if(uniones){
+  if(uniones?.accion==='revisar'){
+   const exactas=cotejarNumeros({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)));
+   if(!exactas.coincidencias.length)return uniones;
+   plan.albaranes={ids:exactas.coincidencias.map(a=>a.id),referenciaConDiferencia:true};
+   plan.motivo+=' · revisa la diferencia entre factura y entregas';
+  } else if(uniones){
    plan.albaranes=uniones;
    if(uniones.faltantes?.length)plan.motivo+=' · quedan '+uniones.faltantes.length+' albaranes por llegar';
   }

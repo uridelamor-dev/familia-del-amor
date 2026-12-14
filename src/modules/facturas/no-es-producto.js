@@ -78,7 +78,7 @@ const NO_ES_MERCANCIA = [
   { re: /^(factura|fra|abono) n?o? ?\d/, motivo: "referencia de un documento" },
   { re: /\bseguridad social\b/, motivo: "gestión laboral" },
   { re: /\b(contrato|contratos|nomina|nominas|finiquito|sepe)\b/, motivo: "gestión laboral" },
-  { re: /\b(desplazamiento|desplacament|portes|transporte incluido)\b/, motivo: "desplazamiento o portes" },
+  { re: /^(?:(?:gastos de )?portes|desplazamiento|desplacament|transporte incluido)\b/, motivo: "desplazamiento o portes" },
   { re: /\b(reparacion|reparacio|instalacion|instalacio|montaje|muntatge|manteniment|mantenimiento)\b/, motivo: "trabajo de mantenimiento" },
   { re: /\b(cuota|cuotas|alquiler|lloguer|renting|suscripcion|subscripcio)\b/, motivo: "cuota o alquiler" },
 ];

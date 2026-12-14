@@ -94,7 +94,7 @@ test('Rutas de avisos ejecutan SQL real y filtran empresa/local actuales',async 
   const marker=server.includes(`app.get('${path}'`)?`app.get('${path}'`:`app.get("${path}"`;
   const a=server.indexOf(marker),b=server.indexOf('\n});',a)+4;
   assert.ok(a>=0);
-  runInNewContext(server.slice(a,b),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>()=>{},filtroRevision,localesScope:r=>r.query.locales?.split(',')||[],dbAll:db.all,dbGet:db.get,dbRun:db.run,reabrirHistoricoModificado,gruposDuplicados:filas=>filas,console});
+  runInNewContext(server.slice(a,b),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>()=>{},filtroRevision,localesScope:r=>r.query.locales?.split(',')||[],dbAll:db.all,dbGet:db.get,dbRun:db.run,reabrirHistoricoModificado,gruposDuplicados:filas=>filas,claveProveedor,console});
   await handler({query,user:{rol:'contabilidad'}},{json:j=>out=j,status:()=>({json:j=>{throw Error(JSON.stringify(j));}})},e=>{throw e;});return out;
  };
  const r=await invoke('/api/facturas/repaso-unico/resultados',{empresa:'A',locales:'Lloret'});

@@ -1,6 +1,6 @@
 import {nifTitularAuto} from './autoregistro-identidad.js';
 import { claveProveedor } from './categorias.js';
-import { esNifPropio, nifValido, normNif } from './emisor.js';
+import { esNifPropio, nifValido, nifConFormatoProveedor, normNif } from './emisor.js';
 
 export const ALIAS_COMERCIALES = [
  ['Vila Foods', 'CARNS VILA S.L.', 'B17391384'],
@@ -34,11 +34,11 @@ export const CORRECCIONES_MAESTRO = Object.freeze([
 ].map(([id,proveedor,nif,nombres])=>({id,proveedor,nif,nombres})));
 
 export function nifFichaProveedor({ficha,alias,historicos=[]}={}) {
- const seguro=n=>nifValido(n)&&!esNifPropio(n);
+ const seguro=n=>nifConFormatoProveedor(n)&&!esNifPropio(n);
  const principal=String(ficha || alias || '').trim();
  if(principal)return {nif:seguro(principal)?normNif(principal):'',invalido:seguro(principal)?null:principal};
  const valores=[...new Set(historicos.filter(seguro).map(normNif))];
- return {nif:valores.length===1?valores[0]:'',invalido:historicos.find(n=>n&&!seguro(n))||null};
+ return {nif:valores.length===1?valores[0]:'',invalido:historicos.find(n=>n&&!seguro(n))||null,...(valores.length>1?{alternativas:valores}:{})};
 }
 
 export const ALIAS_FICHA_SQL = `SELECT claves.alias,COALESCE(NULLIF(datos->>'razon_social',''),clave) AS proveedor,datos->>'nif' AS nif

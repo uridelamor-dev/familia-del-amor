@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 
-test('Bancos arranca con movimientos y muestra los detalles al abrirlos',async t=>{
+test('Bancos abre con el estado de cuentas encima de los movimientos',async t=>{
  if(!process.env.TEST_HAPPY_DOM_MODULE)return t.skip('sin TEST_HAPPY_DOM_MODULE');
  const {Window}=await import(process.env.TEST_HAPPY_DOM_MODULE);
  const dom=new Window({url:'https://familiadelamor.org/panel/#bancos'});
@@ -24,9 +24,9 @@ test('Bancos arranca con movimientos y muestra los detalles al abrirlos',async t
   await runInNewContext(codigo+'\nBANCO.mes="2026-11";loadBancos()',ctx);
   const el=id=>dom.document.getElementById(id);
   assert.equal(el('banPendientesPanel').open,false);
-  assert.equal(el('banEstadoPanel').open,false);
-  assert.ok(el('banMovimientos').compareDocumentPosition(el('banEstadoPanel')) & dom.Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.equal(matrices,0);
+  assert.equal(el('banEstadoPanel').open,true);
+  assert.ok(el('banEstadoPanel').compareDocumentPosition(el('banMovimientos')) & dom.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(matrices>=1);
   assert.match(el('banMovimientos').textContent,/FACTOR ENERGÍA/);
   assert.match(el('banResumen').textContent,/Queda 1 movimiento por revisar/);
   assert.match(el('banCobertura').textContent,/Falta extracto/);

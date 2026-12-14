@@ -100,3 +100,53 @@ test('Compras abre el original en 5 s y registra sin navegación nativa', {timeo
   await new Promise(resolve=>server.close(resolve));
  }
 });
+
+
+test('Qué hago hoy enlaza la compra y el mes exactos y queda al día al refrescar', {timeout:30000}, async t=>{
+ let chromium;
+ try {({chromium}=await import(process.env.GUIA_PLAYWRIGHT||'playwright'));}
+ catch(e){
+  if(e.code!=='ERR_MODULE_NOT_FOUND'||process.env.GUIA_PLAYWRIGHT)throw e;
+  return t.skip('Playwright no está instalado. Usa GUIA_PLAYWRIGHT para ejecutar la prueba.');
+ }
+ const app=express(),raiz=fileURLToPath(new URL('../public/',import.meta.url));
+ const html=readFileSync(raiz+'panel/index.html','utf8')
+  .replace('<head>','<head><base href="/panel/">')
+  .replace('<script src="/auth.js"></script>','<script>window.requireRole=async()=>null;window.fueraDeSesion=async()=>false</script>');
+ app.get('/prueba',(_req,res)=>res.type('html').send(html));app.use(express.static(raiz));
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+ let navegador;
+ try{
+  navegador=await chromium.launch({executablePath:process.env.GUIA_CHROME||undefined,headless:true});
+  const page=await navegador.newPage();
+  const origen='http://127.0.0.1:'+server.address().port;
+  const errores=[];
+  page.on('pageerror',e=>errores.push(e.message));
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origen?route.continue():route.abort());
+  await page.goto(origen+'/prueba');
+  const cargar=async(resuelto)=>page.evaluate(async resuelto=>{
+   USER={rol:'contabilidad',modulos:['facturas','bancos','productos']};
+   document.querySelector('#root').innerHTML='<main id="view"></main>';
+   window.apiRaw=async url=>{
+    if(url==='/api/facturas/revisar-hoy')return {total:resuelto?0:1};
+    if(url==='/api/bancos')return {empresas:['SLU'],cuentas:[{id:2,banco:'CaixaBank',ultimos4:'2210',empresa:'SLU'}]};
+    if(url.startsWith('/api/bancos/estado'))return {data:[{cuenta_id:2,mes:'2026-11',total:1,resueltos:resuelto?1:0,sin_extracto:0}]};
+    if(url.startsWith('/api/facturas/proveedores-duplicados'))return {grupos:[]};
+    if(url.startsWith('/api/facturas/diccionario'))return {totalPendientes:0};
+    throw Error(url);
+   };
+   window.api=async()=>({pendientes:0});
+   window.banMesesRecientes=()=>['2026-11','2026-12'];
+   await window.loadContabilidadHoy();
+  },resuelto);
+  await cargar(false);
+  assert.equal(await page.getByRole('link',{name:'Revisar 1 compra'}).getAttribute('href'),'#facturas/facturas?pendientes=1');
+  assert.equal(await page.getByRole('link',{name:'Revisar 1 movimiento del banco'}).getAttribute('href'),'#bancos/cuenta?cuenta=2&mes=2026-11&pendientes=1');
+  await cargar(true);
+  await page.getByText('Todo al día',{exact:true}).waitFor();
+  assert.deepEqual(errores,[]);
+ }finally{
+  await navegador?.close();
+  await new Promise(resolve=>server.close(resolve));
+ }
+});

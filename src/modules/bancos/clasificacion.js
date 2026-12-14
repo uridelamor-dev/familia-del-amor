@@ -120,6 +120,35 @@ export function sugerenciaMovimiento(m, reglas=[]) {
 export function criterioRegla(texto) {
  return normalizar(texto).slice(0,120);
 }
+export function planClasificacionConocida(m,{comercios,nominas,reglas=[]}) {
+ if(m.revisado||m.traspaso_con||m.sin_factura||m.clasificacion_nota?.trim())return null;
+ const tpv=referenciaTpv(m);
+ const localTpv=tpv&&comercios.get(tpv.comercio);
+ if(tpv?.fecha&&localTpv)return {clave:tpv.tipo+':'+tpv.comercio,categoria:tpv.categoria,
+  local:localTpv,periodo:tpv.fecha.slice(0,7),fecha:tpv.fecha,comercio:tpv.comercio};
+ if(tpv)return null;
+ const texto=normalizar(m.concepto),signo=Math.sign(Number(m.importe));
+ const coincidencias=reglas.filter(r=>r.signo===signo && r.automatico &&
+  (texto===r.patron||texto.startsWith(r.patron+' ')));
+ const regla=coincidencias[0];
+ if(coincidencias.some(r=>r.categoria!==regla.categoria||r.local!==regla.local||r.modelo!==regla.modelo))return null;
+ const nomina=signo<0?datosNomina(m):null;
+ if(nomina){
+  const local=nominas.get(JSON.stringify([m.empresa,nomina.nombre]));
+  if(local&&(!regla||regla.categoria===gastos[2]))return {clave:'clasificacion:nomina',categoria:gastos[2],local,periodo:nomina.periodo};
+ }
+ const aeat=signo<0&&/^(?:AEAT|AGENCIA TRIBUTARIA|MODELO)\b/.test(texto)&&sugerenciaMovimiento(m);
+ const fiscal=aeat?.categoria===gastos[5]&&aeat.modelo&&aeat.periodo?aeat:null;
+ const categoria=regla?.categoria||fiscal?.categoria;
+ if(!categoria||!categoriasMovimiento(m.importe).includes(categoria)||
+  ['Pago a proveedor','Por revisar','Por clasificar','Otros',traspaso].includes(categoria))return null;
+ const local=regla?.local||null;
+ const periodo=(categoria===gastos[5]?fiscal?.periodo:periodoClasificacion(categoria,m.fecha)||m.fecha.slice(0,7))||null;
+ const modelo=regla?.modelo||fiscal?.modelo||null;
+ if(conLocal.has(categoria)&&!local||conPeriodo.has(categoria)&&!periodo||
+  categoria===gastos[5]&&(!modelos.includes(modelo)||modelo===MODELO_PENDIENTE))return null;
+ return {clave:regla?'clasificacion:concepto:'+regla.id:'clasificacion:aeat',categoria,local,periodo,modelo};
+}
 export function sePuedeBuscarFactura(m, reglas=[]) {
  if(Number(m.importe)>=0 || m.sin_factura || m.traspaso_con) return false;
  if(m.revisado && !['Pago a proveedor','Por revisar'].includes(m.categoria))return false;

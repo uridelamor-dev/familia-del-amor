@@ -145,7 +145,7 @@ const NAV = [
     ["usuarios", "Usuarios", "cog", ["direccion"]],
   ] },
 ];
-const TITLES = { guias: "Guías", nominas: "Nóminas", bancos: "Bancos", conversaciones: "Conversaciones", tienda: "Tienda / Lotes", contratacion: "Contratación", fidelizacion: "Programa de puntos", pulso: "Pulso del equipo", preguntas: "Preguntas del mes", subirfactura: "Subir factura", dashboard: "Dashboard", reservas: "Reservas", comunicados: "Comunicados", mantenimiento: "Incidencias", inventarios: "Inventarios", clientes: "Clientes", reviews: "Reseñas", campanas: "Campañas", promos: "Promociones y puntos", rrhh: "Equipo", horarios: "Horarios", fichajes: "Fichajes", facturas: "Compras", proveedores: "Proveedores", productos: "Productos", analitica: "Analítica de ventas", sara: "Sara", agora: "Ágora (TPV)", whatsapp: "WhatsApp", usuarios: "Usuarios", web: "Web" };
+const TITLES = { "contabilidad-hoy": "Qué hago hoy", guias: "Guías", nominas: "Nóminas", bancos: "Bancos", conversaciones: "Conversaciones", tienda: "Tienda / Lotes", contratacion: "Contratación", fidelizacion: "Programa de puntos", pulso: "Pulso del equipo", preguntas: "Preguntas del mes", subirfactura: "Subir factura", dashboard: "Dashboard", reservas: "Reservas", comunicados: "Comunicados", mantenimiento: "Incidencias", inventarios: "Inventarios", clientes: "Clientes", reviews: "Reseñas", campanas: "Campañas", promos: "Promociones y puntos", rrhh: "Equipo", horarios: "Horarios", fichajes: "Fichajes", facturas: "Compras", proveedores: "Proveedores", productos: "Productos", analitica: "Analítica de ventas", sara: "Sara", agora: "Ágora (TPV)", whatsapp: "WhatsApp", usuarios: "Usuarios", web: "Web" };
 const VIEW_ROLES = { nominas: ["direccion", "rrhh", "contabilidad"], bancos: ["direccion", "contabilidad"], conversaciones: ["direccion", "marketing"], tienda: ["direccion", "marketing"], subirfactura: ["encargado"], dashboard: ["direccion", "encargado", "contabilidad"], reservas: ["direccion", "encargado"], comunicados: ["direccion", "encargado"], mantenimiento: ["direccion", "encargado"], inventarios: ["direccion", "encargado", "contabilidad"], clientes: ["direccion", "marketing"], fidelizacion: ["direccion", "marketing"], reviews: ["direccion", "encargado", "contabilidad", "marketing"], campanas: ["direccion", "marketing"], promos: ["direccion", "marketing"], rrhh: ["direccion", "rrhh", "encargado"], contratacion: ["direccion", "rrhh"], pulso: ["direccion", "rrhh"], preguntas: ["direccion", "rrhh"], horarios: ["direccion", "rrhh", "encargado"], fichajes: ["direccion", "rrhh", "encargado", "contabilidad"], facturas: ["direccion", "contabilidad"], proveedores: ["direccion", "contabilidad"], productos: ["direccion", "contabilidad"], analitica: ["direccion", "contabilidad"], sara: ["direccion", "marketing"], agora: ["direccion"], whatsapp: ["direccion", "encargado"], usuarios: ["direccion"], web: ["direccion", "marketing"] };
 // Módulos cuyos datos varían por local (espejo de CATALOGO_MODULOS.porLocal del backend).
 const MODULOS_POR_LOCAL = new Set(["subirfactura", "dashboard", "reservas", "mantenimiento", "inventarios", "facturas", "productos", "reviews", "analitica", "rrhh", "contratacion", "pulso", "horarios", "fichajes", "usuarios"]);
@@ -153,6 +153,7 @@ const MODULOS_POR_LOCAL = new Set(["subirfactura", "dashboard", "reservas", "man
 function modulosDeRolFE(rol) { return Object.keys(VIEW_ROLES).filter((v) => VIEW_ROLES[v].includes(rol) && !["proveedores", "fidelizacion"].includes(v)); }
 // ¿El usuario actual puede entrar a `view`? Respeta rol + allowlist efectiva (USER.modulos del token).
 function puedeVer(view) {
+  if(view==='contabilidad-hoy')return ['facturas','bancos','proveedores','productos'].some(puedeVer);
   if (view === "nominas") return Boolean(USER?.nominas);
   if (!VIEW_ROLES[view]) return true;
   if (!VIEW_ROLES[view].includes(USER.rol)) return false;
@@ -488,7 +489,7 @@ function shell(active, bodyHtml) {
         ${!abierto ? `<span class="gn">${items.length}${avisos ? " ·" : ""}</span>` : ""}
         ${!abierto && avisos ? `<span class="gdot"></span>` : ""}
       </button>
-      <div class="nitems">${botones}${grp.g==="Contabilidad"&&puedeVer("guias")?'<a class="navi" href="#guias/contabilidad/mi-rutina">Qué hago hoy</a>':''}</div></div>`;
+      <div class="nitems">${botones}${grp.g==="Contabilidad"&&puedeVer("contabilidad-hoy")?'<a class="navi" href="#contabilidad-hoy">Qué hago hoy</a>':''}</div></div>`;
   }).join("");
   // El selector conserva siempre el alcance autorizado del usuario.
   const fijado = localFijadoFE();
@@ -8810,9 +8811,7 @@ function renderFacturas(list, pend, stats, empresas) {
         <button type="button" class="btn sm" data-act="fac-reglas-aprendidas">Reglas aprendidas</button>
         <button type="button" class="btn sm" data-act="fac-metricas-registro">Actividad de registro automático</button></div>
       <div id="facRecepciones" aria-live="polite"></div>
-    </details>
-    <details class="cont-review-notice" id="facOtrasComprobaciones">
-      <summary class="btn">Otras comprobaciones</summary>
+      <div id="facOtrasComprobaciones">
       <div id="facRecepcionesFiltros"></div>
       <details class="fac-review-reasons">
         <summary>Avisos de compras ya registradas</summary>
@@ -8829,6 +8828,7 @@ function renderFacturas(list, pend, stats, empresas) {
       <div id="facLocalesRaros"></div>
       <div id="facSeguimientos"></div>
       <div id="facRecepcionesUniones"></div>
+      </div>
     </details>
     <div id="facRes">${facTablaHtml(list)}</div><div id="facEstadisticas">${vizGrid}</div>`;
 }
@@ -8902,10 +8902,31 @@ async function facDuplicados() {
 
   FAC_DUP_REVISION = new Map(j.data.map(f=>[String(f.id),par(f)]));
   caja.innerHTML = j.data.map(f=>`<div class="row fac-review-row"><div class="grow"><div class="t1">${esc(f.proveedor || 'Sin proveedor')} · ${esc(f.numero_factura || 'Sin número')}</div><div class="t2"><span class="pill warn">Posible duplicado</span> · ${esc(eur2(f.total))}</div><div class="t2">${esc((f.motivos || []).join(' · ') || 'Compara los dos documentos antes de decidir.')}</div></div><button class="btn sm" data-act="fac-dup-revisar" data-id="${f.id}">Revisar</button></div>`).join('');
-  if(historicos.length)caja.insertAdjacentHTML('beforeend',`<details class="fac-review-reasons"><summary>Posibles duplicados de compras ya registradas</summary>
-   ${historicos.map(f=>`<div class="row"><span class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura)} · una copia sin importe</span>
-   <button class="btn sm" data-act="fac-ficha" data-id="${Number(f.anterior)}">Ver #${Number(f.anterior)}</button>
-   <button class="btn sm" data-act="fac-ficha" data-id="${Number(f.id)}">Ver #${Number(f.id)}</button></div>`).join('')}</details>`);
+  if(historicos.length){
+   caja.insertAdjacentHTML('beforeend',`<details class="fac-review-reasons"><summary>Posibles duplicados de compras ya registradas</summary>
+   ${historicos.map((f,i)=>`<div class="row"><span class="grow">${esc(f.proveedor)} · ${esc(f.numero_factura)} / ${esc(f.numero_anterior)}</span>
+    <button class="btn sm" type="button" data-dup-historico="${i}">Comparar originales</button></div>`).join('')}</details>`);
+   caja.querySelectorAll('[data-dup-historico]').forEach(b=>b.onclick=()=>facCompararDuplicadosHistoricos(historicos[Number(b.dataset.dupHistorico)]));
+  }
+
+}
+function facCompararDuplicadosHistoricos(f) {
+ const ov=modal('Comparar originales',`<p>${esc(f.proveedor)} · Si son el mismo documento, se conserva la compra anterior.</p>
+  <div class="ficha">${[{id:f.anterior,numero:f.numero_anterior,total:f.total_anterior},{id:f.id,numero:f.numero_factura,total:f.total}].map(d=>`
+    <div><h3>${esc(d.numero)} · ${d.total==null?'Sin importe':esc(eur2(d.total))}</h3>
+    <div data-original-compra="${Number(d.id)}">Cargando original…</div></div>`).join('')}</div>
+  <p role="alert"></p><div class="toolbar"><button class="btn primary" data-dup-son="mismo">Son el mismo</button>
+  <button class="btn" data-dup-son="distintos">Son distintos</button></div>`);
+ ov.querySelector('.modal').classList.add('wide');
+ for(const puesto of ov.querySelectorAll('[data-original-compra]'))facPintarPapel(puesto,Number(puesto.dataset.originalCompra));
+ for(const b of ov.querySelectorAll('[data-dup-son]'))b.onclick=async()=>{
+  b.disabled=true;
+  try{
+   const r=await apiSend('POST','/api/facturas/duplicados/'+f.id+'/historico',
+     {anterior:Number(f.anterior),mismo:b.dataset.dupSon==='mismo'});
+   ov.remove();toast('Decisión guardada');facOfrecerDeshacer(r.deshacer);await facRefresh({mantenerRevision:true});
+  }catch(e){ov.querySelector('[role="alert"]').textContent=e.message;b.disabled=false;}
+ };
 }
 let FAC_DUP_REVISION = new Map();
 function facDupRevisar(id) {
@@ -9032,11 +9053,15 @@ function contAmbitoQS(){
 }
 
 async function loadProveedores() {
+  if(location.hash==='#proveedores/repetidos'){
+    Object.assign(PROVF,{q:'',categoria:'',subcategoria:'',actividad:''});
+    Object.assign(PROV_RANGE,{from:'',to:''});
+  }
   PROVDUP=null;
   PROV_SEL.clear();
   view.innerHTML = `<div class="ph"><div class="eyebrow">Contabilidad</div>${contabilidadTitulo("Proveedores","Proveedores")}<p class="mut">Aquí consultas los datos del proveedor y cómo se le paga. Empieza por los proveedores sin categoría.</p></div><div id="facCats">Cargando proveedores…</div><div id="facProvDup"></div>`;
   await facCargarCategorias();
-  facProvDuplicados();
+  await facProvDuplicados();
 }
 
 async function facCargarCategorias() {
@@ -9268,7 +9293,7 @@ function pintarProveedores() {
       for(const p of personas){
         const boton=document.createElement('button');
         boton.className='btn';
-        boton.textContent=p.nombre+' · '+(p.invalido?'NIF inválido '+p.invalido:'Sin NIF');
+        boton.textContent=p.nombre+' · '+(p.invalido?'NIF inválido '+p.invalido:p.alternativas?.length?'Confirma en el original '+p.alternativas.join(' o '):'Sin NIF');
         boton.onclick=()=>{ov.remove();proveedorDetalle(p.nombre);};
         filas.append(boton);
       }
@@ -9349,10 +9374,10 @@ function pintarProvDuplicados(){
     </div>` : "";
   if (!g.length) { caja.innerHTML = avisoNif ? `<details class="cont-review-notice"><summary class="btn">Avisos · NIF por revisar</summary>${avisoNif}</details>` : ""; return; }
 
-  pintarConservandoPliegues(caja, `<details class="card fold cont-review-notice" style="margin-bottom:16px">
-    <summary><h3>Avisos · Proveedores repetidos</h3><span class="foldr">
+  pintarConservandoPliegues(caja, `<details class="card fold cont-review-notice" id="provRepetidosDetalles" style="margin-bottom:16px">
+    <summary><h3>Proveedores repetidos</h3><span class="foldr">
       <span>${num(g.length)} ${g.length === 1 ? "caso" : "casos"}</span><span class="car">${ic("chev", 16)}</span></span></summary>
-    ${avisoNif}<p class="mut" style="margin:0 0 12px;line-height:1.55">El mismo proveedor metido con dos nombres. Cuando comparten
+    ${avisoNif}<div class="toolbar"><button class="btn" type="button" data-previa-unir-proveedores>Vista previa de unir todos</button></div><p class="mut" style="margin:0 0 12px;line-height:1.55">El mismo proveedor metido con dos nombres. Cuando comparten
       NIF <b>no es que se parezcan: son la misma empresa</b>. Al unirlos, todas las facturas pasan al nombre que elijas
       y las próximas entran ya correctas — es lo mismo que corregir el nombre a mano, pero de una vez.</p>
     <div class="rows">${g.map((x, i) => `<div class="row" data-provdup-fila="${i}">
@@ -9362,12 +9387,32 @@ function pintarProvDuplicados(){
             · ${esc(x.motivo)} · ${num(x.facturas)} facturas · ${esc(eur(x.gasto))}</div>
         </div>
         <button class="btn sm primary" data-act="fac-provdup" data-provdup="unir" data-i="${PROVDUP.grupos.indexOf(x)}">Unir en «${esc(nombreCorto(x.sugerido.proveedor))}»</button>
-        <button class="btn sm" data-act="fac-provdup" data-provdup="otro" data-i="${PROVDUP.grupos.indexOf(x)}">Al revés</button>
+        <button class="btn sm" data-act="fac-provdup" data-provdup="otro" data-i="${PROVDUP.grupos.indexOf(x)}">Revisar uno a uno</button>
       </div>`).join("")}</div>
   </details>`);
+  caja.querySelector('[data-previa-unir-proveedores]').onclick=()=>proveedoresVistaPreviaLote(g);
 }
 
 /** Unir de verdad: se reutiliza el renombrado, que ya reescribe todas las facturas y aprende. */
+async function proveedoresVistaPreviaLote(grupos) {
+ try{
+  const url='/api/facturas/proveedores-repetidos/';
+  const r=await apiSend('POST',url+'preview',{grupos:grupos.map(g=>({
+    nombres:[g.sugerido,...g.otros].map(f=>f.proveedor),destino:g.sugerido.proveedor}))});
+  const ov=modal('Vista previa de proveedores repetidos',`<p>Se reunirían ${r.total} fichas repetidas.</p>
+   <div class="rows">${r.grupos.map(g=>`<div class="row"><span class="grow">${esc(g.nombres.join(' · '))}<br>
+   ${g.conflicto?esc(g.conflicto):'Conservar '+esc(g.destino)+' · '+num(g.facturas)+' compras'}</span></div>`).join('')}</div>
+   <p role="alert"></p>${r.total?'<button class="btn primary" type="button">Unir las fichas comprobadas</button>':''}`);
+  const btn=ov.querySelector('.primary');
+  if(btn)btn.onclick=async()=>{
+   btn.disabled=true;
+   try{
+    const j=await apiSend('POST',url+'confirmar',{grupos:r.grupos.filter(g=>!g.conflicto)});
+    ov.remove();toast(j.total+' fichas reunidas');await facCargarCategorias();await facProvDuplicados();
+   }catch(e){ov.querySelector('[role="alert"]').textContent=e.message;btn.disabled=false;}
+  };
+ }catch(e){toast(e.message);}
+}
 async function facProvUnir(grupo, destino) {
  return proveedoresUnirSeleccion([grupo.sugerido,...grupo.otros].map(x=>x.proveedor));
 }
@@ -9473,7 +9518,9 @@ async function proveedorDetalle(nombre) {
 
 async function proveedorUnir(origen, ficha) {
  try {
-  const proveedores=(await apiRaw('/api/facturas/proveedores-unir')).proveedores||[];
+  const disponibles=(await apiRaw('/api/facturas/proveedores-unir')).proveedores||[];
+  const visibles=CURRENT==='proveedores'?new Set(proveedoresFiltrados().map(p=>p.proveedor)):null;
+  const proveedores=visibles?disponibles.filter(nombre=>visibles.has(nombre)):disponibles;
   const ov=modal('Unir proveedores',`<p>Selecciona la otra ficha. Después elegirás el nombre, el CIF y los demás datos que conservar.</p><div class="field"><label for="puDestino">Proveedor</label><select id="puDestino"><option value="">Elegir proveedor…</option>${proveedores.filter(n=>n!==origen).map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div><button class="btn primary" id="puRevisar">Revisar datos</button>`);
   ov.querySelector('#puRevisar').onclick=()=>{
    const destino=ov.querySelector('#puDestino').value;
@@ -9494,14 +9541,16 @@ async function facComoSePaga(caja,proveedor){
  try {
   const j=await apiRaw('/api/facturas/proveedor-pago-local?proveedor='+encodeURIComponent(proveedor));
   const opciones=(datos,valor)=>Object.entries(datos).map(([v,t])=>`<option value="${esc(v)}" ${v===valor?'selected':''}>${esc(t)}</option>`).join('');
-  caja.innerHTML=`<h3>Cómo se paga</h3><p class="mut">Elige la forma y el plazo para cada titular y local.</p>
+  const formas=[...new Set(j.filas.map(f=>describirPagoLocal(f.datos)))];
+  const general=formas.length===1?formas[0]:'Hay condiciones distintas según el titular o el local';
+  caja.innerHTML=`<h3>Cómo se paga</h3><p>${esc(general)}</p><details><summary>Ver condiciones por titular o local</summary>
    <div class="ban-scroll" role="region" aria-label="Formas y plazos de pago"><table><thead><tr><th>Titular y local</th><th>Forma</th><th>Plazo</th><th>Origen</th><th></th></tr></thead><tbody>
    ${j.filas.map(({empresa,local,datos},i)=>{const nombre=local==='*'?'Resto de locales de este titular':local;return `<tr><th scope="row">${esc(nombre)}<small class="mut ban-secundario">${esc(empresa)}</small><small class="ban-secundario">
       ${esc(describirPagoLocal(datos))}</small></th>
     <td><select aria-label="Forma de pago en ${esc(nombre)}" ${datos.forma==='sin_determinar'?'class="pago-local-pendiente"':''} data-forma="${i}" ${j.editable?'':'disabled'}>${opciones(formasPagoLocal,datos.forma)}</select></td>
     <td><select aria-label="Plazo de pago en ${esc(nombre)}" data-plazo="${i}" ${j.editable?'':'disabled'}>${opciones(plazosPagoLocal,datos.plazo)}</select>
     <input type="number" aria-label="Día o número de días en ${esc(local)}" data-numero="${i}" value="${esc(datos.numero??'')}" ${j.editable?'':'disabled'}></td>
-    <td>${esc(datos.origen)}</td><td>${j.editable?`<button class="btn sm" data-guardar-pago-local="${i}" type="button">Guardar</button>`:''}</td></tr>`;}).join('')}</tbody></table></div>
+    <td>${esc(datos.origen)}</td><td>${j.editable?`<button class="btn sm" data-guardar-pago-local="${i}" type="button">Guardar</button>`:''}</td></tr>`;}).join('')}</tbody></table></div></details>
    <p role="status" data-pago-local-estado></p>
    <details><summary>Historial de cambios</summary>${j.historial.map(h=>`<p>${esc(fechaCorta(String(h.fecha).slice(0,10)))} · ${esc(h.local)} · ${esc(h.autor)}<br>${esc(describirPagoLocal(h.anterior))} → ${esc(describirPagoLocal(h.nuevo))}</p>`).join('')||'<p class="mut">Todavía no hay cambios guardados desde esta ficha.</p>'}</details>`;
   for(const plazo of caja.querySelectorAll('[data-plazo]')){
@@ -10170,7 +10219,10 @@ function bandasDeMes(list, fila, columnas, minimo = 30, fechaDe = f=>f.fecha) {
 }
 
 function facCalidadHtml(list) {
-  return list.filter(f => f.calidad?.length).map(f => `<div class="row fac-review-row"><div class="grow"><div class="t1">${esc(f.proveedor || "Sin proveedor")} · ${esc(f.numero_factura || "Sin número")}</div><div class="t2"><span class="pill warn">Comprobar datos</span> · Ya contabilizado</div><div class="t2">${esc(f.calidad.join(" · "))}</div></div><button class="btn sm" data-act="fac-ficha" data-id="${f.id}">Revisar</button></div>`).join('');
+  return list.flatMap(f=>{
+    const aviso=f.calidad?.find(t=>!['Lectura pendiente de revisión','Mismo proveedor y número en esta lista'].includes(t));
+    return aviso?[ `<div class="row fac-review-row"><div class="grow"><div class="t1">${esc(f.proveedor||'Sin proveedor')} · ${esc(f.numero_factura||'Sin número')}</div><div class="t2">${esc(aviso)}</div></div><button class="btn sm" data-act="fac-ficha" data-id="${Number(f.id)}">Revisar</button></div>` ]:[];
+  }).join('');
 }
 // Estructura común; se mueven los nodos existentes para conservar eventos y valores.
 function facEstructurarRevision(ov, accion) {
@@ -10253,11 +10305,12 @@ function facEstructurarRevision(ov, accion) {
 }
 function facPrepararModalRevision(ov, motivo, accion, id, datos={}, avisos=[]) {
   ov.querySelector('.modal').classList.add('fac-review-modal');
-  ov.querySelector('.modal-h b').textContent='Revisar documento';
-  ov.querySelector('.modal').setAttribute('aria-label','Revisar documento');
+  const titulo=accion==='fac-ficha'?'Compra registrada':'Revisar documento';
+  ov.querySelector('.modal-h b').textContent=titulo;
+  ov.querySelector('.modal').setAttribute('aria-label',titulo);
   const body=ov.querySelector('.modal-b');
   const motivos=[...new Set([...(Array.isArray(motivo)?motivo:[motivo]),...avisos.map(a=>a.texto)].map(t=>String(t||'').trim()).filter(Boolean))];
-  body.insertAdjacentHTML('afterbegin',`<div class="fac-review-heading"><b>${esc(datos.proveedor||datos.nombre||'Documento de compra')}</b><p>${accion==='calidad'?'Comprueba la lectura contra todas las páginas del original. Guarda el resultado del control o abre la ficha para corregir.':accion==='fac-recepcion-revision'?'Compara los datos con el original y confirma para registrar el documento.':accion==='fac-dup-revisar'?'Comprueba los documentos antes de elegir cuál conservar.':'Corrige los campos señalados y guarda los cambios. La revisión completa se confirma por separado.'}</p>${accion==='fac-recepcion-revision'&&motivos.length?`<ul>${motivos.slice(0,3).map(t=>`<li>${esc(t)}</li>`).join('')}</ul>${motivos.length>3?`<details><summary>Ver más comprobaciones</summary><ul>${motivos.slice(3).map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`: ''}`:motivos.length?`<details class="fac-review-reasons" open><summary>${motivos.length===1?'Qué hay que comprobar':motivos.length+' avisos que comprobar'}</summary><ul>${motivos.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}</div>`);
+  body.insertAdjacentHTML('afterbegin',`<div class="fac-review-heading"><b>${esc(datos.proveedor||datos.nombre||'Documento de compra')}</b><p>${accion==='calidad'?'Comprueba la lectura contra todas las páginas del original. Guarda el resultado del control o abre la ficha para corregir.':accion==='fac-recepcion-revision'?'Compara los datos con el original y confirma para registrar el documento.':accion==='fac-dup-revisar'?'Comprueba los documentos antes de elegir cuál conservar.':'Corrige los campos señalados y guarda los cambios. Comprueba los datos antes de guardar.'}</p>${accion==='fac-recepcion-revision'&&motivos.length?`<ul>${motivos.slice(0,3).map(t=>`<li>${esc(t)}</li>`).join('')}</ul>${motivos.length>3?`<details><summary>Ver más comprobaciones</summary><ul>${motivos.slice(3).map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`: ''}`:motivos.length?`<details class="fac-review-reasons" open><summary>${motivos.length===1?'Qué hay que comprobar':motivos.length+' avisos que comprobar'}</summary><ul>${motivos.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}</div>`);
   const selectores='[data-act="fac-ficha"], [data-act="fac-revisar"], [data-act="fac-recepcion-revision"], [data-act="fac-dup-revisar"]';
   const esRecepcion=accion==='fac-recepcion-revision';
   const cola=esRecepcion
@@ -11088,7 +11141,7 @@ function facFicha(id, documento = null) {
       <div style="flex:1"></div>
       <button class="btn" data-close>Cerrar</button>
       <button class="btn" id="ficPago" ${f.pago_origen==='banco'?'disabled title="Pago conciliado en Bancos"':''}>${f.pagado ? "Marcar pendiente" : "Registrar pago"}</button>
-      <button class="btn primary" id="ficSave">Guardar</button>
+      <button class="btn primary" id="ficEditar">Editar</button><button class="btn primary" id="ficSave" hidden>Guardar</button>
     </div>`);
   ov.querySelector(".modal").classList.add("wide");
 
@@ -11118,6 +11171,15 @@ function facFicha(id, documento = null) {
   auditBtn.onclick=()=>{ov.remove();facConfirmarAuditoria(id);};
 
   facPrepararModalRevision(ov,[...(f.calidad || []),...revisar.filter(t=>!/mal leído/.test(t))],'fac-ficha',id,f);
+  const editar=ov.querySelector('#ficEditar');
+  const zonaEdicion=[...ov.querySelectorAll('[data-fic-paso], #ficGuardarEstado')];
+  zonaEdicion.forEach(el=>el.hidden=true);
+  editar.onclick=()=>{
+    editar.hidden=true;
+    zonaEdicion.forEach(el=>el.hidden=false);
+    ov.querySelector('#ficSave').hidden=false;
+    ov.querySelector('[data-fic="proveedor"]').focus();
+  };
   facSelectorProveedor(ov,'[data-fic="proveedor"]',{soloReferencia:true});
   facMarcarVacios(ov,'[data-fic="proveedor"], [data-fic="nif"], [data-fic="fecha"], [data-fic="local"]');
   const editorIva=facEditorIva(ov,f,actualizarPasos);
@@ -11207,173 +11269,7 @@ function facFicha(id, documento = null) {
     actualizarAvisosDeLineas().catch(()=>toast('La corrección se guardó. Vuelve a abrir la factura para comprobar los avisos.'));
   }
 
-  // El detalle se consulta al abrirlo.
-  const det = ov.querySelector("#ficLineas");
-  const cargarLineas = async () => {
-    if (!det.open || det.dataset.cargado) return;
-    det.dataset.cargado = "1";
-    const cuerpo = ov.querySelector("#ficLinCuerpo");
-    try {
-      const j = await apiRaw(`/api/facturas/${encodeURIComponent(id)}/lineas`);
-      const ls = j.lineas || [];
-      ov.querySelector("#ficNLin").textContent = ls.length ? `${num(ls.length)} línea${ls.length === 1 ? "" : "s"}` : facResumenDocumental(j.factura) ? "Resumen sin productos" : "sin detalle";
-      // QUÉ DESCUADRE ES. La etiqueta decía «descuadre» y ahí se acababa: no se veía cuánto
-      // suman las líneas, cuánto dice la factura ni de cuánto va la cosa. Sin eso no se puede
-      // perseguir, y una factura marcada que no se puede revisar acaba ignorándose.
-      const dif = j.diferencia, referencia = j.referencia || "base imponible";
-      const modoIva = `<p class="mut"><label><input type="checkbox" data-lineas-iva ${j.iva_incluido ? "checked" : ""}> Los precios e importes de las líneas incluyen IVA</label><br>Márcalo solo si consta en el original. Se conservan los importes; no se convierten ni se deduce el IVA por la diferencia.</p>`;
-      const cuadre = j.factura.sin_valorar ? '<p class="mut">Albarán sin valorar. Los precios de referencia son orientativos y no cuentan como gasto facturado.</p>' : dif == null ? ""
-        : Math.abs(dif) <= 0.02
-          ? `<p class="fic-suma" id="ficCuadre"><span class="ok">✓ El detalle y sus cargos suman la ${esc(referencia)} (${esc(eur2(j.suma))})</span></p>`
-          : `<p class="fic-nota" id="ficCuadre" style="margin:0 0 10px"><b>No cuadra por ${esc(eur2(Math.abs(dif)))}.</b>
-             El detalle y sus cargos suman <b>${esc(eur2(j.suma))}</b> y la ${esc(referencia)} dice <b>${esc(eur2(j.base))}</b>.
-             ${dif > 0 ? "Sobra detalle: puede haber una línea repetida o leída de más."
-                       : "Falta detalle: puede haber una línea que no se leyó, o un descuento que no se aplicó."}
-             Corrige el detalle o utiliza <b>Añadir una línea del original</b> si falta un producto.</p>`;
-      // SE PUEDE CORREGIR AQUÍ MISMO. Un descuadre casi siempre es un número mal leído —12,49
-      // donde ponía 121,49—, y hasta ahora la única salida era volver a leer la factura entera
-      // con el modelo. En el cotejo se conservan cantidad, precio e importe tal como
-      // figuran en el original, sin recalcular silenciosamente los demás campos.
-      cuerpo.innerHTML = ls.length || j.cargos_base?.length
-        ? modoIva + cuadre + `<div class="tw"><table class="tbl"><thead><tr><th>Producto</th><th class="r">Cantidad</th><th class="r">Precio</th><th class="r">Importe</th><th></th></tr></thead>
-           <tbody>${ls.map((l) => `<tr class="${l.dudosa ? "dudosa" : ""}" data-lin="${l.linea_id}">
-             <td><input class="lincel" data-campo="descripcion" data-id="${l.linea_id}" aria-label="Nombre del producto" value="${esc(l.descripcion||'')}" maxlength="300" style="min-width:140px;width:100%;text-align:left">${l.dudosa ? ' <span class="pill warn" style="font-size:9.5px" title="No se leyó del todo: sus cantidades pueden no ser exactas">dudosa</span>' : ""}</td>
-             <td class="r"><input class="lincel" data-campo="cantidad" aria-label="Cantidad de ${esc(l.descripcion||'producto')}" data-id="${l.linea_id}" value="${esc(l.cantidad != null ? String(l.cantidad).replace(".", ",") : "")}" inputmode="decimal"><input class="lincel" aria-label="Unidad de ${esc(l.descripcion||'producto')}" data-campo="unidad" data-id="${l.linea_id}" value="${esc(l.unidad||'')}" placeholder="kg, U, L…" maxlength="20" style="max-width:75px;margin-top:4px"></td>
-             <td class="r"><input class="lincel" data-campo="precio_unitario" data-id="${l.linea_id}" value="${esc(l.precio_unitario != null ? String(l.precio_unitario).replace(".", ",") : "")}" inputmode="decimal">${precioReferenciaHtml(l)}</td>
-             <td class="r"><input class="lincel" data-campo="importe" data-id="${l.linea_id}" value="${esc(l.importe != null ? String(l.importe).replace(".", ",") : "")}" inputmode="decimal"></td>
-             ${/* Los SUBTOTALES se cuelan como si fueran un producto: «Cooperativa 128 €» que
-                   en realidad es la suma de las de arriba. Contada como producto infla el
-                   gasto, ensucia «Qué compramos» y descuadra la factura. Se borra. */""}
-             <td class="r"><button class="linkbtn mut" data-linborrar="${l.linea_id}" title="Esta línea no es un producto (un subtotal, un porte…): se borra" style="padding:0 4px">✕</button></td></tr>`).join("")}</tbody></table></div>
-           <p class="mut" style="margin:8px 0 0;font-size:12px">Copia los datos del original y sal del recuadro: se guardan solos. Cantidad, precio e importe se conservan por separado; cambiar uno no recalcula los otros. Usa cantidades negativas en las devoluciones. La ✕ elimina una línea leída por error.</p>`
-        : facResumenDocumentalHtml(j.factura) || `<p class="mut" style="margin:0">De esta factura no se ha leído el detalle por líneas.</p>`;
-
-      // Los cargos integrados en la base son gastos del documento, nunca productos.
-      const cargosGuardados=j.cargos_base||[];
-      let cargosEditados=cargosGuardados.map(c=>({...c}));
-      cuerpo.insertAdjacentHTML('beforeend',`<details class="fic-nota" data-cargos ${cargosGuardados.length?'open':''}><summary>Cargos incluidos en la base · ${cargosGuardados.length}</summary><p class="mut">Portes o S.L. que figuran en el original y ya forman parte de la base. No cambian el total ni se añaden a Productos. No repitas cargos ya registrados como productos. Introduce siempre el importe sin IVA.</p><div data-cargos-lista></div><button type="button" class="btn sm" data-cargo-add>Añadir cargo</button><p><label><input type="checkbox" data-cargos-confirmar> He comprobado estos cargos y su IVA en el original.</label></p><p role="alert" data-cargos-error></p><button type="button" class="btn" data-cargos-save>Guardar cargos</button></details>`);
-      const seccionCargos=cuerpo.querySelector('[data-cargos]');
-      const leerCargos=()=>{cargosEditados=[...seccionCargos.querySelectorAll('[data-cargo-row]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-cargo-campo]')].map(input=>[input.dataset.cargoCampo,input.value])));};
-      const pintarCargos=()=>{
-        seccionCargos.querySelector('[data-cargos-lista]').innerHTML=cargosEditados.map((c,i)=>`<div data-cargo-row class="form-grid"><div class="field"><label>Concepto del cargo<input data-cargo-campo="descripcion" value="${esc(c.descripcion||'')}" maxlength="200"></label></div><div class="field"><label>Importe neto (€)<input data-cargo-campo="importe" inputmode="decimal" value="${esc(String(c.importe??'').replace('.',','))}"></label></div><div class="field"><label>IVA (%) del cargo<input data-cargo-campo="porcentaje_iva" inputmode="decimal" value="${esc(String(c.porcentaje_iva??'').replace('.',','))}"></label></div><button type="button" class="btn sm" data-cargo-quitar="${i}">Quitar cargo</button></div>`).join('');
-        seccionCargos.querySelectorAll('[data-cargo-quitar]').forEach(b=>b.onclick=()=>{leerCargos();cargosEditados.splice(Number(b.dataset.cargoQuitar),1);pintarCargos();});
-      };
-      pintarCargos();
-      seccionCargos.querySelector('[data-cargo-add]').onclick=()=>{leerCargos();cargosEditados.push({descripcion:'',importe:'',porcentaje_iva:''});pintarCargos();};
-      seccionCargos.querySelector('[data-cargos-save]').onclick=async()=>{
-        const error=seccionCargos.querySelector('[data-cargos-error]');error.textContent='';
-        if(!seccionCargos.querySelector('[data-cargos-confirmar]').checked){error.textContent='Comprueba y confirma los cargos en el original.';return;}
-        leerCargos();
-        const controles=[...cuerpo.querySelectorAll('input,button'),ov.querySelector('#ficSave')].filter(Boolean),estados=controles.map(el=>el.disabled);
-        controles.forEach(el=>el.disabled=true);
-        try{await apiSend('PATCH',`/api/facturas/${encodeURIComponent(id)}`,{cargos_base:cargosEditados,cargos_base_antes:cargosGuardados});delete det.dataset.cargado;await cargarLineas();refrescarAvisosDeLineas();toast('Cargos guardados. El total de la factura se conserva.');}
-        catch(e){error.textContent=e.message;}
-        finally{controles.forEach((el,i)=>el.disabled=estados[i]);}
-      };
-
-      cuerpo.querySelector('[data-lineas-iva]')?.addEventListener('change', async e => {
-        const control=e.currentTarget, valor=control.checked;
-        control.disabled=true;
-        try {
-          await apiSend('PATCH', `/api/facturas/${encodeURIComponent(id)}`, {lineas_iva_incluido:valor,confirmar_iva_lineas:true});
-          f.lineas_iva_incluido=valor;
-          delete det.dataset.cargado;await cargarLineas();
-          refrescarAvisosDeLineas();toast('Criterio de IVA guardado. Comprueba el detalle antes de confirmar la revisión.');
-        } catch(err) {control.checked=!valor;toast('No se pudo guardar: '+err.message);}
-        finally {control.disabled=false;}
-      });
-
-      cuerpo.insertAdjacentHTML('beforeend', `<details class="fic-nota" style="margin-top:12px"><summary>Añadir una línea del original</summary>
-        <p class="mut">${j.iva_incluido ? "Introduce los importes con IVA tal como aparecen en el original." : "Introduce el coste neto, sin IVA y después del descuento."} No añadas subtotales.</p>
-        <div class="field"><label for="ficNueva-descripcion">Producto</label><input id="ficNueva-descripcion" style="width:100%" data-nueva="descripcion" maxlength="300" aria-label="Producto de la nueva línea"></div>
-        <div class="promo-pair"><div class="field"><label for="ficNueva-cantidad">Cantidad</label><input id="ficNueva-cantidad" style="width:100%" data-nueva="cantidad" inputmode="decimal" aria-label="Cantidad de la nueva línea"></div>
-        <div class="field"><label for="ficNueva-unidad">Unidad</label><input id="ficNueva-unidad" style="width:100%" data-nueva="unidad" maxlength="20" placeholder="U, kg, caja…" aria-label="Unidad de la nueva línea"></div></div>
-        <div class="promo-pair"><div class="field"><label for="ficNueva-precio_unitario">${j.iva_incluido ? "Precio con IVA" : "Precio neto"}</label><input id="ficNueva-precio_unitario" style="width:100%" data-nueva="precio_unitario" inputmode="decimal" aria-label="Precio neto de la nueva línea"></div>
-        <div class="field"><label for="ficNueva-importe">${j.iva_incluido ? "Importe con IVA" : "Importe neto"} (opcional)</label><input id="ficNueva-importe" style="width:100%" data-nueva="importe" inputmode="decimal" placeholder="Se calcula si lo dejas vacío" aria-label="Importe neto de la nueva línea"></div></div>
-        <p data-nueva-error role="alert" class="mal"></p><button type="button" class="btn primary" data-anadir-linea>Añadir línea</button>
-        </details>`);
-      if((f.tipo==='albaran' || !ls.length || revisarLineas) && f.drive_url && !['3147','3025'].includes(String(id))) {
-        facProponerDetalle(cuerpo,'/api/facturas/'+encodeURIComponent(id)+'/detalle/propuesta',(linea,estado)=>{
-          const campos=[...cuerpo.querySelectorAll('[data-nueva]')];
-          if(campos.some(el=>el.value.trim())){estado.textContent='Guarda o vacía la línea que estás preparando.';return;}
-          for(const el of campos)el.value=(el.dataset.nueva==='importe' ? linea.importe_neto ?? linea.importe : linea[el.dataset.nueva])??'';
-          campos[0].closest('details').open=true;
-          campos[0].focus();
-        });
-      }
-      cuerpo.querySelector('[data-anadir-linea]').onclick=async e=>{
-        const boton=e.currentTarget;if(boton.disabled)return;
-        const body={lineas_actuales:[...cuerpo.querySelectorAll('tr[data-lin]')].map(tr=>Number(tr.dataset.lin))};
-        cuerpo.querySelectorAll('[data-nueva]').forEach(el=>{body[el.dataset.nueva]=el.value;});
-        const error=cuerpo.querySelector('[data-nueva-error]');error.textContent='';
-        const controles=[...cuerpo.querySelectorAll('input,button'),ov.querySelector('#ficSave')].filter(Boolean);
-        const estados=controles.map(el=>el.disabled);controles.forEach(el=>el.disabled=true);boton.textContent='Guardando…';
-        try {
-          await apiSend('POST',`/api/facturas/${encodeURIComponent(id)}/lineas`,body);
-          delete det.dataset.cargado;await cargarLineas();refrescarAvisosDeLineas();toast('Línea añadida y guardada');
-        } catch(err) {
-          error.textContent=err.message==='noauth'?'La sesión ha caducado. Vuelve a entrar antes de guardar.':err.message;
-        } finally {controles.forEach((el,i)=>el.disabled=estados[i]);boton.textContent='Añadir línea';}
-      };
-
-      // El cuadre se repinta desde la respuesta del servidor, que es quien lo calcula.
-      const pintarCuadre = (r) => {
-        const caja = ov.querySelector("#ficCuadre");
-        if (!caja) return;
-        caja.innerHTML = r.diferencia != null && Math.abs(r.diferencia) <= 0.02
-          ? `<span class="ok">✓ Ahora sí cuadra: detalle y cargos suman ${esc(eur2(r.suma))}</span>`
-          : `<span class="mal">Siguen sin cuadrar: suman ${esc(eur2(r.suma))} y la ${esc(r.referencia || "base imponible")} dice ${esc(eur2(r.base))} (${esc(eur2(Math.abs(r.diferencia)))} de diferencia).</span>`;
-      };
-
-      cuerpo.querySelectorAll("[data-linborrar]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const fila = btn.closest("tr");
-          const nombre = fila.querySelector('[data-campo="descripcion"]')?.value || "esta línea";
-          if (!(await confirmModal(`¿Borrar «${nombre}»? Se borra del detalle leído porque no es un producto. El documento original no se toca.`, { ok: "Borrar", danger: true }))) return;
-          try {
-            const r = await apiSend("DELETE", "/api/facturas/lineas/" + btn.getAttribute("data-linborrar"));
-            fila.remove();
-            pintarCuadre(r);
-            refrescarAvisosDeLineas();toast("Línea borrada · comprueba el detalle restante");
-          } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
-        });
-      });
-
-      // Se guarda al salir del recuadro, no en cada tecla: escribiendo «121,49» pasarías por
-      // «1», «12», «121»… y se guardaría cuatro veces, tres de ellas mal.
-      cuerpo.querySelectorAll(".lincel").forEach((inp) => {
-        inp.dataset.antes = inp.value;
-        inp.addEventListener("change", async () => {
-          if (inp.value === inp.dataset.antes) return;
-          const campo = inp.getAttribute("data-campo");
-          const controles=[...cuerpo.querySelectorAll('input,button'),ov.querySelector('#ficSave')].filter(Boolean);
-          const estados=controles.map(el=>el.disabled);
-          controles.forEach(el=>el.disabled=true);
-          try {
-            const r = await apiSend("PATCH", "/api/facturas/lineas/" + inp.getAttribute("data-id"), { [campo]: inp.value, conservar_original: true });
-            inp.dataset.antes = inp.value;
-            // Mostrar los valores persistidos por el servidor sin derivar otros campos.
-            const fila = inp.closest("tr");
-            fila.querySelectorAll(".lincel").forEach((otro) => {
-              if (otro === inp) return;
-              const c = otro.getAttribute("data-campo");
-              const v = c === "cantidad" ? r.cantidad : c === "precio_unitario" ? r.precio_unitario : c === 'unidad' ? r.unidad : c==='descripcion'?r.descripcion:r.importe;
-              otro.value = v == null ? "" : ['unidad','descripcion'].includes(c)?String(v):String(v).replace(".", ",");
-              otro.dataset.antes = otro.value;
-            });
-            pintarCuadre(r);   // si con esto cuadra, la etiqueta de descuadre desaparece
-            fila.classList.toggle('dudosa',r.dudosa===true);
-            if(r.dudosa===false)fila.querySelector('.pill.warn')?.remove();
-            refrescarAvisosDeLineas();toast("Corrección guardada");
-          } catch (e) {
-            inp.value = inp.dataset.antes;   // si no se pudo guardar, no puede quedarse el número nuevo en pantalla
-            if (e.message !== "noauth") toast("Error: " + e.message);
-          } finally {controles.forEach((el,i)=>el.disabled=estados[i]);}
-        });
-      });
-    } catch { cuerpo.innerHTML = '<p class="mut" style="margin:0">No se pudo cargar el detalle.</p>'; }
-  };
-  det.addEventListener("toggle", cargarLineas);
+  facEditorLineas(ov,id,f,refrescarAvisosDeLineas);
 
   ov.querySelector("#ficBajar")?.addEventListener("click", async () => {
     try {
@@ -12887,7 +12783,7 @@ async function loadFacturas() {
     });
     facCargarRecepciones();
     facCargarMiniaturas(view);
-    facAvisoLocales(); facDuplicados(); // no se esperan: la tabla ya está
+    facAvisoLocales(); facDuplicados();
   } catch (e) { if (vigente() && e.message !== "noauth") view.innerHTML = errorCard(e.message); }
 }
 // `ir` = true cuando se llama desde OTRA pantalla (Productos): hay que cambiar de vista, no
@@ -12909,7 +12805,7 @@ function facTab(tab, ir = false) {
 let PREVP = {empresa:"",modo:"proximos"};
 function pintarPrevisionPagos(j) {
  const caja=document.getElementById("pagosRes");
- const todas=j.prevision||[];
+ const todas=(j.prevision||[]).map(f=>({...f,empresa:f.empresa_prevision||f.empresa}));
  const hoy=j.hoy||todayStr();
 
  const empresas=[...new Set(todas.map(f=>f.empresa).filter(Boolean))].sort();
@@ -13438,7 +13334,7 @@ async function loadPagos() {
 // Antes esta pestaña se abría con «los dos últimos meses» puesto por su cuenta, así que lo de
 // antes no existía y nadie sabía por qué.
 let CONC = { filtro: "parcial", antes: null };
-const CONC_FILTROS = [["historico","Ordenar facturas antiguas con sus albaranes"], ["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["directa", "Sin albarán · directas"], ["abono", "Abonos"], ["", "Todas"]];
+const CONC_FILTROS = [["historico","Ordenar facturas antiguas con sus albaranes"], ["diferencias","Diferencias"], ["parcial", "Por revisar"], ["conciliada-parcial", "Vinculación parcial"], ["cuadra", "Importes coincidentes"], ["sin-albaranes", "Sin coincidencias"], ["conciliada", "Ya conciliadas"], ["cerrada", "Cerradas"], ["directa", "Sin albarán · directas"], ["abono", "Abonos"], ["", "Todas"]];
 
 function concImporte(valor) {
   if (valor == null || String(valor).trim() === "") return null;
@@ -13564,10 +13460,13 @@ async function refrescarConciliacion() {
   j.propuestas = (j.propuestas || []).map(p => sinImportes(p) && p.estado === "conciliada" ? {...p, estado:"conciliada-parcial"} : sinImportes(p) && p.estado === "cuadra" ? {...p, estado:"parcial"} : p);
   const diferenciaIncompleta = j.propuestas.some(p => p.estado === "conciliada-parcial" && sinImportes(p));
   const conPropuesta = p => (p.candidatos?.length || (['cuadra','parcial'].includes(p.estado) && p.albaranes?.length));
+  const diferencia=p=>concImporte(p.diferencia??p.falta);
+  const conDiferencia=p=>diferencia(p)!=null && Math.abs(diferencia(p))>Math.max(2,Math.abs(Number(p.factura.base_imponible||0))*.01);
+  const coincide=(p,v)=>!v||v==='diferencias'&&conDiferencia(p)||p.estado===v;
   const lista = CONC.filtro === 'historico' ? j.propuestas.filter(conPropuesta)
-    : j.propuestas.filter(p=>!CONC.filtro || p.estado===CONC.filtro);
+    : j.propuestas.filter(p=>coincide(p,CONC.filtro));
   const pills = CONC_FILTROS.map(([v,t]) => {
-    const n = v ? j.propuestas.filter(p=>p.estado===v).length : j.propuestas.length;
+    const n = j.propuestas.filter(p=>coincide(p,v)).length;
     return `<button class="btn sm ${CONC.filtro === v ? "primary" : ""}" data-conc="filtro" data-v="${v}">${t}${v==='historico'?'':' · '+num(n)}</button>`;
   }).join("");
   const barra = `<div class="toolbar" style="margin-bottom:12px">${pills}</div>${CONC.filtro==='historico'
@@ -13647,8 +13546,8 @@ async function refrescarConciliacion() {
       ${f.abonos_vinculados?.length ? `<p class="dupmot">Abonos vinculados · ${f.abonos_vinculados.map(a=>
         `${esc(a.numero || "#"+a.id)} (${esc(eur2(a.total))})`).join(" · ")}</p>` : ""}
       ${avisos.length ? `<ul class="dupmot">${avisos.map(aviso => `<li>${esc(aviso)}</li>`).join("")}</ul>` : ""}
-      ${!yaConciliada && p.referencias?.length && p.diferencia
-        ? `<p class="dupmot">Diferencia entre la factura y los albaranes encontrados · ${esc(eur2(Math.abs(p.diferencia)))}</p>` : ""}
+      ${conDiferencia(p)
+        ? `<p class="dupmot">Diferencia entre la factura y los albaranes · ${esc(eur2(Math.abs(diferencia(p))))}</p>` : ""}
       ${todos.length ? `<details class="conc-docs" ${preseleccion.size || avisos.length ? "open" : ""}><summary>Revisar ${todos.length} albarán(es)${yaConciliada ? " · incluye los ya vinculados" : " propuestos"}</summary>` : ""}
       ${todos.length ? `<div class="rows" style="background:var(--surface2);border-radius:10px;padding:4px 12px">${todos.map((a) => albRow(a, f.id, ligados.includes(a.id) || preseleccion.has(a.id), !ligados.includes(a.id))).join("")}</div>
         <div class="mut" data-concsuma="${f.id}" style="font-size:12.5px;margin-top:6px"></div>` : ""}
@@ -13930,19 +13829,18 @@ function dicPintar() {
               acaba ignorando entero, y entonces deja de avisar de nada. */""}
         ${p.aviso ? `<div class="np-aviso">Esto no parece un producto: <b>${esc(p.aviso.motivo)}</b>${p.aviso.detalle ? ` (${esc(p.aviso.detalle)})` : ""}</div>` : ""}
       </div>
-      ${p.sugerido ? `<button class="btn sm primary" data-dic="unir" data-clave="${esc(p.clave)}" data-id="${p.sugerido.id}" data-desc="${esc(p.descripcion)}"
-          title="Se parece un ${p.sugerido.score} %">Es «${esc(p.sugerido.nombre)}»</button>` : ""}
-      <button class="btn sm" data-dic="nuevo" data-clave="${esc(p.clave)}" data-nombre="${esc(p.nombrePropuesto)}"
-        data-desc="${esc(p.descripcion)}">Es nuevo</button>
-      <button class="btn sm" data-dic="otro" data-clave="${esc(p.clave)}" data-desc="${esc(p.descripcion)}">Otro…</button>
-      <button class="btn sm" data-dic="aparte" data-clave="${esc(p.clave)}" data-desc="${esc(p.descripcion)}"
-        title="Es un producto, pero va solo: no se une a ningún otro">Va solo</button>
-      ${/* «No es un producto» es distinto de «va solo»: horas de operario, el nombre de un
-            local que se coló o media hoja de la gestoría son gasto de verdad, pero no
-            mercancía. Sin esto se quedaban en el catálogo para siempre ensuciando el precio
-            por producto, y revisar la cola no servía para quitarlos. */""}
-      <button class="btn sm danger" data-dic="noprod" data-clave="${esc(p.clave)}" data-desc="${esc(p.descripcion)}"
-        title="No es mercancía: sale del catálogo de productos. La factura no se toca">No es un producto</button>
+      <div>
+        ${p.sugerido ? `<p>¿Es el mismo producto que «${esc(p.sugerido.nombre)}»?</p>
+        <button class="btn sm primary" data-dic="unir" data-clave="${esc(p.clave)}" data-id="${p.sugerido.id}" data-desc="${esc(p.descripcion)}">Sí</button>
+        <button class="btn sm" data-dic="otro" data-clave="${esc(p.clave)}" data-desc="${esc(p.descripcion)}">No, buscar otro</button>` : ''}
+        <button class="btn sm" data-dic="nuevo" data-clave="${esc(p.clave)}" data-nombre="${esc(p.nombrePropuesto)}"
+         data-desc="${esc(p.descripcion)}">Crear producto</button>
+        <details><summary>Más opciones</summary>
+          <button class="btn sm" data-dic="aparte" data-clave="${esc(p.clave)}" data-desc="${esc(p.descripcion)}">Mantener por separado</button>
+          <p>¿Es un cargo, como portes, envases o alquiler?</p>
+          <button class="btn sm" data-dic="noprod" data-clave="${esc(p.clave)}" data-desc="${esc(p.descripcion)}">Sí, marcar como cargo</button>
+        </details>
+      </div>
     </div>`;
 
   pintarConservandoPliegues(caja, `<details class="card fold" style="margin-bottom:14px">
@@ -14107,7 +14005,7 @@ function dicElegir(clave, descripcion, fila) {
     <p class="mut" style="margin:0 0 10px">Se está clasificando <b>${esc(descripcion)}</b>.</p>
     <input class="inp" id="dicQ" placeholder="Buscar producto…" autocomplete="off">
     <div id="dicLista" class="rows" style="max-height:320px;overflow:auto;margin-top:10px"></div>
-    ${productos.length ? "" : '<p class="mut">Todavía no hay ningún producto creado. Usa «Es nuevo».</p>'}`);
+    ${productos.length ? "" : '<p class="mut">Todavía no hay ningún producto creado. Usa «Crear producto».</p>'}`);
 
   const pintar = (q) => {
     const t = normal(q);
@@ -14163,15 +14061,216 @@ async function escEditar(local,receta=null) {
   await buscar();
 }
 
+function facEditorLineas(ov,id,f,refrescarAvisosDeLineas) {
+  // El detalle se consulta al abrirlo.
+  const det = ov.querySelector("#ficLineas");
+  const cargarLineas = async () => {
+    if (!det.open || det.dataset.cargado) return;
+    det.dataset.cargado = "1";
+    const cuerpo = ov.querySelector("#ficLinCuerpo");
+    try {
+      const j = await apiRaw(`/api/facturas/${encodeURIComponent(id)}/lineas`);
+      const ls = j.lineas || [];
+      f={...f,...j.factura};
+      ov.querySelector("#ficNLin").textContent = ls.length ? `${num(ls.length)} línea${ls.length === 1 ? "" : "s"}` : facResumenDocumental(j.factura) ? "Resumen sin productos" : "sin detalle";
+      // QUÉ DESCUADRE ES. La etiqueta decía «descuadre» y ahí se acababa: no se veía cuánto
+      // suman las líneas, cuánto dice la factura ni de cuánto va la cosa. Sin eso no se puede
+      // perseguir, y una factura marcada que no se puede revisar acaba ignorándose.
+      const dif = j.diferencia, referencia = j.referencia || "base imponible";
+      const modoIva = `<p class="mut"><label><input type="checkbox" data-lineas-iva ${j.iva_incluido ? "checked" : ""}> Los precios e importes de las líneas incluyen IVA</label><br>Márcalo solo si consta en el original. Se conservan los importes; no se convierten ni se deduce el IVA por la diferencia.</p>`;
+      const cuadre = j.factura.sin_valorar ? '<p class="mut">Albarán sin valorar. Los precios de referencia son orientativos y no cuentan como gasto facturado.</p>' : dif == null ? ""
+        : Math.abs(dif) <= 0.02
+          ? `<p class="fic-suma" id="ficCuadre"><span class="ok">✓ El detalle y sus cargos suman la ${esc(referencia)} (${esc(eur2(j.suma))})</span></p>`
+          : `<p class="fic-nota" id="ficCuadre" style="margin:0 0 10px"><b>${dif>0?'Sobran':'Faltan'} ${esc(eur2(Math.abs(dif)))} de líneas.</b>
+             El detalle y sus cargos suman <b>${esc(eur2(j.suma))}</b> y la ${esc(referencia)} dice <b>${esc(eur2(j.base))}</b>.
+             ${dif > 0 ? "Sobra detalle: puede haber una línea repetida o leída de más."
+                       : "Falta detalle: puede haber una línea que no se leyó, o un descuento que no se aplicó."}
+             Corrige el detalle o utiliza <b>Añadir una línea del original</b> si falta un producto.</p>`;
+      // SE PUEDE CORREGIR AQUÍ MISMO. Un descuadre casi siempre es un número mal leído —12,49
+      // donde ponía 121,49—, y hasta ahora la única salida era volver a leer la factura entera
+      // con el modelo. En el cotejo se conservan cantidad, precio e importe tal como
+      // figuran en el original, sin recalcular silenciosamente los demás campos.
+      cuerpo.innerHTML = ls.length || j.cargos_base?.length
+        ? modoIva + cuadre + `<div class="tw"><table class="tbl"><thead><tr><th>Producto</th><th class="r">Cantidad</th><th class="r">Precio</th><th class="r">Importe</th><th></th></tr></thead>
+           <tbody>${ls.map((l) => `<tr class="${l.dudosa ? "dudosa" : ""}" data-lin="${l.linea_id}">
+             <td><input class="lincel" data-campo="descripcion" data-id="${l.linea_id}" aria-label="Nombre del producto" value="${esc(l.descripcion||'')}" maxlength="300" style="min-width:140px;width:100%;text-align:left">${l.dudosa ? ' <span class="pill warn" style="font-size:9.5px" title="No se leyó del todo: sus cantidades pueden no ser exactas">dudosa</span>' : ""}</td>
+             <td class="r"><input class="lincel" data-campo="cantidad" aria-label="Cantidad de ${esc(l.descripcion||'producto')}" data-id="${l.linea_id}" value="${esc(l.cantidad != null ? String(l.cantidad).replace(".", ",") : "")}" inputmode="decimal"><input class="lincel" aria-label="Unidad de ${esc(l.descripcion||'producto')}" data-campo="unidad" data-id="${l.linea_id}" value="${esc(l.unidad||'')}" placeholder="kg, U, L…" maxlength="20" style="max-width:75px;margin-top:4px"></td>
+             <td class="r"><input class="lincel" data-campo="precio_unitario" data-id="${l.linea_id}" value="${esc(l.precio_unitario != null ? String(l.precio_unitario).replace(".", ",") : "")}" inputmode="decimal">${precioReferenciaHtml(l)}</td>
+             <td class="r"><input class="lincel" data-campo="importe" data-id="${l.linea_id}" value="${esc(l.importe != null ? String(l.importe).replace(".", ",") : "")}" inputmode="decimal"></td>
+             ${/* Los SUBTOTALES se cuelan como si fueran un producto: «Cooperativa 128 €» que
+                   en realidad es la suma de las de arriba. Contada como producto infla el
+                   gasto, ensucia «Qué compramos» y descuadra la factura. Se borra. */""}
+             <td class="r"><button class="linkbtn mut" data-linborrar="${l.linea_id}" title="Esta línea no es un producto (un subtotal, un porte…): se borra" style="padding:0 4px">✕</button></td></tr>`).join("")}</tbody></table></div>
+           <p class="mut" style="margin:8px 0 0;font-size:12px">Copia los datos del original y sal del recuadro: se guardan solos. Cantidad, precio e importe se conservan por separado; cambiar uno no recalcula los otros. Usa cantidades negativas en las devoluciones. La ✕ elimina una línea leída por error.</p>`
+        : facResumenDocumentalHtml(j.factura) || `<p class="mut" style="margin:0">De esta factura no se ha leído el detalle por líneas.</p>`;
+
+      // Los cargos integrados en la base son gastos del documento, nunca productos.
+      const cargosGuardados=j.cargos_base||[];
+      let cargosEditados=cargosGuardados.map(c=>({...c}));
+      cuerpo.insertAdjacentHTML('beforeend',`<details class="fic-nota" data-cargos ${cargosGuardados.length?'open':''}><summary>Envases, portes y otros cargos · ${cargosGuardados.length}</summary><p class="mut">Portes o S.L. que figuran en el original y ya forman parte de la base. No cambian el total ni se añaden a Productos. No repitas cargos ya registrados como productos. Introduce siempre el importe sin IVA.</p><div data-cargos-lista></div><button type="button" class="btn sm" data-cargo-add>Añadir cargo</button><p><label><input type="checkbox" data-cargos-confirmar> He comprobado estos cargos y su IVA en el original.</label></p><p role="alert" data-cargos-error></p><button type="button" class="btn" data-cargos-save>Guardar cargos</button></details>`);
+      const seccionCargos=cuerpo.querySelector('[data-cargos]');
+      const leerCargos=()=>{cargosEditados=[...seccionCargos.querySelectorAll('[data-cargo-row]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-cargo-campo]')].map(input=>[input.dataset.cargoCampo,input.value])));};
+      const pintarCargos=()=>{
+        seccionCargos.querySelector('[data-cargos-lista]').innerHTML=cargosEditados.map((c,i)=>`<div data-cargo-row class="form-grid"><div class="field"><label>Concepto del cargo<input data-cargo-campo="descripcion" value="${esc(c.descripcion||'')}" maxlength="200"></label></div><div class="field"><label>Importe neto (€)<input data-cargo-campo="importe" inputmode="decimal" value="${esc(String(c.importe??'').replace('.',','))}"></label></div><div class="field"><label>IVA (%) del cargo<input data-cargo-campo="porcentaje_iva" inputmode="decimal" value="${esc(String(c.porcentaje_iva??'').replace('.',','))}"></label></div><button type="button" class="btn sm" data-cargo-quitar="${i}">Quitar cargo</button></div>`).join('');
+        seccionCargos.querySelectorAll('[data-cargo-quitar]').forEach(b=>b.onclick=()=>{leerCargos();cargosEditados.splice(Number(b.dataset.cargoQuitar),1);pintarCargos();});
+      };
+      pintarCargos();
+      seccionCargos.querySelector('[data-cargo-add]').onclick=()=>{leerCargos();cargosEditados.push({descripcion:'',importe:'',porcentaje_iva:''});pintarCargos();};
+      seccionCargos.querySelector('[data-cargos-save]').onclick=async()=>{
+        const error=seccionCargos.querySelector('[data-cargos-error]');error.textContent='';
+        if(!seccionCargos.querySelector('[data-cargos-confirmar]').checked){error.textContent='Comprueba y confirma los cargos en el original.';return;}
+        leerCargos();
+        const controles=[...cuerpo.querySelectorAll('input,button'),ov.querySelector('#ficSave')].filter(Boolean),estados=controles.map(el=>el.disabled);
+        controles.forEach(el=>el.disabled=true);
+        try{await apiSend('PATCH',`/api/facturas/${encodeURIComponent(id)}`,{cargos_base:cargosEditados,cargos_base_antes:cargosGuardados});delete det.dataset.cargado;await cargarLineas();refrescarAvisosDeLineas();toast('Cargos guardados. El total de la factura se conserva.');}
+        catch(e){error.textContent=e.message;}
+        finally{controles.forEach((el,i)=>el.disabled=estados[i]);}
+      };
+
+      cuerpo.querySelector('[data-lineas-iva]')?.addEventListener('change', async e => {
+        const control=e.currentTarget, valor=control.checked;
+        control.disabled=true;
+        try {
+          await apiSend('PATCH', `/api/facturas/${encodeURIComponent(id)}`, {lineas_iva_incluido:valor,confirmar_iva_lineas:true});
+          f.lineas_iva_incluido=valor;
+          delete det.dataset.cargado;await cargarLineas();
+          refrescarAvisosDeLineas();toast('Criterio de IVA guardado. Comprueba el detalle antes de confirmar la revisión.');
+        } catch(err) {control.checked=!valor;toast('No se pudo guardar: '+err.message);}
+        finally {control.disabled=false;}
+      });
+
+      cuerpo.insertAdjacentHTML('beforeend', `<details class="fic-nota" style="margin-top:12px"><summary>Añadir una línea del original</summary>
+        <p class="mut">${j.iva_incluido ? "Introduce los importes con IVA tal como aparecen en el original." : "Introduce el coste neto, sin IVA y después del descuento."} No añadas subtotales.</p>
+        <div class="field"><label for="ficNueva-descripcion">Producto</label><input id="ficNueva-descripcion" style="width:100%" data-nueva="descripcion" maxlength="300" aria-label="Producto de la nueva línea"></div>
+        <div class="promo-pair"><div class="field"><label for="ficNueva-cantidad">Cantidad</label><input id="ficNueva-cantidad" style="width:100%" data-nueva="cantidad" inputmode="decimal" aria-label="Cantidad de la nueva línea"></div>
+        <div class="field"><label for="ficNueva-unidad">Unidad</label><input id="ficNueva-unidad" style="width:100%" data-nueva="unidad" maxlength="20" placeholder="U, kg, caja…" aria-label="Unidad de la nueva línea"></div></div>
+        <div class="promo-pair"><div class="field"><label for="ficNueva-precio_unitario">${j.iva_incluido ? "Precio con IVA" : "Precio neto"}</label><input id="ficNueva-precio_unitario" style="width:100%" data-nueva="precio_unitario" inputmode="decimal" aria-label="Precio neto de la nueva línea"></div>
+        <div class="field"><label for="ficNueva-importe">${j.iva_incluido ? "Importe con IVA" : "Importe neto"} (opcional)</label><input id="ficNueva-importe" style="width:100%" data-nueva="importe" inputmode="decimal" placeholder="Se calcula si lo dejas vacío" aria-label="Importe neto de la nueva línea"></div></div>
+        <p data-nueva-error role="alert" class="mal"></p><button type="button" class="btn primary" data-anadir-linea>Añadir línea</button>
+        </details>`);
+      if((f.tipo==='albaran' || !ls.length || ['dudas','descuadre','error'].includes(f.lineas_estado)) && f.drive_url && !['3147','3025'].includes(String(id))) {
+        facProponerDetalle(cuerpo,'/api/facturas/'+encodeURIComponent(id)+'/detalle/propuesta',(linea,estado)=>{
+          const campos=[...cuerpo.querySelectorAll('[data-nueva]')];
+          if(campos.some(el=>el.value.trim())){estado.textContent='Guarda o vacía la línea que estás preparando.';return;}
+          for(const el of campos)el.value=(el.dataset.nueva==='importe' ? linea.importe_neto ?? linea.importe : linea[el.dataset.nueva])??'';
+          campos[0].closest('details').open=true;
+          campos[0].focus();
+        });
+      }
+      cuerpo.querySelector('[data-anadir-linea]').onclick=async e=>{
+        const boton=e.currentTarget;if(boton.disabled)return;
+        const body={lineas_actuales:[...cuerpo.querySelectorAll('tr[data-lin]')].map(tr=>Number(tr.dataset.lin))};
+        cuerpo.querySelectorAll('[data-nueva]').forEach(el=>{body[el.dataset.nueva]=el.value;});
+        const error=cuerpo.querySelector('[data-nueva-error]');error.textContent='';
+        const controles=[...cuerpo.querySelectorAll('input,button'),ov.querySelector('#ficSave')].filter(Boolean);
+        const estados=controles.map(el=>el.disabled);controles.forEach(el=>el.disabled=true);boton.textContent='Guardando…';
+        try {
+          await apiSend('POST',`/api/facturas/${encodeURIComponent(id)}/lineas`,body);
+          delete det.dataset.cargado;await cargarLineas();refrescarAvisosDeLineas();toast('Línea añadida y guardada');
+        } catch(err) {
+          error.textContent=err.message==='noauth'?'La sesión ha caducado. Vuelve a entrar antes de guardar.':err.message;
+        } finally {controles.forEach((el,i)=>el.disabled=estados[i]);boton.textContent='Añadir línea';}
+      };
+
+      // El cuadre se repinta desde la respuesta del servidor, que es quien lo calcula.
+      const pintarCuadre = (r) => {
+        const caja = ov.querySelector("#ficCuadre");
+        if (!caja) return;
+        caja.innerHTML = r.diferencia != null && Math.abs(r.diferencia) <= 0.02
+          ? `<span class="ok">✓ Ahora sí cuadra: detalle y cargos suman ${esc(eur2(r.suma))}</span>`
+          : `<span class="mal">Siguen sin cuadrar: suman ${esc(eur2(r.suma))} y la ${esc(r.referencia || "base imponible")} dice ${esc(eur2(r.base))} (${esc(eur2(Math.abs(r.diferencia)))} de diferencia).</span>`;
+      };
+
+      cuerpo.querySelectorAll("[data-linborrar]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const fila = btn.closest("tr");
+          const nombre = fila.querySelector('[data-campo="descripcion"]')?.value || "esta línea";
+          if (!(await confirmModal(`¿Borrar «${nombre}»? Se borra del detalle leído porque no es un producto. El documento original no se toca.`, { ok: "Borrar", danger: true }))) return;
+          try {
+            const r = await apiSend("DELETE", "/api/facturas/lineas/" + btn.getAttribute("data-linborrar"));
+            fila.remove();
+            pintarCuadre(r);
+            refrescarAvisosDeLineas();toast("Línea borrada · comprueba el detalle restante");
+          } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
+        });
+      });
+
+      // Se guarda al salir del recuadro, no en cada tecla: escribiendo «121,49» pasarías por
+      // «1», «12», «121»… y se guardaría cuatro veces, tres de ellas mal.
+      cuerpo.querySelectorAll(".lincel").forEach((inp) => {
+        inp.dataset.antes = inp.value;
+        inp.addEventListener("change", async () => {
+          if (inp.value === inp.dataset.antes) return;
+          const campo = inp.getAttribute("data-campo");
+          const controles=[...cuerpo.querySelectorAll('input,button'),ov.querySelector('#ficSave')].filter(Boolean);
+          const estados=controles.map(el=>el.disabled);
+          controles.forEach(el=>el.disabled=true);
+          try {
+            const r = await apiSend("PATCH", "/api/facturas/lineas/" + inp.getAttribute("data-id"), { [campo]: inp.value, conservar_original: true });
+            inp.dataset.antes = inp.value;
+            // Mostrar los valores persistidos por el servidor sin derivar otros campos.
+            const fila = inp.closest("tr");
+            fila.querySelectorAll(".lincel").forEach((otro) => {
+              if (otro === inp) return;
+              const c = otro.getAttribute("data-campo");
+              const v = c === "cantidad" ? r.cantidad : c === "precio_unitario" ? r.precio_unitario : c === 'unidad' ? r.unidad : c==='descripcion'?r.descripcion:r.importe;
+              otro.value = v == null ? "" : ['unidad','descripcion'].includes(c)?String(v):String(v).replace(".", ",");
+              otro.dataset.antes = otro.value;
+            });
+            pintarCuadre(r);   // si con esto cuadra, la etiqueta de descuadre desaparece
+            fila.classList.toggle('dudosa',r.dudosa===true);
+            if(r.dudosa===false)fila.querySelector('.pill.warn')?.remove();
+            refrescarAvisosDeLineas();toast("Corrección guardada");
+          } catch (e) {
+            inp.value = inp.dataset.antes;   // si no se pudo guardar, no puede quedarse el número nuevo en pantalla
+            if (e.message !== "noauth") toast("Error: " + e.message);
+          } finally {controles.forEach((el,i)=>el.disabled=estados[i]);}
+        });
+      });
+    } catch { cuerpo.innerHTML = '<p class="mut" style="margin:0">No se pudo cargar el detalle.</p>'; }
+  };
+  det.addEventListener("toggle", cargarLineas);
+  if(det.open)cargarLineas();
+
+}
+
+function productosAbrirLineas(id,volver) {
+ const ov=modal('Revisar líneas de productos',`<div class="ficha">
+  <div class="fic-doc"><div data-productos-original>Cargando original…</div></div>
+  <div class="fic-datos"><details id="ficLineas" open><summary>Productos y cargos <span id="ficNLin"></span></summary>
+   <div id="ficLinCuerpo" aria-live="polite"></div></details></div>
+ </div><div class="toolbar"><button class="btn" type="button" data-sin-detalle>Guardar como sin detalle</button><button class="btn" data-close>Cerrar</button></div>`);
+ ov.querySelector('[data-sin-detalle]').onclick=async e=>{
+  const boton=e.currentTarget;boton.disabled=true;
+  try{
+   await apiSend('POST','/api/facturas/'+id+'/detalle/sin-desglose',{sinDesglose:true});
+   ov.remove();toast('Guardado como sin detalle');
+   if(volver?.isConnected)productosCargarPendientes(volver);
+  }catch(error){toast(error.message);boton.disabled=false;}
+ };
+ ov.querySelector('.modal').classList.add('wide','fac-review-modal');
+ facPintarPapel(ov.querySelector('[data-productos-original]'),id);
+ facEditorLineas(ov,id,{},()=>{if(volver?.isConnected)productosCargarPendientes(volver);});
+}
+
 function productosDetallePendiente(){
  const ov=modal('Productos por revisar','<div data-productos-revision role="status">Cargando documentos…</div>');
+ productosCargarPendientes(ov);
+}
+function productosCargarPendientes(ov) {
  const caja=ov.querySelector('[data-productos-revision]');
- api('/api/facturas/productos/por-revisar').then(({pendientes,documentos})=>{
-  caja.innerHTML=`<p>${num(pendientes)} documentos con el detalle por revisar.</p>${documentos.map(d=>`
+ api('/api/facturas/productos/por-revisar').then(({pendientes,documentos,excluidos,porcentaje})=>{
+  caja.innerHTML=`<p>${porcentaje==null?'':`<b>${porcentaje} % del gasto</b> con detalle fiable · `}${num(pendientes)} documentos por revisar.</p>${documentos.map(d=>`
    <div class="row"><div class="grow"><b>${esc(d.proveedor||'Proveedor pendiente')}</b>
    · ${esc(d.numero_factura||'#'+d.id)} · ${esc(nombreCortoLocal(d.local))}<p>${esc(d.lineas_aviso||'Comprueba las líneas del original.')}</p></div>
    <button type="button" class="btn sm" data-ver-detalle="${esc(d.id)}">Revisar</button></div>`).join('')}`;
-  caja.querySelectorAll('[data-ver-detalle]').forEach(b=>b.onclick=()=>facAbrirDocumento(encodeURIComponent(b.dataset.verDetalle),ov));
+  if(excluidos.length)caja.insertAdjacentHTML('beforeend',`<details><summary>Compras guardadas sin detalle</summary>${excluidos.map(d=>`<div class="row"><span class="grow">${esc(d.proveedor||'Proveedor pendiente')} · ${esc(d.numero_factura||'#'+d.id)}</span><button class="btn sm" data-recuperar-detalle="${Number(d.id)}">Volver a revisar</button></div>`).join('')}</details>`);
+  caja.querySelectorAll('[data-ver-detalle]').forEach(b=>b.onclick=()=>productosAbrirLineas(Number(b.dataset.verDetalle),ov));
+  caja.querySelectorAll('[data-recuperar-detalle]').forEach(b=>b.onclick=async()=>{
+   b.disabled=true;
+   try{await apiSend('POST','/api/facturas/'+b.dataset.recuperarDetalle+'/detalle/sin-desglose',{sinDesglose:false});productosCargarPendientes(ov);}
+   catch(error){toast(error.message);b.disabled=false;}
+  });
  }).catch(error=>{caja.textContent=error.message;});
 }
 
@@ -21485,7 +21584,56 @@ async function loadGuias() {
     await mostrarGuias({root,api:apiRaw,send:apiSend,esc,token,pendientes:pendientesGuias,ruta});
   }catch(e){if(root.isConnected)root.innerHTML=errorCard(e.message);}
 }
-const VIEWS = { guias: loadGuias, nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
+async function loadContabilidadHoy() {
+  const caja=document.getElementById('view');
+  caja.innerHTML='<div class="ph"><div class="eyebrow">Contabilidad</div><h1>Qué hago hoy</h1></div><div class="card" role="status">Cargando tareas…</div>';
+  const tareas=[];
+  const consultar=(vista,lector)=>{
+    if(puedeVer(vista))tareas.push(Promise.resolve().then(lector).catch(()=>[{error:true,texto:'No se pudieron consultar las tareas de '+TITLES[vista],href:'#'+vista}]));
+  };
+  consultar('facturas',async()=>{
+    const r=await apiRaw('/api/facturas/revisar-hoy');
+    const n=r.total;
+    return n?[{texto:`Revisar ${n} ${n===1?'compra':'compras'}`,href:'#facturas/facturas?pendientes=1'}]:[];
+  });
+  const bancos=puedeVer('bancos')?Promise.all([
+    apiRaw('/api/bancos'),
+    Promise.all([...new Set(banMesesRecientes().map(m=>m.slice(0,4)))].map(a=>apiRaw('/api/bancos/estado?mes='+a+'-01')))
+  ]):null;
+  consultar('bancos',async()=>{
+    const [ajustes,bloques]=await bancos;
+    const meses=banMesesRecientes();
+    const cuentas=new Map(ajustes.cuentas.map(c=>[String(c.id),c]));
+    const nombre=c=>c.banco+' •••• '+c.ultimos4+' · '+c.empresa;
+    const filas=bloques.flatMap(b=>b.data).filter(x=>meses.includes(x.mes)&&cuentas.has(String(x.cuenta_id)))
+      .sort((a,b)=>b.mes.localeCompare(a.mes)||String(a.cuenta_id).localeCompare(String(b.cuenta_id)));
+    const enlace=(x,v)=>'#bancos/'+v+'?'+new URLSearchParams({cuenta:x.cuenta_id,mes:x.mes,...(v==='cuenta'?{pendientes:'1'}:{})});
+    return [...filas.filter(x=>x.total>x.resueltos).map(x=>({
+      texto:`Revisar ${x.total-x.resueltos} ${x.total-x.resueltos===1?'movimiento':'movimientos'} del banco`,detalle:nombre(cuentas.get(String(x.cuenta_id)))+' · '+fechaMesLargo(x.mes),href:enlace(x,'cuenta')
+    })),...filas.filter(x=>x.sin_extracto>0).map(x=>({
+      texto:'Subir extracto de '+nombre(cuentas.get(String(x.cuenta_id))),detalle:fechaMesLargo(x.mes),href:enlace(x,'subir')
+    })),...ajustes.empresas.filter(titular=>!ajustes.cuentas.some(c=>c.empresa===titular)).map(titular=>({
+      texto:'Subir extracto de '+titular,detalle:'Añade la cuenta al subir su primer extracto',href:'#bancos/subir?'+new URLSearchParams({titular})
+    }))];
+  });
+  consultar('proveedores',async()=>{
+    const r=await apiRaw('/api/facturas/proveedores-duplicados?'+contAmbitoQS());
+    const n=r.grupos.reduce((suma,g)=>suma+g.otros.length,0);
+    return n?[{texto:`Unir ${n} proveedores repetidos`,href:'#proveedores/repetidos'}]:[];
+  });
+  consultar('productos',async()=>{
+    const q=contAmbitoQS();q.set('solo_total','1');
+    const [detalle,diccionario]=await Promise.all([api('/api/facturas/productos/por-revisar'),apiRaw('/api/facturas/diccionario?'+q)]);
+    return [
+      ...(detalle.pendientes?[{texto:`Revisar productos de ${detalle.pendientes} documentos`,href:'#productos/revisar'}]:[]),
+      ...(diccionario.totalPendientes?[{texto:`Revisar ${diccionario.totalPendientes} nombres de productos`,href:'#productos/unificar'}]:[])
+    ];
+  });
+  const filas=(await Promise.all(tareas)).flat();
+  if(!caja.isConnected)return;
+  caja.querySelector('[role="status"]').innerHTML=filas.length?filas.map(f=>`<div class="row"><a class="btn ${f.error?'':'primary'}" href="${esc(f.href)}">${esc(f.texto)}</a>${f.detalle?`<span class="mut">${esc(f.detalle)}</span>`:''}</div>`).join(''):'<p>Todo al día</p>';
+}
+const VIEWS = { "contabilidad-hoy":loadContabilidadHoy, guias: loadGuias, nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
 /**
  * LA PANTALLA VA EN LA URL. Sin esto, recargar en cualquier sitio te devolvía al Dashboard —y
  * también hacía inútiles el botón de atrás y guardar un enlace a una pantalla concreta.
@@ -21537,8 +21685,9 @@ function go(view, { desdeUrl = false } = {}) {
   return Promise.resolve(VIEWS[view]()).then(resultado=>{
     if(!vista?.isConnected||location.hash!==hash)return resultado;
     const destino=hash==="#facturas/facturas?pendientes=1"?"facRevisionTitulo":
-      hash==="#proveedores/categorias"?"provCategoriasDetalles":hash==="#productos/unificar"?"prodUnificarDetalles":null;
+      hash==="#proveedores/repetidos"?"provRepetidosDetalles":hash==="#proveedores/categorias"?"provCategoriasDetalles":hash==="#productos/unificar"?"prodUnificarDetalles":null;
     const el=destino&&document.getElementById(destino);
+    if(hash==='#productos/revisar')productosDetallePendiente();
     if(el){const bloque=el.closest("details");if(bloque)bloque.open=true;el.scrollIntoView({block:"start"});}
     return resultado;
   });

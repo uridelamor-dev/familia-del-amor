@@ -13,7 +13,7 @@ test('otros roles no obtienen acceso al catálogo contable aunque tengan todos l
 test('unión simple, múltiple y memoria usan autorización contable en lugar del filtro local',()=>{
  const s=fs.readFileSync(new URL('../../server.js',import.meta.url),'utf8');
  const union=s.slice(s.indexOf("app.post('/api/facturas/proveedores-unir/preview'"),s.indexOf('// La versión evita sobrescribir una ficha'));
- assert.equal((union.match(/contabilidadGlobal\(req.user\)/g)||[]).length,3);
+ assert.equal((union.match(/contabilidadGlobal\(req.user\)/g)||[]).length,4);
  assert.ok(!union.includes('localesScope('));
  assert.ok(s.includes('global:req=>contabilidadGlobal(req.user)'));
 });

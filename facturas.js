@@ -604,10 +604,8 @@ function revisarNifProveedor(datos) {
   return null;
 }
 
-function emisorEsDelGrupo(d,nuestras,propios) {
- const nif=normNif(d.nif_proveedor);
- if(nifComprobable(nif) && !nifTitularAuto(nif) && !esNuestra('',nif,nuestras))return false;
- return Boolean(esNuestra(d.proveedor,nif,nuestras,propios));
+function emisorEsDelGrupo(d,nuestras) {
+ return Boolean(esNuestra('',d.nif_proveedor,nuestras));
 }
 
 // La aprobación humana conserva controles fiscales y de identidad, pero sustituye la
@@ -623,7 +621,7 @@ export async function comprobarRevisionHumana(datos, {dbAll} = {}) {
   const avisoNif = d._albaranPendiente && d.tipo==='albaran'&&!d.nif_proveedor?null:revisarNifProveedor(d);
   if (avisoNif) avisos.push(avisoNif);
   if(!(d._proveedorMaestro && d.nif_proveedor && !nifTitularAuto(d.nif_proveedor))
-    && emisorEsDelGrupo(d,nuestras,nombresPropios(LOCALES))) avisos.push({campo:'nif_proveedor',texto:'El emisor coincide con una empresa propia. Comprueba el proveedor antes de confirmar.'});
+    && emisorEsDelGrupo(d,nuestras)) avisos.push({campo:'nif_proveedor',texto:'El emisor coincide con una empresa propia. Comprueba el proveedor antes de confirmar.'});
   return avisos;
 }
 
@@ -694,7 +692,7 @@ export async function leerDocumentoVerificado(buffer,mimeType,{leer=extraerDatos
     }
     const avisoNif = revisarNifProveedor(d);
     if (avisoNif) avisos.push(avisoNif);
-    if(emisorEsDelGrupo(d,nuestras,propios)) avisos.push({campo:"proveedor",texto:"El proveedor coincide con una de nuestras empresas. Comprueba emisor y receptor."});
+    if(emisorEsDelGrupo(d,nuestras)) avisos.push({campo:"proveedor",texto:"El proveedor coincide con una de nuestras empresas. Comprueba emisor y receptor."});
     return avisos;
   };
   const avisos=[...await comprobar(datos),...await comprobar(segunda),...compararLecturas(datos,segunda),...compararDetalle(datos,segunda)];

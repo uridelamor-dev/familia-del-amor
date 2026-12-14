@@ -83,18 +83,18 @@ describe("Compras: las cifras de arriba contestan la pregunta del día", () => {
 });
 
 describe("los importes se escriben igual en toda la pantalla", () => {
-  test("Pendientes de revisión se muestra aparte de los avisos y de la bandeja antigua", () => {
+  test("Pendientes de revisión reúne las compras que requieren una acción", () => {
     const render = helper("renderFacturas", "facPendientesHtml", {
       ...texto, cap: String, FACF: {}, facScope() {}, facKpisHtml: () => "", facChipsHtml: () => "",
       facEstadisticasHtml: () => "", facPendientesHtml: () => "Entrada antigua",
       facHeader: () => "", facTablaHtml: () => "", facCalidadHtml: () => "Compra ya contabilizada",
     });
     const html = render([], [], null, []);
-    const cola = html.match(/<details[^>]+id="facAvisos">([\s\S]*?)<\/details>/)[1];
+    const cola = html.slice(html.indexOf('id="facAvisos"'),html.indexOf('id="facRes"'));
     assert.match(cola, /Pendientes de revisión/);
     assert.match(cola, /id="facRecepciones"/);
-    assert.doesNotMatch(cola, /facCalidadAvisos|facDups|facPendientes|Compra ya contabilizada|Entrada antigua/);
-    assert.match(html, /Otras comprobaciones[\s\S]*Compra ya contabilizada[\s\S]*Posibles duplicados de compras[\s\S]*Entrada antigua/);
+    assert.match(cola, /facCalidadAvisos[\s\S]*facDups[\s\S]*facPendientes/);
+    assert.match(cola, /[\s\S]*Compra ya contabilizada[\s\S]*Posibles duplicados de compras[\s\S]*Entrada antigua/);
   });
 
   test("los miles se separan también con cuatro cifras", () => {
@@ -461,7 +461,7 @@ describe("un descuadre se puede perseguir y arreglar", () => {
     // La etiqueta decía «descuadre» y ahí se acababa: ni cuánto suman las líneas, ni cuánto
     // dice la factura, ni de cuánto va la cosa. Una factura marcada que no se puede revisar
     // acaba ignorándose.
-    assert.match(panel, /No cuadra por \$\{esc\(eur2\(Math\.abs\(dif\)\)\)\}/);
+    assert.match(panel, /'Sobran':'Faltan'\}\s+\$\{esc\(eur2\(Math\.abs\(dif\)\)\)\} de líneas/);
     assert.match(panel, /Sobra detalle: puede haber una línea repetida/);
     assert.match(panel, /Falta detalle: puede haber una línea que no se leyó/);
   });

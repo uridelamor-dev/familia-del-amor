@@ -29,7 +29,7 @@ export function revisarFacturas(rows, hoy, {incluirDetalle=true}={}) {
     let ajustes=0;try{ajustes=ajustesFiscales(f);}catch{avisos.push('Ajustes fiscales no válidos');}
     if(!fechaValida(f.fecha)) avisos.push('Fecha pendiente de verificar');
     else if(String(f.fecha).slice(0,10)>hoy) avisos.push('Fecha futura');
-    if(!limpio(f.local)) avisos.push('Falta asignar local');
+    if(!limpio(f.local) && !f.imputacion_aplicada?.partes?.length) avisos.push('Falta asignar local');
     // Puede ser una ausencia legítima: una revisión completa vigente la acredita.
     // La omisión automática, incluso en un albarán sin valorar, requiere contraste.
     if(['factura','albaran'].includes(f.tipo) && numeroDocumentoAusente(f.numero_factura) && f.auditoria_completa?.vigente!==true) avisos.push('Número de documento pendiente de comprobar');

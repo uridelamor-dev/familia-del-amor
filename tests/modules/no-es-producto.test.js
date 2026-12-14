@@ -125,3 +125,8 @@ describe("el catálogo de nombres se deriva, no se copia", () => {
     for (const n of nombresDeLaCasa()) assert.ok(n.clave.length > 0, `${n.nombre} quedó en nada`);
   });
 });
+
+test('la mención de portes no convierte el pulpo de Gilmar en un cargo',()=>{
+ assert.equal(noEsProducto('PULPO COCIDO con PORTES'),null);
+ assert.ok(noEsProducto('PORTES DE ENTREGA'));
+});
