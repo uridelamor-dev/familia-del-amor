@@ -240,6 +240,18 @@ test('El mapa de entregas conserva las direcciones base y solo sugiere un local 
  assert.match(bloqueada.motivoLocal,/Muralla 21/);
 });
 
+test('Una dirección impresa sin titular identificado no interrumpe la vista previa',async()=>{
+ const datos={...doc,nif_receptor:null,direccion_entrega:'Carrer Desconegut 17'};
+ const db={get:async()=>null,all:async()=>[]};
+ const identidades=contextoIdentidadAuto([{proveedor:doc.proveedor,nif:emisor}]);
+ const plan=await planRecepcionAuto(db,{id:9000,estado:'revision',tiene_original:true,
+  creado:hoy,resultado:{datos,segunda:datos}},{identidades,ahora:new Date(hoy)});
+ assert.equal(plan.accion,'revisar');
+ assert.equal(plan.local,undefined);
+ assert.equal(plan.direccionEntrega,datos.direccion_entrega);
+ assert.equal(plan.motivoLocal,undefined);
+});
+
 test('La revisión de originales fallidos no propone más de dos reintentos',async()=>{
  const fila={id:5174,original:true,estado:'error',resultado:{}};
  assert.equal((await planRecepcionAuto(null,{...fila,intentos:1})).accion,'reintentar');

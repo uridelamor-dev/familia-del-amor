@@ -169,7 +169,7 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   return pendiente('emisor','Comprueba el nombre de Eurocompte en el original.');
  if(datos.direccion_entrega){
   plan.direccionEntrega=datos.direccion_entrega;
-  if(localImpreso?.local===plan.local)plan.motivoLocal=localImpreso.motivo;
+  if(localImpreso?.local&&localImpreso.local===plan.local)plan.motivoLocal=localImpreso.motivo;
  }
  const faltaEntrega=recuperada?.legible&&!datos.direccion_entrega&&TITULARES_LOCALES[titular]?.length>1;
  if(faltaEntrega&&(plan.codigo==='local'||plan.accion==='registrar'))
