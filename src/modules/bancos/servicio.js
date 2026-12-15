@@ -576,7 +576,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(titulares.length!==1||titulares[0]!=='B70799135')return null;
   return {reparto:repartirPorCoste(Number(m.importe),TITULARES_LOCALES.B70799135.map(local=>({local,coste:1}))),provisional:true};
  }
- async function clasificacionesConocidas(db,{cuenta=null,mes=null,importacion=null,soloRegla=null,grupo=null,guardar=false}) {
+ async function clasificacionesConocidas(db,{cuenta=null,mes=null,importacion=null,soloRegla=null,grupo=null,guardar=false,usuario}) {
   const {rows}=await db.query(`SELECT m.*,m.fecha::text AS fecha,bc.empresa
     FROM banco_movimientos m JOIN banco_cuentas bc ON bc.id=m.cuenta_id
     WHERE ($1::int IS NULL OR m.cuenta_id=$1) AND ($2::text IS NULL OR to_char(m.fecha,'YYYY-MM')=$2)
@@ -595,7 +595,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
    nominas:new Map(nominas.rows.map(f=>[JSON.stringify([f.empresa,f.nombre]),f.local])),
    reglas
   };
-  const nominasCotejadas=grupo==='nominas'&&rows.length ? await estadoNominas?.(rows) : null;
+  const nominasCotejadas=grupo==='nominas'&&rows.length ? await estadoNominas?.(rows,usuario) : null;
   const repartos=new Map();
   const data=[];
   for(const m of rows){
@@ -617,7 +617,8 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
    if(mesValido(periodo)&&!m.clasificacion_nota?.trim()&&!m.clasificacion_reparto&&(!plan||plan.categoria===gastos[2])){
     const local=canonizarLocal(cotejada?.cuadreExacto?cotejada.local:null)||(!remesa&&plan?.local)||null;
     if(local){
-     plan={clave:'clasificacion:nomina',categoria:gastos[2],local,periodo,motivo:'Nómina individual · local del empleado'};
+     const recibo=cotejada?.cuadreExacto?{empleado:cotejada.nombre,periodo:cotejada.periodo,local}:undefined;
+     plan={clave:'clasificacion:nomina',categoria:gastos[2],local,periodo,motivo:'Nómina individual · local del empleado',recibo};
     }else{
      const claveReparto=JSON.stringify([m.empresa,periodo,Number(m.importe),Boolean(remesa)]);
      if(!repartos.has(claveReparto))repartos.set(claveReparto,await repartoDeNomina(db,m,periodo,{usarCostes:Boolean(remesa)}));
@@ -640,10 +641,11 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
       clasificacion_reparto=$8::jsonb,clasificacion_nota=$9 WHERE id=$1`,
     [m.id,plan.categoria,plan.local,plan.periodo,plan.modelo||null,plan.fecha||null,plan.comercio||null,
      plan.reparto?JSON.stringify(plan.reparto):null,plan.provisional?'Reparto provisional':null]);
+    const {recibo,...clasificacion}=plan;
     await registrarAutomatico(db,m,plan.clave,'Clasificación de un movimiento identificado',
-     {...plan,recalculoPermitido:Boolean(remesa)&&plan.clave==='clasificacion:nomina-repartida'&&plan.provisional===true});
+     {...clasificacion,recalculoPermitido:Boolean(remesa)&&plan.clave==='clasificacion:nomina-repartida'&&plan.provisional===true});
    }
-   data.push({id:m.id,fecha:m.fecha,concepto:m.concepto,importe:m.importe,categoria:plan.categoria,local:plan.local,periodo:plan.periodo,modelo:plan.modelo,motivo:plan.motivo,reparto:plan.reparto,provisional:plan.provisional});
+   data.push({id:m.id,fecha:m.fecha,concepto:m.concepto,importe:m.importe,categoria:plan.categoria,local:plan.local,periodo:plan.periodo,modelo:plan.modelo,motivo:plan.motivo,reparto:plan.reparto,provisional:plan.provisional,recibo:plan.recibo});
   }
   return {total:data.length,data};
  }
@@ -653,12 +655,12 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
   if(grupo&&!['nominas','efectivo','fijos'].includes(grupo))throw error('Grupo no disponible.');
   const conHuella=plan=>({...plan,huella:hash(JSON.stringify([cuenta,mes,grupo,plan.data]))});
-  if(metodo==='get')return conHuella(await clasificacionesConocidas(pool,{cuenta,mes,grupo}));
+  if(metodo==='get')return conHuella(await clasificacionesConocidas(pool,{cuenta,mes,grupo,usuario:req.user}));
   return transaccion(pool,async c=>{
    await c.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
-   const plan=conHuella(await clasificacionesConocidas(c,{cuenta,mes,grupo}));
+   const plan=conHuella(await clasificacionesConocidas(c,{cuenta,mes,grupo,usuario:req.user}));
    if(plan.huella!==datos.huella)throw error('Los movimientos han cambiado. Abre otra vez la vista previa.',409);
-   return clasificacionesConocidas(c,{cuenta,mes,grupo,guardar:true});
+   return clasificacionesConocidas(c,{cuenta,mes,grupo,guardar:true,usuario:req.user});
   });
  }));
  async function actualizarRepartosProvisionales(){

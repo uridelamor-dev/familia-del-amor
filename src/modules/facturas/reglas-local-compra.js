@@ -18,7 +18,7 @@ export const REGLAS_LOCAL_BASE = [
  ['46533801V','Camí Ral 8',"Botiga d'en Mateu - Tordera"],
  ['46535781L','Camí Ral 6','La Tapa Ibérica - Tordera'],
  ['46535781L','Valls d’Ax 3','Tribeca - Palafolls'],
- ['46535781L','Plaça de les Valls 3','Tribeca - Palafolls'],
+ ['46535781L','Plaça de les Valls 3, local 2','Tribeca - Palafolls'],
 ];
 const normal = v => String(v ?? '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 export const claveReglasLocal = 'compras_direcciones_entrega';
@@ -82,7 +82,10 @@ export async function recuperarEntregaPdf(db,f,nif,reglas){
   AND octet_length(original)<=5000000 AND NOT EXISTS(SELECT 1 FROM facturas_recepciones p WHERE p.id IN(3147,3025) AND p.hash=r.hash)`,[f.id]);
  if(!fila?.original||fila.original.length>5000000)return null;
  const pdf=extraerTextoPdf(fila.original,{maxPaginas:6,maxChars:30000});
- return {entrega:entregaEnTexto(pdf.texto,nif,reglas),legible:pdf.hayTexto};
+ const cabecera=normal(pdf.texto.split('\n').slice(0,32).join(' '));
+ const comprobarHinojosa=String(f.id)==='5190'&&cabecera.includes('concordia 5')&&cabecera.includes('46533801v');
+ return {entrega:entregaEnTexto(pdf.texto,nif,reglas),legible:pdf.hayTexto,
+  avisoTitular:comprobarHinojosa?'El original indica el NIF de Pilar y la dirección fiscal de Concòrdia 5 (Can Mateu). Comprueba a quién va la factura.':null};
 }
 
 export function proponerLocalCompra(datos, reglas = REGLAS_LOCAL_BASE) {

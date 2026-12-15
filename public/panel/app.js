@@ -12425,7 +12425,7 @@ async function facRevisionRecepcion(id) {
       const campo=selectorLocal.closest('.field');
       const opcionesLocal=document.createElement('div');opcionesLocal.className='toolbar';
       const aviso=document.createElement('p');aviso.className='mut';
-      aviso.textContent=f.localPropuesto ? 'Propuesto porque: '+f.localPropuesto.motivo+' → '+nombreCortoLocal(f.localPropuesto.local) : f.faltaEntrega ? 'El original no indica dirección de entrega.' : 'Elige el local que aparece en el original.';
+      aviso.textContent=f.avisoTitular || (f.localPropuesto ? 'Propuesto porque: '+f.localPropuesto.motivo+' → '+nombreCortoLocal(f.localPropuesto.local) : f.faltaEntrega ? 'El original no indica dirección de entrega.' : 'Elige el local que aparece en el original.');
       campo.append(aviso,opcionesLocal);
       for(const local of f.locales) {
         const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=nombreCortoLocal(local);

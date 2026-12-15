@@ -466,7 +466,7 @@ async function banVistaGrupoConocido(grupo){
   const plan=await apiRaw(url+'?'+new URLSearchParams({cuenta,mes,grupo}));
   caja.innerHTML=`<p>${plan.total} movimientos con datos suficientes para confirmar.</p>
    <div class="ban-scroll">${plan.data.map(m=>`<div class="row"><span class="grow">${esc(fechaCorta(m.fecha))} · ${esc(m.concepto)}
-   ${m.local?' · '+esc(m.local):''}${m.reparto?.length?' · '+esc(m.reparto.map(p=>p.local+' '+banEuro(p.importe)).join(', ')):''}${m.provisional?' · Reparto provisional':''}${m.motivo?' · '+esc(m.motivo):''}</span><b>${banEuro(m.importe)}</b></div>`).join('')}</div>
+   ${m.local?' · '+esc(m.local):''}${m.reparto?.length?' · '+esc(m.reparto.map(p=>p.local+' '+banEuro(p.importe)).join(', ')):''}${m.provisional?' · Reparto provisional':''}${m.motivo?' · '+esc(m.motivo):''}${m.recibo?'<br>Recibo cotejado · '+esc([m.recibo.empleado,fechaMesLargo(m.recibo.periodo),m.recibo.local].filter(Boolean).join(' · ')):''}</span><b>${banEuro(m.importe)}</b></div>`).join('')}</div>
    ${plan.total?'<button class="btn primary" type="button">Confirmar todo el grupo</button>':''}`;
   const confirmar=caja.querySelector('button');
   if(confirmar)confirmar.onclick=async()=>{

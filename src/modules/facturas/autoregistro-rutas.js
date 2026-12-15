@@ -140,6 +140,7 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   ?inferirTitularSinNif(datos,f.canal,f.local,reglasEntrega):'');
  const recuperada=!entrega?await recuperarEntregaPdf(db,f,titular,reglasEntrega):null;
  if(recuperada?.entrega)datos.direccion_entrega=recuperada.entrega;
+ if(recuperada?.avisoTitular)return pendiente('receptor',recuperada.avisoTitular);
  const localImpreso=datos.direccion_entrega?proponerLocalCompra({...datos,nif_receptor:titular},reglasEntrega):null;
  const imputacion=reglaImputacion({ficha:ficha?.datos,nif,titular});
  const [maestro,reglas,historial]=await Promise.all([

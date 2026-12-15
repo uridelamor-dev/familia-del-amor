@@ -4579,7 +4579,7 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
       && nifImpreso!==normNif(lectura.nif_receptor) && !nifTitularAuto(nifImpreso)
       && nifImpreso!==nifDeFicha ? nifImpreso : null;
     const comparacionNif=nifImpreso&&nifDeFicha&&nifImpreso!==nifDeFicha?{leido:nifImpreso,ficha:nifDeFicha}:null;
-    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,avisos,lecturas,localConfirmado,revision,instruccion,nombre:nombreRecepcion(f),locales,localPropuesto,faltaEntrega,tipoPropuesto,eventos,nifFichaPropuesto,comparacionNif,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
+    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,avisos,lecturas,localConfirmado,revision,instruccion,nombre:nombreRecepcion(f),locales,localPropuesto,faltaEntrega,avisoTitular:recuperada?.avisoTitular,tipoPropuesto,eventos,nifFichaPropuesto,comparacionNif,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
   } catch(e) {next(e);}
 });
 app.post("/api/facturas/recepciones/:id/pedir-foto", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
@@ -24470,15 +24470,15 @@ const bancoNominasRepartos=registrarBancos(app,{pool,auth:requireAuth,costesNomi
   const ids=movimientos.filter(m=>/^PAG(O)? +N[OÓ]MINAS/i.test(m.concepto)).map(m=>m.id);
   const {rows}=ids.length?await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]):{rows:[]};
   const salida=new Map(rows.map(r=>[String(r.movimiento),r.estado==='propuesta de remesa'?'Detalle de remesa cotejado · propuesta':'Detalle de remesa por revisar']));
+  const detalle=usuario?.rol==='direccion'&&perfilesNominas.direccion.includes(String(usuario.username||'').toLowerCase());
   const individuales=movimientos.filter(m=>/^N[OÓ]MINA\b/i.test(m.concepto)&&Number(m.importe)<0);
   if(individuales.length){
    const propuestas=await archivoNominas.propuestasIndividuales(individuales);
-   for(const [id,p] of propuestas)salida.set(id,{...p,titulo:'Nómina · local del empleado identificado'});
+   for(const [id,{nombre,...p}] of propuestas)salida.set(id,{...p,...(detalle?{nombre}:{}),titulo:'Nómina · local del empleado identificado'});
   }
   const candidatas=movimientos.filter(m=>/^TRANSF(?:ERENCIA|\.)? +A /i.test(m.concepto)&&Number(m.importe)<0);
   if(candidatas.length){
     const propuestas=await archivoNominas.propuestasBanco(candidatas);
-    const detalle=usuario?.rol==='direccion'&&perfilesNominas.direccion.includes(String(usuario.username||'').toLowerCase());
     for(const [id,p] of propuestas)if(candidatas.some(m=>String(m.id)===id))salida.set(id,{
       titulo:p.diferencia===0?'Propuesta de nómina':'Nómina · Pendiente de cotejar',
       periodo:p.periodo,cuadreExacto:p.diferencia===0,local:p.diferencia===0?p.local:null,...(detalle?{nombre:p.nombre,local:p.local,esperado:p.esperado,total:p.total,diferencia:p.diferencia,movimientos:p.ids.length}:{}),

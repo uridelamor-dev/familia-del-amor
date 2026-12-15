@@ -56,7 +56,7 @@ export function identificarNominasIndividuales(grupos,movimientos){
   const total=pago.movimientos.reduce((n,m)=>n-Number(m.importe),0);
   const unicos=candidatos.filter(r=>Number.isSafeInteger(r.liquido)&&r.liquido===total);
   if(unicos.length===1&&unicos[0].local)
-   for(const m of pago.movimientos)propuestas.set(String(m.id),{periodo:pago.periodo,local:unicos[0].local,cuadreExacto:true});
+   for(const m of pago.movimientos)propuestas.set(String(m.id),{periodo:pago.periodo,local:unicos[0].local,nombre:unicos[0].nombre,cuadreExacto:true});
  }
  return propuestas;
 }
