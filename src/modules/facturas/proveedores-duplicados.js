@@ -35,8 +35,9 @@ export function nifUtil(nif) {
  * Una palabra compartida NO basta: «Distribuciones Martínez» y «Distribuciones Gómez»
  * comparten «distribuciones» y son dos empresas. Se exige que compartan lo que las nombra.
  */
+const claveComparacion = nombre => claveProveedor(String(nombre||'').replace(/\bS[. ]?C[. ]?C[. ]?L\b[.]?/gi,' '));
 export function parecidoNombre(a, b) {
-  const ca = claveProveedor(a), cb = claveProveedor(b);
+  const ca = claveComparacion(a), cb = claveComparacion(b);
   if (!ca || !cb) return 0;
   if (ca === cb) return 100;
 
@@ -79,12 +80,13 @@ export function gruposDuplicados(filas = [], { minimo = MINIMO_NOMBRE, nuestrosC
   for (const it of items) {
     if (!porClave.has(it.clave)) { porClave.set(it.clave, { ...it, nombres: [it.proveedor] }); continue; }
     const g = porClave.get(it.clave);
+    const anteriores=Number(g.facturas)||0;
     g.facturas = (Number(g.facturas) || 0) + (Number(it.facturas) || 0);
     g.gasto = Math.round(((Number(g.gasto) || 0) + (Number(it.gasto) || 0)) * 100) / 100;
     g.nif = g.nif || it.nif;
     if (!g.nombres.includes(it.proveedor)) g.nombres.push(it.proveedor);
     // Se enseña el nombre con el que más se le conoce: el de más facturas.
-    if ((Number(it.facturas) || 0) > (Number(g.facturas) || 0) / 2) g.proveedor = g.proveedor;
+    if ((Number(it.facturas) || 0) > anteriores) g.proveedor = it.proveedor;
   }
   const unicos = [...porClave.values()];
 

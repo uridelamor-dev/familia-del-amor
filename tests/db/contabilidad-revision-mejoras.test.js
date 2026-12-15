@@ -77,6 +77,9 @@ test('Filtros SQL combinan empresa y locales sin mezclar ámbitos',async t=>{
 test('Rutas de avisos ejecutan SQL real y filtran empresa/local actuales',async t=>{
  if(!await disponible())return t.skip(motivoSalto());
  const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
+ const {aliasConMaestro}=await import('../../src/modules/facturas/proveedor-fiscal.js');
+ const {nifValido,normNif}=await import('../../src/modules/facturas/emisor.js');
+ const {nifTitularAuto}=await import('../../src/modules/facturas/autoregistro-identidad.js');
  const server=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
  const db=await conEsquema();
  try{
@@ -94,7 +97,7 @@ test('Rutas de avisos ejecutan SQL real y filtran empresa/local actuales',async 
   const marker=server.includes(`app.get('${path}'`)?`app.get('${path}'`:`app.get("${path}"`;
   const a=server.indexOf(marker),b=server.indexOf('\n});',a)+4;
   assert.ok(a>=0);
-  runInNewContext(server.slice(a,b),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>()=>{},filtroRevision,localesScope:r=>r.query.locales?.split(',')||[],dbAll:db.all,dbGet:db.get,dbRun:db.run,reabrirHistoricoModificado,gruposDuplicados:filas=>filas,claveProveedor,console});
+  runInNewContext(server.slice(a,b),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>()=>{},filtroRevision,localesScope:r=>r.query.locales?.split(',')||[],dbAll:db.all,dbGet:db.get,dbRun:db.run,reabrirHistoricoModificado,gruposDuplicados:filas=>filas,claveProveedor,aliasConMaestro,nifValido,normNif,nifTitularAuto,console});
   await handler({query,user:{rol:'contabilidad'}},{json:j=>out=j,status:()=>({json:j=>{throw Error(JSON.stringify(j));}})},e=>{throw e;});return out;
  };
  const r=await invoke('/api/facturas/repaso-unico/resultados',{empresa:'A',locales:'Lloret'});
@@ -122,5 +125,109 @@ test('Unir exige escoger CIF y lo recuerda sin reescribir documentos originales'
  const alias=(await q('SELECT * FROM facturas_proveedor_alias')).rows;
  assert.ok(alias.every(a=>a.proveedor==='Segundo'&&a.nif==='B87654321'));
  assert.deepEqual((await q('SELECT nif FROM facturas ORDER BY id')).rows.map(r=>r.nif),['B12345678','B87654321']);
+ }finally{await db.fin();}
+});
+
+
+test('contraste de líneas del histórico respeta los locales y cuenta los originales sin texto',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
+ const {ES_MERCANCIA_SQL}=await import('../../src/modules/facturas/catalogo-precios.js');
+ const fuente=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
+ const inicio=fuente.indexOf("app.get('/api/facturas/productos/contrastar-historico'");
+ const fin=fuente.indexOf("\n});",inicio)+4;
+ const db=await conEsquema();
+ try{
+  await db.raw(`CREATE TABLE facturas(id INT, proveedor TEXT, numero_factura TEXT, local TEXT,dup_estado TEXT);
+   CREATE TABLE facturas_recepciones(id INT,resultado JSONB,mime TEXT,original BYTEA);
+   CREATE TABLE factura_lineas(id INT,factura_id INT,orden INT,descripcion TEXT,catalogo JSONB);
+   INSERT INTO facturas VALUES(1,'Tallatemps','A1','Lloret',NULL),(2,'Otro','A2','Girona',NULL),(3025,'Reservada','R','Lloret',NULL);
+   INSERT INTO factura_lineas VALUES(10,1,1,'Cebolla',NULL),(11,2,1,'Naranja',NULL),(12,3025,1,'Reservada',NULL);
+   INSERT INTO facturas_recepciones VALUES(5,'{"facturaId":1}','image/jpeg',convert_to('foto','UTF8'));`);
+  let handler,salida;
+  runInNewContext(fuente.slice(inicio,fin),{app:{get:(_ruta,_auth,fn)=>handler=fn},requireAuth:()=>null,
+   localesScope:()=>['Lloret'],dbAll:db.all,ES_MERCANCIA_SQL,RESERVADA_CONCILIACION:'FALSE'});
+  await handler({query:{}},{setHeader(){},json:r=>salida=r},e=>{throw e;});
+  assert.equal(salida.comprobadas,0);
+  assert.equal(salida.sinTexto,1);
+  assert.equal(salida.incidencias.length,0);
+  assert.equal(salida.siguiente,null);
+ }finally{await db.fin();}
+});
+
+
+test('herencia por NIF usa fichas verificadas, no altera pagos y deja historial reversible',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {planCategoriasPorNif,aplicarCategoriasPorNif,deshacerCategoriasPorNif}=await import('../../src/modules/facturas/categorias-por-nif.js');
+ const {leerPagoLocalAcordado}=await import('../../src/modules/facturas/pago-local.js');
+ const db=await conEsquema();
+ try{
+  await db.raw(`CREATE TABLE config(key TEXT PRIMARY KEY,value TEXT);
+   CREATE TABLE facturas_locales(cif TEXT);
+   CREATE TABLE facturas_proveedor_fichas(clave TEXT PRIMARY KEY,datos JSONB);
+   CREATE TABLE facturas_proveedor_cats(prov_clave TEXT,proveedor TEXT,categoria TEXT,subcategoria TEXT,
+    creado_en TEXT,herencia_nif TEXT,PRIMARY KEY(prov_clave,categoria,subcategoria));
+   INSERT INTO facturas_proveedor_fichas VALUES
+    ('origen','{"nif":"B08716300","razon_social":"Origen"}'),('destino','{"nif":"ESB08716300","razon_social":"Destino"}'),
+    ('otra','{"nif":"A17371758"}'),('ya elegida','{"nif":"B08716300"}'),('propia','{"nif":"46535781L"}'),
+    ('propia copia','{"nif":"46535781L"}');
+   INSERT INTO facturas_proveedor_cats(prov_clave,proveedor,categoria,subcategoria) VALUES
+    ('origen','Origen','Alquileres',''),('ya elegida','Ya elegida','Alquileres',''),('propia','Propia','Bebidas','');`);
+  const compra={proveedor:'Destino',empresa:'Del Amor Uriel',fecha:'2026-12-05'};
+  const pago=await leerPagoLocalAcordado(db.get,compra);
+  const plan=await planCategoriasPorNif(db,{clave:'origen'});
+  assert.deepEqual(plan.map(f=>f.clave),['destino']);
+  assert.equal((await db.get("SELECT COUNT(*)::int AS n FROM facturas_proveedor_cats WHERE prov_clave='destino'")).n,0);
+  const aplicado=await aplicarCategoriasPorNif(db,plan,'Silvia');
+  assert.equal(aplicado.total,1);
+  assert.deepEqual(await leerPagoLocalAcordado(db.get,compra),pago);
+  assert.deepEqual(await planCategoriasPorNif(db),[]);
+  const log=await db.get('SELECT value FROM config WHERE key=?',['compras_categorias_por_nif:'+aplicado.id]);
+  assert.equal(JSON.parse(log.value).autor,'Silvia');
+  assert.equal(await deshacerCategoriasPorNif(db,aplicado.id,'Dirección'),true);
+  assert.deepEqual(await planCategoriasPorNif(db),[]);
+  assert.equal((await db.get("SELECT COUNT(*)::int AS n FROM facturas_proveedor_cats WHERE prov_clave='destino'")).n,0);
+  await db.run("UPDATE facturas_proveedor_cats SET categoria='Bebidas' WHERE prov_clave='ya elegida'");
+  await db.run(`INSERT INTO facturas_proveedor_fichas VALUES ('otra copia','{"nif":"B08716300"}')`);
+  assert.deepEqual(await planCategoriasPorNif(db),[]);
+ }finally{await db.fin();}
+});
+
+test('la corrección de SALVI quita solo el NIF de Mateu, audita y permite deshacer',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {randomUUID}=await import('node:crypto');
+ const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
+ const {normNif}=await import('../../src/modules/facturas/emisor.js');
+ const {CORRECCIONES_MAESTRO}=await import('../../src/modules/facturas/proveedor-fiscal.js');
+ const fuente=readFileSync(new URL('../../server.js',import.meta.url),'utf8');
+ const inicio=fuente.indexOf("app.post('/api/facturas/maestro/salvi-nif'");
+ const fin=fuente.indexOf("\n});",inicio)+4;
+ const db=await conEsquema();
+ try{
+  await db.raw(`CREATE TABLE config(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE facturas_proveedor_fichas(clave TEXT,version INT,datos JSONB,actualizado TIMESTAMPTZ);
+    CREATE TABLE facturas_proveedor_alias(clave TEXT,nif TEXT,autor TEXT,creado_en TEXT);
+    INSERT INTO facturas_proveedor_fichas VALUES
+      ('salvi',3,'{"nif":"46535781L","notas":"conservar"}',NOW()),
+      ('papeles salvi',1,'{"nif":"A08766974"}',NOW()),('ajena',2,'{"nif":"46535781L"}',NOW());
+    INSERT INTO facturas_proveedor_alias VALUES ('salvi','46535781L','anterior','2026-12-13');`);
+  let handler;
+  runInNewContext(fuente.slice(inicio,fin),{app:{post:(_r,_a,fn)=>handler=fn},requireAuth:()=>null,
+   contabilidadGlobal:()=>true,transaccionPaginas:fn=>fn(db),CORRECCIONES_MAESTRO,claveProveedor,normNif,crypto:{randomUUID}});
+  const llamar=async body=>{
+   let salida,code=200;
+   await handler({body,user:{username:'Silvia'}},{status(n){code=n;return this;},json(v){salida=v;}},e=>{throw e;});
+   return {code,...salida};
+  };
+  assert.equal((await llamar({})).code,409);
+  const r=await llamar({confirmado:true});
+  assert.equal(r.total,2);
+  assert.deepEqual((await db.get("SELECT datos FROM facturas_proveedor_fichas WHERE clave='salvi'")).datos,{nif:'',notas:'conservar'});
+  assert.equal((await db.get("SELECT datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE clave='papeles salvi'")).nif,'A08766974');
+  assert.equal((await db.get("SELECT datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE clave='ajena'")).nif,'46535781L');
+  assert.equal((await db.get("SELECT nif FROM facturas_proveedor_alias WHERE clave='salvi'")).nif,null);
+  assert.equal(JSON.parse((await db.get("SELECT value FROM config")).value).autor,'Silvia');
+  assert.equal((await llamar({deshacer:r.id})).deshecho,true);
+  assert.equal((await db.get("SELECT nif FROM facturas_proveedor_alias WHERE clave='salvi'")).nif,'46535781L');
  }finally{await db.fin();}
 });

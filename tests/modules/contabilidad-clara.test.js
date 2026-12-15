@@ -8,7 +8,7 @@ import {ivaAlRegistrar} from '../../src/modules/facturas/iva.js';
 import {datosRevision} from '../../src/modules/facturas/validacion-lectura.js';
 import {tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
 import {TICKETS_MENSUALES_SCHEMA, admiteTickets, esMesTickets, proveedorAgrupaTickets, ticketDeFactura} from '../../src/modules/facturas/tickets-mensuales.js';
-import {facturaVinculable,planificarReferenciasHistoricas} from '../../src/modules/facturas/albaranes-vinculos.js';
+import {compararBases,diferenciaAlbaranesRelevante,facturaVinculable,planificarReferenciasHistoricas} from '../../src/modules/facturas/albaranes-vinculos.js';
 import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} from '../../src/modules/facturas/cambios-total.js';
 import {conEsquema,disponible,motivoSalto} from '../helpers/pgtmp.js';
 
@@ -282,7 +282,7 @@ test('la pasada muestra una vista previa de solo lectura y rechaza confirmarla s
  runInNewContext(servidor.slice(servidor.indexOf('const CLAVE_PASADA_REFERENCIAS='),servidor.indexOf('async function vincularAlbaranesAlRegistrar')),{
   app:{get:(_ruta,_auth,fn)=>rutas.set('GET',fn),post:(_ruta,_auth,fn)=>rutas.set('POST',fn)},
   requireAuth:()=>null,localesScope:()=>[],dbGet:db.get,dbAll:db.all,
-  transaccionPaginas:fn=>fn(db),crypto,facturaVinculable,planificarReferenciasHistoricas,RESERVADA_CONCILIACION:'FALSE',
+  transaccionPaginas:fn=>fn(db),crypto,compararBases,diferenciaAlbaranesRelevante,facturaVinculable,planificarReferenciasHistoricas,RESERVADA_CONCILIACION:'FALSE',
   conciliarCompra:async()=>{throw new Error('No debe escribir');},
  });
  const llamar=async(m,body={})=>{

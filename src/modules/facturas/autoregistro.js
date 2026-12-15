@@ -6,7 +6,7 @@ import {canonizarLocal} from './local-canonico.js';
 import {tipoPorTitulo, esDocumentoPrevioFactura, tituloFacturaCombinado} from './tipo-documento.js';
 import {fechaValida} from './calidad.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
-import {albaranParaFactura, cotejarNumeros} from './albaranes-vinculos.js';
+import {albaranParaFactura, cotejarNumeros, diferenciaAlbaranesRelevante} from './albaranes-vinculos.js';
 import {contextoIdentidadAuto,identificarAuto,inferirTitularSinNif} from './autoregistro-identidad.js';
 
 export const AUTOREGISTRO_SCHEMA = `
@@ -219,7 +219,10 @@ export function planAlbaranesAuto(f,filas,descartes=new Set(),{admitirFaltantes=
    return pendiente('albaranes','El albarán citado del '+fecha+' no tiene coincidencia única');
   seleccion.push(candidatos[0]);
  }
- if(faltantes.length&&admitirFaltantes)return {ids:[],faltantes,fechas};
+ if(faltantes.length&&admitirFaltantes)return {
+  ids:referencias.length?seleccion.map(a=>a.id):[],faltantes,fechas,
+  ...(referencias.length?{referencias:seleccion.map(a=>a.numero_factura)}:{})
+ };
  if(referencias.length && seleccion.length && seleccion.every(a=>[a.total,a.base_imponible,a.cuota_iva].every(v=>v==null||v==='')))
   return {ids:seleccion.map(a=>a.id),diferencia:null};
  const base=cents(f.base_imponible), importes=seleccion.map(a=>cents(a.base_imponible));
@@ -229,7 +232,7 @@ export function planAlbaranesAuto(f,filas,descartes=new Set(),{admitirFaltantes=
  }
  if(!Number.isFinite(base)||!importes.every(Number.isFinite))return pendiente('albaranes','Falta la base de algún albarán citado');
  const diferencia=base-importes.reduce((n,v)=>n+v,0);
- if(Math.abs(diferencia)>Math.max(200,Math.abs(base)*.01))
+ if(diferenciaAlbaranesRelevante(base/100,diferencia/100))
   return pendiente('albaranes','Diferencia entre bases: '+(diferencia/100).toFixed(2)+' €');
  return {ids:seleccion.map(a=>a.id),diferencia:diferencia/100,...(fechas.length?{fechas,referencias:seleccion.map(a=>a.numero_factura)}:{})};
 }

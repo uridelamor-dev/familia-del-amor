@@ -112,7 +112,7 @@ export function pagoLocalPredeterminado(f,c) {
 export async function leerPagoLocalAcordado(dbGet,f) {
   if(!f.proveedor||!f.fecha||f.fecha<'2026-11-01')return null;
   const categoria=claveProveedor(f.empresa)==='del amor uriel'
-    ?await dbGet('SELECT array_agg(DISTINCT categoria) AS categorias FROM facturas_proveedor_cats WHERE prov_clave=?',[claveProveedor(f.proveedor)])
+    ?await dbGet('SELECT array_agg(DISTINCT categoria) AS categorias FROM facturas_proveedor_cats WHERE prov_clave=? AND herencia_nif IS NULL',[claveProveedor(f.proveedor)])
     :null;
   return pagoLocalAcordado({...f,categorias:categoria?.categorias});
 }

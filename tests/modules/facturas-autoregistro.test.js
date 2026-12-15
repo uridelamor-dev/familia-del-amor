@@ -212,3 +212,13 @@ test('historial del mismo titular: mínimo tres y al menos el 80 %',()=>{
  assert.equal(localParaAutoRegistro(d,{historial:filas([blanes,blanes,blanes,'La Tapeta - Girona'])}).codigo,'local');
  assert.equal(localParaAutoRegistro(d,{historial:filas([blanes,blanes,blanes,blanes,'La Tapeta - Girona'])}).local,blanes);
 });
+
+
+test('permite vincular las referencias exactas de una factura cuando todavía falta un albarán',()=>{
+ const f={id:30,nif:emisor,local:'La Tapeta - Lloret',empresa:'SLU',tipo:'factura',base_imponible:100,
+  referencias_albaranes:['CV326/141487','CV326/141488']};
+ const a={id:31,nif:emisor,local:f.local,empresa:f.empresa,tipo:'albaran',numero_factura:'CV326/141487',base_imponible:60};
+ const plan=planAlbaranesAuto(f,[a],new Set(),{admitirFaltantes:true});
+ assert.deepEqual(plan.ids,[31]);
+ assert.equal(plan.faltantes.length,1);
+});

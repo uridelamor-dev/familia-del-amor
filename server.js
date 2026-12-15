@@ -2,7 +2,7 @@ import { instruccionRevision } from './src/modules/facturas/motivos-revision.js'
 import { emisorEurocompteEventos, emisorEurocompteVerificado, nifTitularAuto } from './src/modules/facturas/autoregistro-identidad.js';
 import { esAvisoFactura } from './src/modules/facturas/evidencia-cabecera.js';
 import { ampliacionesDocumento, planRelectura } from './src/modules/facturas/lectura-dirigida.js';
-import { ALIAS_COMERCIALES, CORRECCIONES_MAESTRO, identidadRevisionManual, nifFichaProveedor } from './src/modules/facturas/proveedor-fiscal.js';
+import { aliasConMaestro, ALIAS_COMERCIALES, CORRECCIONES_MAESTRO, identidadRevisionManual, nifFichaProveedor } from './src/modules/facturas/proveedor-fiscal.js';
 import {AMBITO_EVENTOS, EMPRESA_EVENTOS, IMPUTACION_COMPRAS_SCHEMA, NIF_EVENTOS_CONTRASTE, planRepartoCompra, reglaImputacion} from './src/modules/facturas/imputacion-compras.js';
 import { AUTOREGISTRO_SCHEMA, planAlbaranesAuto } from './src/modules/facturas/autoregistro.js';
 import { registrarAutoRegistro, planRecepcionAuto, guardarReglaRecepcion } from './src/modules/facturas/autoregistro-rutas.js';
@@ -12,6 +12,8 @@ import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} fr
 import {tipoPorTitulo} from './src/modules/facturas/tipo-documento.js';
 import {claveReglasLocal, leerReglasLocal, proponerLocalCompra, validarReglasLocal, TITULARES_LOCALES} from './src/modules/facturas/reglas-local-compra.js';
 import { proponerCategoriaPorProductos } from './src/modules/facturas/categorias.js';
+import {aplicarCategoriasPorNif, BLOQUEO_HERENCIA_CATEGORIAS, deshacerCategoriasPorNif, excluirCategoriaHeredada,
+ firmaHerencia, pedirActualizarCategorias, planCategoriasPorNif} from './src/modules/facturas/categorias-por-nif.js';
 import { GUIAS_SCHEMA, registrarGuias } from './src/modules/guias.js';
 import { GUIAS_DEPARTAMENTOS_SCHEMA, registrarGuiasDepartamentos } from './src/modules/guias-departamentos.js';
 import {registrarVersionPanel} from './src/modules/panel/version.js';
@@ -30,7 +32,7 @@ import { AVISO_ANTELACION_RESERVA } from './src/modules/reservas/habilidad-sara.
 import {actualizarAvisosTrasCorreccion} from './src/modules/facturas/avisos-vigentes.js';
 import {validarCargosBase,leerCargosBase} from './src/modules/facturas/cargos-base.js';
 import {leerReferenciasAlbaran} from './src/modules/facturas/referencias-albaran.js';
-import {albaranParaFactura, compararBases, facturaVinculable, planificarReferenciasHistoricas, proponerAlbaranes} from './src/modules/facturas/albaranes-vinculos.js';
+import {albaranParaFactura, compararBases, diferenciaAlbaranesRelevante, facturaVinculable, planificarReferenciasHistoricas, proponerAlbaranes} from './src/modules/facturas/albaranes-vinculos.js';
 import {conciliarDocumentos} from './src/modules/facturas/conciliar-decision.js';
 import {nifsConfirmados} from './src/modules/facturas/identidad-confirmada.js';
 import {recordarProveedorRevision} from './src/modules/facturas/aprendizaje-revision.js';
@@ -73,6 +75,8 @@ import { REPASO_HISTORICO_SCHEMA, crearRepasoHistorico } from './src/modules/fac
 import {AUDITORIA_COMPLETA_SCHEMA,cargarDistintivos,registrarAuditoriaCompleta} from './src/modules/facturas/auditoria-completa.js';
 import { TANDAS_SCHEMA, TANDAS_RESULTADO_SCHEMA, avisoReenvioFactura, citarOriginalFactura, crearTandas } from './src/modules/facturas/tandas-whatsapp.js';
 import { leerDocumentoVerificado, driveDescargar, extraerDatosDocumento } from './facturas.js';
+import { extraerTextoPdf } from './src/modules/facturas/pdf-texto.js';
+import { comprobarNombresLineas } from './src/modules/facturas/evidencia-cabecera.js';
 import {crearAvisosSolicitudes} from './src/modules/tienda/solicitudes.js';
 import {crearMensuales,desplazarMes} from './src/modules/informes/mensuales.js';
 import {leerMesVentas} from './src/modules/informes/ventas-mensuales.js';
@@ -512,7 +516,7 @@ const paginasFacturas=crearPaginas({automaticas:true,db:{get:dbGet,all:dbAll,run
 });
 // Una sola lectura externa a la vez; el original ya está guardado si el trabajador está ocupado.
 const recepcionFacturas = crearRecepcion({
-  recuperarPendientes: isProduction() && process.env.FACTURAS_RECUPERACION_AUTOMATICA === '1',
+  // Las recepciones que ya están en revisión se reprocesan desde «Aplicar».
   validarRevision: datos=>comprobarRevisionHumana(datos,{dbAll}),
   antesProcesar: f=>paginasFacturas.antes(f),
   db: {get:dbGet,run:dbRun,all:dbAll},
@@ -566,7 +570,15 @@ const recepcionFacturas = crearRecepcion({
    } else {
     try {
      const datos=await leerDocumentoVerificado(o.buffer,o.mimeType,{dbAll});
-     if(!datos._contraste&&!f.contexto?.separadaDe)return procesar(datos,o.local);
+     if(!datos._contraste&&!f.contexto?.separadaDe){
+      const resultado=await procesar(datos,o.local);
+      if(resultado?.facturaId){
+       if(datos.tipo==='factura')await vincularAlbaranesAlRegistrar(resultado.facturaId);
+       if(datos.tipo==='albaran')await enlazarAlbaranTardio(datos,resultado,o.local)
+        .catch(()=>console.warn('[Compras] no se pudo comprobar la factura del albarán'));
+      }
+      return resultado;
+     }
      lectura={datos,contraste:datos._contraste};
     } catch(e) {
      if(!e.revisionDocumento)throw e;
@@ -1366,6 +1378,7 @@ async function initDB() {
     // categoría es la suma exacta de sus subcategorías, sin nada aproximado.
     try {
       await client.query(`ALTER TABLE facturas_proveedor_cats ADD COLUMN IF NOT EXISTS subcategoria TEXT NOT NULL DEFAULT ''`);
+      await client.query('ALTER TABLE facturas_proveedor_cats ADD COLUMN IF NOT EXISTS herencia_nif TEXT');
       await client.query(`ALTER TABLE facturas_proveedor_cats DROP CONSTRAINT IF EXISTS facturas_proveedor_cats_pkey`);
       await client.query(`ALTER TABLE facturas_proveedor_cats ADD PRIMARY KEY (prov_clave, categoria, subcategoria)`);
       // «Alcohol» y «Café e infusiones» eran categorías sueltas antes de partir Bebidas.
@@ -4139,19 +4152,24 @@ app.get('/api/facturas/provisionales', requireAuth(['direccion','contabilidad'])
   res.json({ok:true,data:filas.filter(f=>f.local!==AMBITO_EVENTOS||req.query.empresa===EMPRESA_EVENTOS)});
  }catch(e){next(e);}
 });
+const RECEPCIONES_EN_ESPERA = "(estado IN ('revision','paginas') AND resultado->'esperaConfirmacion' IS NOT NULL AND resultado->'nifProvisional' IS NULL)";
+const RECEPCIONES_PIDIENDO_NIF = "(estado IN ('revision','paginas') AND resultado->'nifProvisional' IS NOT NULL)";
+const RECEPCIONES_REVISION = "estado IN ('revision','paginas','error') AND id NOT IN (3147,3025)";
+const RECEPCIONES_ACCION = `NOT ${RECEPCIONES_EN_ESPERA} AND NOT ${RECEPCIONES_PIDIENDO_NIF} AND ${RECEPCIONES_REVISION}`;
+
 app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
   try {
     const antes = /^\d+$/.test(String(req.query.antes || '')) ? String(req.query.antes) : null;
     const ambito=filtroRevision({locales:localesScope(req),empresa:req.query.empresa,tipo:req.query.tipo},{tipo:"resultado->'datos'->>'tipo'",local:"local",empresa:"COALESCE(resultado->'datos'->>'empresa',resultado->'datos'->>'empresa_detectada')"});
     const filtro=ambito.sql; const params=ambito.params;
-    const enEspera="(estado IN ('revision','paginas') AND resultado->'esperaConfirmacion' IS NOT NULL AND resultado->'nifProvisional' IS NULL)";
+    const enEspera=RECEPCIONES_EN_ESPERA;
     const verEspera=req.query.espera==='1';
-    const nifPendiente = "(estado IN ('revision','paginas') AND resultado->'nifProvisional' IS NOT NULL)";
+    const nifPendiente=RECEPCIONES_PIDIENDO_NIF;
     const verNif=req.query.nif==='1';
-    const requiereRevision = "estado IN ('revision','paginas','error')";
+    const requiereRevision=RECEPCIONES_REVISION;
     const filtroActivo = `NOT ${enEspera} AND NOT ${nifPendiente}`;
     const filtroCola = verNif ? nifPendiente : verEspera ? `${enEspera} AND NOT ${nifPendiente}`
-      : req.query.accion === '1' ? `${filtroActivo} AND ${requiereRevision}` : filtroActivo;
+      : req.query.accion === '1' ? `${RECEPCIONES_ACCION}` : filtroActivo;
     const parejaVigente = `EXISTS (SELECT 1 FROM facturas_recepciones a JOIN facturas_recepciones b ON a.local=b.local
       WHERE a.id=p.primera AND b.id=p.segunda
       AND a.id IN (SELECT id FROM facturas_recepciones WHERE ${PAGINAS_ELEGIBLES_SQL})
@@ -4189,23 +4207,13 @@ app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]),
 });
 app.get('/api/facturas/revisar-hoy',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
  try {
-  const locales=localesScope(req);
-  const scope=locales.length?' AND local=ANY(?::text[])':'';
-  const params=locales.length?[locales]:[];
-  const [cola,antiguas,registradas]=await Promise.all([
-   dbGet(`SELECT COUNT(*)::int AS total FROM facturas_recepciones
-    WHERE id NOT IN (3147,3025) AND (estado IN ('revision','paginas','error')
-     OR (seguimiento_nota IS NOT NULL AND seguimiento_cierre IS NULL)) ${scope}`,params),
-   locales.length?{total:0}:dbGet(`SELECT COUNT(*)::int AS total FROM facturas_pendientes WHERE descartado_en IS NULL AND id NOT IN(3147,3025)`),
-   dbAll(`SELECT f.id,f.nif,f.local,f.fecha,f.tipo,f.proveedor,f.numero_factura,f.total,f.base_imponible,
-    f.cuota_iva,f.recargo_equivalencia,f.retencion,f.otros_cargos,f.iva_estado,f.imputacion_aplicada,f.dup_estado,f.dup_resuelto_en
-    FROM facturas f WHERE f.id NOT IN(3147,3025) AND NOT ${RESERVADA_CONCILIACION}
-     AND COALESCE(f.dup_estado,'') NOT IN ('duplicada','duplicado','informativa') ${scope}`,params)
-  ]);
-  const comprobadas=revisarFacturas(registradas,instanteMadrid(new Date()).fecha,{incluirDetalle:false});
-  const compras=comprobadas.filter(f=>f.dup_estado==='duda'?!f.dup_resuelto_en:f.calidad.some(a=>
-   !['Lectura pendiente de revisión','Mismo proveedor y número en esta lista'].includes(a)));
-  res.json({ok:true,total:cola.total+antiguas.total+compras.length,compras:compras.slice(0,100)});
+  const ambito=filtroRevision({locales:localesScope(req),empresa:req.query.empresa,tipo:req.query.tipo},{
+    tipo:"resultado->'datos'->>'tipo'",local:"local",
+    empresa:"COALESCE(resultado->'datos'->>'empresa',resultado->'datos'->>'empresa_detectada')"
+  });
+  const cola=await dbGet(`SELECT COUNT(*)::int AS total FROM facturas_recepciones
+    WHERE ${RECEPCIONES_ACCION} ${ambito.sql}`,ambito.params);
+  res.json({ok:true,total:cola.total});
  }catch(error){next(error);}
 });
 app.post("/api/facturas/recepciones/:id/seguimiento", requireAuth(["direccion","contabilidad"]), async (req,res,next) => {
@@ -7427,7 +7435,7 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
          AND NOT EXISTS(SELECT 1 FROM banco_cargos_resumen cr WHERE cr.principal_id=m.id)
          ${locales.length ? 'AND f.local = ANY(?)' : ''}`,locales.length?[locales]:[]),
       dbAll('SELECT proveedor,empresa,local,datos FROM facturas_pago_local'),
-      dbAll('SELECT prov_clave AS proveedor,categoria,subcategoria FROM facturas_proveedor_cats'),
+      dbAll('SELECT prov_clave AS proveedor,categoria,subcategoria FROM facturas_proveedor_cats WHERE herencia_nif IS NULL'),
       dbAll("SELECT DISTINCT empresa,cif FROM facturas_locales WHERE NULLIF(cif,'') IS NOT NULL"),
     ]);
     const categoriasPorProveedor=indiceCategorias(categoriasPago);
@@ -7717,7 +7725,7 @@ app.get('/api/facturas/proveedor-pago-local', requireAuth(['direccion','contabil
    dbAll('SELECT empresa,local,datos,version FROM facturas_pago_local WHERE proveedor=?',[clave]),
    dbAll('SELECT empresa,local,autor,anterior,nuevo,fecha FROM facturas_pago_local_historial WHERE proveedor=? ORDER BY id DESC LIMIT 100',[clave]),
    dbAll('SELECT * FROM facturas_pago_reglas WHERE prov_clave=?',[claveProveedor(proveedor)]),
-   dbAll('SELECT categoria FROM facturas_proveedor_cats WHERE prov_clave=?',[claveProveedor(proveedor)]),
+   dbAll('SELECT categoria FROM facturas_proveedor_cats WHERE prov_clave=? AND herencia_nif IS NULL',[claveProveedor(proveedor)]),
   ]);
   const filas=ambitosPagoLocal(ambitos,guardadas).filter(r=>puedeVerAmbitoPago(req,r.local)).map(({empresa,local})=>{
    const guardada=guardadas.find(r=>r.empresa===empresa&&r.local===local);
@@ -7764,6 +7772,45 @@ app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion']), async(
 });
 
 // La versión evita sobrescribir una ficha que otra persona acaba de editar.
+app.post('/api/facturas/maestro/salvi-nif',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ if(!contabilidadGlobal(req.user))return res.status(403).json({error:'Se necesita acceso a todos los locales.'});
+ try{
+  const claves=CORRECCIONES_MAESTRO.find(c=>c.id==='salvi').nombres.map(claveProveedor);
+  const autor=req.user.username||req.user.nombre,fecha=new Date().toISOString();
+  const resultado=await transaccionPaginas(async db=>{
+   await db.get("SELECT pg_advisory_xact_lock(hashtext(?))",['compras_maestro_correccion:salvi']);
+   const fichas=await db.all("SELECT clave,version,datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE clave=ANY(?::text[]) ORDER BY clave FOR UPDATE",[claves]);
+   const alias=await db.all("SELECT clave,nif,autor,creado_en FROM facturas_proveedor_alias WHERE clave=ANY(?::text[]) ORDER BY clave FOR UPDATE",[claves]);
+   const prefijo='compras_salvi_nif:';
+   if(req.body?.deshacer){
+    if(!/^[a-f0-9-]{36}$/i.test(req.body.deshacer))return null;
+    const clave=prefijo+req.body.deshacer;
+    const fila=await db.get('SELECT value FROM config WHERE key=? FOR UPDATE',[clave]);
+    const log=fila&&JSON.parse(fila.value);
+    if(!log||log.deshacido)return null;
+    if(log.fichas.some(antes=>!fichas.some(f=>f.clave===antes.clave&&Number(f.version)===Number(antes.version)+1&&f.nif===''))
+      ||log.alias.some(antes=>!alias.some(a=>a.clave===antes.clave&&!a.nif&&a.autor===log.autor&&a.creado_en===log.fecha)))return null;
+    for(const f of log.fichas)await db.run("UPDATE facturas_proveedor_fichas SET datos=jsonb_set(datos,'{nif}',to_jsonb(?::text)),version=version+1,actualizado=NOW() WHERE clave=?",[f.nif,f.clave]);
+    for(const a of log.alias)await db.run('UPDATE facturas_proveedor_alias SET nif=?,autor=?,creado_en=? WHERE clave=?',[a.nif,a.autor,a.creado_en,a.clave]);
+    await db.run('UPDATE config SET value=? WHERE key=?',[JSON.stringify({...log,deshacido:{autor,fecha}}),clave]);
+    return {deshecho:true};
+   }
+   if(req.body?.confirmado!==true)return null;
+   const fichasMal=fichas.filter(f=>normNif(f.nif)==='46535781L');
+   const aliasMal=alias.filter(a=>normNif(a.nif)==='46535781L');
+   if(!fichasMal.length&&!aliasMal.length)return {total:0};
+   for(const f of fichasMal)await db.run(`UPDATE facturas_proveedor_fichas SET datos=jsonb_set(datos,'{nif}','""'::jsonb),
+    version=version+1,actualizado=NOW() WHERE clave=?`,[f.clave]);
+   for(const a of aliasMal)await db.run('UPDATE facturas_proveedor_alias SET nif=NULL,autor=?,creado_en=? WHERE clave=?',[autor,fecha,a.clave]);
+   const id=crypto.randomUUID();
+   await db.run('INSERT INTO config(key,value) VALUES (?,?)',[prefijo+id,JSON.stringify({autor,fecha,fichas:fichasMal,alias:aliasMal})]);
+   return {id,total:fichasMal.length+aliasMal.length};
+  });
+  if(!resultado)return res.status(409).json({error:'La corrección requiere confirmación o la ficha ha cambiado.'});
+  res.json({ok:true,...resultado});
+ }catch(error){next(error);}
+});
+
 app.get('/api/facturas/maestro/correcciones',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
  try {
   if(!contabilidadGlobal(req.user))return res.status(403).json({error:'Se necesita acceso a todos los locales.'});
@@ -7771,7 +7818,9 @@ app.get('/api/facturas/maestro/correcciones',requireAuth(['direccion','contabili
   const vigentes=new Set(guardadas.map(r=>r.key));
   const fichaSalvi=await dbAll("SELECT datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE clave=ANY(?::text[])",
    [CORRECCIONES_MAESTRO.find(c=>c.id==='salvi').nombres.map(claveProveedor)]);
-  const limpiarSalvi=fichaSalvi.some(f=>normNif(f.nif)==='46535781L');
+  const aliasSalvi=await dbAll('SELECT nif FROM facturas_proveedor_alias WHERE clave=ANY(?::text[])',
+   [CORRECCIONES_MAESTRO.find(c=>c.id==='salvi').nombres.map(claveProveedor)]);
+  const limpiarSalvi=[...fichaSalvi,...aliasSalvi].some(f=>normNif(f.nif)==='46535781L');
   res.json({ok:true,data:CORRECCIONES_MAESTRO.map(c=>({...c,
     aplicada:vigentes.has('compras_maestro_correccion:'+c.id)&&!(c.id==='salvi'&&limpiarSalvi),
     limpiezaPendiente:c.id==='salvi'&&limpiarSalvi}))});
@@ -7892,11 +7941,25 @@ app.put("/api/facturas/proveedor-ficha", requireAuth(["direccion","contabilidad"
   for(const c of datos.condiciones) if(!puedeAccederLocal(req,c.local))return res.status(403).json({error:"Sin acceso a ese local"});
   const version=Number(req.body.version);
   if(!Number.isInteger(version)||version<0)return res.status(400).json({error:"Versión no válida"});
-  const row=await dbGet(`INSERT INTO facturas_proveedor_fichas(clave,datos) SELECT ?,?::jsonb WHERE ?=0
+  const saved=await transaccionPaginas(async db=>{
+   const anterior=await db.get("SELECT datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE clave=? FOR UPDATE",[clave]);
+   const row=await db.get(`INSERT INTO facturas_proveedor_fichas(clave,datos) SELECT ?,?::jsonb WHERE ?=0
     ON CONFLICT(clave) DO NOTHING RETURNING version`,[clave,JSON.stringify(datos),version]);
-  const saved=row||await dbGet(`UPDATE facturas_proveedor_fichas SET datos=?::jsonb,version=version+1,actualizado=NOW() WHERE clave=? AND version=? RETURNING version`,[JSON.stringify(datos),clave,version]);
+   const ficha=row||await db.get(`UPDATE facturas_proveedor_fichas SET datos=?::jsonb,version=version+1,actualizado=NOW() WHERE clave=? AND version=? RETURNING version`,[JSON.stringify(datos),clave,version]);
+   if(!ficha||!contabilidadGlobal(req.user)||normNif(anterior?.nif)===normNif(datos.nif))return ficha;
+   await bloquearCategoriasPorNif(db);
+   const autor=req.user.username||req.user.nombre;
+   const retiradas=await db.all('DELETE FROM facturas_proveedor_cats WHERE prov_clave=? AND herencia_nif IS NOT NULL RETURNING categoria,subcategoria,herencia_nif',[clave]);
+   if(retiradas.length){
+    await db.run('INSERT INTO config(key,value) VALUES (?,?)',['compras_categorias_nif_cambiado:'+crypto.randomUUID(),
+     JSON.stringify({autor,clave,anterior:anterior?.nif,actual:datos.nif,retiradas,fecha:new Date().toISOString()})]);
+    await pedirActualizarCategorias(db);
+   }
+   const herencia=await aplicarCategoriasPorNif(db,await planCategoriasPorNif(db,{clave}),autor);
+   return {...ficha,herencia};
+  });
   if(!saved)return res.status(409).json({error:"Otra persona ha actualizado esta ficha. Ciérrala y vuelve a abrirla antes de guardar."});
-  res.json({ok:true,version:saved.version});
+  res.json({ok:true,version:saved.version,herencia:saved.herencia});
  }catch(e){res.status(400).json({error:e.message});}
 });
 
@@ -7980,7 +8043,16 @@ app.get("/api/facturas/proveedores-duplicados", requireAuth(["direccion", "conta
         [nuestros.map((c) => String(c).replace(/[\s.\-/]/g, "").toUpperCase()),...ambito.params]).catch(() => []);
       conNifNuestro = { n: r.reduce((a, x) => a + x.n, 0), proveedores: r };
     }
-    const grupos = gruposDuplicados(filas, { nuestrosCif: nuestros });
+    const conocidos=new Map(filas.map(f=>[claveProveedor(f.proveedor),f.nif]));
+    const aliases=aliasConMaestro(filas).filter(a=>nifValido(a.nif));
+    const conIdentidad=filas.map(f=>{
+      const nif=normNif(f.nif);
+      if(nifValido(nif)&&!nifTitularAuto(nif)&&!nuestros.some(n=>normNif(n)===nif))return f;
+      const candidatos=new Set(aliases.filter(a=>a.clave===claveProveedor(f.proveedor)
+        && conocidos.has(claveProveedor(a.proveedor))).map(a=>normNif(a.nif)));
+      return candidatos.size===1?{...f,nif:[...candidatos][0]}:{...f,nif:null};
+    });
+    const grupos = gruposDuplicados(conIdentidad, { nuestrosCif: nuestros });
     res.json({ok:true,grupos,proveedores:new Set(filas.map(f=>claveProveedor(f.proveedor))).size,conNifNuestro});
   } catch (e) {
     console.error("[facturas] proveedores duplicados:", e.message);
@@ -8493,7 +8565,7 @@ function conciliarCompra({id, albaranes, autor, puedeAcceder, candidatasExactas,
 // La pasada es de Dirección, se aplica una sola vez y conserva el resultado para volver a consultarlo.
 const CLAVE_PASADA_REFERENCIAS='compras_pasada_referencias_impresas_v1';
 async function prepararPasadaReferencias(db, bloquear = false) {
-  const docs=await db.all(`SELECT f.id,f.proveedor,f.nif,f.local,f.empresa,f.tipo,f.total,f.numero_factura,
+  const docs=await db.all(`SELECT f.id,f.proveedor,f.nif,f.local,f.empresa,f.tipo,f.total,f.base_imponible,f.numero_factura,
     f.dup_estado,f.concepto,f.referencias_albaranes,f.conciliado_con,f.sin_albaran_por,
     ${RESERVADA_CONCILIACION} AS reservada
     FROM facturas f WHERE COALESCE(f.tipo,'factura') IN ('factura','albaran')
@@ -8514,9 +8586,17 @@ async function prepararPasadaReferencias(db, bloquear = false) {
   }
   const {plan,disputados}=planificarReferenciasHistoricas(facturas,docs.filter(f=>f.tipo==='albaran'),descartes);
   const facturasPorId=new Map(facturas.map(f=>[f.id,f]));
+  const existentes=new Map();
+  for(const a of docs)if(a.tipo==='albaran'&&a.conciliado_con&&!a.reservada){
+    const id=String(a.conciliado_con);
+    if(!existentes.has(id))existentes.set(id,[]);
+    existentes.get(id).push(a);
+  }
   const detalle=[...plan].map(([id,filas])=>{
     const f=facturasPorId.get(id);
-    return {factura:id,numero:f.numero_factura,proveedor:f.proveedor,local:f.local,
+    const diferencia=compararBases(f,[...(existentes.get(String(id))||[]),...filas]).falta;
+    return {factura:id,numero:f.numero_factura,proveedor:f.proveedor,local:f.local,diferencia,
+      revisarDiferencia:diferenciaAlbaranesRelevante(f.base_imponible,diferencia),
       albaranes:filas.map(a=>({id:a.id,numero:a.numero_factura}))};
   });
   const huella=crypto.createHash('sha256').update(JSON.stringify(detalle)).digest('hex');
@@ -8600,7 +8680,7 @@ async function vincularAlbaranesAlRegistrar(id,{auto=false,fechas=[],avisar=fals
           ORDER BY id FOR UPDATE`,[f.local,f.empresa]);
         const descartados = new Set((await db.all("SELECT albaran_id FROM facturas_conciliacion_descartes WHERE factura_id=?",[f.id])).map(a=>String(a.albaran_id)));
         if(auto){
-          const plan=planAlbaranesAuto({...f,fechas_albaranes:fechas},filas,descartados);
+          const plan=planAlbaranesAuto({...f,fechas_albaranes:fechas},filas,descartados,{admitirFaltantes:true});
           if(!plan?.ids){
             if(avisar&&plan?.codigo==='albaranes'&&plan.motivo.startsWith('Diferencia entre bases:'))
              await db.run(`UPDATE facturas SET revisar=(CASE WHEN COALESCE(revisar,'') LIKE '[%' THEN revisar::jsonb ELSE '[]'::jsonb END
@@ -8921,6 +9001,40 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudieron cargar las categorías" }); }
 });
 
+async function bloquearCategoriasPorNif(db){
+ await db.get('SELECT pg_advisory_xact_lock(hashtext(?))',[BLOQUEO_HERENCIA_CATEGORIAS]);
+ await db.run('LOCK TABLE facturas_proveedor_cats IN SHARE ROW EXCLUSIVE MODE');
+}
+
+app.get('/api/facturas/categorias/herencia',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ if(!contabilidadGlobal(req.user))return res.status(403).json({error:'Se necesita acceso a todos los locales.'});
+ try{
+  const data=await transaccionPaginas(async db=>{
+   await db.run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+   return planCategoriasPorNif(db);
+  });
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({ok:true,data,huella:firmaHerencia(data)});
+ }catch(error){next(error);}
+});
+app.post('/api/facturas/categorias/herencia',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ if(!contabilidadGlobal(req.user))return res.status(403).json({error:'Se necesita acceso a todos los locales.'});
+ try{
+  const autor=req.user.username||req.user.nombre;
+  const resultado=await transaccionPaginas(async db=>{
+   await bloquearCategoriasPorNif(db);
+   if(req.body?.deshacer){
+    if(!/^[a-f0-9-]{36}$/i.test(req.body.deshacer))return null;
+    return await deshacerCategoriasPorNif(db,req.body.deshacer,autor)?{deshecho:true}:null;
+   }
+   const data=await planCategoriasPorNif(db);
+   return firmaHerencia(data)===req.body?.huella?aplicarCategoriasPorNif(db,data,autor):null;
+  });
+  if(!resultado)return res.status(409).json({error:'Las categorías han cambiado. Vuelve a abrir la vista previa.'});
+  res.json({ok:true,...resultado});
+ }catch(error){next(error);}
+});
+
 app.put("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   const client = await pool.connect();
   try {
@@ -8938,7 +9052,8 @@ app.put("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
     }
     await client.query("BEGIN");
     const q = (sql, p = []) => client.query(toPositional(sql), p);
-    await q("SELECT pg_advisory_xact_lock(hashtext(?))",['categorias-proveedor:'+clave]);
+    const db={get:async(...a)=>(await q(...a)).rows[0],all:async(...a)=>(await q(...a)).rows,run:q};
+    await bloquearCategoriasPorNif(db);
     if(req.body?.soloSiVacia&&(await q('SELECT 1 FROM facturas_proveedor_cats WHERE prov_clave=? LIMIT 1',[clave])).rows.length){
       await client.query("ROLLBACK");
       return res.status(409).json({ok:false,error:'La categoría ya se ha guardado. Vuelve a abrir la ficha.'});
@@ -8950,11 +9065,13 @@ app.put("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
                ON CONFLICT (prov_clave, categoria, subcategoria) DO NOTHING`,
         [clave, proveedor, par.categoria, par.subcategoria, isoConOffset(Date.now())]);
     }
-    // La cola reescribe también los documentos anteriores; se confirma junto a la categoría.
-    await q("INSERT INTO config (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      ['facturas_anuales_reintentar', Date.now()+':'+Math.random().toString(36).slice(2)]);
+    const autor=req.user.username||req.user.nombre;
+    if(!pares.length)await excluirCategoriaHeredada(db,clave,autor);
+    const plan=pares.length&&contabilidadGlobal(req.user)?await planCategoriasPorNif(db,{clave}):[];
+    const herencia=await aplicarCategoriasPorNif(db,plan,autor);
+    if(!herencia.total)await pedirActualizarCategorias(db);
     await client.query("COMMIT");
-    res.json({ ok: true, proveedor, categorias: pares });
+    res.json({ok:true,proveedor,categorias:pares,herencia});
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[facturas] categorías:", e.message);
@@ -9049,19 +9166,70 @@ app.get("/api/facturas/proveedores", requireAuth(["direccion", "contabilidad"]),
 // a la mitad, sin saber por dónde iba. Es idempotente: se puede repetir sin duplicar nada.
 let _releyendo = false;
 
+app.get('/api/facturas/productos/contrastar-historico',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ try{
+  const cursor=Number(req.query.despues||0);
+  if(!Number.isSafeInteger(cursor)||cursor<0)return res.status(400).json({error:'Página no válida.'});
+  const limite=12, locales=localesScope(req);
+  const scope=locales.length?' AND f.local=ANY(?::text[])':'';
+  const facturas=await dbAll(`SELECT f.id,f.proveedor,f.numero_factura,
+    CASE WHEN r.mime='application/pdf' AND octet_length(r.original)<=5242880 THEN r.original END AS original
+    FROM (
+      SELECT f.* FROM facturas f WHERE f.id>? AND f.id NOT IN(3147,3025)
+      AND NOT ${RESERVADA_CONCILIACION} ${scope}
+      AND COALESCE(f.dup_estado,'') NOT IN ('duplicada','duplicado','duda')
+      AND EXISTS(SELECT 1 FROM factura_lineas l WHERE l.factura_id=f.id AND NULLIF(trim(l.descripcion),'') IS NOT NULL AND ${ES_MERCANCIA_SQL})
+      ORDER BY f.id LIMIT ?
+    ) f
+    LEFT JOIN LATERAL (
+     SELECT r.mime,r.original FROM facturas_recepciones r
+     WHERE r.id NOT IN(3147,3025) AND r.original IS NOT NULL AND r.resultado->>'facturaId'=f.id::text
+     ORDER BY r.id DESC LIMIT 1
+    ) r ON TRUE ORDER BY f.id`,[cursor,...(locales.length?[locales]:[]),limite]);
+  const lineas=facturas.length?await dbAll(`SELECT l.id,l.factura_id,l.descripcion FROM factura_lineas l
+    WHERE l.factura_id=ANY(?::int[]) AND NULLIF(trim(l.descripcion),'') IS NOT NULL AND ${ES_MERCANCIA_SQL}
+    ORDER BY l.factura_id,l.orden,l.id`,[facturas.map(f=>f.id)]):[];
+  let comprobadas=0,sinTexto=0;
+  const incidencias=[];
+  for(const f of facturas){
+   const originales=f.original&&extraerTextoPdf(f.original,{maxPaginas:24,maxChars:200000});
+   const detalle=lineas.filter(l=>l.factura_id===f.id);
+   if(!originales?.hayTexto){sinTexto+=detalle.length;continue;}
+   comprobadas+=detalle.length;
+   const resultado=comprobarNombresLineas(detalle,originales.texto);
+   const sinCoincidencia=detalle.filter((l,i)=>!resultado[i].descripcion);
+   if(sinCoincidencia.length)incidencias.push({id:f.id,proveedor:f.proveedor,numero:f.numero_factura,
+     lineas:sinCoincidencia.map(l=>({id:l.id,descripcion:l.descripcion}))});
+  }
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({ok:true,comprobadas,sinTexto,incidencias,siguiente:facturas.length===limite?facturas.at(-1).id:null});
+ }catch(error){next(error);}
+});
+
 app.get('/api/facturas/productos/por-revisar',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
  try{
   const locales=localesScope(req);
   const alcance=locales.length?' AND f.local=ANY(?::text[])':'';
   const params=locales.length?[locales]:[];
   const campos='f.id,f.proveedor,f.numero_factura,f.local,f.fecha,f.lineas_aviso';
+  const incideEnEscandallo=`EXISTS(SELECT 1 FROM factura_lineas l JOIN esc_recetas r ON r.local=f.local AND r.activo
+    CROSS JOIN LATERAL jsonb_array_elements(r.ingredientes) i
+    WHERE l.factura_id=f.id AND l.clave=i->>'clave' AND f.proveedor=i->>'proveedor' AND l.unidad=i->>'unidad_compra')`;
+  const sinDetalleFiable=`(f.lineas_estado IN ('dudas','descuadre','error')
+    AND f.total IS NOT NULL AND f.base_imponible IS NOT NULL AND f.cuota_iva IS NOT NULL
+    AND ABS(f.total-f.base_imponible-f.cuota_iva-COALESCE(f.recargo_equivalencia,0)
+      +COALESCE(f.retencion,0)-COALESCE(f.otros_cargos,0))<=0.02
+    AND NOT ${incideEnEscandallo})`;
   const [documentos,excluidos,gasto]=await Promise.all([
    dbAll(`SELECT ${campos},COUNT(*) OVER()::int AS pendientes
     FROM facturas f WHERE f.lineas_estado IN ('dudas','descuadre','error')
     AND f.detalle_sin_desglose IS NULL AND COALESCE(f.dup_estado,'') NOT IN ('duplicada','duplicado','duda')
+    AND ${incideEnEscandallo}
     AND NOT ${RESERVADA_CONCILIACION} AND f.id NOT IN(3147,3025) ${alcance}
     ORDER BY f.fecha DESC NULLS LAST,f.id DESC LIMIT 100`,params),
-   dbAll(`SELECT ${campos} FROM facturas f WHERE f.detalle_sin_desglose IS NOT NULL
+   dbAll(`SELECT ${campos},f.detalle_sin_desglose IS NOT NULL AS marcado,COUNT(*) OVER()::int AS total_sin_detalle
+    FROM facturas f WHERE (f.detalle_sin_desglose IS NOT NULL OR ${sinDetalleFiable})
+    AND COALESCE(f.dup_estado,'') NOT IN ('duplicada','duplicado','duda')
     AND NOT ${RESERVADA_CONCILIACION} AND f.id NOT IN(3147,3025) ${alcance}
     ORDER BY f.fecha DESC NULLS LAST,f.id DESC LIMIT 100`,params),
    dbGet(`SELECT SUM(ABS(f.total)) AS total,

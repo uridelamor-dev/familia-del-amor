@@ -327,3 +327,38 @@ test('Bancos permite a Silvia entrar con todos sus locales y conserva las demás
  comprobar({rol:'contabilidad'},200);
  comprobar({rol:'direccion'},200);
 });
+
+
+test('la vista previa de un grupo bancario solo confirma ese grupo y deja auditoría',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try{
+  await db.raw(BANCOS_SCHEMA);
+  await db.raw(`INSERT INTO banco_cuentas(nombre,empresa,banco,ultimos4) VALUES ('Prueba','Empresa A','CaixaBank','2210');
+   INSERT INTO banco_importaciones(id,cuenta_id,mes,archivo,contenido,hash,mapa)
+     VALUES ('00000000-0000-4000-8000-000000000221',1,'2026-11','prueba.csv','','test','{}');
+   INSERT INTO banco_movimientos(cuenta_id,importacion_id,fecha,concepto,importe,huella) VALUES
+     (1,'00000000-0000-4000-8000-000000000221','2026-11-03','INGRESO EFECTIVO',15000,'ingreso'),
+     (1,'00000000-0000-4000-8000-000000000221','2026-11-04','YOIGO',-2000,'fijo');
+   INSERT INTO banco_reglas_concepto(patron,signo,categoria,automatico,local,autor) VALUES
+     ('INGRESO EFECTIVO',1,'Ingreso de efectivo',true,'La Tapeta - Lloret','Silvia'),
+     ('YOIGO',-1,'Otros gastos',true,'La Tapeta - Lloret','Silvia');`);
+  const pool={query:db.raw,connect:async()=>({query:db.raw,release(){}})},rutas=new Map();
+  registrarBancos({get:(p,a,h)=>rutas.set('GET '+p,h),post:(p,a,h)=>rutas.set('POST '+p,h)},{pool,auth:()=>()=>{}});
+  const llamar=async(m,datos)=>{
+   let salida,code=200;
+   const res={status(n){code=n;return this;},json(v){salida=v;}};
+   await rutas.get(m+' /api/bancos/clasificaciones-conocidas')({body:datos,query:datos,user:{username:'Silvia',rol:'contabilidad'}},res);
+   return {code,...salida};
+  };
+  const filtro={cuenta:1,mes:'2026-11',grupo:'efectivo'};
+  const vista=await llamar('GET',filtro);
+  assert.equal(vista.total,1);
+  assert.equal(vista.data[0].concepto,'INGRESO EFECTIVO');
+  assert.equal((await db.raw('SELECT COUNT(*)::int AS n FROM banco_movimientos WHERE revisado')).rows[0].n,0);
+  assert.equal((await llamar('POST',{...filtro,grupo:'fijos',huella:vista.huella})).code,409);
+  assert.equal((await llamar('POST',{...filtro,huella:vista.huella})).total,1);
+  assert.deepEqual((await db.raw('SELECT concepto FROM banco_movimientos WHERE revisado')).rows,[{concepto:'INGRESO EFECTIVO'}]);
+  assert.equal((await db.raw('SELECT COUNT(*)::int AS n FROM banco_automaticos')).rows[0].n,1);
+ }finally{await db.fin();}
+});

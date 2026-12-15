@@ -6,7 +6,7 @@ import { buscarCombinacion } from './conciliacion.js';
 const base = f => f.base_imponible == null || String(f.base_imponible).trim() === ''
   ? null : Math.round(Number(f.base_imponible) * 100);
 const devuelve = f => Number(f.total ?? f.base_imponible) < 0;
-const valido = f => f && !f.reservada && !['duda', 'duplicado'].includes(f.dup_estado);
+const valido = f => f && !f.reservada && !['duda', 'duplicado', 'duplicada', 'informativa'].includes(f.dup_estado);
 const iso = /^\d{4}-\d{2}-\d{2}$/;
 
 export const facturaVinculable = f => valido(f) && (f.tipo || 'factura') === 'factura' && !f.sin_albaran_por;
@@ -68,6 +68,13 @@ export function compararBases(f, albaranes) {
   const suma = importes.reduce((s, c) => s + c, 0), diferencia = objetivo - suma;
   return { estado: Math.abs(diferencia) <= 5 * importes.length ? 'conciliada' : 'conciliada-parcial',
     ligado: suma / 100, falta: diferencia / 100 };
+}
+
+export function diferenciaAlbaranesRelevante(baseFactura, diferencia){
+  if(baseFactura==null||baseFactura===''||diferencia==null||diferencia==='')return false;
+  const base=Math.abs(Math.round(Number(baseFactura)*100));
+  const centimos=Math.abs(Math.round(Number(diferencia)*100));
+  return Number.isFinite(base)&&Number.isFinite(centimos)&&(centimos>200||centimos*100>base);
 }
 
 function entregasAvicola(f,albaranes,descartados) {

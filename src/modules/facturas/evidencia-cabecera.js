@@ -143,3 +143,17 @@ export function claseNoCompra(d={},original='') {
  if(/^(?:nota de pedido|pedido de compra|orden de compra)\b/.test(titulo))return 'Pedido sin importes';
  return null;
 }
+
+export function comprobarNombresLineas(lineas,original=''){
+ if(!Array.isArray(lineas))return [];
+ const palabras=v=>limpio(v).replace(/[^a-z0-9]+/g,' ').trim();
+ const documento=' '+palabras(original)+' ';
+ const tieneTexto=Boolean(documento.trim());
+ return lineas.map(l=>{
+  if(!l||l.clase_linea==='cargo')return l;
+  const nombre=palabras(l.descripcion), literal=palabras(l.descripcion_literal);
+  const impreso=tieneTexto?nombre&&documento.includes(' '+nombre+' '):literal&&literal===nombre;
+  if(!l.lectura_dudosa&&impreso)return l;
+  return {...l,descripcion:null,codigo_proveedor:null,descripcion_literal:null,lectura_dudosa:true};
+ });
+}

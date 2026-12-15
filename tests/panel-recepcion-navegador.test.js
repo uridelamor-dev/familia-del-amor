@@ -128,7 +128,7 @@ test('Qué hago hoy enlaza la compra y el mes exactos y queda al día al refresc
    USER={rol:'contabilidad',modulos:['facturas','bancos','productos']};
    document.querySelector('#root').innerHTML='<main id="view"></main>';
    window.apiRaw=async url=>{
-    if(url==='/api/facturas/revisar-hoy')return {total:resuelto?0:1};
+    if(url.startsWith('/api/facturas/revisar-hoy?'))return {total:resuelto?0:1};
     if(url==='/api/bancos')return {empresas:['SLU'],cuentas:[{id:2,banco:'CaixaBank',ultimos4:'2210',empresa:'SLU'}]};
     if(url.startsWith('/api/bancos/estado'))return {data:[{cuenta_id:2,mes:'2026-11',total:1,resueltos:resuelto?1:0,sin_extracto:0}]};
     if(url.startsWith('/api/facturas/proveedores-duplicados'))return {grupos:[]};

@@ -150,7 +150,7 @@ export function normalizarLinea(cruda = {}, orden = 0, tipo = "factura") {
 
 export function normalizarLineas(crudas, tipo = "factura") {
   if (!Array.isArray(crudas)) return [];
-  return crudas.map((l, i) => normalizarLinea(l, i, tipo)).filter((l) => l.descripcion || l.importe != null);
+  return crudas.map((l, i) => normalizarLinea(l, i, tipo)).filter((l) => l.descripcion || l.importe != null || l.dudosa && l.cantidad != null);
 }
 
 // Cuando un ticket antiguo no conserva el indicador, solo se reconoce el IVA

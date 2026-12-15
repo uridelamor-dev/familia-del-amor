@@ -77,7 +77,7 @@ export function emisorEurocompteEventos(id,lecturas) {
  const acreditado=lecturas.some(d=>[d?.nif_receptor,d?.nif_proveedor,d?.evidencia_emisor?.nif_literal]
   .some(n=>nifTitularAuto(n)===NIF_EVENTOS_CONTRASTE));
  if(!acreditado)return null;
- const nombres=lecturas.flatMap(d=>[d?.evidencia_emisor?.nombre_literal,d?.proveedor,d?.nombre_receptor]);
+ const nombres=lecturas.flatMap(d=>[d?.evidencia_emisor?.nombre_literal,d?.proveedor,d?.nombre_receptor,d?.evidencia_receptor?.nombre_literal]);
  const proveedor=nombres.find(n=>/\beurocompte\b/.test(nombreFiscalAuto(n)));
  if(!proveedor)return null;
  return {proveedor,nif_proveedor:'B17972860',nif_receptor:NIF_EVENTOS_CONTRASTE};
@@ -104,7 +104,8 @@ export function identificarAuto(primera,segunda,contexto=contextoIdentidadAuto()
   if(receptores.length===1)titulares.add(receptores[0]);
   titularAmbiguo ||= emisores.length>1 || receptores.length>1;
   corrupcionEmisor ||= emisores.length>0;
-  if(nombre&&!propio(nombre))candidatos.push({nombre,nif:emisores.length?'':nif,literal:!!d.evidencia_emisor?.nif_literal});
+  if(nombre&&!propio(nombre))candidatos.push({nombre,nif:emisores.length?'':nif,
+   literal:!!d.evidencia_emisor?.nif_literal,ubicacion:d.evidencia_emisor?.ubicacion_nif});
   if(esNombreEventos(nombre) && (emisores.includes(normNif(contexto.nifEventos))||titulares.has(normNif(contexto.nifEventos))) && d.nombre_receptor
     && (contexto.maestro.get(nombreFiscalAuto(d.nombre_receptor))?.has(normNif(d.nif_receptor))
       || (normNif(d.nif_receptor)==='B17972860'&&/\beurocompte\b/.test(nombreFiscalAuto(d.nombre_receptor))))) {
@@ -127,8 +128,10 @@ export function identificarAuto(primera,segunda,contexto=contextoIdentidadAuto()
  const eventos=receptor===normNif(contexto.nifEventos)?{nif:receptor,nombre:EMPRESA_EVENTOS}:null;
  const ids=new Set();
  for(const c of candidatos)for(const nif of contexto.maestro.get(nombreFiscalAuto(c.nombre))||[])ids.add(nif);
- const impresos=new Set(candidatos.map(c=>c.nif).filter(Boolean));
  const ficha=ids.size===1?[...ids][0]:'';
+ const ambasNombranFicha=Boolean(ficha&&nombresPar.every(n=>contexto.maestro.get(nombreFiscalAuto(n))?.has(ficha)));
+ const impresos=new Set(candidatos.filter(c=>c.nif&&(!ambasNombranFicha||c.nif===ficha||
+   nifValido(c.nif)||c.literal&&c.ubicacion&&!/cliente|receptor|destinatario|facturar a/i.test(c.ubicacion))).map(c=>c.nif));
  const conflicto=ids.size>1 || impresos.size>1 || Boolean(ficha && [...impresos].some(nif=>nif!==ficha));
  const proveedor=candidatos.find(c=>contexto.maestro.get(nombreFiscalAuto(c.nombre))?.has(ficha))?.nombre || candidatos[0]?.nombre || '';
  return {grupo:Boolean(grupo),receptor,eventos,proveedor,nif:ficha||(impresos.size===1?[...impresos][0]:''),

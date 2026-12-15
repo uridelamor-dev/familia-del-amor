@@ -1,4 +1,4 @@
-import { aplicarEvidenciaCompra, claseNoCompra } from './evidencia-cabecera.js';
+import { aplicarEvidenciaCompra, avisosEvidenciaCabecera, claseNoCompra } from './evidencia-cabecera.js';
 import { aliasConMaestro, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
 import {EMPRESA_EVENTOS,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
@@ -7,7 +7,7 @@ import {leerReglasLocal, TITULARES_LOCALES} from './reglas-local-compra.js';
 import {conciliarDocumentos} from './conciliar-decision.js';
 import {tipoPorTitulo} from './tipo-documento.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
-import {admiteTitularPorEntrega, decidirAutoRegistro, firmaPrevista, patronNumero, pendiente, protegida, planAlbaranesAuto, fechasAlbaranesImpresas} from './autoregistro.js';
+import {admiteTitularPorEntrega, cuadraFiscalAutomatico, decidirAutoRegistro, firmaPrevista, patronNumero, pendiente, protegida, planAlbaranesAuto, fechasAlbaranesImpresas} from './autoregistro.js';
 
 import {contextoIdentidadAuto,emisorEurocompteEventos,emisorEurocompteVerificado,identificarAuto,inferirTitularSinNif} from './autoregistro-identidad.js';
 
@@ -30,6 +30,17 @@ import {cotejarNumeros} from './albaranes-vinculos.js';
 const origenDato = r => r.contraste?.primera || r.datos;
 const segundaLectura = r => r.contraste?.segunda || r.segunda;
 const cifSql = campo => `regexp_replace(upper(COALESCE(${campo},'')),'[^A-Z0-9]','','g')`;
+const importesFiscales=['base_imponible','cuota_iva','porcentaje_iva','recargo_equivalencia','retencion','otros_cargos','total'];
+const camposContrastados=new Set([...importesFiscales,'numero_factura','iva_desglose']);
+function cabeceraContrastada(primera,segunda,tercera){
+ if(!tercera)return null;
+ const fiable=d=>d.numero_factura&&d.evidencia_total?.importe_texto&&d.cobertura?.documento_completo!==false
+  && !['ilegible','recortada'].includes(d.calidad_imagen) && cuadraFiscalAutomatico(d)
+  && !avisosEvidenciaCabecera({...d,_exigirEvidenciaCabecera:true}).some(a=>a.campo==='total');
+ const firma=d=>JSON.stringify([d.tipo,d.numero_factura,...importesFiscales.map(k=>d[k]??null),d.iva_desglose||[]]);
+ if(!fiable(tercera))return null;
+ return [primera,segunda].find(d=>fiable(d)&&firma(d)===firma(tercera))||null;
+}
 const esAvisoDetalle = a => /^(?:lineas?|detalle|unidades|productos)(?:$|[_ -])/i.test(a.campo||a.clave||'');
 const diaMadrid = fecha => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date(fecha));
 export const AUTO_RECEPCIONES_ELEGIBLES = `id NOT IN (3147,3025) AND NOT EXISTS (
@@ -51,8 +62,14 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
  const clase=claseNoCompra(primera);
  if(clase && clase===claseNoCompra(segunda) && !r.avisos?.some(a=>['paginas_ausentes','varias_facturas'].includes(a.codigo)))
   return {accion:'descartar',codigo:'informativo',motivo:clase,datos:{...primera,_claseNoCompra:clase}};
+ const tercera=r.contraste?.tercera&&aplicarEvidenciaCompra(r.contraste.tercera);
+ const cabecera=cabeceraContrastada(primera,segunda,tercera);
  const datos=aplicarEvidenciaCompra({...primera,...r.datos,...Object.fromEntries(['titulo_documento','direccion_entrega','pedido_por','codigo_cliente']
   .filter(k=>primera[k]!=null&&primera[k]!=='').map(k=>[k,primera[k]]))});
+ if(cabecera){
+  for(const campo of camposContrastados)datos[campo]=cabecera[campo]??null;
+  datos.evidencia_total=cabecera.evidencia_total;
+ }
  const contexto=identidades||await leerIdentidadAuto(db);
  const lecturas=[primera,segunda,r.datos,r.contraste?.tercera];
  const verificado=emisorEurocompteVerificado(f.id,lecturas)||emisorEurocompteEventos(f.id,lecturas);
@@ -90,7 +107,7 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
  const memoria=reglas.map(({id,datos})=>({...datos,id}));
  const fiables=historial.filter(h=>!h.reservada&&!protegida(h.id));
  const altaProveedor=Boolean((!maestro&&!identidad.maestro&&nif&&identidad.alta)||sinNifAcreditado);
- const plan=decidirAutoRegistro({...f,datos,segunda,avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
+ const plan=decidirAutoRegistro({...f,datos,segunda:cabecera?{...cabecera,fecha:segunda.fecha,proveedor:segunda.proveedor}:segunda,avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
   creado:diaMadrid(f.creado)},{
    hoy:diaMadrid(ahora),identidad,maestro:!!maestro,altaProveedor,sinNifAcreditado,imputacion,reglasEntrega,
    reglas:memoria,historial:fiables,duplicados:fiables,
@@ -104,10 +121,12 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   if(['nota_manuscrita','titulo_combinado'].includes(a.codigo))return true;
   if(campo==='fecha'||campo==='local'||campo==='numero_factura')return false;
   if(esAvisoDetalle(a))return false;
+  if(cabecera&&camposContrastados.has(campo)&&(a.codigo==='fiscal'||/lecturas|evidencia del total|importe literal/i.test(a.texto||'')))return false;
   if(['nif_proveedor','proveedor','emisor'].includes(campo)&&(identidad.maestro||maestro||altaProveedor))return false;
   if(['nif_receptor','receptor','empresa'].includes(campo)&&plan.datos.nif_receptor)return false;
   return campo!=='tipo'||tipoPorTitulo(datos)===datos.tipo;
  });
+ if(cabecera)plan.motivo+=' · número y cuadro fiscal confirmados en dos lecturas del original';
  if(avisos.length)return {...pendiente('lectura',avisos[0].texto),campo:avisos[0].campo||avisos[0].clave,identidadLote:plan.identidadLote};
  const detalle=(r.avisos||[]).find(esAvisoDetalle);
  if(detalle)plan.datos._detallePorRevisar=String(detalle.texto||'Comprueba el detalle impreso.').slice(0,350);
@@ -126,7 +145,6 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   const uniones=planAlbaranesAuto({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)),new Set(),{admitirFaltantes:true});
   if(uniones?.accion==='revisar'){
    const exactas=cotejarNumeros({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)));
-   if(!exactas.coincidencias.length)return uniones;
    plan.albaranes={ids:exactas.coincidencias.map(a=>a.id),referenciaConDiferencia:true};
    plan.motivo+=' · revisa la diferencia entre factura y entregas';
   } else if(uniones){
@@ -187,7 +205,14 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
  app.get(ruta+'/vista-previa',auth,wrap(async(req,res)=>{
   const filas=await revisar(db,req);
   res.setHeader('Cache-Control','private, no-store');
+  const motivos=new Map();
+  for(const f of filas){
+   const clave=JSON.stringify([f.accion,f.motivo]);
+   if(!motivos.has(clave))motivos.set(clave,{accion:f.accion,motivo:f.motivo,total:0});
+   motivos.get(clave).total++;
+  }
   res.json({ok:true,huella:firmaPrevista(filas),resumen:resumir(filas),
+   motivos:[...motivos.values()].sort((a,b)=>b.total-a.total),
    enlaces:filas.filter(f=>f.accion==='registrar').reduce((n,f)=>n+(f.albaranes?.ids.length||0),0),
    data:filas.map(({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos})=>({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos}))});
  }));

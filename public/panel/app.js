@@ -8617,10 +8617,10 @@ function facQS(localForzado) {
   return qs.toString();
 }
 // Los avisos y el repaso deben usar el mismo ámbito que la lista, incluidos grupos de locales.
-function facRevisionQS(extra={}) {
+function facRevisionQS(extra={},tab=FACTAB) {
  const qs=new URLSearchParams(extra);
  if(FACF.empresa)qs.set('empresa',FACF.empresa);
- if(FACTAB==='albaranes')qs.set('tipo','albaran');
+ if(tab==='albaranes')qs.set('tipo','albaran');
  else if(FACF.tipo)qs.set('tipo',FACF.tipo);
  const locales=viendoVarios()?localesDelAmbito():[localActualFE()].filter(Boolean);
  if(locales.length)qs.set('locales',locales.join(','));
@@ -8815,10 +8815,12 @@ function renderFacturas(list, pend, stats, empresas) {
       <div id="facRecepcionesFiltros"></div>
       <details class="fac-review-reasons">
         <summary>Avisos de compras ya registradas</summary>
-        <div id="facCalidadAvisos">${facCalidadHtml(list)}</div>
+        <p class="mut">Abre la compra para comprobar el aviso y corregir sus datos.</p>
+        <div id="facCalidadAvisos">${facCalidadHtml(list)||'<p class="mut">No hay avisos en las compras mostradas.</p>'}</div>
       </details>
       <details class="fac-review-reasons">
-        <summary>Posibles duplicados de compras</summary>
+        <summary>Posibles duplicados</summary>
+        <p class="mut">Compara los originales y marca si son el mismo documento.</p>
         <div id="facDups"></div>
       </details>
       <details class="fac-review-reasons">
@@ -8873,7 +8875,7 @@ async function facDuplicados() {
   try { j = await apiRaw("/api/facturas/duplicados?"+consulta); } catch { return; }
   if(!caja.isConnected||consulta!==facRevisionQS())return;
   const historicos=j.historicos||[];
-  if (!j.total && !historicos.length) { caja.innerHTML = ""; return; }
+  if (!j.total && !historicos.length) { caja.innerHTML = '<p class="mut">No hay duplicados por revisar.</p>'; return; }
 
   const ficha = (f, cual) => `<div class="dupcol ${cual}">
       <div class="t2">${cual === "nueva" ? "La que acaba de entrar" : "La que ya estaba"}${f.canal ? " · " + esc(f.canal) : ""}</div>
@@ -8884,8 +8886,8 @@ async function facDuplicados() {
         <b>${esc(eur2(f.total))}</b>
       </div>
       ${f.local ? `<div class="t2">${esc(nombreCortoLocal(f.local))}</div>` : ""}
-      ${f.drive_url ? `<a class="btn sm" href="${esc(f.drive_url)}" target="_blank" rel="noopener">Ver el papel ↗</a>`
-        : '<span class="mut" style="font-size:12px">sin archivo</span>'}
+      <div data-original-compra="${Number(f.id)}">Cargando original…</div>
+      ${f.drive_url ? `<a class="btn sm" href="${esc(f.drive_url)}" target="_blank" rel="noopener">Abrir en Drive</a>` : ''}
     </div>`;
 
   const par = (f) => `<div class="dupcard">
@@ -8896,7 +8898,7 @@ async function facDuplicados() {
         ${ficha(f, "nueva")}
       </div>
       <div class="dupacts">
-        ${f.original ? `<button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="duplicada">Conservar la anterior</button><button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="conservar_nueva">Conservar la nueva</button><button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="distinta">Son distintas: conservar ambas</button>` : f.original_estado==='ausente' ? `<button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="conservar_unica">Conservar esta factura y cerrar aviso</button>` : '<span class="mut">Debe revisarlo una persona con acceso a ambos establecimientos.</span>'}
+        ${f.original ? `<button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="duplicada">Son el mismo · Conservar la anterior</button><button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="conservar_nueva">Conservar la nueva</button><button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="distinta">Son distintos</button>` : f.original_estado==='ausente' ? `<button class="btn sm" data-act="fac-dup" data-id="${f.id}" data-accion="conservar_unica">Conservar esta factura y cerrar aviso</button>` : '<span class="mut">Debe revisarlo una persona con acceso a ambos establecimientos.</span>'}
       </div>
     </div>`;
 
@@ -8934,6 +8936,7 @@ function facDupRevisar(id) {
   if(!contenido) return toast('Actualiza la lista para revisar este documento.');
   const ov=modal('Revisar documento · Posible duplicado',contenido);
   ov.dataset.duplicado=id;
+  for(const punto of ov.querySelectorAll('[data-original-compra]'))facPintarPapel(punto,Number(punto.dataset.originalCompra));
   facPrepararModalRevision(ov,'Compara ambos originales. Conserva los dos si corresponden a compras distintas.','fac-dup-revisar',id);
 }
 
@@ -9255,6 +9258,12 @@ function pintarProveedores() {
   correcciones.className='btn sm';
   correcciones.textContent='Correcciones del maestro';
   nifRevision.after(correcciones);
+  const herencia=document.createElement('button');
+  herencia.className='btn sm';
+  herencia.type='button';
+  herencia.textContent='Categorías por NIF';
+  herencia.onclick=facVistaCategoriasPorNif;
+  correcciones.after(herencia);
   correcciones.onclick=async()=>{
     try {
       const consulta=await apiRaw('/api/facturas/maestro/correcciones');
@@ -9268,8 +9277,24 @@ function pintarProveedores() {
         texto.textContent=c.nombres.join(' · ')+' → '+c.proveedor+' ('+c.nif+')'+(c.limpiezaPendiente?' · Quitar el NIF de Mateu de la ficha':'');
         const boton=document.createElement('button');
         boton.className='btn sm';
-        boton.textContent=c.aplicada?'Deshacer':'Confirmar ficha';
+        boton.textContent=c.limpiezaPendiente?'Quitar NIF de Mateu':c.aplicada?'Deshacer':'Confirmar ficha';
         boton.onclick=async()=>{
+          if(c.limpiezaPendiente){
+            if(!await confirmModal('¿Quitar el NIF de Mateu de SALVI?'))return;
+            boton.disabled=true;
+            const url='/api/facturas/maestro/salvi-nif';
+            try{
+              const r=await apiSend('POST',url,{confirmado:true});
+              ov.remove();
+              toast(r.total?'NIF de Mateu retirado':'La ficha ya está corregida');
+              facOfrecerDeshacer(r.id,{texto:'NIF de Mateu retirado',deshacer:async()=>{
+                await apiSend('POST',url,{deshacer:r.id});await facCargarCategorias();
+              }});
+              await facCargarCategorias();
+              await facProvDuplicados();
+            }catch(error){toast(error.message);boton.disabled=false;}
+            return;
+          }
           if(!await confirmModal((c.aplicada?'Deshacer':'Confirmar')+' la corrección de '+c.proveedor+'?'))return;
           boton.disabled=true;
           try{
@@ -9359,7 +9384,7 @@ async function facProvDuplicados() {
 function pintarProvDuplicados(){
  const caja=document.getElementById('facProvDup');if(!caja||!PROVDUP)return;
  const visibles=CURRENT==='proveedores'?new Set(proveedoresFiltrados().map(p=>p.proveedor)):null;
- const g=(PROVDUP.grupos||[]).filter(x=>!visibles||[x.sugerido,...x.otros].every(p=>visibles.has(p.proveedor)));
+ const g=(PROVDUP.grupos||[]).filter(x=>!visibles||[x.sugerido,...x.otros].some(p=>[p.proveedor,...(p.nombres||[])].some(n=>visibles.has(n))));
   // NUESTRO CIF EN LA CASILLA DEL PROVEEDOR. Es lo que hacía que cinco empresas que no tienen
   // nada que ver salieran aquí como «la misma»: la lectura coló nuestro CIF y esta pantalla
   // proponía unirlas. Ya no agrupan, pero el dato sigue mal en las facturas y hay que decirlo.
@@ -9386,7 +9411,7 @@ function pintarProvDuplicados(){
           <div class="t2">y ${x.otros.map((o) => `<b>${esc(o.proveedor)}</b>`).join(", ")}
             · ${esc(x.motivo)} · ${num(x.facturas)} facturas · ${esc(eur(x.gasto))}</div>
         </div>
-        <button class="btn sm primary" data-act="fac-provdup" data-provdup="unir" data-i="${PROVDUP.grupos.indexOf(x)}">Unir en «${esc(nombreCorto(x.sugerido.proveedor))}»</button>
+        <button class="btn sm primary" data-act="fac-provdup" data-provdup="unir" data-i="${PROVDUP.grupos.indexOf(x)}">Unir en «${esc(x.sugerido.proveedor)}»</button>
         <button class="btn sm" data-act="fac-provdup" data-provdup="otro" data-i="${PROVDUP.grupos.indexOf(x)}">Revisar uno a uno</button>
       </div>`).join("")}</div>
   </details>`);
@@ -9401,8 +9426,13 @@ async function proveedoresVistaPreviaLote(grupos) {
     nombres:[g.sugerido,...g.otros].map(f=>f.proveedor),destino:g.sugerido.proveedor}))});
   const ov=modal('Vista previa de proveedores repetidos',`<p>Se reunirían ${r.total} fichas repetidas.</p>
    <div class="rows">${r.grupos.map(g=>`<div class="row"><span class="grow">${esc(g.nombres.join(' · '))}<br>
-   ${g.conflicto?esc(g.conflicto):'Conservar '+esc(g.destino)+' · '+num(g.facturas)+' compras'}</span></div>`).join('')}</div>
+   ${g.conflicto?esc(g.conflicto):'Conservar '+esc(g.destino)+' · '+num(g.facturas)+' compras'}</span>
+   ${g.conflicto&&/pago/i.test(g.conflicto)?`<button class="btn sm" type="button" data-union-conflicto="${r.grupos.indexOf(g)}">Ver condiciones y elegir</button>`:''}</div>`).join('')}</div>
    <p role="alert"></p>${r.total?'<button class="btn primary" type="button">Unir las fichas comprobadas</button>':''}`);
+  for(const b of ov.querySelectorAll('[data-union-conflicto]'))b.onclick=()=>{
+   const grupo=r.grupos[Number(b.dataset.unionConflicto)];
+   ov.remove();proveedoresUnirSeleccion(grupo.nombres);
+  };
   const btn=ov.querySelector('.primary');
   if(btn)btn.onclick=async()=>{
    btn.disabled=true;
@@ -9515,7 +9545,7 @@ async function proveedorDetalle(nombre) {
   const datos={}; ov.querySelectorAll('[data-pcampo]').forEach(el=>datos[el.dataset.pcampo]=el.type==='checkbox'?(el.checked?'si':''):el.value.trim());
   datos.condiciones=[...ov.querySelectorAll('[data-condicion]')].map(el=>Object.fromEntries([...el.querySelectorAll('[data-ck]')].map(i=>[i.dataset.ck,i.value.trim()])));
   const btn=ov.querySelector('#prSave');btn.disabled=true;
-  try {await apiSend('PUT','/api/facturas/proveedor-ficha',{nombre,version:j.version,datos});ov.remove();toast('Ficha del proveedor guardada');}catch(e){toast(e.message);btn.disabled=false;}
+  try {const r=await apiSend('PUT','/api/facturas/proveedor-ficha',{nombre,version:j.version,datos});ov.remove();toast('Ficha del proveedor guardada');facAvisarCategoriasHeredadas(r.herencia);if(r.herencia?.total)await facCargarCategorias();}catch(e){toast(e.message);btn.disabled=false;}
  };
 }
 
@@ -9790,12 +9820,37 @@ async function facProveedorFicha(nombre, inlineTarget = null) {
   });
 }
 
+const FAC_CAT_HERENCIA='/api/facturas/categorias/herencia';
+function facAvisarCategoriasHeredadas(herencia){
+ if(!herencia?.total)return;
+ facOfrecerDeshacer(herencia.id,{texto:`Categoría aplicada por NIF a ${num(herencia.total)} ${herencia.total===1?'ficha':'fichas'}`,
+  deshacer:async()=>{await apiSend('POST',FAC_CAT_HERENCIA,{deshacer:herencia.id});await facCargarCategorias();}});
+}
+async function facVistaCategoriasPorNif(){
+ const ov=modal('Categorías por NIF','<div data-herencia>Cargando vista previa…</div><p role="alert"></p>');
+ const caja=ov.querySelector('[data-herencia]');
+ try{
+  const {data,huella}=await apiRaw(FAC_CAT_HERENCIA);
+  caja.innerHTML=`<p>${num(data.length)} fichas pueden recibir la categoría de otra ficha con el mismo NIF verificado.</p>
+   <div class="rows">${data.map(f=>`<div class="row"><span class="grow">${esc(f.proveedor)} · ${esc(f.nif)}<br>
+   ${esc(f.categorias.map(parTxt).join(' · '))} · De ${esc(f.origen)}</span></div>`).join('')}</div>
+   ${data.length?'<button class="btn primary" type="button">Aplicar categorías</button>':''}`;
+  const aplicar=caja.querySelector('button');
+  if(aplicar)aplicar.onclick=async()=>{
+   aplicar.disabled=true;
+   try{const r=await apiSend('POST',FAC_CAT_HERENCIA,{huella});ov.remove();facAvisarCategoriasHeredadas(r);await facCargarCategorias();}
+   catch(error){ov.querySelector('[role=alert]').textContent=error.message;aplicar.disabled=false;}
+  };
+ }catch(error){caja.textContent=error.message;}
+}
+
 async function facCatConfirmar(boton) {
  const p=FCATS?.proveedores.find(x=>x.proveedor===boton.dataset.prov);
  if(!p?.sugerencia||boton.disabled)return;
  boton.disabled=true;
  try{
-  await apiSend('PUT','/api/facturas/categorias',{proveedor:p.proveedor,categorias:p.sugerencia.categorias,soloSiVacia:true});
+  const r=await apiSend('PUT','/api/facturas/categorias',{proveedor:p.proveedor,categorias:p.sugerencia.categorias,soloSiVacia:true});
+  facAvisarCategoriasHeredadas(r.herencia);
   await facCargarCategorias();
  }catch(e){toast(e.message);boton.disabled=false;}
 }
@@ -9865,8 +9920,8 @@ function facCatEditar(proveedor) {
     const sub = ov.querySelector("#fcSub")?.value || "";
     const pares = cat ? [{ categoria: cat, subcategoria: sub }, ...extras] : [...extras];
     try {
-      await apiSend("PUT", "/api/facturas/categorias", { proveedor, categorias: pares });
-      ov.remove(); toast("Guardado ✅");
+      const r=await apiSend("PUT", "/api/facturas/categorias", { proveedor, categorias: pares });
+      ov.remove(); toast("Categoría guardada");facAvisarCategoriasHeredadas(r.herencia);
       await facCargarCategorias();
     } catch (e) { toast(e.message); }
   });
@@ -10421,15 +10476,25 @@ async function facTerminarRevision(ov) {
   }
   toast('No quedan más documentos pendientes en esta página.');
 }
-function facOfrecerDeshacer(token) {
+function facOfrecerDeshacer(token,{texto:mensaje='Decisión guardada',deshacer}={}) {
   if(!token)return;
   document.getElementById('facDeshacer')?.remove();
   const barra=document.createElement('div');barra.id='facDeshacer';barra.className='fac-deshacer';barra.setAttribute('role','status');
-  const texto=document.createElement('span');texto.textContent='Decisión guardada';
+  const texto=document.createElement('span');texto.textContent=mensaje;
   const btn=document.createElement('button');btn.className='btn sm';btn.textContent='Deshacer';
   const cerrar=document.createElement('button');cerrar.className='iconbtn';cerrar.textContent='✕';cerrar.setAttribute('aria-label','Cerrar aviso');cerrar.onclick=()=>barra.remove();
   barra.append(texto,btn,cerrar);document.body.append(barra);
-  btn.onclick=async()=>{btn.disabled=true;try{await apiSend('POST','/api/facturas/revision/deshacer',{token});barra.remove();toast('Decisión deshecha. Documento recuperado.');await facRefresh({mantenerRevision:true});}catch(e){texto.textContent=e.message;btn.disabled=false;}};
+  btn.onclick=async()=>{
+    btn.disabled=true;
+    try{
+      if(deshacer)await deshacer();
+      else{
+        await apiSend('POST','/api/facturas/revision/deshacer',{token});
+        await facRefresh({mantenerRevision:true});
+      }
+      barra.remove();toast('Decisión deshecha');
+    }catch(e){texto.textContent=e.message;btn.disabled=false;}
+  };
 }
 function facFechaPrincipal(f) { return FACF.fecha_tipo==='recepcion' ? f.fecha_recepcion : f.fecha; }
 function facFechaCelda(f) {
@@ -11712,6 +11777,7 @@ async function facReaplicarReglas(){
   const cambios=d.data.some(f=>!['revisar','descartar'].includes(f.accion));
   caja.innerHTML=`<p>Vista previa. ${d.enlaces} albaranes se podrían enlazar.</p>
    <ul>${Object.entries(d.resumen).map(([k,v])=>`<li>${esc(etiquetas[k])} · ${num(v)}</li>`).join('')}</ul>
+   ${d.motivos?.length?`<details><summary>Recuento por motivo</summary><ul>${d.motivos.map(m=>`<li>${num(m.total)} · ${esc(etiquetas[m.accion])} · ${esc(m.motivo)}</li>`).join('')}</ul></details>`:''}
    <div style="max-height:360px;overflow:auto"><table class="tab"><thead><tr><th>Recepción</th><th>Acción</th><th>Motivo</th></tr></thead><tbody>
    ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${f.accion==='descartar'?`<label><input type="checkbox" data-descartar="${esc(f.id)}"> Descartar recepción #${esc(f.id)}</label>`:esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.eventos?' · '+esc(f.eventos.nombre):f.local?' · '+esc(f.local):''}</td></tr>`).join('')}</tbody></table></div>
    <p role="status"></p><button type="button" data-aplicar class="btn primary" ${cambios?'':'disabled'}>Aplicar estos cambios</button>`;
@@ -12740,6 +12806,7 @@ async function loadFacturas() {
   clearTimeout(_facTimer);
   const seq=++_facSeq, tab=FACTAB;
   const vigente=()=>seq===_facSeq && CURRENT==="facturas" && FACTAB===tab;
+ if(location.hash==='#facturas/facturas?pendientes=1'){FAC_RECEPCIONES_ESPERA=false;FAC_RECEPCIONES_NIF=false;}
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   facScope(); // el ámbito lo fija el selector de establecimiento de la barra superior
   try {
@@ -13421,7 +13488,7 @@ async function concPasadaReferencias(boton) {
       <p><b>${num(v.detalle.length)} facturas · ${num(v.vinculables)} albaranes por número exacto</b></p>
       <p>Las propuestas por importe se revisan aparte. ${v.disputados?esc(num(v.disputados)+' albaranes citados por más de una factura quedan pendientes.'):''}</p>
       <div class="rows">${v.detalle.map(f=>`<div class="row"><div><b>#${f.factura} · ${esc(f.numero||'Sin número')} · ${esc(f.proveedor||'Sin proveedor')}</b>
-        <div>${esc(nombreCortoLocal(f.local))} · ${esc(f.albaranes.map(a=>a.numero+' (#'+a.id+')').join(', '))}</div></div></div>`).join('') || '<p>No hay vínculos nuevos por número exacto.</p>'}</div>
+        <div>${esc(nombreCortoLocal(f.local))} · ${esc(f.albaranes.map(a=>a.numero+' (#'+a.id+')').join(', '))}${f.revisarDiferencia?' · Diferencia de bases '+esc(eur2(f.diferencia)):''}</div></div></div>`).join('') || '<p>No hay vínculos nuevos por número exacto.</p>'}</div>
       <div class="toolbar"><button class="btn" data-close>Cerrar</button>${v.vinculables?'<button class="btn primary" data-conc-confirmar-pasada>Confirmar vínculos exactos</button>':''}</div>`);
     const confirmar=ov.querySelector('[data-conc-confirmar-pasada]');
     if(confirmar) confirmar.onclick=async()=>{
@@ -13474,7 +13541,7 @@ async function refrescarConciliacion() {
   const diferenciaIncompleta = j.propuestas.some(p => p.estado === "conciliada-parcial" && sinImportes(p));
   const conPropuesta = p => (p.candidatos?.length || (['cuadra','parcial'].includes(p.estado) && p.albaranes?.length));
   const diferencia=p=>concImporte(p.diferencia??p.falta);
-  const conDiferencia=p=>diferencia(p)!=null && Math.abs(diferencia(p))>Math.max(2,Math.abs(Number(p.factura.base_imponible||0))*.01);
+  const conDiferencia=p=>diferencia(p)!=null && (Math.round(Math.abs(diferencia(p))*100)>200||Math.round(Math.abs(diferencia(p))*100)*100>Math.round(Math.abs(Number(p.factura.base_imponible||0))*100));
   const coincide=(p,v)=>!v||v==='diferencias'&&conDiferencia(p)||p.estado===v;
   const lista = CONC.filtro === 'historico' ? j.propuestas.filter(conPropuesta)
     : j.propuestas.filter(p=>coincide(p,CONC.filtro));
@@ -14106,7 +14173,7 @@ function facEditorLineas(ov,id,f,refrescarAvisosDeLineas) {
       cuerpo.innerHTML = ls.length || j.cargos_base?.length
         ? modoIva + cuadre + `<div class="tw"><table class="tbl"><thead><tr><th>Producto</th><th class="r">Cantidad</th><th class="r">Precio</th><th class="r">Importe</th><th></th></tr></thead>
            <tbody>${ls.map((l) => `<tr class="${l.dudosa ? "dudosa" : ""}" data-lin="${l.linea_id}">
-             <td><input class="lincel" data-campo="descripcion" data-id="${l.linea_id}" aria-label="Nombre del producto" value="${esc(l.descripcion||'')}" maxlength="300" style="min-width:140px;width:100%;text-align:left">${l.dudosa ? ' <span class="pill warn" style="font-size:9.5px" title="No se leyó del todo: sus cantidades pueden no ser exactas">dudosa</span>' : ""}</td>
+             <td><input class="lincel" data-campo="descripcion" data-id="${l.linea_id}" aria-label="Nombre del producto" placeholder="Copiar del original" value="${esc(l.descripcion||'')}" maxlength="300" style="min-width:140px;width:100%;text-align:left">${l.dudosa ? ' <span class="pill warn" style="font-size:9.5px" title="No se leyó del todo: sus cantidades pueden no ser exactas">dudosa</span>' : ""}</td>
              <td class="r"><input class="lincel" data-campo="cantidad" aria-label="Cantidad de ${esc(l.descripcion||'producto')}" data-id="${l.linea_id}" value="${esc(l.cantidad != null ? String(l.cantidad).replace(".", ",") : "")}" inputmode="decimal"><input class="lincel" aria-label="Unidad de ${esc(l.descripcion||'producto')}" data-campo="unidad" data-id="${l.linea_id}" value="${esc(l.unidad||'')}" placeholder="kg, U, L…" maxlength="20" style="max-width:75px;margin-top:4px"></td>
              <td class="r"><input class="lincel" data-campo="precio_unitario" data-id="${l.linea_id}" value="${esc(l.precio_unitario != null ? String(l.precio_unitario).replace(".", ",") : "")}" inputmode="decimal">${precioReferenciaHtml(l)}</td>
              <td class="r"><input class="lincel" data-campo="importe" data-id="${l.linea_id}" value="${esc(l.importe != null ? String(l.importe).replace(".", ",") : "")}" inputmode="decimal"></td>
@@ -14267,8 +14334,34 @@ function productosAbrirLineas(id,volver) {
 }
 
 function productosDetallePendiente(){
- const ov=modal('Productos por revisar','<div data-productos-revision role="status">Cargando documentos…</div>');
+ const ov=modal('Productos por revisar','<div data-productos-revision role="status">Cargando documentos…</div><button type="button" class="btn sm" data-contrastar-historico>Contrastar líneas del histórico</button>');
+ ov.querySelector('[data-contrastar-historico]').onclick=productosContrastarHistorico;
  productosCargarPendientes(ov);
+}
+async function productosContrastarHistorico(){
+ const ov=modal('Contrastar líneas del histórico',`<p>Se compara el nombre guardado con el texto de los PDF disponibles. Las fotos y los archivos sin texto quedan sin comprobar. Una diferencia puede deberse a una abreviatura o a cómo se extrajo el texto.</p>
+  <p role="status">Comprobando…</p><div class="rows" data-resultados></div>`);
+ const estado=ov.querySelector('[role=status]'),resultados=ov.querySelector('[data-resultados]');
+ const scope=contAmbitoQS();
+ let comprobadas=0,sinTexto=0,distintas=0,despues=0,mostradas=0;
+ try{
+  do{
+   if(!ov.isConnected)return;
+   scope.set('despues',String(despues));
+   const pagina=await apiRaw('/api/facturas/productos/contrastar-historico?'+scope);
+   if(!ov.isConnected)return;
+   comprobadas+=pagina.comprobadas;sinTexto+=pagina.sinTexto;despues=pagina.siguiente;
+   distintas+=pagina.incidencias.reduce((n,f)=>n+f.lineas.length,0);
+   for(const f of pagina.incidencias.slice(0,Math.max(0,100-mostradas))){
+    resultados.insertAdjacentHTML('beforeend',`<div class="row"><span class="grow">${esc(f.proveedor||'Proveedor pendiente')} · ${esc(f.numero||'#'+f.id)}
+     <br>${esc(f.lineas.map(l=>l.descripcion).join(' · '))}</span><button type="button" class="btn sm" data-contrastada="${Number(f.id)}">Revisar original</button></div>`);
+    resultados.lastElementChild.querySelector('button').onclick=()=>productosAbrirLineas(Number(f.id));
+    mostradas++;
+   }
+   estado.textContent=(despues?'Comprobando. ':'')+`${num(comprobadas)} líneas contrastadas · ${num(distintas)} sin coincidencia textual · ${num(sinTexto)} sin texto disponible.`;
+  }while(despues);
+  if(mostradas===100)estado.textContent+=' Se muestran hasta 100 documentos.';
+ }catch(error){estado.textContent=error.message;}
 }
 function productosCargarPendientes(ov) {
  const caja=ov.querySelector('[data-productos-revision]');
@@ -14277,7 +14370,9 @@ function productosCargarPendientes(ov) {
    <div class="row"><div class="grow"><b>${esc(d.proveedor||'Proveedor pendiente')}</b>
    · ${esc(d.numero_factura||'#'+d.id)} · ${esc(nombreCortoLocal(d.local))}<p>${esc(d.lineas_aviso||'Comprueba las líneas del original.')}</p></div>
    <button type="button" class="btn sm" data-ver-detalle="${esc(d.id)}">Revisar</button></div>`).join('')}`;
-  if(excluidos.length)caja.insertAdjacentHTML('beforeend',`<details><summary>Compras guardadas sin detalle</summary>${excluidos.map(d=>`<div class="row"><span class="grow">${esc(d.proveedor||'Proveedor pendiente')} · ${esc(d.numero_factura||'#'+d.id)}</span><button class="btn sm" data-recuperar-detalle="${Number(d.id)}">Volver a revisar</button></div>`).join('')}</details>`);
+  if(excluidos.length)caja.insertAdjacentHTML('beforeend',`<details><summary>Sin detalle fiable · ${num(excluidos[0].total_sin_detalle||excluidos.length)}</summary>
+   ${excluidos.map(d=>`<div class="row"><span class="grow">${esc(d.proveedor||'Proveedor pendiente')} · ${esc(d.numero_factura||'#'+d.id)}</span>
+    <button class="btn sm" ${d.marcado?'data-recuperar-detalle':'data-ver-detalle'}="${Number(d.id)}">${d.marcado?'Recuperar detalle':'Ver original y líneas'}</button></div>`).join('')}</details>`);
   caja.querySelectorAll('[data-ver-detalle]').forEach(b=>b.onclick=()=>productosAbrirLineas(Number(b.dataset.verDetalle),ov));
   caja.querySelectorAll('[data-recuperar-detalle]').forEach(b=>b.onclick=async()=>{
    b.disabled=true;
@@ -21554,7 +21649,7 @@ async function pendientesGuias(departamentos) {
       .catch(()=>[{departamento,modulo,href:'#'+id,texto:'No se pudieron consultar los pendientes de '+modulo+'.'}]));
   };
   poner('facturas','Contabilidad','Compras',async()=>{
-    const r=await apiRaw('/api/facturas/recepciones?accion=1'), cantidad=Number(r.total);
+    const r=await apiRaw('/api/facturas/revisar-hoy?'+facRevisionQS({},'facturas')), cantidad=Number(r.total);
     return [{href:'#facturas/facturas?pendientes=1',prioridad:0,cantidad,texto:cantidad+' documentos por revisar'}];
   });
   poner('bancos','Contabilidad','Bancos',async()=>{
@@ -21605,7 +21700,7 @@ async function loadContabilidadHoy() {
     if(puedeVer(vista))tareas.push(Promise.resolve().then(lector).catch(()=>[{error:true,texto:'No se pudieron consultar las tareas de '+TITLES[vista],href:'#'+vista}]));
   };
   consultar('facturas',async()=>{
-    const r=await apiRaw('/api/facturas/revisar-hoy');
+    const r=await apiRaw('/api/facturas/revisar-hoy?'+facRevisionQS({},'facturas'));
     const n=r.total;
     return n?[{texto:`Revisar ${n} ${n===1?'compra':'compras'}`,href:'#facturas/facturas?pendientes=1'}]:[];
   });

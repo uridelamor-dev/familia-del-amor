@@ -108,3 +108,36 @@ test('la categoría se propone por NIF si el maestro no contiene categorías con
  assert.deepEqual(categoriasHeredadas(fichas).get(fiscal).categorias,[categoria]);
  assert.equal(categoriasHeredadas([...fichas,{nif:fiscal,proveedor:'Otro',categorias:[{categoria:'Bebidas'}]}]).has(fiscal),false);
 });
+
+
+test('solo aparta el NIF OCR inválido cuando ambas lecturas identifican la misma ficha',()=>{
+ const base={proveedor:'Bodegas Bellod S.L.',nif_receptor:'B70799135'};
+ const maestro=contextoIdentidadAuto([{proveedor:base.proveedor,nif:'B08716300'}]);
+ const correcta={...base,nif_proveedor:'B08716300'};
+ const sinEvidencia={...base,nif_proveedor:'B08716301'};
+ const recuperada=identificarAuto(correcta,sinEvidencia,maestro);
+ assert.equal(recuperada.nif,'B08716300');
+ assert.equal(recuperada.conflicto,false);
+ assert.equal(identificarAuto(correcta,{...sinEvidencia,
+  evidencia_emisor:{nif_literal:'B08716301',ubicacion_nif:'Pie fiscal del proveedor'}},maestro).conflicto,true);
+ assert.equal(identificarAuto(correcta,{...base,nif_proveedor:'A17371758'},maestro).conflicto,true);
+});
+
+test('la descripción de Tallatemps se conserva solo si corresponde al texto original',async()=>{
+ const {comprobarNombresLineas}=await import('../../src/modules/facturas/evidencia-cabecera.js');
+ const linea=descripcion=>({descripcion,descripcion_literal:descripcion,cantidad:1});
+ const [primera,segunda,tercera]=comprobarNombresLineas(
+  [linea('Cebolla'),linea('Uvas blancas'),linea('Tomos umates')],'Zanahoria 1 4,25\nCebolla 1 4,45\nTomate 1 3,70');
+ assert.equal(primera.descripcion,'Cebolla');
+ assert.equal(segunda.descripcion,null);
+ assert.equal(tercera.lectura_dudosa,true);
+ assert.equal(comprobarNombresLineas([{...linea('Cebolla'),lectura_dudosa:true}])[0].descripcion,null);
+});
+
+test('diferencias entre bases rebasan el umbral en euros o en porcentaje',async()=>{
+ const {diferenciaAlbaranesRelevante}=await import('../../src/modules/facturas/albaranes-vinculos.js');
+ assert.equal(diferenciaAlbaranesRelevante(1000,2.01),true);
+ assert.equal(diferenciaAlbaranesRelevante(50,-0.51),true);
+ assert.equal(diferenciaAlbaranesRelevante(200,2),false);
+ assert.equal(diferenciaAlbaranesRelevante(200,null),false);
+});

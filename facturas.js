@@ -1,7 +1,7 @@
 import { nifTitularAuto } from './src/modules/facturas/autoregistro-identidad.js';
 import { separarCargosLeidos } from './src/modules/facturas/cargos-base.js';
 import { aliasConMaestro, ALIAS_FICHA_SQL, aplicarAliasComercial } from './src/modules/facturas/proveedor-fiscal.js';
-import { aplicarEvidenciaCompra, claseNoCompra } from './src/modules/facturas/evidencia-cabecera.js';
+import { aplicarEvidenciaCompra, claseNoCompra, comprobarNombresLineas } from './src/modules/facturas/evidencia-cabecera.js';
 import {leerReglasLocal, proponerLocalCompra} from './src/modules/facturas/reglas-local-compra.js';
 import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
@@ -124,12 +124,12 @@ markdown, con esta estructura exacta
   "cobertura": {"documento_completo": true | false, "paginas_leidas": number, "numeracion_impresa": {"total": number, "visibles": [number]} | null, "detalle": "completo" | "sin_detalle" | "incompleto", "motivo_sin_detalle": "texto literal que explica un documento sin detalle, o null"},
   "zonas": [{"tipo":"cabecera", "pagina":1, "x":0, "y":0, "ancho":1, "alto":0.3}],
   "lineas": [
-    { "codigo_proveedor": "referencia literal del artículo o null", "unidad_compra": "unidad de compra literal o null", "unidad_precio": "unidad del precio literal o null", "iva_pct": number, "ibee": number, "punto_verde": number, "clase_linea": "producto" | "cargo", "formato_literal":"contenido del envase literalmente impreso o null", "descripcion": "string", "cantidad": number, "bultos": number, "unidad": "string", "precio_unitario": number, "importe": number, "descuento_pct": number, "descuento_euros": number, "importe_neto": number, "lectura_dudosa": boolean }
+    { "codigo_proveedor": "referencia literal del artículo o null", "unidad_compra": "unidad de compra literal o null", "unidad_precio": "unidad del precio literal o null", "iva_pct": number, "ibee": number, "punto_verde": number, "clase_linea": "producto" | "cargo", "formato_literal":"contenido del envase literalmente impreso o null", "descripcion": "string o null", "descripcion_literal": "nombre tal como está impreso en esa fila o null", "cantidad": number, "bultos": number, "unidad": "string", "precio_unitario": number, "importe": number, "descuento_pct": number, "descuento_euros": number, "importe_neto": number, "lectura_dudosa": boolean }
   ]
 }
 Si el NIF B67210948 figura como emisor, aplica esta pauta solo a ese documento: ${FORMATO_DDI}
 ZONAS: tipo debe ser cabecera, totales o detalle. Coordenadas normalizadas 0–1 desde la esquina superior izquierda de la página completa; señala solo zonas visibles, con número real de página. Si no puedes ubicarlas, devuelve zonas:[]. No son nuevas páginas.
-CATÁLOGO: copia código de artículo, unidad de compra y unidad de precio de las columnas impresas. En descripción conserva el nombre y tamaño, y separa descuentos, IBEE y punto verde. Copia el IVA por línea solo si el tipo está acreditado en el papel. Porte, servicio logístico y envase retornable cobrados son cargos, no mercancía. Una tasa informativa queda en su campo y nunca suma otra vez.
+CATÁLOGO: copia código de artículo, unidad de compra y unidad de precio de las columnas impresas. En descripción y descripcion_literal copia únicamente el nombre que ves en esa fila, sin traducirlo ni completarlo. Si no se distingue, deja los dos a null y marca lectura_dudosa. Separa descuentos, IBEE y punto verde. Copia el IVA por línea solo si el tipo está acreditado en el papel. Porte, servicio logístico y envase retornable cobrados son cargos, no mercancía. Una tasa informativa queda en su campo y nunca suma otra vez.
 UNIDADES Y FORMATOS: distingue la cantidad de envases del contenido de cada envase y la unidad del precio. Un producto llamado 1 KG no demuestra que se facture por kilos. Copia formato_literal solo si el original imprime el contenido por caja/envase. No deduzcas tamaños por división del importe. Lee siempre encabezados y descuentos; importe_neto es el total después del descuento, no vuelvas a descontarlo.
 TIPO DE DOCUMENTO: manda el título principal literal, no las etiquetas de referencias. Un documento titulado «Factura» con un campo «Albarán» sigue siendo factura. Ejemplo DDI: título Factura, Número 7822113451 y Albarán 829464418: tipo="factura", numero_factura="7822113451"; 829464418 es sólo la entrega referenciada. Un albarán que menciona una factura mensual sigue siendo albarán. Un único título principal «ALBARÁN / FACTURA» es una factura; copia el título combinado literalmente. Si hay varias facturas independientes, identifica sus cabeceras por separado. Factura proforma y presupuesto son "otro", no factura fiscal. No clasifiques por tener IVA ni por el nombre del archivo. Si falta un título legible y no puedes distinguir el tipo, o hay títulos contradictorios/varios documentos, marca "tipo" en campos_dudosos; no resuelvas por intuición.
 CARGOS DEL ORIGINAL: conserva las columnas o filas de envases, portes, cánones, punto verde o S.L. de DDI en cargos_impresos si indican un cargo monetario integrado en la base. No dupliques el cargo como línea de producto, no conviertas porcentajes en euros y deja el IVA vacío si el cuadro fiscal no permite atribuirlo. Nunca deduzcas un cargo de la diferencia entre las líneas y el total.
@@ -584,6 +584,7 @@ export async function extraerDatosDocumento(buffer, mimeType, { hoy = null, revi
   if (evidenciaAbono) r.valor._evidenciaAbono = evidenciaAbono;
   if (r.recortado || response.stop_reason === "max_tokens") r.valor._lecturaIncompleta = true;
   r.valor=separarCargosLeidos(aplicarEvidenciaCompra(r.valor,textoPdf));
+  r.valor.lineas=comprobarNombresLineas(r.valor.lineas,textoPdf);
   r.valor._claseNoCompra=claseNoCompra(r.valor,textoPdf);
   if (tituloFacturaCombinado(r.valor.titulo_documento)) r.valor.tipo = 'factura';
   const menciones = Array.isArray(r.valor.referencias_albaran_literales) ? r.valor.referencias_albaran_literales : [];

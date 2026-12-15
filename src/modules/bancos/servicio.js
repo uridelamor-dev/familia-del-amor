@@ -81,7 +81,7 @@ const CANDIDATAS_EXACTAS = `SELECT f.id,f.proveedor,f.numero_factura,f.fecha,f.t
     AND ${VENTANA_FACTURA('m.fecha')} AND ${NO_DESCARTADA('m.id')}
     AND (f.tipo IS DISTINCT FROM 'ticket' OR f.fecha BETWEEN (m.fecha-3)::text AND (m.fecha+3)::text)
   ORDER BY f.id LIMIT 2`;
-const PROPUESTA_CLARA = `SELECT jsonb_build_object('id',f.id,'proveedor',f.proveedor,'numero',f.numero_factura) AS propuesta
+const PROPUESTA_CLARA = `SELECT jsonb_build_object('id',f.id,'proveedor',f.proveedor,'numero',f.numero_factura,'tipo',f.tipo,'fecha',f.fecha) AS propuesta
   FROM candidatos f
   WHERE f.tipo='factura' AND COALESCE(f.pagado,0)=0 AND f.ref_exacta AND f.fecha<=m.fecha::text
     AND (SELECT count(*) FROM candidatos)=1
@@ -93,6 +93,7 @@ const PROPUESTA_CLARA = `SELECT jsonb_build_object('id',f.id,'proveedor',f.prove
 const candidatosPorCargo = `LEFT JOIN LATERAL (
     WITH candidatos AS (${CANDIDATAS_EXACTAS}) SELECT
       (SELECT count(*)::int FROM candidatos) AS cantidad,
+      EXISTS(SELECT 1 FROM candidatos f WHERE f.tipo='ticket' AND f.fecha=m.fecha::text) AS ticket_del_dia,
       (${PROPUESTA_CLARA}) AS propuesta
   ) p ON m.importe<0 AND NOT m.revisado AND NOT m.sin_factura AND m.traspaso_con IS NULL AND x.factura_id IS NULL
      AND NULLIF(trim(m.clasificacion_nota),'') IS NULL`;
@@ -337,7 +338,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   const data=(await pool.query(`SELECT m.*,m.fecha::text AS fecha,c.empresa,x.factura_id,x.facturas_ids,grupo.principal_id AS resumen_id,
     auto.id AS automatico_id, auto.regla AS regla_automatica,
     CASE WHEN aviso.movimiento_id IS NOT NULL AND aviso.estado<>'retirada' THEN to_jsonb(aviso) END AS aviso_factura,
-    COALESCE(p.cantidad,0)>0 AS coincidencia_exacta,COALESCE(p.cantidad,0) AS coincidencias,p.propuesta AS propuesta_clara
+    COALESCE(p.cantidad,0)>0 AS coincidencia_exacta,COALESCE(p.cantidad,0) AS coincidencias,p.propuesta AS propuesta_clara,COALESCE(p.ticket_del_dia,false) AS ticket_del_dia
     FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id
     LEFT JOIN banco_cargos_resumen grupo ON grupo.movimiento_id=m.id
     LEFT JOIN banco_facturas_pendientes aviso ON aviso.movimiento_id=m.id
@@ -437,7 +438,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
      m.regla_sombra=regla.nombre;
     }
     if(m.revision_nomina||m.entre_empresas||posiblesTraspasos.has(String(m.id))||(regla&&regla.criterio.destino!=='Factura de proveedor')||!sePuedeBuscarFactura(m,reglas))
-     Object.assign(m,{coincidencias:0,coincidencia_exacta:false,propuesta_clara:null});
+     Object.assign(m,{coincidencias:0,coincidencia_exacta:false,propuesta_clara:null,ticket_del_dia:false});
   }
   const resumenCategorias=(await pool.query(`SELECT categoria,COALESCE(parte->>'local',clasificacion_local) AS local,clasificacion_modelo AS modelo,
     CASE WHEN importe<0 THEN 'salida' ELSE 'entrada' END AS signo,COUNT(*)::int AS movimientos,
@@ -557,7 +558,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
     JSON.stringify([datosPreviosMovimiento(m),...(opuesto?[datosPreviosMovimiento(opuesto)]:[])])]);
   await auditar(c,'conciliacion_automatica',m.id,actorAutomatico.user.username,{regla,motivo,...detalle});
  }
- async function clasificacionesConocidas(db,{cuenta=null,mes=null,importacion=null,soloRegla=null,guardar=false}) {
+ async function clasificacionesConocidas(db,{cuenta=null,mes=null,importacion=null,soloRegla=null,grupo=null,guardar=false}) {
   const {rows}=await db.query(`SELECT m.*,m.fecha::text AS fecha,bc.empresa
     FROM banco_movimientos m JOIN banco_cuentas bc ON bc.id=m.cuenta_id
     WHERE ($1::int IS NULL OR m.cuenta_id=$1) AND ($2::text IS NULL OR to_char(m.fecha,'YYYY-MM')=$2)
@@ -570,6 +571,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   const comercios=await db.query('SELECT comercio,local FROM banco_comercios_tpv');
   const nominas=await db.query('SELECT empresa,nombre,local FROM banco_nominas_local');
   const reglas=await reglasConcepto(db);
+  const pausadas=new Set((await db.query('SELECT clave FROM banco_reglas_conciliacion WHERE pausada OR archivada_en IS NOT NULL')).rows.map(r=>r.clave));
   const contexto={
    comercios:new Map(comercios.rows.map(f=>[f.comercio,f.local])),
    nominas:new Map(nominas.rows.map(f=>[JSON.stringify([f.empresa,f.nombre]),f.local])),
@@ -578,7 +580,10 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   const data=[];
   for(const m of rows){
    const plan=planClasificacionConocida(m,contexto);
-   if(!plan||(soloRegla&&plan.clave!==soloRegla))continue;
+   if(!plan||pausadas.has(plan.clave)||(soloRegla&&plan.clave!==soloRegla))continue;
+   if(grupo==='nominas' && plan.categoria!=='Sueldos y nóminas')continue;
+   if(grupo==='efectivo' && plan.categoria!=='Ingreso de efectivo')continue;
+   if(grupo==='fijos' && (!proveedorFijo(m)||!plan.clave.startsWith('clasificacion:concepto:')))continue;
    if(guardar){
     await db.query(`INSERT INTO banco_reglas_conciliacion(clave,nombre,solo_propuesta) VALUES($1,$2,true)
       ON CONFLICT(clave) DO NOTHING`,[plan.clave,plan.categoria]);
@@ -595,15 +600,16 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
  }
  for(const metodo of ['get','post'])app[metodo](ruta+'/clasificaciones-conocidas',permiso,wrap(async req=>{
   const datos=metodo==='get'?req.query:req.body;
-  const cuenta=entero(datos?.cuenta),mes=datos?.mes;
+  const cuenta=entero(datos?.cuenta),mes=datos?.mes,grupo=datos?.grupo||null;
   if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
-  const conHuella=plan=>({...plan,huella:hash(JSON.stringify(plan.data))});
-  if(metodo==='get')return conHuella(await clasificacionesConocidas(pool,{cuenta,mes}));
+  if(grupo&&!['nominas','efectivo','fijos'].includes(grupo))throw error('Grupo no disponible.');
+  const conHuella=plan=>({...plan,huella:hash(JSON.stringify([cuenta,mes,grupo,plan.data]))});
+  if(metodo==='get')return conHuella(await clasificacionesConocidas(pool,{cuenta,mes,grupo}));
   return transaccion(pool,async c=>{
    await c.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
-   const plan=conHuella(await clasificacionesConocidas(c,{cuenta,mes}));
+   const plan=conHuella(await clasificacionesConocidas(c,{cuenta,mes,grupo}));
    if(plan.huella!==datos.huella)throw error('Los movimientos han cambiado. Abre otra vez la vista previa.',409);
-   return clasificacionesConocidas(c,{cuenta,mes,guardar:true});
+   return clasificacionesConocidas(c,{cuenta,mes,grupo,guardar:true});
   });
  }));
  const reglaReferenciaExacta='conciliacion:referencia-exacta';
