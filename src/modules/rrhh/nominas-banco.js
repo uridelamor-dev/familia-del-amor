@@ -1,3 +1,4 @@
+import {datosNomina} from '../bancos/clasificacion.js';
 const meses = 'ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE DICIEMBRE'.split(' ');
 const normalizar = valor => String(valor ?? '').normalize('NFD').replace(/\p{M}/gu, '').toUpperCase()
   .replace(/[^A-Z0-9]+/g, ' ').trim();
@@ -33,6 +34,33 @@ export function estadoPropuestaNomina(m) {
   if(!concepto && Number(m.importe)!==-152502)return null;
   return estado;
 }
+export function identificarNominasIndividuales(grupos,movimientos){
+ const propuestas=new Map(), pagos=new Map();
+ for(const m of movimientos){
+  const dato=datosNomina(m);
+  if(!dato||Number(m.importe)>=0||m.anulado||m.traspaso_con||m.factura_id)continue;
+  const clave=JSON.stringify([m.empresa,dato.periodo,dato.nombre]);
+  if(!pagos.has(clave))pagos.set(clave,{empresa:m.empresa,...dato,movimientos:[]});
+  pagos.get(clave).movimientos.push(m);
+ }
+ for(const pago of pagos.values()){
+  const grupo=grupos.find(g=>g.empresa===pago.empresa&&g.periodo===pago.periodo);
+  const nombre=normalizar(pago.nombre);
+  const abreviado=/^[A-Z]{2,3}$/.test(nombre);
+  const candidatos=(grupo?.recibos||[]).filter(r=>{
+   const persona=normalizar(r.nombre);
+   const palabras=persona.split(' ').filter(Boolean);
+   return persona&&(identidadNombre(persona)===identidadNombre(nombre)||abreviado&&
+    (palabras.some(p=>p.startsWith(nombre))||palabras.map(p=>p[0]).join('').startsWith(nombre)));
+  });
+  const total=pago.movimientos.reduce((n,m)=>n-Number(m.importe),0);
+  const unicos=candidatos.filter(r=>Number.isSafeInteger(r.liquido)&&r.liquido===total);
+  if(unicos.length===1&&unicos[0].local)
+   for(const m of pago.movimientos)propuestas.set(String(m.id),{periodo:pago.periodo,local:unicos[0].local,cuadreExacto:true});
+ }
+ return propuestas;
+}
+
 export function identificarTransferenciasNomina(grupos,movimientos) {
   const normalizarMes=(fecha,anterior)=>{
     const [ano,mes]=fecha.split('-').map(Number);

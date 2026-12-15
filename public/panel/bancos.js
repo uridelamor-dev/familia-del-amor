@@ -1065,7 +1065,7 @@ async function banRevisar(m,{clasificarNomina=false}={}){
    ${p.esperado!=null?`<p>Líquido del recibo ${esc(banEuro(p.esperado))} · Pagos localizados ${esc(banEuro(p.total))}${p.movimientos>1?' en '+p.movimientos+' transferencias':''}</p><p>Diferencia ${esc(banEuro(p.diferencia))}</p>`:
      p.nombre?'<p>Falta el recibo del periodo para cotejar el importe.</p>':''}
    <a class="btn" href="#nominas">Ver Nóminas</a><button type="button" class="btn" data-ban-clasificar-nomina>Clasificar nómina</button>`);
-  ov.querySelector('[data-ban-clasificar-nomina]').onclick=()=>{ov.remove();banRevisar({...m,sugerencia:{...m.sugerencia,categoria:'Sueldos y nóminas',periodo:p.periodo||m.sugerencia?.periodo}},{clasificarNomina:true});};
+  ov.querySelector('[data-ban-clasificar-nomina]').onclick=()=>{ov.remove();banRevisar({...m,sugerencia:{...m.sugerencia,categoria:'Sueldos y nóminas',local:p.local||m.sugerencia?.local,periodo:p.periodo||m.sugerencia?.periodo}},{clasificarNomina:true});};
   return;
  }
  const cargo=Number(m.importe)<0, config=BANCO.config.clasificacion;

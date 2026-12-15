@@ -1,3 +1,4 @@
+import {extraerTextoPdf} from './pdf-texto.js';
 import {normNif} from './emisor.js';
 import {canonizarLocal} from './local-canonico.js';
 
@@ -17,6 +18,7 @@ export const REGLAS_LOCAL_BASE = [
  ['46533801V','Camí Ral 8',"Botiga d'en Mateu - Tordera"],
  ['46535781L','Camí Ral 6','La Tapa Ibérica - Tordera'],
  ['46535781L','Valls d’Ax 3','Tribeca - Palafolls'],
+ ['46535781L','Plaça de les Valls 3','Tribeca - Palafolls'],
 ];
 const normal = v => String(v ?? '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 export const claveReglasLocal = 'compras_direcciones_entrega';
@@ -44,6 +46,45 @@ export function entregaDeLecturas(...lecturas) {
  const direcciones=lecturas.map(d=>d?.direccion_entrega?.trim?.()).filter(Boolean);
  return [...new Set(direcciones)].join(' / ');
 }
+export function entregaEnTexto(texto,nif,reglas=REGLAS_LOCAL_BASE) {
+ const entregas=[];
+ const delTitular=reglas.filter(([titular])=>titular===nif);
+ const lineas=String(texto||'').split(/\r?\n/);
+ for(const [i,linea] of lineas.entries()){
+  if(!/\b(?:direcci[oó]n de entrega|adre[cç]a de lliurament|lugar de entrega|entregar a|lliurar a|domicilio de entrega|adre[cç]a d['’]entrega|ship to)\b/i.test(linea))continue;
+  const bloque=[linea];
+  for(const siguiente of lineas.slice(i+1,i+5)){
+   if(/\[P[aá]gina|facturar a|facturaci[oó]n|adre[cç]a fiscal|domicilio fiscal|proveedor|emisor/i.test(siguiente))break;
+   bloque.push(siguiente);
+  }
+  const literal=bloque.map(x=>x.trim()).filter(Boolean).join(' · ');
+  const contenido=' '+normal(literal)+' ';
+  if(delTitular.some(([,calle])=>contenido.includes(' '+normal(calle)+' '))||
+    /\b(?:calle|carrer|cam[ií]|pla[cç]a|plaza|avenida|avinguda|passeig|paseo|carretera)\b[^·]{1,60}\d/i.test(literal))entregas.push(literal);
+ }
+ if(entregas.length)return [...new Set(entregas)].join(' / ');
+ // Algunos proveedores imprimen la dirección en el bloque del cliente, sin rotularla
+ // como entrega. Se exige el NIF del receptor en ese bloque y se excluye el fiscal.
+ const cabecera=lineas.slice(0,32);
+ const cercaDelNif=cabecera.findIndex(l=>(' '+normal(l)+' ').includes(' '+normal(nif)+' '));
+ if(cercaDelNif<0)return '';
+ const bloque=cabecera.slice(Math.max(0,cercaDelNif-8),cercaDelNif+7);
+ if(cabecera.slice(Math.max(0,cercaDelNif-13),cercaDelNif+7).some(l=>/direcci[oó]n fiscal|domicilio fiscal|adre[cç]a fiscal|direcci[oó]n de facturaci[oó]n/i.test(l)))return '';
+ const direcciones=bloque.flatMap(l=>l.trim().split(/\s{4,}/)).filter(l=>{
+  const literal=' '+normal(l)+' ';
+  return delTitular.some(([,calle])=>literal.includes(' '+normal(calle)+' '));
+ });
+ return [...new Set(direcciones)].join(' / ');
+}
+export async function recuperarEntregaPdf(db,f,nif,reglas){
+ if(f.mime!=='application/pdf'||!TITULARES_LOCALES[nif]||['3147','3025'].includes(String(f.id)))return null;
+ const fila=f.original?f:await db.get(`SELECT original FROM facturas_recepciones r WHERE id=? AND id NOT IN(3147,3025)
+  AND octet_length(original)<=5000000 AND NOT EXISTS(SELECT 1 FROM facturas_recepciones p WHERE p.id IN(3147,3025) AND p.hash=r.hash)`,[f.id]);
+ if(!fila?.original||fila.original.length>5000000)return null;
+ const pdf=extraerTextoPdf(fila.original,{maxPaginas:6,maxChars:30000});
+ return {entrega:entregaEnTexto(pdf.texto,nif,reglas),legible:pdf.hayTexto};
+}
+
 export function proponerLocalCompra(datos, reglas = REGLAS_LOCAL_BASE) {
  const nif = normNif(datos?.nif_receptor);
  const locales = TITULARES_LOCALES[nif];
@@ -54,6 +95,6 @@ export function proponerLocalCompra(datos, reglas = REGLAS_LOCAL_BASE) {
  const coincide=reglas.filter(([titular,calle,local])=>titular===nif&&locales.includes(local)&&texto.includes(' '+normal(calle)+' '));
  const candidatos=[...new Set([...coincide.map(r=>r[2]),...(pedido?[pedido]:[])])];
  if(candidatos.length>1 || candidatos[0]&&!locales.includes(candidatos[0]))return {local:null,locales,conflicto:true,motivo:'La dirección y el local indicado necesitan una comprobación.'};
- if(candidatos.length)return {local:candidatos[0],locales,motivo:pedido?'Pedido por: '+datos.pedido_por:'Dirección de entrega: '+entrega};
+ if(candidatos.length)return {local:candidatos[0],locales,motivo:coincide.length?'NIF '+nif+' · '+coincide.map(r=>r[1]).join(' / ')+' → '+candidatos[0]:'Pedido por: '+datos.pedido_por};
  return {local:locales.length===1?locales[0]:null,locales,motivo:locales.length===1?'Este titular solo tiene un local.':null};
 }

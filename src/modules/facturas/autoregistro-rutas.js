@@ -1,10 +1,11 @@
+import {lecturaRecepcionAgotada} from './error-recepcion.js';
 import {randomUUID} from 'node:crypto';
 import { aplicarEvidenciaCompra, avisosEvidenciaCabecera, claseNoCompra } from './evidencia-cabecera.js';
 import { aliasConMaestro, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
 import {EMPRESA_EVENTOS,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
 import {normNif,nifValido} from './emisor.js';
-import {leerReglasLocal, entregaDeLecturas, proponerLocalCompra, TITULARES_LOCALES} from './reglas-local-compra.js';
+import {leerReglasLocal, entregaDeLecturas, recuperarEntregaPdf, proponerLocalCompra, TITULARES_LOCALES} from './reglas-local-compra.js';
 import {conciliarDocumentos} from './conciliar-decision.js';
 import {tipoPorTitulo} from './tipo-documento.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
@@ -98,8 +99,8 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   return pendiente('lectura','Hay una decisión de Contabilidad en curso');
  if(f.estado==='paginas')return pendiente('paginas');
  if(!f.original&&!f.tiene_original)return pendiente('sin_original');
- if(f.estado==='error' && !primeraOriginal)return Math.max(Number(r.autoReintentos||0),Number(f.intentos||0)-1)>=2
-  ?pendiente('foto','Pedir foto nueva · dos reintentos sin una lectura válida')
+ if(f.estado==='error' && !primeraOriginal)return lecturaRecepcionAgotada(r,f.intentos,f.error)
+  ?pendiente('foto','Pide una copia legible del original')
   :{accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura guardada'};
  if(!primeraOriginal || !segundaOriginal)return pendiente('lectura','Falta contrastar la lectura del original');
  const primera=aplicarEvidenciaCompra(primeraOriginal);
@@ -137,6 +138,9 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
  const tipo=tipoPorTitulo(datos);
  const titular=identidad.receptor||(admiteTitularPorEntrega(tipo)&&!identidad.receptorConflictivo
   ?inferirTitularSinNif(datos,f.canal,f.local,reglasEntrega):'');
+ const recuperada=!entrega?await recuperarEntregaPdf(db,f,titular,reglasEntrega):null;
+ if(recuperada?.entrega)datos.direccion_entrega=recuperada.entrega;
+ const localImpreso=datos.direccion_entrega?proponerLocalCompra({...datos,nif_receptor:titular},reglasEntrega):null;
  const imputacion=reglaImputacion({ficha:ficha?.datos,nif,titular});
  const [maestro,reglas,historial]=await Promise.all([
   nif?db.get(`SELECT 1 FROM facturas_proveedor_alias WHERE ${cifSql('nif')}=?
@@ -162,6 +166,13 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
  });
  if(plan.codigo==='venta_propia' && ['4795','5163','4796','4971'].includes(String(f.id)))
   return pendiente('emisor','Comprueba el nombre de Eurocompte en el original.');
+ if(datos.direccion_entrega){
+  plan.direccionEntrega=datos.direccion_entrega;
+  if(localImpreso?.local===plan.local)plan.motivoLocal=localImpreso.motivo;
+ }
+ const faltaEntrega=recuperada?.legible&&!datos.direccion_entrega&&TITULARES_LOCALES[titular]?.length>1;
+ if(faltaEntrega&&(plan.codigo==='local'||plan.accion==='registrar'))
+  return {...pendiente('local','El original no indica dirección de entrega'),identidadLote:plan.identidadLote};
  if(plan.accion!=='registrar')return plan;
  const avisos=(r.avisos||[]).filter(a=>{
   const campo=a.campo||a.clave;
@@ -174,7 +185,8 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   return campo!=='tipo'||tipoPorTitulo(datos)===datos.tipo;
  });
  if(cabecera)plan.motivo+=' · número y cuadro fiscal confirmados en dos lecturas del original';
- if(avisos.length)return {...pendiente('lectura',avisos[0].texto),campo:avisos[0].campo||avisos[0].clave,identidadLote:plan.identidadLote};
+ if(avisos.length)return {...pendiente('lectura',avisos[0].texto),campo:avisos[0].campo||avisos[0].clave,
+  identidadLote:plan.identidadLote,local:plan.local,motivoLocal:plan.motivoLocal,direccionEntrega:plan.direccionEntrega};
  const detalle=(r.avisos||[]).find(esAvisoDetalle);
  if(detalle)plan.datos._detallePorRevisar=String(detalle.texto||'Comprueba el detalle impreso.').slice(0,350);
  if(plan.comun){
@@ -266,7 +278,7 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
   res.json({ok:true,huella:firmaPrevista(filas),resumen:resumir(filas),
    total:filas.length,motivos:[...motivos.values()].filter(m=>m.accion==='revisar'||m.accion==='reintentar').sort((a,b)=>b.total-a.total).slice(0,5),
    enlaces:filas.filter(f=>f.accion==='registrar').reduce((n,f)=>n+(f.albaranes?.ids.length||0),0),
-   data:filas.map(({id,nombre,accion,motivo,local,motivoLocal,compraId,albaranes,imputacion,eventos})=>({id,nombre,accion,motivo,local,motivoLocal,compraId,albaranes,imputacion,eventos}))});
+   data:filas.map(({id,nombre,accion,motivo,local,motivoLocal,direccionEntrega,compraId,albaranes,imputacion,eventos})=>({id,nombre,accion,motivo,local,motivoLocal,direccionEntrega,compraId,albaranes,imputacion,eventos}))});
  }));
  app.post(ruta+'/aplicar',auth,wrap(async(req,res)=>{
   const enviados=req.body?.descartes??[];

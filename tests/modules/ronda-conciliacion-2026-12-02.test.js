@@ -1,3 +1,5 @@
+import {identificarNominasIndividuales} from '../../src/modules/rrhh/nominas-banco.js';
+import {periodoRemesaSalarial} from '../../src/modules/bancos/clasificacion.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {identificarTransferenciasNomina,destinoTitularGrupo,proponerPagosNomina} from '../../src/modules/rrhh/nominas-banco.js';
@@ -87,4 +89,19 @@ test('Guías conserva las revisiones previas y no pisa una edición concurrente'
   assert.deepEqual(historial.map(h=>h.version),[2,1,0]);
   assert.equal(historial[1].texto,'Uno');
  }finally{await db.fin();}
+});
+
+test('El pago individual se coteja por nombre, importe acumulado y mes, separado de las remesas',()=>{
+ const base={fecha:'2026-11-03',empresa:'SLU',concepto:'NOMINA OCTUBRE EX'};
+ const grupo={empresa:'SLU',periodo:'2026-10',recibos:[
+  {nombre:'Exemple Pérez',local:'La Tapeta - Lloret',liquido:146187},
+  {nombre:'Exmuestra García',local:'La Tapeta - Girona',liquido:159999},
+ ]};
+ const pagos=[50000,50000,46187].map((importe,id)=>({...base,importe:-importe,id}));
+ const asignadas=identificarNominasIndividuales([grupo],pagos);
+ assert.equal(asignadas.size,3);
+ assert.equal(asignadas.get('0').local,'La Tapeta - Lloret');
+ assert.equal(identificarNominasIndividuales([grupo],pagos.slice(0,2)).size,0);
+ assert.equal(periodoRemesaSalarial({...base,fecha:'2026-11-30',concepto:'PAG NOMINAS',importe:-834451}),'2026-11');
+ assert.equal(periodoRemesaSalarial(pagos[0]),null);
 });

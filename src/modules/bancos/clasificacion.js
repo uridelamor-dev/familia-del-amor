@@ -87,6 +87,12 @@ export function datosNomina(m){
  return nombre?{nombre,periodo:ano+'-'+String(mes).padStart(2,'0')}:null;
 }
 
+export function periodoRemesaSalarial(m){
+ const fecha=String(m.fecha||'');
+ return Number(m.importe)<0&&/^PAG(?:O)? NOMINAS$/.test(normalizar(m.concepto))
+  && /^20\d{2}-\d{2}-(?:2[5-9]|3[01])$/.test(fecha)?fecha.slice(0,7):null;
+}
+
 export function periodoClasificacion(categoria, fecha) {
  const [ano,mes,dia]=String(fecha||'').split('-').map(Number);
  if(!ano||!mes||!dia)return null;

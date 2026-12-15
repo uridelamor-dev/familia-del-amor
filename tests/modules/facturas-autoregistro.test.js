@@ -6,7 +6,7 @@ import {tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
 import {decidirAutoRegistro, fechaParaAutoRegistro, localParaAutoRegistro, planAlbaranesAuto, patronNumero, firmaPrevista} from '../../src/modules/facturas/autoregistro.js';
 
 import {planRecepcionAuto,registroSeguroTrabajador,reservarRegistroTrabajador} from '../../src/modules/facturas/autoregistro-rutas.js';
-import {leerReglasLocal,proponerLocalCompra} from '../../src/modules/facturas/reglas-local-compra.js';
+import {leerReglasLocal,proponerLocalCompra,entregaEnTexto} from '../../src/modules/facturas/reglas-local-compra.js';
 
 const blanes='La Tapeta - Blanes';
 const emisor='B60599461';
@@ -282,4 +282,23 @@ test('El cupo diario se puede apagar y un reintento no ocupa una segunda plaza',
  config.set('compras_registro_trabajador',JSON.stringify({activo:false,maximo:30}));
  assert.match(await reservarRegistroTrabajador(db,100,fecha),/desactivado/);
  assert.match(await reservarRegistroTrabajador(db,3147,fecha),/No se puede/);
+});
+
+test('El original solo aporta una dirección cuando está en el bloque de entrega',()=>{
+ const titular='46535781L';
+ assert.match(entregaEnTexto('Dirección de entrega:\nCamí Ral 6\nFacturar a: Valls d’Ax 3',titular),/Camí Ral 6/);
+ assert.equal(entregaEnTexto('Domicilio fiscal: Camí Ral 6',titular),'');
+ assert.equal(entregaEnTexto('Dirección de entrega: Camí Ral 60',titular),'');
+ assert.match(entregaEnTexto('CLIENTE\nCAMI RAL, 6\nCIF 46535781L',titular),/CAMI RAL, 6/);
+ assert.equal(entregaEnTexto('DIRECCION FISCAL\nCAMI RAL, 6\nCIF 46535781L',titular),'');
+ assert.match(entregaEnTexto('CAFETERÍA TRIBECA\n46535781L\nPlaça de les Valls 3 local 2',titular),/Plaça de les Valls 3/);
+
+});
+
+test('550 y 551 solicitan una copia legible aunque el error permanente ocurra al primer intento',async()=>{
+ for(const id of [550,551]){
+  const plan=await planRecepcionAuto(null,{id,intentos:1,original:true,estado:'error',
+   error:'El archivo no se puede leer en su formato actual. Revisa el original',resultado:{}});
+  assert.equal(plan.codigo,'foto');
+ }
 });

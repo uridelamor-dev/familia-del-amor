@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 import { cotejarNominas, leerNominas } from './nominas-lectura.js';
 import { leerTextoNominas, dividirRecibos } from './nominas-pdf.js';
 import { cotejarRemesa, leerDetalleRemesaCSV, leerDetalleNorma3414, leerDetalleRemesaPDF, obligacionesNomina } from './nominas-remesas.js';
-import { proponerPagosNomina, identificarTransferenciasNomina } from './nominas-banco.js';
+import { proponerPagosNomina, identificarTransferenciasNomina, identificarNominasIndividuales } from './nominas-banco.js';
 
 export const NOMINAS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS nominas_archivo (
@@ -288,6 +288,9 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
     for(const r of grupo.recibos)locales.set(r.local,(locales.get(r.local)||0)+r.coste);
     return [...locales].filter(([,coste])=>coste>0).map(([local,coste])=>({local,coste}));
   }
+  async function propuestasIndividuales(movimientos) {
+    return identificarNominasIndividuales(estado(await leerArchivo(pool)).resultados,movimientos);
+  }
   async function propuestasBanco(movimientos) {
     const resultado=estado(await leerArchivo(pool)).resultados;
     const empresas=[...new Set(movimientos.map(m=>m.empresa))];
@@ -440,5 +443,5 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,cerrar?'cierre de mes':'reapertura',fiscal+':'+periodo);
     });
   }
-  return {agregar,listar,ficha,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,costesPorLocal};
+  return {agregar,listar,ficha,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
 }

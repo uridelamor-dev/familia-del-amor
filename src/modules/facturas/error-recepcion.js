@@ -18,3 +18,8 @@ export function diagnosticarRecepcion(error) {
     return { codigo: 'archivo_drive', texto: 'No se ha podido completar el archivo en Drive. Hay que revisar la conexión y la carpeta de destino.' };
   return { codigo: 'sin_clasificar', texto: 'No se pudo completar el procesamiento. Requiere diagnóstico técnico si el error persiste.' };
 }
+
+export function lecturaRecepcionAgotada(resultado,intentos,error) {
+ return Math.max(Number(resultado?.autoReintentos||0),Number(intentos||0)-1)>=2 ||
+  resultado?.falloLectura?.permanente===true || /^El archivo no se puede leer en su formato actual\./i.test(error||'');
+}

@@ -11789,7 +11789,7 @@ async function facReaplicarReglas(){
    <ul>${Object.entries(d.resumen).filter(([k])=>!['repartir','eventos'].includes(k)).map(([k,v])=>`<li>${esc(etiquetas[k])} · ${num(v)}</li>`).join('')}</ul>
    ${d.motivos?.length?`<details><summary>Por qué no se registró · 5 motivos principales</summary><ul>${d.motivos.map(m=>`<li>${num(m.total)} · ${esc(etiquetas[m.accion])} · ${esc(m.motivo)}</li>`).join('')}</ul></details>`:''}
    <div style="max-height:360px;overflow:auto"><table class="tab"><thead><tr><th>Recepción</th><th>Acción</th><th>Motivo o regla aplicada</th></tr></thead><tbody>
-   ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${f.accion==='descartar'?`<label><input type="checkbox" data-descartar="${esc(f.id)}"> Descartar recepción #${esc(f.id)}</label>`:esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.eventos?' · '+esc(f.eventos.nombre):f.local?' · '+esc(f.local):''}${f.motivoLocal?' · '+esc(f.motivoLocal):''}</td></tr>`).join('')}</tbody></table></div>
+   ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${f.accion==='descartar'?`<label><input type="checkbox" data-descartar="${esc(f.id)}"> Descartar recepción #${esc(f.id)}</label>`:esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.eventos?' · '+esc(f.eventos.nombre):f.local?' · '+esc(f.local):''}${f.direccionEntrega?'<br>Dirección leída · '+esc(f.direccionEntrega):''}${f.motivoLocal?'<br>Regla · '+esc(f.motivoLocal):''}</td></tr>`).join('')}</tbody></table></div>
    <p role="status"></p><button type="button" data-aplicar class="btn primary" ${cambios?'':'disabled'}>Aplicar estos cambios</button>`;
   const aplicar=caja.querySelector('[data-aplicar]');
   const seleccion=()=>[...caja.querySelectorAll('[data-descartar]:checked')].map(input=>input.dataset.descartar);
@@ -12425,7 +12425,7 @@ async function facRevisionRecepcion(id) {
       const campo=selectorLocal.closest('.field');
       const opcionesLocal=document.createElement('div');opcionesLocal.className='toolbar';
       const aviso=document.createElement('p');aviso.className='mut';
-      aviso.textContent=f.localPropuesto ? 'Propuesto porque: '+f.localPropuesto.motivo+' → '+nombreCortoLocal(f.localPropuesto.local) : 'Elige el local que aparece en el original.';
+      aviso.textContent=f.localPropuesto ? 'Propuesto porque: '+f.localPropuesto.motivo+' → '+nombreCortoLocal(f.localPropuesto.local) : f.faltaEntrega ? 'El original no indica dirección de entrega.' : 'Elige el local que aparece en el original.';
       campo.append(aviso,opcionesLocal);
       for(const local of f.locales) {
         const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=nombreCortoLocal(local);

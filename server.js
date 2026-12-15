@@ -1,3 +1,4 @@
+import {lecturaRecepcionAgotada} from './src/modules/facturas/error-recepcion.js';
 import { instruccionRevision } from './src/modules/facturas/motivos-revision.js';
 import { emisorEurocompteEventos, emisorEurocompteVerificado, nifTitularAuto } from './src/modules/facturas/autoregistro-identidad.js';
 import { esAvisoFactura } from './src/modules/facturas/evidencia-cabecera.js';
@@ -10,7 +11,7 @@ import { RevisionDocumento as RevisionAuto } from './src/modules/facturas/valida
 import {TICKETS_MENSUALES_SCHEMA, proveedorAgrupaTickets, admiteTickets, esMesTickets, ticketDeFactura} from './src/modules/facturas/tickets-mensuales.js';
 import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} from './src/modules/facturas/cambios-total.js';
 import {tipoPorTitulo} from './src/modules/facturas/tipo-documento.js';
-import {claveReglasLocal, leerReglasLocal, entregaDeLecturas, proponerLocalCompra, validarReglasLocal, TITULARES_LOCALES} from './src/modules/facturas/reglas-local-compra.js';
+import {claveReglasLocal, leerReglasLocal, entregaDeLecturas, recuperarEntregaPdf, proponerLocalCompra, validarReglasLocal, TITULARES_LOCALES} from './src/modules/facturas/reglas-local-compra.js';
 import { proponerCategoriaPorProductos } from './src/modules/facturas/categorias.js';
 import {aplicarCategoriasPorNif, BLOQUEO_HERENCIA_CATEGORIAS, deshacerCategoriasPorNif, excluirCategoriaHeredada,
  firmaHerencia, pedirActualizarCategorias, planCategoriasPorNif} from './src/modules/facturas/categorias-por-nif.js';
@@ -4187,7 +4188,7 @@ app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]),
       const nifProvisional=!!resultado?.nifProvisional;
       const {datos,revision,localConfirmado}=verCorreccionRecepcion({...f,resultado});
       const lecturaAgotada=f.estado==='error'&&!resultado?.datos&&!resultado?.contraste?.primera
-        &&Math.max(Number(resultado?.autoReintentos||0),Number(f.intentos||0)-1)>=2;
+        &&lecturaRecepcionAgotada(resultado,f.intentos,f.error);
       const instruccion=lecturaAgotada
         ? {texto:'Pide otra foto del documento.',foto:true}
         : instruccionRevision({...f,resultado},revision);
@@ -4554,15 +4555,20 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
     const eventos=contabilidadGlobal(req.user) && [datosIdentidad.nif_receptor,datosIdentidad.nif_proveedor].some(n=>nifTitularAuto(n)===NIF_EVENTOS_CONTRASTE);
     const acceso=localesAccesibles(req);
     const nifReceptor=nifTitularAuto(datosIdentidad.nif_receptor)||datosIdentidad.nif_receptor;
+    const reglasEntrega=await leerReglasLocal(dbGet);
+    const guardada=entregaDeLecturas(...lecturasOriginales);
+    const recuperada=guardada?null:await recuperarEntregaPdf({get:dbGet},f,nifReceptor,reglasEntrega);
     const propuesta=proponerLocalCompra({...datosIdentidad,nif_receptor:nifReceptor,
-      direccion_entrega:entregaDeLecturas(...lecturasOriginales)},await leerReglasLocal(dbGet));
+      direccion_entrega:guardada||recuperada?.entrega},reglasEntrega);
     const locales=propuesta ? propuesta.locales.filter(l=>acceso.includes(l)) : acceso;
     const localBorrador=f.resultado?.borrador?.local;
     if(localConfirmado && acceso.includes(localBorrador) && !locales.includes(localBorrador))locales.push(localBorrador);
     const pendienteAuto=f.resultado?.autoRevision;
-    const localPropuesto=propuesta && locales.includes(propuesta.local) ? {local:propuesta.local,motivo:propuesta.motivo} :
-      acceso.includes(pendienteAuto?.local)&&locales.includes(pendienteAuto.local)
-        ? {local:pendienteAuto.local,motivo:pendienteAuto.motivoLocal||pendienteAuto.motivo} : null;
+    const faltaEntrega=Boolean(!guardada&&recuperada?.legible&&!recuperada.entrega&&propuesta?.locales.length>1);
+    const localPropuesto=faltaEntrega ? null :
+      propuesta && locales.includes(propuesta.local) ? {local:propuesta.local,motivo:propuesta.motivo} :
+        acceso.includes(pendienteAuto?.local)&&locales.includes(pendienteAuto.local)
+          ? {local:pendienteAuto.local,motivo:pendienteAuto.motivoLocal||pendienteAuto.motivo} : null;
     const datos=f.resultado?.borrador?.datos || f.resultado?.datos || {};
     const ficha=datos.proveedor?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]):null;
     const tipoPropuesto=datos.tipo!==f.resultado?.datos?.tipo ? datos.tipo : tipoPorTitulo(datos);
@@ -4573,16 +4579,16 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
       && nifImpreso!==normNif(lectura.nif_receptor) && !nifTitularAuto(nifImpreso)
       && nifImpreso!==nifDeFicha ? nifImpreso : null;
     const comparacionNif=nifImpreso&&nifDeFicha&&nifImpreso!==nifDeFicha?{leido:nifImpreso,ficha:nifDeFicha}:null;
-    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,avisos,lecturas,localConfirmado,revision,instruccion,nombre:nombreRecepcion(f),locales,localPropuesto,tipoPropuesto,eventos,nifFichaPropuesto,comparacionNif,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
+    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,avisos,lecturas,localConfirmado,revision,instruccion,nombre:nombreRecepcion(f),locales,localPropuesto,faltaEntrega,tipoPropuesto,eventos,nifFichaPropuesto,comparacionNif,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
   } catch(e) {next(e);}
 });
 app.post("/api/facturas/recepciones/:id/pedir-foto", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
  try {
   if (['3147','3025'].includes(req.params.id)) return res.status(409).json({ok:false,error:'Recepción reservada.'});
-  const f=await dbGet('SELECT local,estado,resultado,intentos FROM facturas_recepciones WHERE id=?',[req.params.id]);
+  const f=await dbGet('SELECT local,estado,resultado,intentos,error FROM facturas_recepciones WHERE id=?',[req.params.id]);
   if(!f || !puedeAccederRecepcion(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
   const agotada=f.estado==='error'&&!f.resultado?.datos&&!f.resultado?.contraste?.primera
-    &&Math.max(Number(f.resultado?.autoReintentos||0),Number(f.intentos||0)-1)>=2;
+    &&lecturaRecepcionAgotada(f.resultado,f.intentos,f.error);
   if(f.estado!=='revision'&&!agotada) return res.status(409).json({ok:false,error:'El documento ya no está pendiente de revisión'});
   let origen=await dbGet('SELECT id,solicitud_estado FROM facturas_avisos_grupo WHERE recepcion_id=? ORDER BY (solicitud_estado IS NOT NULL) DESC,id DESC LIMIT 1',[req.params.id]);
   if(origen?.solicitud_estado) return res.status(409).json({ok:false,error:'La solicitud ya se ha enviado o necesita comprobarse en el grupo.'});
@@ -4728,7 +4734,9 @@ app.post("/api/facturas/recepciones/:id/reintentar", requireAuth(["direccion", "
           GREATEST(COALESCE((resultado->>'autoReintentos')::int,0),intentos-1)+1) ELSE resultado END
       WHERE id=? AND estado='error' AND original IS NOT NULL AND ${AUTO_RECEPCIONES_ELEGIBLES}
       AND (resultado->'datos' IS NOT NULL OR resultado->'contraste'->'primera' IS NOT NULL
-        OR GREATEST(COALESCE((resultado->>'autoReintentos')::int,0),intentos-1)<2) RETURNING id`,[req.params.id]);
+        OR (GREATEST(COALESCE((resultado->>'autoReintentos')::int,0),intentos-1)<2
+          AND COALESCE(resultado#>>'{falloLectura,permanente}','false')<>'true'
+          AND COALESCE(error,'') NOT ILIKE 'El archivo no se puede leer en su formato actual.%')) RETURNING id`,[req.params.id]);
     if (!f) return res.status(409).json({ok:false,error:'Esta lectura no se puede reintentar. Si ya falló dos veces, pide otra foto.'});
     res.json({ok:true});
   } catch(e) { next(e); }
@@ -24462,13 +24470,18 @@ const bancoNominasRepartos=registrarBancos(app,{pool,auth:requireAuth,costesNomi
   const ids=movimientos.filter(m=>/^PAG(O)? +N[OÓ]MINAS/i.test(m.concepto)).map(m=>m.id);
   const {rows}=ids.length?await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]):{rows:[]};
   const salida=new Map(rows.map(r=>[String(r.movimiento),r.estado==='propuesta de remesa'?'Detalle de remesa cotejado · propuesta':'Detalle de remesa por revisar']));
+  const individuales=movimientos.filter(m=>/^N[OÓ]MINA\b/i.test(m.concepto)&&Number(m.importe)<0);
+  if(individuales.length){
+   const propuestas=await archivoNominas.propuestasIndividuales(individuales);
+   for(const [id,p] of propuestas)salida.set(id,{...p,titulo:'Nómina · local del empleado identificado'});
+  }
   const candidatas=movimientos.filter(m=>/^TRANSF(?:ERENCIA|\.)? +A /i.test(m.concepto)&&Number(m.importe)<0);
   if(candidatas.length){
     const propuestas=await archivoNominas.propuestasBanco(candidatas);
     const detalle=usuario?.rol==='direccion'&&perfilesNominas.direccion.includes(String(usuario.username||'').toLowerCase());
     for(const [id,p] of propuestas)if(candidatas.some(m=>String(m.id)===id))salida.set(id,{
       titulo:p.diferencia===0?'Propuesta de nómina':'Nómina · Pendiente de cotejar',
-      periodo:p.periodo,cuadreExacto:p.diferencia===0,...(detalle?{nombre:p.nombre,local:p.local,esperado:p.esperado,total:p.total,diferencia:p.diferencia,movimientos:p.ids.length}:{}),
+      periodo:p.periodo,cuadreExacto:p.diferencia===0,local:p.diferencia===0?p.local:null,...(detalle?{nombre:p.nombre,local:p.local,esperado:p.esperado,total:p.total,diferencia:p.diferencia,movimientos:p.ids.length}:{}),
     });
   }
   return salida;

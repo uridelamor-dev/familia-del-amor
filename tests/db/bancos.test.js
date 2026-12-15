@@ -374,7 +374,7 @@ test('Nóminas SLU: vista previa, reparto provisional, recálculo y deshacer',as
    INSERT INTO banco_importaciones(id,cuenta_id,mes,archivo,contenido,hash,mapa)
      VALUES ('00000000-0000-4000-8000-000000000221',1,'2026-11','prueba.csv','','test','{}');
    INSERT INTO banco_movimientos(cuenta_id,importacion_id,fecha,concepto,importe,huella)
-    VALUES (1,'00000000-0000-4000-8000-000000000221','2026-11-30','NOMINA NOVIEMBRE PRUEBA',-900,'nomina');`);
+    VALUES (1,'00000000-0000-4000-8000-000000000221','2026-11-30','PAG NOMINAS',-900,'nomina');`);
   let costes=[];
   const rutas=new Map(),pool={query:db.raw,connect:async()=>({query:db.raw,release(){}})};
   const servicio=registrarBancos({get:(p,a,h)=>rutas.set('GET '+p,h),post:(p,a,h)=>rutas.set('POST '+p,h)},

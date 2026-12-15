@@ -103,8 +103,8 @@ export function crearRecepcion({db, lock, procesar, existeDestino, antesProcesar
         console.error("[Recepción] procesamiento fallido", JSON.stringify({id, intento:n, codigo:diagnostico.codigo}));
         const proximo = new Date(ahora().getTime()+Math.min(60,5*2**(n-1))*60000).toISOString();
         // No se guarda el error crudo: los proveedores pueden incluir datos del documento.
-        await db.run(`UPDATE facturas_recepciones SET estado=?, error=?, proximo=?, actualizado=NOW() WHERE id=?`,
-          [n >= 3 || diagnostico.permanente ? 'error' : 'pendiente',(n >= 3 ? diagnostico.texto.replace('Se volverá a intentar.', 'Se han agotado los intentos automáticos.') : diagnostico.texto) + ' El original está guardado.',proximo,id]);
+        await db.run(`UPDATE facturas_recepciones SET estado=?, error=?, proximo=?, resultado=COALESCE(resultado,'{}'::jsonb)||jsonb_build_object('falloLectura',?::jsonb), actualizado=NOW() WHERE id=?`,
+          [n >= 3 || diagnostico.permanente ? 'error' : 'pendiente',(n >= 3 ? diagnostico.texto.replace('Se volverá a intentar.', 'Se han agotado los intentos automáticos.') : diagnostico.texto) + ' El original está guardado.',proximo,JSON.stringify({codigo:diagnostico.codigo,permanente:diagnostico.permanente}),id]);
         throw errorRecibido(id);
       }
     });
