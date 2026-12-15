@@ -9,6 +9,6 @@ export async function filtrosLineas(query,{locales=[],proveedoresDeCategorias,cl
   const categorias=String(query.categoria||'').split(',').filter(Boolean),subs=String(query.subcategoria||'').split(',').filter(Boolean);
   condiciones.push('f.proveedor = ANY(?)');params.push(await proveedoresDeCategorias(categorias,subs));
  }
- if(query.q){condiciones.push("(l.clave LIKE ? OR lower(l.descripcion) LIKE lower(?))");params.push('%'+claveProducto(query.q)+'%','%'+String(query.q).trim()+'%');}
+ if(query.q){condiciones.push("(l.clave LIKE ? OR lower(l.descripcion) LIKE lower(?) OR f.proveedor ILIKE ?)");params.push('%'+claveProducto(query.q)+'%','%'+String(query.q).trim()+'%','%'+String(query.q).trim()+'%');}
  return {sql:condiciones.join(' AND '),params};
 }

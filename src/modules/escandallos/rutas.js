@@ -14,12 +14,12 @@ export function registrarEscandallos(app, {auth,scope,dbAll,dbGet,pool,albaranCo
   async function fuentes(ambito,{claves=null,q=''}={}) {
     if(claves && !claves.length) return [];
     // La última compra válida del MISMO proveedor y formato. No sustituir kg por cajas.
-    return dbAll(`SELECT DISTINCT ON (l.clave,f.proveedor,l.unidad)
-      l.clave,f.proveedor,l.unidad AS unidad_compra,l.descripcion AS nombre,
+    return dbAll(`WITH lecturas AS (
+      SELECT l.id AS linea_id,l.clave,f.proveedor,l.unidad AS unidad_compra,l.descripcion AS nombre,
       COALESCE((${PRECIO_NETO_SQL}),CASE WHEN NOT COALESCE(f.lineas_iva_incluido,FALSE) THEN l.importe/l.cantidad END)::float AS precio,f.fecha,f.id AS factura_id
       FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
       WHERE f.local = ANY(?) AND f.fecha <= ? AND f.fecha ~ '^\\d{4}-\\d{2}-\\d{2}$'
-        AND COALESCE(f.dup_estado,'') <> 'duda' AND NOT l.dudosa
+        AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado','duplicada') AND NOT l.dudosa AND COALESCE(l.precio_unitario,0)>=0
         AND COALESCE(f.tipo,'factura') IN ('factura','albaran','ticket')
         AND COALESCE(l.clave,'') <> '' AND COALESCE(f.proveedor,'') <> '' AND COALESCE(l.unidad,'') <> ''
         AND l.cantidad > 0 AND l.importe > 0 AND ${ES_MERCANCIA_SQL}
@@ -27,7 +27,14 @@ export function registrarEscandallos(app, {auth,scope,dbAll,dbGet,pool,albaranCo
         AND NOT EXISTS(SELECT 1 FROM producto_alias a WHERE a.clave=l.clave AND a.descartado)
         AND NOT ${albaranContado}
         ${claves?'AND l.clave = ANY(?)':'AND l.descripcion ILIKE ?'}
-      ORDER BY l.clave,f.proveedor,l.unidad,f.fecha DESC,l.id DESC ${claves?'':'LIMIT 501'}`,
+      ), medianas AS (
+        SELECT clave,proveedor,unidad_compra,percentile_cont(.5) WITHIN GROUP (ORDER BY precio) AS mediana
+        FROM lecturas WHERE precio>0 GROUP BY clave,proveedor,unidad_compra HAVING COUNT(*)>=3
+      )
+      SELECT DISTINCT ON (clave,proveedor,unidad_compra) clave,proveedor,unidad_compra,nombre,precio,fecha,factura_id
+      FROM lecturas LEFT JOIN medianas USING(clave,proveedor,unidad_compra)
+      WHERE precio>0 AND (mediana IS NULL OR precio<=10*mediana)
+      ORDER BY clave,proveedor,unidad_compra,fecha DESC,linea_id DESC ${claves?'':'LIMIT 501'}`,
       [ambito.locales,hoy(),claves || '%'+String(q).slice(0,100)+'%']);
   }
   app.get('/api/escandallos/fuentes',auth,wrap(async(req,res,ambito)=>{

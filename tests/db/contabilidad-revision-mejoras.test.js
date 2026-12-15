@@ -193,6 +193,28 @@ test('herencia por NIF usa fichas verificadas, no altera pagos y deja historial 
  }finally{await db.fin();}
 });
 
+test('Eurocompte hereda categoría si el NIF de Compras es único y no es propio',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {planCategoriasPorNif}=await import('../../src/modules/facturas/categorias-por-nif.js');
+ const db=await conEsquema();
+ try{
+  await db.raw(`CREATE TABLE config(key TEXT PRIMARY KEY,value TEXT);
+   CREATE TABLE facturas_locales(cif TEXT);
+   CREATE TABLE facturas(id INT,proveedor TEXT,nif TEXT,dup_estado TEXT);
+   CREATE TABLE facturas_proveedor_fichas(clave TEXT PRIMARY KEY,datos JSONB);
+   CREATE TABLE facturas_proveedor_cats(prov_clave TEXT,categoria TEXT,subcategoria TEXT,herencia_nif TEXT);
+   INSERT INTO facturas_proveedor_fichas VALUES
+    ('assessoria eurocompte','{"nif":"B17972860","razon_social":"ASSESSORIA EUROCOMPTE"}');
+   INSERT INTO facturas_proveedor_cats VALUES ('assessoria eurocompte','Alquileres','',NULL);
+   INSERT INTO facturas VALUES
+    (4796,'EUROCOMPTE LLORET','B17972860',NULL),(4971,'EUROCOMPTE LLORET','B17972860','duplicado');`);
+  const plan=await planCategoriasPorNif(db);
+  assert.deepEqual(plan.map(f=>[f.proveedor,f.origen,f.nif]),[['EUROCOMPTE LLORET','ASSESSORIA EUROCOMPTE','B17972860']]);
+  await db.raw("INSERT INTO facturas VALUES (5400,'EUROCOMPTE LLORET','A17371758',NULL)");
+  assert.deepEqual(await planCategoriasPorNif(db),[]);
+ }finally{await db.fin();}
+});
+
 test('la corrección de SALVI quita solo el NIF de Mateu, audita y permite deshacer',async t=>{
  if(!await disponible())return t.skip(motivoSalto());
  const {randomUUID}=await import('node:crypto');

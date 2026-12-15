@@ -131,8 +131,14 @@ async function banCargar(){
  const lote=BANCO.config.conciliacionPorBloques?apiRaw('/api/bancos/propuestas-lote'+query).catch(e=>({data:[],error:e.message})):Promise.resolve(null);
  const r=await apiRaw('/api/bancos/movimientos'+query);
  if(!esActual())return;
- BANCO.datos=r.data;BANCO.alta=[];BANCO.vistaCargada=cuenta+'|'+mes;
+ BANCO.datos=r.data;BANCO.alta=[];BANCO.planesGrupos={};BANCO.vistaCargada=cuenta+'|'+mes;
  if(BANCO.config.conciliacionPorBloques)banBloques(null,r.cierre);
+ if(BANCO.config.conciliacionPorBloques&&!r.cierre){
+  Promise.all(['nominas','efectivo','fijos'].map(async grupo=>{
+   try{return [grupo,await apiRaw('/api/bancos/clasificaciones-conocidas'+query+'&grupo='+grupo)];}
+   catch{return [grupo,{error:true}];}
+  })).then(pares=>{if(esActual()){BANCO.planesGrupos=Object.fromEntries(pares);banBloques(null,r.cierre);banPintar();}});
+ }
  banVistaClasificaciones(query,esActual);
  banVistaConciliacionesExactas(query,esActual);
  banPintar();
@@ -374,7 +380,6 @@ function banGrupo(m,altas){
  if(m.sugerencia&&m.sugerencia.categoria!=='Pago a proveedor')return 'otras-sugerencias';
  return 'resto';
 }
-const banGruposConfirmables=new Set(['alta','nominas','efectivo','fijos','entre-empresas']);
 function banBloques(error,cierre){
  const caja=document.getElementById('banBloques'),altas=new Set(BANCO.alta.map(p=>p.movimiento_id));
  const porGrupo=Object.fromEntries(banGrupos.map(([k])=>[k,BANCO.datos.filter(m=>banGrupo(m,altas)===k)]));
@@ -396,12 +401,20 @@ function banBloques(error,cierre){
   <option value="clasificado">Clasificados</option><option value="conciliado">Conciliados</option></select></label><button class="btn sm" id="banComercios">Comercios TPV</button><button class="btn sm" id="banAbrirResumen">Vincular cargos con factura resumen</button><button class="btn sm" id="banLimiteAuto">Límite de automáticos</button>${cierre?`<span class="pill ok">Mes cerrado</span>`:`<button class="btn sm" id="banCierreCuenta">Cerrar mes</button>`}</div>
   ${visibles.map(([id,nombre])=>{
    const filas=porGrupo[id];
-   const explicacion=id==='alta'?'El proveedor y el importe coinciden. Comprueba las propuestas antes de confirmar.'
+   const planGrupo=BANCO.planesGrupos?.[id];
+   const conocidos=['nominas','efectivo','fijos'].includes(id);
+   const sinDatos={nominas:'Falta identificar la nómina, su periodo o el titular del reparto.',
+    efectivo:'Falta el local del ingreso. Puedes elegirlo o guardarlo en una regla de concepto.',
+    fijos:'Falta una regla de concepto que confirme la categoría y los datos requeridos.'};
+   const confirmable=conocidos?Boolean(planGrupo?.total):id==='alta'&&BANCO.alta.some(p=>Number(p.diferencia)===0);
+   const explicacion=conocidos?(planGrupo?.error?'No se pudo consultar la vista previa.':!planGrupo?'Comprobando los datos del grupo…':
+     planGrupo.total?planGrupo.total+' de '+filas.length+' movimientos listos para confirmar.':sinDatos[id]):
+     id==='entre-empresas'?'El motivo del movimiento se comprueba por separado.':id==='alta'?'El proveedor y el importe coinciden. Comprueba las propuestas antes de confirmar.'
      :id==='traspasos'?'Son parejas del mismo titular. Revisa las dos cuentas antes de cerrar el grupo.'
      :id.endsWith('-tpv')?'Son abonos o comisiones de tarjeta. Revisa el establecimiento antes de guardar.'
      :'Abre el grupo para comprobar los movimientos uno a uno.';
    return `<div class="row"><span class="grow">${esc(nombre)} · <b>${filas.length}</b> <small class="mut">${filas.length?banEuro(filas.reduce((total,m)=>total+Number(m.importe),0)):''}</small><small class="ban-secundario">${esc(explicacion)}</small></span>
-    <button class="btn sm" data-grupo="${id}">Revisar</button>${id==='traspasos'?`<button class="btn sm" id="banConfirmarTraspasos">Cerrar todo el grupo</button>`:''}${!cierre&&banGruposConfirmables.has(id)?`<button class="btn sm" data-ban-confirmar-grupo="${id}">Confirmar todo el grupo</button>`:''}</div>`;
+    <button class="btn sm" data-grupo="${id}">Revisar</button>${id==='traspasos'?`<button class="btn sm" id="banConfirmarTraspasos">Cerrar todo el grupo</button>`:''}${!cierre&&confirmable?`<button class="btn sm" data-ban-confirmar-grupo="${id}">Confirmar todo el grupo</button>`:''}</div>`;
   }).join('')}</section>`;
  caja.querySelector('#banGrupo').onchange=e=>{BANCO.grupo=e.target.value;banPintar();};
  caja.querySelector('#banEstadoFiltro').value=BANCO.estadoFiltro||'';
@@ -420,6 +433,7 @@ function banBloques(error,cierre){
  for(const boton of caja.querySelectorAll('[data-grupo]'))boton.onclick=()=>{
   const id=boton.dataset.grupo;
   if(id==='alta')return banRevisarAlta();
+  if(id==='entre-empresas')return banVistaEmpresas(porGrupo[id]);
   if(id.endsWith('-tpv'))return banRevisarTpv(porGrupo[id]);
   BANCO.grupo=id;caja.querySelector('#banGrupo').value=id;banPintar();
  };
@@ -452,7 +466,7 @@ async function banVistaGrupoConocido(grupo){
   const plan=await apiRaw(url+'?'+new URLSearchParams({cuenta,mes,grupo}));
   caja.innerHTML=`<p>${plan.total} movimientos con datos suficientes para confirmar.</p>
    <div class="ban-scroll">${plan.data.map(m=>`<div class="row"><span class="grow">${esc(fechaCorta(m.fecha))} · ${esc(m.concepto)}
-   ${m.local?' · '+esc(m.local):''}</span><b>${banEuro(m.importe)}</b></div>`).join('')}</div>
+   ${m.local?' · '+esc(m.local):''}${m.reparto?.length?' · '+esc(m.reparto.map(p=>p.local+' '+banEuro(p.importe)).join(', ')):''}${m.provisional?' · Reparto provisional':''}${m.motivo?' · '+esc(m.motivo):''}</span><b>${banEuro(m.importe)}</b></div>`).join('')}</div>
    ${plan.total?'<button class="btn primary" type="button">Confirmar todo el grupo</button>':''}`;
   const confirmar=caja.querySelector('button');
   if(confirmar)confirmar.onclick=async()=>{
@@ -596,7 +610,9 @@ function banRevisarAlta({soloExactas=false}={}){
   for(const i of inputs)i.onchange=actualiza;
   confirmar.onclick=async()=>{
    const seleccion=inputs.filter(i=>i.checked).map(i=>filas[Number(i.dataset.alta)]);
-   if(!seleccion.length||!await confirmModal('¿Confirmar el pago de las facturas de estas '+seleccion.length+' propuestas?'))return;
+   const titular=BANCO.config.cuentas.find(c=>String(c.id)===String(cuenta));
+   const cuentaVisible=titular?titular.banco+' •••• '+titular.ultimos4:'cuenta '+cuenta;
+   if(!seleccion.length||!await confirmModal('¿Marcar estas facturas como pagadas por banco con '+(seleccion.length===1?'este cargo':'estos cargos')+' de '+cuentaVisible+'?'))return;
    confirmar.disabled=true;
    try{await apiSend('POST','/api/bancos/propuestas-lote',{cuenta,mes,seleccion});ov.remove();await banCargar();}
    catch(e){ov.querySelector('[role="alert"]').textContent=e.message;actualiza();}
@@ -1032,7 +1048,7 @@ async function banPlantillas(){
  }
  try{await pintar();}catch(e){ov.querySelector('[role="alert"]').textContent=e.message;}
 }
-async function banRevisar(m){
+async function banRevisar(m,{clasificarNomina=false}={}){
  if(!m)return;
  if(m.entre_empresas){
   const p=m.entre_empresas;
@@ -1041,14 +1057,16 @@ async function banRevisar(m){
    <p>Subtipo pendiente de identificar. Comprueba si es ${esc(p.subtipos.join(', ').toLowerCase())}.</p>`);
  }
  if(m.pareja&&!m.traspaso_con)return banConfirmarParejas([m]);
- if(m.revision_nomina&&!m.factura_id&&!m.traspaso_con&&!m.automatico_id){
+ if(!clasificarNomina&&m.revision_nomina&&!m.factura_id&&!m.traspaso_con&&!m.automatico_id){
   const p=m.nomina_propuesta||{};
-  return modal('Propuesta de nómina',`<p><b>${esc(m.revision_nomina)}</b></p>
+  const ov=modal('Propuesta de nómina',`<p><b>${esc(m.revision_nomina)}</b></p>
    <p>${esc([p.nombre,p.local,p.periodo&&fechaMesLargo(p.periodo)].filter(Boolean).join(' · ')||m.concepto)}</p>
    <p>Movimiento ${esc(fechaCorta(m.fecha))} · ${esc(banEuro(m.importe))}</p>
    ${p.esperado!=null?`<p>Líquido del recibo ${esc(banEuro(p.esperado))} · Pagos localizados ${esc(banEuro(p.total))}${p.movimientos>1?' en '+p.movimientos+' transferencias':''}</p><p>Diferencia ${esc(banEuro(p.diferencia))}</p>`:
      p.nombre?'<p>Falta el recibo del periodo para cotejar el importe.</p>':''}
-   <a class="btn" href="#nominas">Ver Nóminas</a>`);
+   <a class="btn" href="#nominas">Ver Nóminas</a><button type="button" class="btn" data-ban-clasificar-nomina>Clasificar nómina</button>`);
+  ov.querySelector('[data-ban-clasificar-nomina]').onclick=()=>{ov.remove();banRevisar({...m,sugerencia:{...m.sugerencia,categoria:'Sueldos y nóminas',periodo:p.periodo||m.sugerencia?.periodo}},{clasificarNomina:true});};
+  return;
  }
  const cargo=Number(m.importe)<0, config=BANCO.config.clasificacion;
  const buscarFacturas=cargo&&!m.fijo&&!m.transferencia_pendiente&&!m.sin_factura&&(!m.sugerencia||m.sugerencia.categoria==='Pago a proveedor');
@@ -1147,7 +1165,8 @@ async function banRevisar(m){
     modelo:cat==='Impuestos y tributos AEAT',nota:cat==='Otros',
    };
    const reparto=form.elements.local.querySelector('[value="repartir-nominas"]');
-   reparto.hidden=reparto.disabled=cat!=='Seguridad Social';
+   reparto.hidden=reparto.disabled=!['Seguridad Social','Sueldos y nóminas'].includes(cat);
+   if(cat==='Sueldos y nóminas'&&!m.revisado&&!form.elements.local.value)form.elements.local.value=reparto.value;
    if(reparto.disabled&&reparto.selected)form.elements.local.value='';
    if(usar.modelo&&!form.elements.modelo.value)form.elements.modelo.value='Pendiente';
    form.elements.aplicarRegla.disabled=['Por revisar','Por clasificar','Pago a proveedor','Otros','Traspaso interno'].includes(cat);

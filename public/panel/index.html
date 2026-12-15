@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <meta name="robots" content="noindex"/>
 <meta name="panel-revision" content="">
+<style>
+#panel-update[hidden] { display: none; }
+.fac-spinner { width: .9em; height: .9em; display: inline-block; vertical-align: middle; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: fac-girar .8s linear infinite; }
+@keyframes fac-girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fac-spinner { animation: none; } }
+</style>
 <title>Familia del Amor · Panel</title>
   <link rel="stylesheet" href="/css/base.css" />
   <link rel="stylesheet" href="/css/panel.css" />

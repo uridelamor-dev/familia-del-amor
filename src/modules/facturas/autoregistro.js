@@ -166,7 +166,17 @@ export function decidirAutoRegistro({id,datos,segunda,avisos=[],original=true,ca
  const localDuplicado=titular.local||canonizarLocal(local);
  const identidadLote=consistente&&!proforma&&!combinado&&nif&&receptor&&localDuplicado&&d.numero_factura&&Number.isFinite(cents(d.total))
   ?JSON.stringify([nif,receptor,localDuplicado,numero(d.numero_factura),cents(d.total),d.tipo]):null;
- const revisar=(codigo,motivo)=>({...pendiente(codigo,motivo),identidadLote});
+ const revisar=(codigo,motivo)=>({...pendiente(codigo,motivo),identidadLote,
+  ...(titular.local?{local:titular.local,motivoLocal:titular.regla}:{})});
+ const emision=fechaValida(d.fecha)?Date.parse(d.fecha):NaN;
+ const recibida=fechaValida(creado)?Date.parse(creado):NaN;
+ if(Number.isFinite(emision)&&Number.isFinite(recibida)){
+  const limite=new Date(recibida);
+  limite.setUTCMonth(limite.getUTCMonth()-6);
+  const corregida=fechaParaAutoRegistro(d.fecha,creado,contexto.hoy,segunda?.fecha);
+  if(emision<limite.getTime()&&(!segunda?.fecha||segunda.fecha===d.fecha||corregida?.fecha!==segunda.fecha))
+   return revisar('fecha','Documento antiguo · comprueba la fecha impresa');
+ }
  if(!d.proveedor||nif&&!nifValido(nif)||nif&&!contexto.maestro&&!identidad.maestro&&!contexto.altaProveedor)return revisar('emisor');
  if(!TITULARES_LOCALES[receptor]&&!eventos)return revisar('receptor');
  if(!consistente)

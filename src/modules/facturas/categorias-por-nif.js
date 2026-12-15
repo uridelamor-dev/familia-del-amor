@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {categoriasHeredadas,indiceCategorias,normalizarPar} from './categorias.js';
+import {categoriasHeredadas,claveProveedor,indiceCategorias,normalizarPar} from './categorias.js';
 import {esNifPropio,nifValido,normNif} from './emisor.js';
 
 export const BLOQUEO_HERENCIA_CATEGORIAS='herencia-categorias-por-nif';
@@ -10,13 +10,26 @@ export async function planCategoriasPorNif(db,{clave}={}){
  const titulares=await db.all('SELECT cif FROM facturas_locales WHERE cif IS NOT NULL');
  const fichas=await db.all(`SELECT clave,COALESCE(NULLIF(datos->>'razon_social',''),clave) AS proveedor,
     datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE NULLIF(datos->>'nif','') IS NOT NULL ORDER BY clave`);
+ const historico=(await db.get("SELECT to_regclass('facturas') AS tabla"))?.tabla?await db.all(`SELECT proveedor,nif,COUNT(*)::int AS veces FROM facturas
+   WHERE id NOT IN(3147,3025) AND COALESCE(dup_estado,'') NOT IN ('duplicada','duplicado','duda','informativa')
+   AND NULLIF(proveedor,'') IS NOT NULL AND NULLIF(nif,'') IS NOT NULL
+   GROUP BY proveedor,nif ORDER BY veces DESC,proveedor,nif`):[];
+ const porClave=new Map(fichas.map(f=>[f.clave,f]));
+ const historicos=new Map();
+ for(const fila of historico){
+  const k=claveProveedor(fila.proveedor),nif=normNif(fila.nif);
+  if(!k||porClave.has(k)||!nifValido(nif)||esNifPropio(nif,titulares))continue;
+  if(!historicos.has(k))historicos.set(k,{proveedor:fila.proveedor,nifs:new Set()});
+  historicos.get(k).nifs.add(nif);
+ }
+ for(const [k,h] of historicos)if(h.nifs.size===1)porClave.set(k,{clave:k,proveedor:h.proveedor,nif:[...h.nifs][0]});
  const etiquetas=await db.all(`SELECT prov_clave,categoria,subcategoria,herencia_nif
    FROM facturas_proveedor_cats ORDER BY prov_clave,categoria,subcategoria`);
  const explicitas=indiceCategorias(etiquetas.filter(c=>!c.herencia_nif).map(c=>({...c,proveedor:c.prov_clave})));
  const ocupadas=new Set(etiquetas.map(c=>c.prov_clave));
  const excluidas=new Set((await db.all('SELECT key FROM config WHERE key LIKE ?', [prefijo+'excluir:%']))
   .map(r=>r.key.slice((prefijo+'excluir:').length)));
- const elegibles=fichas.map(f=>({...f,nif:normNif(f.nif),categorias:explicitas.get(f.clave)||[]}))
+ const elegibles=[...porClave.values()].sort((a,b)=>a.clave.localeCompare(b.clave)).map(f=>({...f,nif:normNif(f.nif),categorias:explicitas.get(f.clave)||[]}))
   .filter(f=>nifValido(f.nif)&&!esNifPropio(f.nif,titulares));
  const nifBuscado=clave?elegibles.find(f=>f.clave===clave)?.nif:null;
  if(clave&&!nifBuscado)return [];

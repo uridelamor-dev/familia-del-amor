@@ -362,3 +362,44 @@ test('la vista previa de un grupo bancario solo confirma ese grupo y deja audito
   assert.equal((await db.raw('SELECT COUNT(*)::int AS n FROM banco_automaticos')).rows[0].n,1);
  }finally{await db.fin();}
 });
+
+test('Nóminas SLU: vista previa, reparto provisional, recálculo y deshacer',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try{
+  await db.raw(BANCOS_SCHEMA);
+  await db.raw(`CREATE TABLE facturas_locales (empresa TEXT,cif TEXT,local TEXT);
+   INSERT INTO facturas_locales VALUES ('SLU','B70799135','La Tapeta - Blanes');
+   INSERT INTO banco_cuentas(nombre,empresa,banco,ultimos4) VALUES ('Prueba','SLU','CaixaBank','2210');
+   INSERT INTO banco_importaciones(id,cuenta_id,mes,archivo,contenido,hash,mapa)
+     VALUES ('00000000-0000-4000-8000-000000000221',1,'2026-11','prueba.csv','','test','{}');
+   INSERT INTO banco_movimientos(cuenta_id,importacion_id,fecha,concepto,importe,huella)
+    VALUES (1,'00000000-0000-4000-8000-000000000221','2026-11-30','NOMINA NOVIEMBRE PRUEBA',-900,'nomina');`);
+  let costes=[];
+  const rutas=new Map(),pool={query:db.raw,connect:async()=>({query:db.raw,release(){}})};
+  const servicio=registrarBancos({get:(p,a,h)=>rutas.set('GET '+p,h),post:(p,a,h)=>rutas.set('POST '+p,h)},
+   {pool,auth:()=>()=>{},costesNominas:async()=>costes});
+  async function llamar(m,ruta,datos){
+   let salida,code=200;
+   const res={status(n){code=n;return this;},json(v){salida=v;}};
+   await rutas.get(m+' /api/bancos/'+ruta)({body:datos,query:datos,user:{username:'Silvia',rol:'contabilidad'}},res);
+   assert.equal(code,200,JSON.stringify(salida));
+   return salida;
+  }
+  const fila=async()=>(await db.raw('SELECT importe,revisado,clasificacion_reparto,clasificacion_nota FROM banco_movimientos')).rows[0];
+  const filtro={cuenta:1,mes:'2026-11',grupo:'nominas'};
+  const vista=await llamar('GET','clasificaciones-conocidas',filtro);
+  assert.equal(vista.total,1);
+  assert.equal(vista.data[0].provisional,true);
+  assert.equal(vista.data[0].reparto.length,3);
+  assert.equal((await fila()).revisado,false);
+  await llamar('POST','clasificaciones-conocidas',{...filtro,huella:vista.huella});
+  assert.equal((await fila()).clasificacion_nota,'Reparto provisional');
+  costes=[{local:'La Tapeta - Blanes',coste:2},{local:'La Tapeta - Lloret',coste:1}];
+  await servicio.actualizarRepartosProvisionales();
+  assert.equal((await fila()).clasificacion_reparto.length,2);
+  assert.equal((await fila()).clasificacion_nota,null);
+  await llamar('POST','deshacer-automatico',{id:1});
+  assert.deepEqual(await fila(),{importe:'-900',revisado:false,clasificacion_reparto:null,clasificacion_nota:null});
+ }finally{await db.fin();}
+});

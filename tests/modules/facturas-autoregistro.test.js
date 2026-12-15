@@ -5,6 +5,9 @@ import {contextoIdentidadAuto,identificarAuto,nifTitularAuto} from '../../src/mo
 import {tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
 import {decidirAutoRegistro, fechaParaAutoRegistro, localParaAutoRegistro, planAlbaranesAuto, patronNumero, firmaPrevista} from '../../src/modules/facturas/autoregistro.js';
 
+import {planRecepcionAuto} from '../../src/modules/facturas/autoregistro-rutas.js';
+import {leerReglasLocal,proponerLocalCompra} from '../../src/modules/facturas/reglas-local-compra.js';
+
 const blanes='La Tapeta - Blanes';
 const emisor='B60599461';
 const doc={tipo:'factura',titulo_documento:'Factura',proveedor:'Proveedor impreso',nif_proveedor:emisor,
@@ -221,4 +224,33 @@ test('permite vincular las referencias exactas de una factura cuando todavía fa
  const plan=planAlbaranesAuto(f,[a],new Set(),{admitirFaltantes:true});
  assert.deepEqual(plan.ids,[31]);
  assert.equal(plan.faltantes.length,1);
+});
+
+test('El mapa de entregas conserva las direcciones base y solo sugiere un local inequívoco',async()=>{
+ const reglas=await leerReglasLocal(async()=>({value:JSON.stringify([['B70799135','Muralla 28',blanes]])}));
+ const local=(nif_receptor,direccion_entrega)=>proponerLocalCompra({nif_receptor,direccion_entrega},reglas);
+ assert.equal(local('46535781L','Carrer Camí Ral 6, Tordera').local,'La Tapa Ibérica - Tordera');
+ assert.equal(local('46533801V','Concòrdia 7').local,'Can Mateu - Tordera');
+ assert.equal(local('B70799135','Sant Pere 84 / Sant Francesc 7').conflicto,true);
+ assert.equal(local('77620565G','').local,'Oficina');
+ assert.equal(local('B70799135','Sant Pere 840').local,null);
+ const bloqueada=decidir({...doc,direccion_entrega:'Muralla 21',total:999});
+ assert.equal(bloqueada.accion,'revisar');
+ assert.equal(bloqueada.local,blanes);
+ assert.match(bloqueada.motivoLocal,/Muralla 21/);
+});
+
+test('La revisión de originales fallidos no propone más de dos reintentos',async()=>{
+ const fila={id:5174,original:true,estado:'error',resultado:{}};
+ assert.equal((await planRecepcionAuto(null,{...fila,intentos:1})).accion,'reintentar');
+ assert.equal((await planRecepcionAuto(null,{...fila,intentos:3})).codigo,'foto');
+ assert.equal((await planRecepcionAuto(null,{...fila,resultado:{autoReintentos:2}})).codigo,'foto');
+});
+
+test('La coincidencia exacta se revisa antes de avisar que el documento es antiguo',()=>{
+ const datos={...doc,fecha:'2024-03-14',direccion_entrega:'Muralla 21'};
+ assert.match(decidir(datos).motivo,/Documento antiguo/);
+ const duplicados=[{id:9500,numero_factura:datos.numero_factura,total:datos.total,
+   local:blanes,receptor:datos.nif_receptor,tipo:'factura'}];
+ assert.equal(decidirAutoRegistro({id:5211,datos,segunda:datos,creado:hoy},{...contexto,duplicados}).accion,'duplicado');
 });

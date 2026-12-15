@@ -36,6 +36,7 @@ export function claveCatalogo(meta,nif,alternativa) {
     ? "ref:"+registrado+":"+meta.codigo.toUpperCase() : alternativa;
 }
 
-export const PRECIO_NETO_SQL = `CASE WHEN COALESCE(f.lineas_iva_incluido,FALSE)
-  THEN l.precio_unitario/(1+NULLIF(l.catalogo->>'iva_pct','')::numeric/100) ELSE l.precio_unitario END`;
+export const PRECIO_NETO_SQL = `CASE WHEN l.dudosa OR l.precio_unitario<0 THEN NULL
+  WHEN COALESCE(f.lineas_iva_incluido,FALSE)
+  THEN l.precio_unitario/NULLIF(1+NULLIF(l.catalogo->>'iva_pct','')::numeric/100,0) ELSE l.precio_unitario END`;
 export const ES_MERCANCIA_SQL = `COALESCE(l.catalogo->>'clase','producto') <> 'cargo'`;

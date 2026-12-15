@@ -13,6 +13,7 @@ export const REGLAS_LOCAL_BASE = [
  ['B70799135','Sant Pere 84','La Tapeta - Lloret'],
  ['B70799135','Sant Francesc 7','La Tapeta - Girona'],
  ['46533801V','Concordia 5','Can Mateu - Tordera'],
+ ['46533801V','Concordia 7','Can Mateu - Tordera'],
  ['46533801V','Camí Ral 8',"Botiga d'en Mateu - Tordera"],
  ['46535781L','Camí Ral 6','La Tapa Ibérica - Tordera'],
  ['46535781L','Valls d’Ax 3','Tribeca - Palafolls'],
@@ -21,7 +22,10 @@ const normal = v => String(v ?? '').normalize('NFD').replace(/\p{M}/gu,'').toLow
 export const claveReglasLocal = 'compras_direcciones_entrega';
 export async function leerReglasLocal(dbGet) {
  const valor = await dbGet('SELECT value FROM config WHERE key=?',[claveReglasLocal]);
- return valor ? JSON.parse(valor.value) : REGLAS_LOCAL_BASE;
+ if(!valor)return REGLAS_LOCAL_BASE;
+ const guardadas=validarReglasLocal(JSON.parse(valor.value));
+ const claves=new Set(guardadas.map(([nif,calle])=>nif+'|'+normal(calle)));
+ return [...guardadas,...REGLAS_LOCAL_BASE.filter(([nif,calle])=>!claves.has(nif+'|'+normal(calle)))];
 }
 export function validarReglasLocal(reglas) {
  if(!Array.isArray(reglas)||reglas.length>100)throw Error('Revisa la lista de direcciones.');
@@ -35,6 +39,10 @@ export function validarReglasLocal(reglas) {
   vistas.add(clave);
   return [nif,direccion,local];
  });
+}
+export function entregaDeLecturas(...lecturas) {
+ const direcciones=lecturas.map(d=>d?.direccion_entrega?.trim?.()).filter(Boolean);
+ return [...new Set(direcciones)].join(' / ');
 }
 export function proponerLocalCompra(datos, reglas = REGLAS_LOCAL_BASE) {
  const nif = normNif(datos?.nif_receptor);

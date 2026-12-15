@@ -5,12 +5,12 @@ import { ampliacionesDocumento, planRelectura } from './src/modules/facturas/lec
 import { aliasConMaestro, ALIAS_COMERCIALES, CORRECCIONES_MAESTRO, identidadRevisionManual, nifFichaProveedor } from './src/modules/facturas/proveedor-fiscal.js';
 import {AMBITO_EVENTOS, EMPRESA_EVENTOS, IMPUTACION_COMPRAS_SCHEMA, NIF_EVENTOS_CONTRASTE, planRepartoCompra, reglaImputacion} from './src/modules/facturas/imputacion-compras.js';
 import { AUTOREGISTRO_SCHEMA, planAlbaranesAuto } from './src/modules/facturas/autoregistro.js';
-import { registrarAutoRegistro, planRecepcionAuto, guardarReglaRecepcion } from './src/modules/facturas/autoregistro-rutas.js';
+import { registrarAutoRegistro, planRecepcionAuto, guardarReglaRecepcion, AUTO_RECEPCIONES_ELEGIBLES } from './src/modules/facturas/autoregistro-rutas.js';
 import { RevisionDocumento as RevisionAuto } from './src/modules/facturas/validacion-lectura.js';
 import {TICKETS_MENSUALES_SCHEMA, proveedorAgrupaTickets, admiteTickets, esMesTickets, ticketDeFactura} from './src/modules/facturas/tickets-mensuales.js';
 import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} from './src/modules/facturas/cambios-total.js';
 import {tipoPorTitulo} from './src/modules/facturas/tipo-documento.js';
-import {claveReglasLocal, leerReglasLocal, proponerLocalCompra, validarReglasLocal, TITULARES_LOCALES} from './src/modules/facturas/reglas-local-compra.js';
+import {claveReglasLocal, leerReglasLocal, entregaDeLecturas, proponerLocalCompra, validarReglasLocal, TITULARES_LOCALES} from './src/modules/facturas/reglas-local-compra.js';
 import { proponerCategoriaPorProductos } from './src/modules/facturas/categorias.js';
 import {aplicarCategoriasPorNif, BLOQUEO_HERENCIA_CATEGORIAS, deshacerCategoriasPorNif, excluirCategoriaHeredada,
  firmaHerencia, pedirActualizarCategorias, planCategoriasPorNif} from './src/modules/facturas/categorias-por-nif.js';
@@ -407,7 +407,7 @@ import { paginasAusentes } from './src/modules/facturas/contraste-detalle.js';
 import { esNifPropio, esNuestraPorNombre, normNif, nifValido } from "./src/modules/facturas/emisor.js";
 import { proveedoresUnibles, prepararUnion, resumenUnion, ejecutarUnion, bloquearUnionProveedores, aplicarUnion } from "./src/modules/facturas/unir-proveedores.js";
 import { validarIdentidadUnion } from "./src/modules/facturas/union-identidad.js";
-import { CATALOGO, CATEGORIAS, claveProveedor, normalizarCategoria, normalizarPar, indiceCategorias, categoriasDe, categoriasHeredadas, soloCategorias, gastoPorCategoria } from "./src/modules/facturas/categorias.js";
+import { CATALOGO, CATEGORIAS, claveProveedor, normalizarCategoria, normalizarPar, indiceCategorias, categoriasDe, soloCategorias, gastoPorCategoria } from "./src/modules/facturas/categorias.js";
 import { canonizarLocal, esLocalCanonico, agruparNoCanonicos, LOCALES as LOCALES_CANON } from "./src/modules/facturas/local-canonico.js";
 import { nombresDeLaCasa, noEsProducto } from "./src/modules/facturas/no-es-producto.js";
 import { repasarLote, resumenRepaso, pideRelecturaDeLineas, esAlcanceValido, ALCANCES_REPASO, VERSION_LINEAS } from "./src/modules/facturas/repaso.js";
@@ -4189,10 +4189,14 @@ app.get("/api/facturas/recepciones", requireAuth(["direccion", "contabilidad"]),
     const data=filas.slice(0,50).map(({resultado,mime,...f})=>{
       const nifProvisional=!!resultado?.nifProvisional;
       const {datos,revision,localConfirmado}=verCorreccionRecepcion({...f,resultado});
-      const instruccion=instruccionRevision({...f,resultado},revision);
+      const lecturaAgotada=f.estado==='error'&&!resultado?.datos&&!resultado?.contraste?.primera
+        &&Math.max(Number(resultado?.autoReintentos||0),Number(f.intentos||0)-1)>=2;
+      const instruccion=lecturaAgotada
+        ? {texto:'Pide otra foto del documento.',foto:true}
+        : instruccionRevision({...f,resultado},revision);
       const visible={...resultado,datos};
       return {...f,local:localConfirmado ? datos.local : f.local,proveedor:datos.proveedor,aprobada:!!resultado?.aprobacion,
-        nifProvisional,revision,instruccion,nombre:nombreRecepcion({...f,mime,resultado:visible})};
+        nifProvisional,revision,instruccion,lecturaAgotada,nombre:nombreRecepcion({...f,mime,resultado:visible})};
     });
     const cartas=verEspera||verNif?[]:await dbAll(`SELECT id,local,nombre,resultado->'resolucion'->>'compraId' AS compra_id
      FROM facturas_recepciones WHERE resultado->'resolucion'->>'accion'='carta_pago' AND id NOT IN (3147,3025) ${filtro}
@@ -4528,7 +4532,7 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
   try {
     const f=await dbGet(`SELECT id,local,nombre,mime,estado,resultado,(SELECT jsonb_build_object('solicitud_estado',a.solicitud_estado) FROM facturas_avisos_grupo a WHERE a.recepcion_id=facturas_recepciones.id ORDER BY (a.solicitud_estado IS NOT NULL) DESC,a.id DESC LIMIT 1) AS aviso_grupo FROM facturas_recepciones WHERE id=?`,[req.params.id]);
     if(!f || !puedeAccederRecepcion(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
-    const lecturasOriginales=[f.resultado?.datos,f.resultado?.segunda,f.resultado?.contraste?.primera,f.resultado?.contraste?.tercera];
+    const lecturasOriginales=[f.resultado?.datos,f.resultado?.segunda,f.resultado?.contraste?.primera,f.resultado?.contraste?.segunda,f.resultado?.contraste?.tercera];
     const emisorVerificado=emisorEurocompteVerificado(f.id,lecturasOriginales)||emisorEurocompteEventos(f.id,lecturasOriginales);
     if(emisorVerificado){
       f.resultado.datos={...f.resultado.datos,...emisorVerificado};
@@ -4552,7 +4556,9 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
     const datosIdentidad=f.resultado?.borrador?.datos||f.resultado?.datos||{};
     const eventos=contabilidadGlobal(req.user) && [datosIdentidad.nif_receptor,datosIdentidad.nif_proveedor].some(n=>nifTitularAuto(n)===NIF_EVENTOS_CONTRASTE);
     const acceso=localesAccesibles(req);
-    const propuesta=proponerLocalCompra(f.resultado?.borrador?.datos || f.resultado?.datos,await leerReglasLocal(dbGet));
+    const nifReceptor=nifTitularAuto(datosIdentidad.nif_receptor)||datosIdentidad.nif_receptor;
+    const propuesta=proponerLocalCompra({...datosIdentidad,nif_receptor:nifReceptor,
+      direccion_entrega:entregaDeLecturas(...lecturasOriginales)},await leerReglasLocal(dbGet));
     const locales=propuesta ? propuesta.locales.filter(l=>acceso.includes(l)) : acceso;
     const localBorrador=f.resultado?.borrador?.local;
     if(localConfirmado && acceso.includes(localBorrador) && !locales.includes(localBorrador))locales.push(localBorrador);
@@ -4562,18 +4568,22 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
     const tipoPropuesto=datos.tipo!==f.resultado?.datos?.tipo ? datos.tipo : tipoPorTitulo(datos);
     const lectura=f.resultado?.datos||{};
     const nifImpreso=normNif(lectura.evidencia_emisor?.nif_literal||lectura.nif_proveedor);
+    const nifDeFicha=datos.proveedor?(await fichaFiscalProveedor(datos.proveedor)).nif:'';
     const nifFichaPropuesto=contabilidadGlobal(req.user) && datos.proveedor && nifValido(nifImpreso)
       && nifImpreso!==normNif(lectura.nif_receptor) && !nifTitularAuto(nifImpreso)
-      && !(await fichaFiscalProveedor(datos.proveedor)).nif ? nifImpreso : null;
-    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,avisos,lecturas,localConfirmado,revision,instruccion,nombre:nombreRecepcion(f),locales,localPropuesto,tipoPropuesto,eventos,nifFichaPropuesto,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
+      && nifImpreso!==nifDeFicha ? nifImpreso : null;
+    const comparacionNif=nifImpreso&&nifDeFicha&&nifImpreso!==nifDeFicha?{leido:nifImpreso,ficha:nifDeFicha}:null;
+    res.setHeader('Cache-Control','no-store'); res.json({ok:true,data:{...f,avisos,lecturas,localConfirmado,revision,instruccion,nombre:nombreRecepcion(f),locales,localPropuesto,tipoPropuesto,eventos,nifFichaPropuesto,comparacionNif,reglaDocumentos:ficha?.datos?.factura_agrupa_albaranes==='si'}});
   } catch(e) {next(e);}
 });
 app.post("/api/facturas/recepciones/:id/pedir-foto", requireAuth(["direccion", "contabilidad"]), async (req,res,next) => {
  try {
   if (['3147','3025'].includes(req.params.id)) return res.status(409).json({ok:false,error:'Recepción reservada.'});
-  const f=await dbGet('SELECT local,estado,resultado FROM facturas_recepciones WHERE id=?',[req.params.id]);
+  const f=await dbGet('SELECT local,estado,resultado,intentos FROM facturas_recepciones WHERE id=?',[req.params.id]);
   if(!f || !puedeAccederRecepcion(req,f.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
-  if(f.estado!=='revision') return res.status(409).json({ok:false,error:'El documento ya no está pendiente de revisión'});
+  const agotada=f.estado==='error'&&!f.resultado?.datos&&!f.resultado?.contraste?.primera
+    &&Math.max(Number(f.resultado?.autoReintentos||0),Number(f.intentos||0)-1)>=2;
+  if(f.estado!=='revision'&&!agotada) return res.status(409).json({ok:false,error:'El documento ya no está pendiente de revisión'});
   let origen=await dbGet('SELECT id,solicitud_estado FROM facturas_avisos_grupo WHERE recepcion_id=? ORDER BY (solicitud_estado IS NOT NULL) DESC,id DESC LIMIT 1',[req.params.id]);
   if(origen?.solicitud_estado) return res.status(409).json({ok:false,error:'La solicitud ya se ha enviado o necesita comprobarse en el grupo.'});
   const numeracion=f.resultado?.datos?.cobertura?.numeracion_impresa;
@@ -4595,7 +4605,7 @@ app.post("/api/facturas/recepciones/:id/pedir-foto", requireAuth(["direccion", "
   if(!origen||origen.solicitud_estado)return res.status(409).json({ok:false,error:'No hay un grupo de WhatsApp disponible para este documento o la solicitud ya está enviada.'});
   const guardado=await dbRun(`UPDATE facturas_recepciones SET resultado=COALESCE(resultado,'{}'::jsonb)
     || jsonb_build_object('solicitarFoto',true,'solicitarPaginas',?::jsonb),actualizado=NOW()
-    WHERE id=? AND estado='revision' RETURNING id`,[JSON.stringify(paginas),req.params.id]);
+    WHERE id=? AND estado=? RETURNING id`,[JSON.stringify(paginas),req.params.id,f.estado]);
   if (!guardado) return res.status(409).json({ok:false,error:'La recepción cambió. Vuelve a abrirla.'});
   res.json({ok:true});
  }catch(e){next(e);}
@@ -4712,9 +4722,14 @@ app.post("/api/facturas/recepciones/:id/reintentar", requireAuth(["direccion", "
   try {
     const actual = await dbGet('SELECT local FROM facturas_recepciones WHERE id=?',[req.params.id]);
     if (!actual || !puedeAccederLocal(req,actual.local)) return res.status(403).json({ok:false,error:'Sin acceso a este documento'});
-    const f = await dbRun(`UPDATE facturas_recepciones SET estado='pendiente',intentos=0,proximo=NOW(),error=NULL
-      WHERE id=? AND estado='error' AND original IS NOT NULL RETURNING id`,[req.params.id]);
-    if (!f) return res.status(409).json({ok:false,error:'El documento ya está en curso o terminado.'});
+    const f = await dbRun(`UPDATE facturas_recepciones r SET estado='pendiente',intentos=0,proximo=NOW(),error=NULL,
+      resultado=CASE WHEN resultado->'datos' IS NULL AND resultado->'contraste'->'primera' IS NULL THEN
+        COALESCE(resultado,'{}'::jsonb)||jsonb_build_object('autoReintentos',
+          GREATEST(COALESCE((resultado->>'autoReintentos')::int,0),intentos-1)+1) ELSE resultado END
+      WHERE id=? AND estado='error' AND original IS NOT NULL AND ${AUTO_RECEPCIONES_ELEGIBLES}
+      AND (resultado->'datos' IS NOT NULL OR resultado->'contraste'->'primera' IS NOT NULL
+        OR GREATEST(COALESCE((resultado->>'autoReintentos')::int,0),intentos-1)<2) RETURNING id`,[req.params.id]);
+    if (!f) return res.status(409).json({ok:false,error:'Esta lectura no se puede reintentar. Si ya falló dos veces, pide otra foto.'});
     res.json({ok:true});
   } catch(e) { next(e); }
 });
@@ -6778,8 +6793,8 @@ async function comprasDeLocal(query, local) {
     if (q) {
       // Se busca sobre la clave normalizada: escribiendo «coca» salen «COCA-COLA» y
       // «Coca Cola 33cl» sin tener que acertar el formato exacto del proveedor.
-      condLin.push("l.clave LIKE ?");
-      parLin.push("%" + claveProducto(q) + "%");
+      condLin.push("(l.clave LIKE ? OR l.descripcion ILIKE ? OR f.proveedor ILIKE ?)");
+      parLin.push("%" + claveProducto(q) + "%", "%"+q+"%", "%"+q+"%");
     }
     // ── El albarán y su factura cuentan UNA vez ──────────────────────────────
     // El proveedor deja un albarán por entrega y a fin de mes manda la factura que las agrupa.
@@ -6820,8 +6835,17 @@ async function comprasDeLocal(query, local) {
     //
     // El diccionario entra en la propia agrupación: si dos escrituras están confirmadas como
     // el mismo producto, la base ya las suma juntas y con el nombre bueno.
+    const precioFiable = "CASE WHEN m.mediana IS NULL OR v.precio<=10*m.mediana THEN v.precio END";
     const filas = await dbAll(
-      `SELECT
+      `WITH lecturas AS (
+        SELECT l.id AS linea_id,(${PRECIO_NETO_SQL}) AS precio,l.clave,f.proveedor,l.unidad
+        FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
+        ${whereLin}
+      ), medianas AS (
+        SELECT clave,proveedor,unidad,percentile_cont(.5) WITHIN GROUP (ORDER BY precio) AS mediana
+        FROM lecturas WHERE precio>0 GROUP BY clave,proveedor,unidad HAVING COUNT(*)>=3
+      )
+      SELECT
          COALESCE('p:' || a.producto_id::text, l.clave) AS clave,
          (array_agg(COALESCE(p.nombre, l.descripcion) ORDER BY f.fecha DESC, l.id DESC))[1] AS descripcion,
          bool_or(a.producto_id IS NOT NULL) AS unificado,
@@ -6833,25 +6857,26 @@ async function comprasDeLocal(query, local) {
          count(*) FILTER (WHERE l.importe IS NOT NULL)::int AS conimporte,
          SUM(l.cantidad)::float AS cantidad,
          SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND NOT f.ticket_mensual_pendiente AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado'))::float AS importe,
-         MIN(${PRECIO_NETO_SQL})::float AS preciomin,
-         MAX(${PRECIO_NETO_SQL})::float AS preciomax,
+         MIN(${precioFiable})::float AS preciomin,
+         MAX(${precioFiable})::float AS preciomax,
          MIN(f.fecha) AS primera,
          MAX(f.fecha) AS ultima,
-         (array_agg((${PRECIO_NETO_SQL})::float ORDER BY f.fecha DESC, l.id DESC)
-            FILTER (WHERE (${PRECIO_NETO_SQL}) IS NOT NULL))[1:40] AS precios,
+         (array_agg((${precioFiable})::float ORDER BY f.fecha DESC, l.id DESC)
+            FILTER (WHERE (${precioFiable}) IS NOT NULL))[1:40] AS precios,
          (array_agg(f.fecha ORDER BY f.fecha DESC, l.id DESC)
-            FILTER (WHERE (${PRECIO_NETO_SQL}) IS NOT NULL))[1:40] AS precios_fechas,
+            FILTER (WHERE (${precioFiable}) IS NOT NULL))[1:40] AS precios_fechas,
          -- La unidad, solo si TODAS las compras coinciden: «441» sin unidad no dice nada, y
          -- «441 kg» junto a «441 ud» sumados diría algo falso. Con dos unidades distintas se
          -- calla, que es la respuesta honesta.
          (array_agg(jsonb_build_object('cantidad', l.cantidad, 'unidad', l.unidad,
-           'precio', ${PRECIO_NETO_SQL}, 'dudosa', l.dudosa) ORDER BY f.fecha DESC, l.id DESC))[1] AS ultima_lectura,
+           'precio', ${precioFiable}, 'dudosa', l.dudosa) ORDER BY f.fecha DESC, l.id DESC))[1] AS ultima_lectura,
          array_agg(DISTINCT l.unidad) AS unidades
        FROM factura_lineas l
        JOIN facturas f ON f.id = l.factura_id
        LEFT JOIN producto_alias a ON a.clave = l.clave AND a.producto_id IS NOT NULL
        LEFT JOIN productos_canonicos p ON p.id = a.producto_id
-       ${whereLin}
+       JOIN lecturas v ON v.linea_id=l.id
+       LEFT JOIN medianas m ON m.clave=v.clave AND m.proveedor=v.proveedor AND m.unidad=v.unidad
        GROUP BY 1
        ORDER BY ${ordenCompras(req.query.orden)}
        LIMIT ${TOPE_PRODUCTOS}`, parLin);
@@ -7906,15 +7931,22 @@ app.post('/api/facturas/recepciones/:id/nif-ficha',requireAuth(['direccion','con
   const nif=normNif(req.body?.nif);
   const impreso=nombres.some(d=>claveProveedor(d.evidencia_emisor?.nombre_literal||d.proveedor)===clave
     && normNif(d.evidencia_emisor?.nif_literal||d.nif_proveedor)===nif && normNif(d.nif_receptor)!==nif);
-  if(!clave||!impreso||!nifValido(nif)||esNifPropio(nif,await dbAll('SELECT cif FROM facturas_locales')))
+  if(req.body?.confirmado!==true||!clave||!impreso||!nifValido(nif)||nifTitularAuto(nif)||esNifPropio(nif,await dbAll('SELECT cif FROM facturas_locales')))
    return res.status(400).json({error:'Comprueba que el NIF corresponde al proveedor impreso.'});
   const ejecutar=await transaccionPaginas(async tx=>{
    await tx.get("SELECT pg_advisory_xact_lock(hashtext(?)) AS bloqueo",[clave]);
    const actual=await tx.get("SELECT datos,version FROM facturas_proveedor_fichas WHERE clave=? FOR UPDATE",[clave]);
-   const alias=await tx.get("SELECT nif FROM facturas_proveedor_alias WHERE clave=?",[clave]);
-   if(nifFichaProveedor({ficha:actual?.datos?.nif,alias:alias?.nif}).nif)return false;
-   if(actual)return tx.run("UPDATE facturas_proveedor_fichas SET datos=datos||jsonb_build_object('nif',?::text),version=version+1,actualizado=NOW() WHERE clave=? RETURNING version",[nif,clave]);
-   return tx.run("INSERT INTO facturas_proveedor_fichas(clave,datos) VALUES (?,jsonb_build_object('nif',?::text,'razon_social',?::text)) ON CONFLICT DO NOTHING RETURNING version",[clave,nif,nombre]);
+   const alias=await tx.get("SELECT nif FROM facturas_proveedor_alias WHERE clave=? FOR UPDATE",[clave]);
+   const previo=nifFichaProveedor({ficha:actual?.datos?.nif,alias:alias?.nif}).nif;
+   if(previo&&normNif(req.body.anterior)!==previo)return false;
+   if(previo===nif)return true;
+   const fila=actual?await tx.run("UPDATE facturas_proveedor_fichas SET datos=datos||jsonb_build_object('nif',?::text),version=version+1,actualizado=NOW() WHERE clave=? RETURNING version",[nif,clave]):
+    await tx.run("INSERT INTO facturas_proveedor_fichas(clave,datos) VALUES (?,jsonb_build_object('nif',?::text,'razon_social',?::text)) ON CONFLICT DO NOTHING RETURNING version",[clave,nif,nombre]);
+   if(!fila)return false;
+   if(previo&&normNif(alias?.nif)===previo)await tx.run('UPDATE facturas_proveedor_alias SET nif=? WHERE clave=?',[nif,clave]);
+   await tx.run('INSERT INTO config(key,value) VALUES (?,?)',['compras_nif_confirmado:'+crypto.randomUUID(),
+    JSON.stringify({autor:req.user.username,recepcion:req.params.id,clave,anterior:actual?.datos?.nif,alias:alias?.nif,nif,fecha:new Date().toISOString()})]);
+   return true;
   });
   if(!ejecutar)return res.status(409).json({error:'La ficha ya tiene un NIF válido. Vuelve a abrirla.'});
   res.json({ok:true,nif});
@@ -8984,11 +9016,12 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
       const nif=nifFichaProveedor({ficha:maestro.get(g.clave),historicos:[...nifs]}).nif;
       return {...g,nif:nif&&!esNifPropio(nif,titularesFiscal)?nif:''};
     });
-    const heredadas=categoriasHeredadas(preparadas);
+    const planHerencia=await planCategoriasPorNif({all:dbAll,get:dbGet});
+    const heredadas=new Map(planHerencia.map(f=>[f.clave,f]));
     const lista=preparadas.map(({nif,...g})=>{
-      const porNif=heredadas.get(nif);
+      const porNif=heredadas.get(g.clave);
       const porProducto=proponerCategoriaPorProductos(pruebaProducto.get(g.clave)||[]);
-      const sugerencia=g.categorias.length?null:porNif?{categorias:porNif.categorias,motivo:'Mismo NIF que '+porNif.proveedor}:
+      const sugerencia=g.categorias.length?null:porNif?{categorias:porNif.categorias,motivo:'Mismo NIF que '+porNif.origen}:
         porProducto?{categorias:[{categoria:porProducto.categoria,subcategoria:porProducto.subcategoria}],motivo:porProducto.ejemplo}:null;
       return {...g,gasto:Math.round(g.gasto*100)/100,sugerencia,propuesta:porProducto};
     }).sort((a,b)=>b.gasto-a.gasto);
@@ -9154,6 +9187,110 @@ app.get("/api/facturas/proveedores", requireAuth(["direccion", "contabilidad"]),
         GROUP BY proveedor ORDER BY n DESC, proveedor LIMIT 400`, scope ? [scope] : []);
     res.json({ ok: true, data: filas });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudieron cargar los proveedores" }); }
+});
+
+async function prepararGruposProducto(db,filtro){
+ const normal=(campo)=>`regexp_replace(translate(lower(${campo}),'áéíóúüñàèìòùç','aeiouunaeiouc'),'[^a-z0-9]','','g')`;
+ return db.all(`WITH candidatos AS (
+   SELECT l.clave,MIN(l.descripcion) AS descripcion,MIN(f.proveedor) AS proveedor,MIN(l.unidad) AS unidad,
+    MIN(${normal('l.descripcion')}) AS nombre_clave,MIN(${normal('f.proveedor')}) AS proveedor_clave,
+    SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura')<>'albaran' AND f.factura_mensual_id IS NULL
+      AND NOT f.ticket_mensual_pendiente AND COALESCE(f.dup_estado,'') NOT IN ('duplicada','duplicado','duda','informativa')) AS gasto
+   FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
+   WHERE ${filtro.sql} AND NULLIF(l.clave,'') IS NOT NULL AND NULLIF(trim(l.descripcion),'') IS NOT NULL
+    AND NULLIF(trim(f.proveedor),'') IS NOT NULL AND NOT l.dudosa
+    AND f.id NOT IN(3147,3025) AND NOT ${RESERVADA_CONCILIACION}
+    AND NOT EXISTS(SELECT 1 FROM producto_alias a WHERE a.clave=l.clave)
+    AND NOT EXISTS(SELECT 1 FROM factura_lineas otra JOIN facturas fa ON fa.id=otra.factura_id
+      WHERE otra.clave=l.clave AND (fa.id IN(3147,3025) OR
+       ${normal('fa.proveedor')} IS DISTINCT FROM ${normal('f.proveedor')} OR otra.unidad IS DISTINCT FROM l.unidad
+       OR ${normal('otra.descripcion')} IS DISTINCT FROM ${normal('l.descripcion')}))
+   GROUP BY l.clave
+  ) SELECT MIN(descripcion) AS nombre,MIN(proveedor) AS proveedor,unidad,COALESCE(SUM(gasto),0)::float AS gasto,
+    json_agg(json_build_object('clave',clave,'descripcion',descripcion) ORDER BY clave) AS formas
+   FROM candidatos WHERE nombre_clave<>'' AND proveedor_clave<>'' AND NULLIF(unidad,'') IS NOT NULL
+   GROUP BY nombre_clave,proveedor_clave,unidad HAVING COUNT(*) BETWEEN 2 AND 50
+   ORDER BY gasto DESC,nombre_clave,proveedor_clave,unidad LIMIT 50`,filtro.params);
+}
+app.get('/api/facturas/diccionario/grupos',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ try{
+  const grupos=await prepararGruposProducto({all:dbAll},await filtroProductosRevision(req));
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({ok:true,grupos,huella:firmaHerencia(grupos)});
+ }catch(e){next(e);}
+});
+app.post('/api/facturas/diccionario/grupos',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ if(!contabilidadGlobal(req.user))return res.status(403).json({error:'Se necesita acceso a todos los locales.'});
+ try{
+  const filtro=await filtroProductosRevision(req),autor=req.user.username||req.user.nombre;
+  const r=await transaccionPaginas(async db=>{
+   await db.run('LOCK TABLE productos_canonicos,producto_alias IN SHARE ROW EXCLUSIVE MODE');
+   const fecha=new Date().toISOString();
+   if(req.body?.deshacer){
+    if(!/^[a-f0-9-]{36}$/i.test(req.body.deshacer))return null;
+    const llave='compras_union_productos:'+req.body.deshacer;
+    const fila=await db.get('SELECT value FROM config WHERE key=? FOR UPDATE',[llave]);
+    const log=fila&&JSON.parse(fila.value);
+    if(!log||log.deshacer)return null;
+    const cambios=log.cambios.flatMap(c=>c.formas.map(f=>({...f,producto:c.producto})));
+    const nombres=await db.all('SELECT clave,producto_id,confirmado_en FROM producto_alias WHERE clave=ANY(?::text[])',[cambios.map(f=>f.clave)]);
+    if(cambios.some(f=>!nombres.some(n=>n.clave===f.clave&&n.producto_id===f.producto&&n.confirmado_en===log.fecha)))return null;
+    await db.run('DELETE FROM producto_alias WHERE clave=ANY(?::text[])',[cambios.map(f=>f.clave)]);
+    for(const c of log.cambios)await db.run(`DELETE FROM productos_canonicos p WHERE p.id=? AND p.creado_en=?
+      AND p.nombre=? AND p.unidad=? AND NOT EXISTS(SELECT 1 FROM producto_alias a WHERE a.producto_id=p.id)`,
+     [c.producto,log.fecha,c.nombre.slice(0,120),c.unidad]);
+    await db.run('UPDATE config SET value=? WHERE key=?',[JSON.stringify({...log,deshacer:{autor,fecha}}),llave]);
+    return {deshecho:true};
+   }
+   const grupos=await prepararGruposProducto(db,filtro);
+   const indices=req.body?.grupos;
+   if(firmaHerencia(grupos)!==req.body?.huella||!Array.isArray(indices)||!indices.length||
+    indices.some(i=>!Number.isInteger(i)||!grupos[i]))return null;
+   const cambios=[];
+   for(const i of new Set(indices)){
+    const g=grupos[i],nombre=g.nombre.slice(0,120),unidad=g.unidad;
+    const nuevo=await db.get(`INSERT INTO productos_canonicos(nombre,unidad,creado_por,creado_en)
+      VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING id`,[nombre,unidad,autor,fecha]);
+    if(!nuevo)continue;
+    for(const f of g.formas)await db.run(`INSERT INTO producto_alias(clave,producto_id,descripcion,confirmado_por,confirmado_en)
+       VALUES (?,?,?,?,?)`,[f.clave,nuevo.id,f.descripcion,autor,fecha]);
+    cambios.push({...g,producto:nuevo.id});
+   }
+   if(!cambios.length)return {total:0};
+   const id=crypto.randomUUID();
+   await db.run('INSERT INTO config(key,value) VALUES (?,?)',['compras_union_productos:'+id,JSON.stringify({fecha,autor,cambios})]);
+   return {id,total:cambios.length};
+  });
+  if(!r)return res.status(409).json({error:'La propuesta cambió. Abre otra vez la vista previa.'});
+  res.json({ok:true,...r});
+ }catch(e){next(e);}
+});
+
+app.get('/api/facturas/productos/precios-por-revisar',requireAuth(['direccion','contabilidad']),async(req,res,next)=>{
+ try{
+  const filtro=await filtroProductosRevision(req);
+  const data=await dbAll(`WITH alcance AS (
+   SELECT l.id,l.clave,l.descripcion,l.unidad,l.precio_unitario,l.dudosa,l.catalogo,
+    f.id AS factura_id,f.proveedor,f.fecha,f.numero_factura,
+    CASE WHEN COALESCE(f.lineas_iva_incluido,FALSE) THEN l.precio_unitario/
+     NULLIF(1+NULLIF(l.catalogo->>'iva_pct','')::numeric/100,0) ELSE l.precio_unitario END AS precio
+   FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
+   WHERE ${filtro.sql} AND f.id NOT IN(3147,3025) AND NOT ${RESERVADA_CONCILIACION}
+     AND COALESCE(f.dup_estado,'') NOT IN ('duplicada','duplicado','informativa')
+  ), medianas AS (
+   SELECT clave,proveedor,unidad,percentile_cont(.5) WITHIN GROUP (ORDER BY precio) AS mediana
+    FROM alcance WHERE precio>0 AND NOT dudosa AND NULLIF(clave,'') IS NOT NULL AND unidad IS NOT NULL
+    GROUP BY clave,proveedor,unidad HAVING COUNT(*)>=3
+  )
+  SELECT a.id,a.descripcion,a.unidad,a.factura_id,a.proveedor,a.fecha,a.numero_factura,
+   COALESCE(a.catalogo->'alerta_precio'->>'leido',a.precio_unitario::text) AS leido,m.mediana,
+   COUNT(*) OVER()::int AS total
+   FROM alcance a LEFT JOIN medianas m USING(clave,proveedor,unidad)
+   WHERE a.catalogo->'alerta_precio' IS NOT NULL OR a.precio_unitario<0 OR a.precio>10*m.mediana
+   ORDER BY a.fecha DESC NULLS LAST,a.id DESC LIMIT 100`,filtro.params);
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({ok:true,data,total:data[0]?.total||0});
+ }catch(e){next(e);}
 });
 
 // ── Releer las facturas antiguas ─────────────────────────────────────────────
@@ -24318,7 +24455,7 @@ registrarGuiasDepartamentos(app,{auth:requireAuth(),db:{all:dbAll},transaccion:t
   if(id==='bancos')return puedeAccederBancos(user);
   return modulosEfectivos(user.rol,user.modulos).includes(({proveedores:'facturas',fidelizacion:'promos'})[id]||id);
  }});
-registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesPorLocal,
+const bancoNominasRepartos=registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesPorLocal,
  estadoNominas:archivoNominas?async (movimientos,usuario)=>{
   const ids=movimientos.filter(m=>/^PAG(O)? +N[OÓ]MINAS/i.test(m.concepto)).map(m=>m.id);
   const {rows}=ids.length?await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]):{rows:[]};
@@ -24329,7 +24466,7 @@ registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesP
     const detalle=usuario?.rol==='direccion'&&perfilesNominas.direccion.includes(String(usuario.username||'').toLowerCase());
     for(const [id,p] of propuestas)if(candidatas.some(m=>String(m.id)===id))salida.set(id,{
       titulo:p.diferencia===0?'Propuesta de nómina':'Nómina · Pendiente de cotejar',
-      periodo:p.periodo,...(detalle?{nombre:p.nombre,local:p.local,esperado:p.esperado,total:p.total,diferencia:p.diferencia,movimientos:p.ids.length}:{}),
+      periodo:p.periodo,cuadreExacto:p.diferencia===0,...(detalle?{nombre:p.nombre,local:p.local,esperado:p.esperado,total:p.total,diferencia:p.diferencia,movimientos:p.ids.length}:{}),
     });
   }
   return salida;
@@ -28920,6 +29057,8 @@ const server = app.listen(PORT, async () => {
   // Ingesta por Drive (carpeta vigilada por local). Dormido si no hay carpetas configuradas.
   setTimeout(() => recepcionFacturas.reintentar().catch(console.error), 20000);
   setInterval(() => recepcionFacturas.reintentar().catch(console.error), 60000);
+  if(PROD&&archivoNominas)setInterval(()=>bancoNominasRepartos.actualizarRepartosProvisionales()
+    .catch(e=>console.warn('[Bancos] reparto provisional de nóminas:',e.code||e.name)),5*60*1000).unref();
   if(PROD) setInterval(() => repasoHistorico.paso().catch(e=>console.error("[Facturas] repaso histórico pendiente:",e.message)),30000);
   setInterval(() => tandasFacturas.revisar().catch(e=>console.error("[Facturas] solicitudes de nueva foto pendientes:",e.message)),30000);
   setTimeout(pollDriveFacturas, 45 * 1000);

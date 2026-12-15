@@ -9,6 +9,8 @@ import {instanteMadrid} from '../horarios/tiempo.js';
 import {CLASIFICACION_SCHEMA,categoriasMovimiento,conLocal,conPeriodo,criterioRegla,gastos,
  modelos,REPARTIR_NOMINAS,repartirPorCoste,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,tipoFijo,datosNomina,planClasificacionConocida} from './clasificacion.js';
 import {canonizarLocal} from '../facturas/local-canonico.js';
+import {TITULARES_LOCALES} from '../facturas/reglas-local-compra.js';
+import {normNif} from '../facturas/emisor.js';
 import {periodoPago} from '../facturas/pago-empresa.js';
 import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 
@@ -535,7 +537,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
  const actorAutomatico={user:{username:'Automatización bancaria'}};
  const datosPreviosMovimiento=m=>Object.fromEntries(
   ['categoria','revisado','sin_factura','traspaso_con','clasificacion_local','clasificacion_periodo',
-   'clasificacion_modelo','clasificacion_nota','clasificacion_fecha','clasificacion_comercio'].map(k=>[k,m[k]]));
+   'clasificacion_modelo','clasificacion_nota','clasificacion_fecha','clasificacion_comercio','clasificacion_reparto'].map(k=>[k,m[k]]));
  async function permitirAutomatico(c,cuenta,importe,hoy){
   const estado=(await c.query('SELECT maximo_automatico,automatizacion_pausada FROM banco_cuentas WHERE id=$1 FOR UPDATE',[cuenta])).rows[0];
   if(!estado||estado.automatizacion_pausada)return false;
@@ -558,6 +560,17 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
     JSON.stringify([datosPreviosMovimiento(m),...(opuesto?[datosPreviosMovimiento(opuesto)]:[])])]);
   await auditar(c,'conciliacion_automatica',m.id,actorAutomatico.user.username,{regla,motivo,...detalle});
  }
+ async function repartoDeNomina(db,m,periodo,{provisional=true}={}){
+  const costes=await costesNominas?.(m.empresa,periodo)||[];
+  const validos=costes.filter(c=>Number.isSafeInteger(c.coste)&&c.coste>0&&canonizarLocal(c.local))
+    .map(c=>({...c,local:canonizarLocal(c.local)}));
+  if(validos.length)return {reparto:repartirPorCoste(Number(m.importe),validos),provisional:false};
+  if(!provisional)return null;
+  const {rows}=await db.query('SELECT cif FROM facturas_locales WHERE empresa=$1 AND cif IS NOT NULL',[m.empresa]);
+  const titulares=[...new Set(rows.map(f=>normNif(f.cif)))];
+  if(titulares.length!==1||titulares[0]!=='B70799135')return null;
+  return {reparto:repartirPorCoste(Number(m.importe),TITULARES_LOCALES.B70799135.map(local=>({local,coste:1}))),provisional:true};
+ }
  async function clasificacionesConocidas(db,{cuenta=null,mes=null,importacion=null,soloRegla=null,grupo=null,guardar=false}) {
   const {rows}=await db.query(`SELECT m.*,m.fecha::text AS fecha,bc.empresa
     FROM banco_movimientos m JOIN banco_cuentas bc ON bc.id=m.cuenta_id
@@ -577,9 +590,30 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
    nominas:new Map(nominas.rows.map(f=>[JSON.stringify([f.empresa,f.nombre]),f.local])),
    reglas
   };
+  const nominasCotejadas=grupo==='nominas'&&rows.length ? await estadoNominas?.(rows) : null;
+  const repartos=new Map();
   const data=[];
   for(const m of rows){
-   const plan=planClasificacionConocida(m,contexto);
+   let plan=planClasificacionConocida(m,contexto);
+   if(grupo==='efectivo'&&!plan&&Number(m.importe)>0&&sugerenciaMovimiento(m)?.categoria==='Ingreso de efectivo'&&!m.clasificacion_nota?.trim()){
+    const {rows:centros}=await db.query('SELECT local FROM facturas_locales WHERE empresa=$1',[m.empresa]);
+    const texto=' '+normalizarBusqueda(m.concepto)+' ';
+    const candidatos=[...new Set(centros.map(c=>canonizarLocal(c.local)).filter(l=>{
+     const lugar=l&&normalizarBusqueda(l.split(' - ').at(-1));
+     return lugar&&texto.includes(' '+lugar+' ');
+    }))];
+    if(candidatos.length===1)plan={clave:'clasificacion:ingreso-caja',categoria:'Ingreso de efectivo',
+      local:candidatos[0],periodo:m.fecha.slice(0,7),motivo:'Ingreso de caja · sucursal indicada en el concepto'};
+   }
+   const cotejada=nominasCotejadas?.get(String(m.id));
+   const periodo=grupo==='nominas'&&Number(m.importe)<0
+    ? datosNomina(m)?.periodo||(cotejada?.cuadreExacto?cotejada.periodo:null) : null;
+   if(mesValido(periodo)&&!m.clasificacion_nota?.trim()&&!m.clasificacion_reparto&&(!plan||plan.categoria===gastos[2])){
+    const claveReparto=JSON.stringify([m.empresa,periodo,Number(m.importe)]);
+    if(!repartos.has(claveReparto))repartos.set(claveReparto,await repartoDeNomina(db,m,periodo));
+    const reparto=repartos.get(claveReparto);
+    if(reparto?.reparto.length)plan={clave:'clasificacion:nomina-repartida',categoria:gastos[2],local:null,periodo,...reparto};
+   }
    if(!plan||pausadas.has(plan.clave)||(soloRegla&&plan.clave!==soloRegla))continue;
    if(grupo==='nominas' && plan.categoria!=='Sueldos y nóminas')continue;
    if(grupo==='efectivo' && plan.categoria!=='Ingreso de efectivo')continue;
@@ -590,11 +624,13 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
     const regla=(await db.query('SELECT pausada,archivada_en FROM banco_reglas_conciliacion WHERE clave=$1 FOR UPDATE',[plan.clave])).rows[0];
     if(regla.pausada||regla.archivada_en)continue;
     await db.query(`UPDATE banco_movimientos SET categoria=$2,revisado=true,clasificacion_local=$3,
-      clasificacion_periodo=$4,clasificacion_modelo=$5,clasificacion_fecha=$6,clasificacion_comercio=$7 WHERE id=$1`,
-    [m.id,plan.categoria,plan.local,plan.periodo,plan.modelo||null,plan.fecha||null,plan.comercio||null]);
+      clasificacion_periodo=$4,clasificacion_modelo=$5,clasificacion_fecha=$6,clasificacion_comercio=$7,
+      clasificacion_reparto=$8::jsonb,clasificacion_nota=$9 WHERE id=$1`,
+    [m.id,plan.categoria,plan.local,plan.periodo,plan.modelo||null,plan.fecha||null,plan.comercio||null,
+     plan.reparto?JSON.stringify(plan.reparto):null,plan.provisional?'Reparto provisional':null]);
     await registrarAutomatico(db,m,plan.clave,'Clasificación de un movimiento identificado',plan);
    }
-   data.push({id:m.id,fecha:m.fecha,concepto:m.concepto,importe:m.importe,categoria:plan.categoria,local:plan.local});
+   data.push({id:m.id,fecha:m.fecha,concepto:m.concepto,importe:m.importe,categoria:plan.categoria,local:plan.local,periodo:plan.periodo,modelo:plan.modelo,motivo:plan.motivo,reparto:plan.reparto,provisional:plan.provisional});
   }
   return {total:data.length,data};
  }
@@ -612,6 +648,24 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
    return clasificacionesConocidas(c,{cuenta,mes,grupo,guardar:true});
   });
  }));
+ async function actualizarRepartosProvisionales(){
+  return transaccion(pool,async db=>{
+   const {rows}=await db.query(`SELECT m.*,bc.empresa,a.id AS automatico_id,a.detalle
+    FROM banco_automaticos a JOIN banco_movimientos m ON m.id=a.movimiento JOIN banco_cuentas bc ON bc.id=m.cuenta_id
+    WHERE a.regla='clasificacion:nomina-repartida' AND a.deshecho_en IS NULL AND (a.detalle->>'provisional')='true'
+      AND m.revisado AND NOT m.anulado AND m.clasificacion_nota='Reparto provisional'
+      AND NOT EXISTS(SELECT 1 FROM banco_cierres_conciliacion k WHERE k.cuenta_id=m.cuenta_id AND k.mes=to_char(m.fecha,'YYYY-MM'))
+    ORDER BY m.id FOR UPDATE OF a,m SKIP LOCKED`);
+   for(const m of rows){
+    const actualizado=await repartoDeNomina(db,m,m.clasificacion_periodo,{provisional:false});
+    if(!actualizado?.reparto.length)continue;
+    await db.query("UPDATE banco_movimientos SET clasificacion_reparto=$2::jsonb,clasificacion_nota=NULL WHERE id=$1",[m.id,JSON.stringify(actualizado.reparto)]);
+    await db.query("UPDATE banco_automaticos SET detalle=$2::jsonb WHERE id=$1",[m.automatico_id,JSON.stringify({...m.detalle,...actualizado})]);
+    await auditar(db,'recalcular_reparto_nomina',m.id,actorAutomatico.user.username,
+     {periodo:m.clasificacion_periodo,antes:m.clasificacion_reparto,despues:actualizado.reparto});
+   }
+  });
+ }
  const reglaReferenciaExacta='conciliacion:referencia-exacta';
  async function planReferenciasExactas(db,{cuenta=null,mes=null,importacion=null,bloquear=false}) {
   const {rows}=await db.query(`SELECT m.*,m.fecha::text AS fecha,c.empresa,p.propuesta
@@ -1048,9 +1102,10 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
    const previo=a.anterior[i];
    await c.query(`UPDATE banco_movimientos SET categoria=$2,revisado=$3,sin_factura=$4,traspaso_con=$5,
     clasificacion_local=$6,clasificacion_periodo=$7,clasificacion_modelo=$8,clasificacion_nota=$9,
-    clasificacion_fecha=$10,clasificacion_comercio=$11 WHERE id=$1`,
+    clasificacion_fecha=$10,clasificacion_comercio=$11,clasificacion_reparto=$12::jsonb WHERE id=$1`,
     [id,previo.categoria,previo.revisado,previo.sin_factura,previo.traspaso_con,previo.clasificacion_local,
-     previo.clasificacion_periodo,previo.clasificacion_modelo,previo.clasificacion_nota,previo.clasificacion_fecha,previo.clasificacion_comercio]);
+     previo.clasificacion_periodo,previo.clasificacion_modelo,previo.clasificacion_nota,previo.clasificacion_fecha,previo.clasificacion_comercio,
+     previo.clasificacion_reparto?JSON.stringify(previo.clasificacion_reparto):null]);
   }
   await c.query('UPDATE banco_automaticos SET deshecho_en=now() WHERE id=$1',[a.id]);
   await registrarResultadoRegla(c,{clave:a.regla,nombre:a.regla},a.movimiento,'correccion',req.user.username,{automatico:a.id});
@@ -1235,22 +1290,28 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
    throw error('Deshaz la conciliación antes de cambiar la categoría.',409);
   if(categoria===traspaso)throw error('Revisa el movimiento opuesto antes de enlazar el traspaso.',409);
   const tpv=referenciaTpv(m);
-  const repartir=categoria===gastos[3]&&req.body.local===REPARTIR_NOMINAS;
+  const repartir=[gastos[2],gastos[3]].includes(categoria)&&req.body.local===REPARTIR_NOMINAS;
   const local=req.body.local&&!repartir?canonizarLocal(req.body.local):null,periodo=String(req.body.periodo||''),
    modelo=String(req.body.modelo||''),nota=String(req.body.nota||'').trim();
   if(!repartir&&(req.body.local&&!local || conLocal.has(categoria)&&!local))throw error('Selecciona el local.');
   if(conPeriodo.has(categoria)&&!(mesValido(periodo)||/^20\d{2}-T[1-4]$/.test(periodo)))throw error('Indica el mes o trimestre.');
   if(categoria===gastos[5]&&!modelos.includes(modelo))throw error('Selecciona el modelo de la AEAT.');
   if(nota.length>300||(categoria==='Otros'&&!nota))throw error('Escribe una nota de hasta 300 caracteres.');
-  const reparto=repartir&&mesValido(periodo)?repartirPorCoste(Number(m.importe),await costesNominas?.(m.empresa,periodo)||[]):null;
+  const detalleReparto=repartir&&mesValido(periodo)?await repartoDeNomina(c,m,periodo,{provisional:categoria===gastos[2]}):null;
+  const reparto=detalleReparto?.reparto;
   if(repartir&&!reparto?.length)throw error('Faltan costes por local en Nóminas para ese mes.');
   await c.query(`UPDATE banco_movimientos SET categoria=$2,revisado=$3,clasificacion_local=$4,
    clasificacion_periodo=$5,clasificacion_modelo=$6,clasificacion_nota=$7,
    clasificacion_fecha=$8::date,clasificacion_comercio=$9,clasificacion_reparto=$10::jsonb WHERE id=$1`,
-    [id,categoria,categoria!=='Por revisar',local,periodo||null,modelo||null,nota||null,
+    [id,categoria,categoria!=='Por revisar',local,periodo||null,modelo||null,detalleReparto?.provisional?'Reparto provisional':nota||null,
      tpv?.categoria===categoria?tpv.fecha:null,tpv?.categoria===categoria?tpv.comercio:null,reparto?JSON.stringify(reparto):null]);
   if(m.revisado&&(!local||categoria!==m.categoria||local!==m.clasificacion_local))
    await corregirReglaDeMovimiento(c,id,req.user.username);
+  if(detalleReparto?.provisional){
+   const clave='clasificacion:nomina-repartida';
+   await c.query(`INSERT INTO banco_reglas_conciliacion(clave,nombre,solo_propuesta) VALUES($1,$2,true) ON CONFLICT(clave) DO NOTHING`,[clave,'Sueldos y nóminas']);
+   await registrarAutomatico(c,m,clave,'Reparto de nómina aprobado', {reparto,periodo,provisional:true,autor:req.user.username});
+  }
   const trabajador=categoria==='Sueldos y nóminas'?datosNomina(m)?.nombre:null;
   if(trabajador&&local)await c.query(`INSERT INTO banco_nominas_local(empresa,nombre,local,autor)
    VALUES($1,$2,$3,$4) ON CONFLICT(empresa,nombre) DO UPDATE SET local=excluded.local,autor=excluded.autor,actualizado=now()`,
@@ -1267,6 +1328,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   await auditar(c,'clasificar',id,req.user.username,{categoria,local,periodo,modelo,nota,reparto});return {};
  })));
 
+ return {actualizarRepartosProvisionales};
 }
 export function crearRecordatorioBancos({pool,enviar,listo}) {
  return async (ahora=new Date())=>{

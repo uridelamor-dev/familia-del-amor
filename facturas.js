@@ -382,13 +382,23 @@ export async function guardarLineas(dbRun, facturaId, datos, ahora, extra = {}) 
   exigirRelecturaSinCargos(datos);
   const lineas = normalizarLineas(datos.lineas, datos.tipo);
   const v = validarSuma(lineas, datos.base_imponible, datos.tipo, datos);
-  const aviso = mensajeValidacion(v);
   const crudas = Array.isArray(datos.lineas) ? datos.lineas : [];
   for (const l of lineas) {
     l.catalogo = datosCatalogo(crudas[l.orden] || {},l,v.iva_incluido);
     l.descripcion = limpiarDescripcionCatalogo(l.descripcion);
     l.clave = claveCatalogo(l.catalogo,datos.nif_proveedor,claveProducto(l.descripcion));
+    const referencia=extra.referencias?.get(clavePrecio(l.clave,l.unidad))?.precio;
+    const precio=l.catalogo.precio_neto;
+    if(l.catalogo.clase==='producto'&&(l.precio_unitario<0||referencia>0&&precio>10*referencia)){
+     l.catalogo.alerta_precio={leido:l.precio_unitario,referencia:referencia||null,motivo:l.precio_unitario<0?'precio_negativo':'precio_fuera_de_rango'};
+     l.catalogo.precio_neto=null;
+     l.dudosa=true;
+     l.precio_unitario=null;
+    }
   }
+  const alertas=lineas.filter(l=>l.catalogo.alerta_precio).length;
+  v.dudosas=lineas.filter(l=>l.dudosa).length;
+  const aviso=[mensajeValidacion(v),alertas?`Lectura por revisar · ${alertas} precios fuera de rango`:null].filter(Boolean).join(' · ')||null;
 
   // ¿Nos están cobrando algo más caro de lo normal? Se mira ANTES de guardar las líneas, que
   // es cuando las de esta factura todavía no ensucian su propia referencia.

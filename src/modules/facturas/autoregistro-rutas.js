@@ -3,7 +3,7 @@ import { aliasConMaestro, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
 import {EMPRESA_EVENTOS,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
 import {normNif} from './emisor.js';
-import {leerReglasLocal, TITULARES_LOCALES} from './reglas-local-compra.js';
+import {leerReglasLocal, entregaDeLecturas, TITULARES_LOCALES} from './reglas-local-compra.js';
 import {conciliarDocumentos} from './conciliar-decision.js';
 import {tipoPorTitulo} from './tipo-documento.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
@@ -54,8 +54,10 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
  if(r.esperaConfirmacion||r.nifProvisional||r.aprobacion||r.resolucion)
   return pendiente('lectura','Hay una decisión de Contabilidad en curso');
  if(f.estado==='paginas')return pendiente('paginas');
- if(f.estado==='error' && !primeraOriginal)return {accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura guardada'};
  if(!f.original&&!f.tiene_original)return pendiente('sin_original');
+ if(f.estado==='error' && !primeraOriginal)return Math.max(Number(r.autoReintentos||0),Number(f.intentos||0)-1)>=2
+  ?pendiente('foto','Pedir foto nueva · dos reintentos sin una lectura válida')
+  :{accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura guardada'};
  if(!primeraOriginal || !segundaOriginal)return pendiente('lectura','Falta contrastar la lectura del original');
  const primera=aplicarEvidenciaCompra(primeraOriginal);
  const segunda=aplicarEvidenciaCompra(segundaOriginal);
@@ -70,6 +72,8 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   for(const campo of camposContrastados)datos[campo]=cabecera[campo]??null;
   datos.evidencia_total=cabecera.evidencia_total;
  }
+ const entrega=entregaDeLecturas(primera,segunda,tercera,r.datos);
+ if(entrega)datos.direccion_entrega=entrega;
  const contexto=identidades||await leerIdentidadAuto(db);
  const lecturas=[primera,segunda,r.datos,r.contraste?.tercera];
  const verificado=emisorEurocompteVerificado(f.id,lecturas)||emisorEurocompteEventos(f.id,lecturas);
@@ -156,7 +160,7 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
 }
 
 export async function planPendientesAuto(tx,{locales=[],bloquear=false,...opciones}={}){
-  const fila=await tx.all(`SELECT r.id,r.hash,r.local,r.canal,r.nombre,r.mime,r.estado,r.creado,r.resultado,r.error, r.original IS NOT NULL AS tiene_original,r.xmin::text AS version
+  const fila=await tx.all(`SELECT r.id,r.hash,r.local,r.canal,r.nombre,r.mime,r.estado,r.intentos,r.creado,r.resultado,r.error, r.original IS NOT NULL AS tiene_original,r.xmin::text AS version
    FROM facturas_recepciones r WHERE estado IN ('revision','paginas','error') AND ${AUTO_RECEPCIONES_ELEGIBLES}
    ${locales.length?'AND r.local=ANY(?::text[])':''} ORDER BY id ${bloquear?'FOR UPDATE':''}`,locales.length?[locales]:[]);
   const identidades=await leerIdentidadAuto(tx);
@@ -212,9 +216,9 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
    motivos.get(clave).total++;
   }
   res.json({ok:true,huella:firmaPrevista(filas),resumen:resumir(filas),
-   motivos:[...motivos.values()].sort((a,b)=>b.total-a.total),
+   total:filas.length,motivos:[...motivos.values()].filter(m=>m.accion==='revisar'||m.accion==='reintentar').sort((a,b)=>b.total-a.total).slice(0,5),
    enlaces:filas.filter(f=>f.accion==='registrar').reduce((n,f)=>n+(f.albaranes?.ids.length||0),0),
-   data:filas.map(({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos})=>({id,nombre,accion,motivo,local,compraId,albaranes,imputacion,eventos}))});
+   data:filas.map(({id,nombre,accion,motivo,local,motivoLocal,compraId,albaranes,imputacion,eventos})=>({id,nombre,accion,motivo,local,motivoLocal,compraId,albaranes,imputacion,eventos}))});
  }));
  app.post(ruta+'/aplicar',auth,wrap(async(req,res)=>{
   const enviados=req.body?.descartes??[];
@@ -239,7 +243,7 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
      compraId:f.compraId,local:f.local,albaranes:f.albaranes,imputacion:f.imputacion,eventos:f.eventos,recepcionOriginal:f.recepcionOriginal};
     const encolar=['registrar','reintentar'].includes(f.accion);
     await tx.run(`UPDATE facturas_recepciones SET estado=?,error=NULL,local=COALESCE(?,local),
-      resultado=COALESCE(resultado,'{}'::jsonb)||?::jsonb,proximo=NOW(),${encolar?'intentos=0,':''} actualizado=NOW() WHERE id=?`,
+      resultado=COALESCE(resultado,'{}'::jsonb)||?::jsonb${f.accion==='reintentar'?`||jsonb_build_object('autoReintentos',GREATEST(COALESCE((resultado->>'autoReintentos')::int,0),intentos-1)+1)`:''},proximo=NOW(),${encolar?'intentos=0,':''} actualizado=NOW() WHERE id=?`,
      [encolar?'pendiente':f.accion==='duplicado'?'duplicado':f.accion==='provisional'?'provisional':'descartado',f.local??null,
       JSON.stringify({autoRegistro:auto,...(f.accion==='registrar'?{planAuto:{datos:f.datos,local:f.local}}:f.accion==='provisional'?{datos:f.datos}:{})}),f.id]);
    }

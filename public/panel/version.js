@@ -1,16 +1,16 @@
 (() => {
-  const revision = document.querySelector('meta[name="panel-revision"]')?.content;
+  const revisionCargada = () => document.querySelector('meta[name="panel-revision"]')?.content.trim().toLowerCase();
   const aviso = document.getElementById('panel-update');
-  if (!revision || !aviso) return;
+  if (!revisionCargada() || !aviso) return;
   let revisando = false;
   async function comprobar() {
-    if (revisando || !aviso.hidden || document.visibilityState === 'hidden') return;
+    if (revisando || document.visibilityState === 'hidden') return;
     revisando = true;
     try {
       const r = await fetch('/api/panel/version?t=' + Date.now(), {cache:'no-store'});
       if (!r.ok) return;
-      const actual = (await r.json()).revision;
-      if (actual && actual !== revision) aviso.hidden = false;
+      const actual = String((await r.json()).revision || '').trim().toLowerCase();
+      aviso.hidden = !/^[a-f0-9]{12}$/.test(actual) || actual === revisionCargada();
     } catch {
       // Si falla la red, volvemos a consultar al recuperar el foco.
     } finally { revisando = false; }
