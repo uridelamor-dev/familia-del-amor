@@ -11777,7 +11777,7 @@ async function facReaplicarReglas(){
   const cambios=d.data.some(f=>!['revisar','descartar'].includes(f.accion));
   caja.innerHTML=`<p>${num(d.total??d.data.length)} recepciones revisadas · ${num(d.enlaces)} albaranes se podrían enlazar.</p>
    <ul>${Object.entries(d.resumen).filter(([k])=>!['repartir','eventos'].includes(k)).map(([k,v])=>`<li>${esc(etiquetas[k])} · ${num(v)}</li>`).join('')}</ul>
-   ${d.motivos?.length?`<details open><summary>Por qué no se registró · 5 motivos principales</summary><ul>${d.motivos.map(m=>`<li>${num(m.total)} · ${esc(etiquetas[m.accion])} · ${esc(m.motivo)}</li>`).join('')}</ul></details>`:''}
+   ${d.motivos?.length?`<details><summary>Por qué no se registró · 5 motivos principales</summary><ul>${d.motivos.map(m=>`<li>${num(m.total)} · ${esc(etiquetas[m.accion])} · ${esc(m.motivo)}</li>`).join('')}</ul></details>`:''}
    <div style="max-height:360px;overflow:auto"><table class="tab"><thead><tr><th>Recepción</th><th>Acción</th><th>Motivo o regla aplicada</th></tr></thead><tbody>
    ${d.data.map(f=>`<tr><td>#${esc(f.id)} · ${esc(f.nombre)}</td><td>${f.accion==='descartar'?`<label><input type="checkbox" data-descartar="${esc(f.id)}"> Descartar recepción #${esc(f.id)}</label>`:esc(etiquetas[f.accion])}</td><td>${esc(f.motivo)}${f.eventos?' · '+esc(f.eventos.nombre):f.local?' · '+esc(f.local):''}${f.motivoLocal?' · '+esc(f.motivoLocal):''}</td></tr>`).join('')}</tbody></table></div>
    <p role="status"></p><button type="button" data-aplicar class="btn primary" ${cambios?'':'disabled'}>Aplicar estos cambios</button>`;
