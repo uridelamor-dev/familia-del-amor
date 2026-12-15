@@ -5,7 +5,7 @@ import { ampliacionesDocumento, planRelectura } from './src/modules/facturas/lec
 import { aliasConMaestro, ALIAS_COMERCIALES, CORRECCIONES_MAESTRO, identidadRevisionManual, nifFichaProveedor } from './src/modules/facturas/proveedor-fiscal.js';
 import {AMBITO_EVENTOS, EMPRESA_EVENTOS, IMPUTACION_COMPRAS_SCHEMA, NIF_EVENTOS_CONTRASTE, planRepartoCompra, reglaImputacion} from './src/modules/facturas/imputacion-compras.js';
 import { AUTOREGISTRO_SCHEMA, planAlbaranesAuto } from './src/modules/facturas/autoregistro.js';
-import { registrarAutoRegistro, planRecepcionAuto, guardarReglaRecepcion, AUTO_RECEPCIONES_ELEGIBLES } from './src/modules/facturas/autoregistro-rutas.js';
+import { registrarAutoRegistro, planRecepcionAuto, guardarReglaRecepcion, reservarRegistroTrabajador, AUTO_RECEPCIONES_ELEGIBLES } from './src/modules/facturas/autoregistro-rutas.js';
 import { RevisionDocumento as RevisionAuto } from './src/modules/facturas/validacion-lectura.js';
 import {TICKETS_MENSUALES_SCHEMA, proveedorAgrupaTickets, admiteTickets, esMesTickets, ticketDeFactura} from './src/modules/facturas/tickets-mensuales.js';
 import {CAMBIOS_TOTAL_SCHEMA,CAMBIOS_TOTAL_20261204,REINCLUIR_OTROS_20261204} from './src/modules/facturas/cambios-total.js';
@@ -570,15 +570,6 @@ const recepcionFacturas = crearRecepcion({
    } else {
     try {
      const datos=await leerDocumentoVerificado(o.buffer,o.mimeType,{dbAll});
-     if(!datos._contraste&&!f.contexto?.separadaDe){
-      const resultado=await procesar(datos,o.local);
-      if(resultado?.facturaId){
-       if(datos.tipo==='factura')await vincularAlbaranesAlRegistrar(resultado.facturaId);
-       if(datos.tipo==='albaran')await enlazarAlbaranTardio(datos,resultado,o.local)
-        .catch(()=>console.warn('[Compras] no se pudo comprobar la factura del albarán'));
-      }
-      return resultado;
-     }
      lectura={datos,contraste:datos._contraste};
     } catch(e) {
      if(!e.revisionDocumento)throw e;
@@ -592,9 +583,15 @@ const recepcionFacturas = crearRecepcion({
     throw error;
    }
    const previsto=await planRecepcionAuto(db,{...f,resultado:lectura},{reservadaFactura:RESERVADA_CONCILIACION});
-   const plan=previsto.accion==='descartar'
-    ? {...previsto,accion:'revisar',campo:'proveedor',motivo:'Posible documento emitido por el grupo. Confírmalo en la vista previa.'}
-    : previsto;
+   const confirmado=estadoPrevio.autoRegistro?.accion==='registrar'&&Boolean(estadoPrevio.planAuto);
+   let plan=previsto;
+   if(previsto.accion==='descartar')plan={...previsto,accion:'revisar',campo:'proveedor',
+     motivo:'Posible documento emitido por el grupo. Confírmalo en la vista previa.'};
+   if(!confirmado&&previsto.accion==='registrar'){
+    const motivo=previsto.trabajadorSeguro ? await reservarRegistroTrabajador(db,f.id) :
+     'Comprueba el original y el local propuesto antes de registrar.';
+    if(motivo)plan={...previsto,accion:'revisar',codigo:'lectura',campo:'local',motivo,motivoLocal:previsto.motivo};
+   }
    const auto={accion:plan.accion,codigo:plan.codigo,motivo:plan.motivo,compraId:plan.compraId,
     fecha:new Date().toISOString(),autor:estadoPrevio.autoRegistro?.autor||'Reglas de Compras',local:plan.local,albaranes:plan.albaranes,imputacion:plan.imputacion,eventos:plan.eventos};
    if(plan.accion==='provisional')return {datos:plan.datos,provisional:true,autoRegistro:auto};
@@ -4562,7 +4559,10 @@ app.get("/api/facturas/recepciones/:id/revision", requireAuth(["direccion", "con
     const locales=propuesta ? propuesta.locales.filter(l=>acceso.includes(l)) : acceso;
     const localBorrador=f.resultado?.borrador?.local;
     if(localConfirmado && acceso.includes(localBorrador) && !locales.includes(localBorrador))locales.push(localBorrador);
-    const localPropuesto=propuesta && locales.includes(propuesta.local) ? {local:propuesta.local,motivo:propuesta.motivo} : null;
+    const pendienteAuto=f.resultado?.autoRevision;
+    const localPropuesto=propuesta && locales.includes(propuesta.local) ? {local:propuesta.local,motivo:propuesta.motivo} :
+      acceso.includes(pendienteAuto?.local)&&locales.includes(pendienteAuto.local)
+        ? {local:pendienteAuto.local,motivo:pendienteAuto.motivoLocal||pendienteAuto.motivo} : null;
     const datos=f.resultado?.borrador?.datos || f.resultado?.datos || {};
     const ficha=datos.proveedor?await dbGet('SELECT datos FROM facturas_proveedor_fichas WHERE clave=?',[claveProveedor(datos.proveedor)]):null;
     const tipoPropuesto=datos.tipo!==f.resultado?.datos?.tipo ? datos.tipo : tipoPorTitulo(datos);
@@ -7987,7 +7987,8 @@ app.put("/api/facturas/proveedor-ficha", requireAuth(["direccion","contabilidad"
      JSON.stringify({autor,clave,anterior:anterior?.nif,actual:datos.nif,retiradas,fecha:new Date().toISOString()})]);
     await pedirActualizarCategorias(db);
    }
-   const herencia=await aplicarCategoriasPorNif(db,await planCategoriasPorNif(db,{clave}),autor);
+   const plan=await planCategoriasPorNif(db,{clave});
+   const herencia={clave,data:plan,huella:firmaHerencia(plan)};
    return {...ficha,herencia};
   });
   if(!saved)return res.status(409).json({error:"Otra persona ha actualizado esta ficha. Ciérrala y vuelve a abrirla antes de guardar."});
@@ -9060,7 +9061,8 @@ app.post('/api/facturas/categorias/herencia',requireAuth(['direccion','contabili
     if(!/^[a-f0-9-]{36}$/i.test(req.body.deshacer))return null;
     return await deshacerCategoriasPorNif(db,req.body.deshacer,autor)?{deshecho:true}:null;
    }
-   const data=await planCategoriasPorNif(db);
+   const clave=typeof req.body?.clave==='string'&&req.body.clave ? req.body.clave : undefined;
+   const data=await planCategoriasPorNif(db,{clave});
    return firmaHerencia(data)===req.body?.huella?aplicarCategoriasPorNif(db,data,autor):null;
   });
   if(!resultado)return res.status(409).json({error:'Las categorías han cambiado. Vuelve a abrir la vista previa.'});
@@ -9101,8 +9103,8 @@ app.put("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
     const autor=req.user.username||req.user.nombre;
     if(!pares.length)await excluirCategoriaHeredada(db,clave,autor);
     const plan=pares.length&&contabilidadGlobal(req.user)?await planCategoriasPorNif(db,{clave}):[];
-    const herencia=await aplicarCategoriasPorNif(db,plan,autor);
-    if(!herencia.total)await pedirActualizarCategorias(db);
+    const herencia={clave,data:plan,huella:firmaHerencia(plan)};
+    await pedirActualizarCategorias(db);
     await client.query("COMMIT");
     res.json({ok:true,proveedor,categorias:pares,herencia});
   } catch (e) {
@@ -24455,7 +24457,7 @@ registrarGuiasDepartamentos(app,{auth:requireAuth(),db:{all:dbAll},transaccion:t
   if(id==='bancos')return puedeAccederBancos(user);
   return modulosEfectivos(user.rol,user.modulos).includes(({proveedores:'facturas',fidelizacion:'promos'})[id]||id);
  }});
-const bancoNominasRepartos=registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesPorLocal,
+const bancoNominasRepartos=registrarBancos(app,{pool,auth:requireAuth,costesNominas:archivoNominas?.costesPorLocal,recalculoNominas:process.env.BANCO_RECALCULO_NOMINAS!=='0',
  estadoNominas:archivoNominas?async (movimientos,usuario)=>{
   const ids=movimientos.filter(m=>/^PAG(O)? +N[OÓ]MINAS/i.test(m.concepto)).map(m=>m.id);
   const {rows}=ids.length?await pool.query('SELECT movimiento,estado FROM nominas_remesas WHERE movimiento=ANY($1::bigint[])',[ids]):{rows:[]};

@@ -525,7 +525,7 @@ async function banAutomaticosSeguimiento(caja){
   caja.innerHTML=`<section class="card ban-card"><h3>Conciliado automáticamente</h3>
    <p>Hoy · ${hoyFilas.length} · ${total(hoyFilas)}<br>Esta semana · ${data.length} · ${total(data)}</p>
    ${pausadas.map(c=>`<p role="status">${esc(c.banco)} •••• ${esc(c.ultimos4)} · ${esc(c.automatizacion_pausada)}</p>`).join('')}
-   ${data.map(x=>`<div class="row"><span class="grow">#${esc(x.movimiento)} · ${esc(x.banco)} •••• ${esc(x.ultimos4)} · ${banEuro(x.importe)} · ${esc(x.motivo)}</span><button class="btn sm" data-auto-deshacer="${esc(x.movimiento)}">Deshacer</button></div>`).join('')}</section>`;
+   ${data.map(x=>`<div class="row"><span class="grow">#${esc(x.movimiento)} · ${esc(x.banco)} •••• ${esc(x.ultimos4)} · ${banEuro(x.importe)} · ${esc(x.detalle?.recalculo&&!x.detalle.recalculo.deshecho?'Reparto de nómina actualizado':x.motivo)}</span><button class="btn sm" data-auto-deshacer="${esc(x.movimiento)}">${x.detalle?.recalculo&&!x.detalle.recalculo.deshecho?"Deshacer recálculo":"Deshacer"}</button></div>`).join('')}</section>`;
   for(const b of caja.querySelectorAll('[data-auto-deshacer]'))b.onclick=async()=>{await banDeshacerAutomatico(b.dataset.autoDeshacer);await banAutomaticosSeguimiento(caja);};
  }catch(e){if(caja.isConnected)caja.textContent=e.message;}
 }

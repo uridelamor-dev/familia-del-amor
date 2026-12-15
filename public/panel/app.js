@@ -847,9 +847,9 @@ function validateFilterDates(ov,from,to) {
  * base, y ahí el escapado es la protección. Solo se pide cuando el texto lo compone el propio
  * panel y necesita destacar la cifra que hay que leer antes de pulsar.
  */
-function confirmModal(message, { ok = "Confirmar", danger = false, html = false } = {}) {
+function confirmModal(message, { ok = "Confirmar", cancel = "Cancelar", danger = false, html = false } = {}) {
   return new Promise((resolve) => {
-    const ov = modal("Confirmar", `<p style="margin:0 0 18px;line-height:1.55">${html ? message : esc(message)}</p><div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" data-close>Cancelar</button><button class="btn ${danger ? "danger" : "primary"}" data-ok>${esc(ok)}</button></div>`);
+    const ov = modal("Confirmar", `<p style="margin:0 0 18px;line-height:1.55">${html ? message : esc(message)}</p><div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" data-close>${esc(cancel)}</button><button class="btn ${danger ? "danger" : "primary"}" data-ok>${esc(ok)}</button></div>`);
     ov.addEventListener("click", (e) => {
       if (e.target.closest("[data-ok]")) { ov.remove(); resolve(true); }
       else if (e.target === ov || e.target.closest("[data-close]")) resolve(false);
@@ -9545,7 +9545,7 @@ async function proveedorDetalle(nombre) {
   const datos={}; ov.querySelectorAll('[data-pcampo]').forEach(el=>datos[el.dataset.pcampo]=el.type==='checkbox'?(el.checked?'si':''):el.value.trim());
   datos.condiciones=[...ov.querySelectorAll('[data-condicion]')].map(el=>Object.fromEntries([...el.querySelectorAll('[data-ck]')].map(i=>[i.dataset.ck,i.value.trim()])));
   const btn=ov.querySelector('#prSave');btn.disabled=true;
-  try {const r=await apiSend('PUT','/api/facturas/proveedor-ficha',{nombre,version:j.version,datos});ov.remove();toast('Ficha del proveedor guardada');facAvisarCategoriasHeredadas(r.herencia);if(r.herencia?.total)await facCargarCategorias();}catch(e){toast(e.message);btn.disabled=false;}
+  try {const r=await apiSend('PUT','/api/facturas/proveedor-ficha',{nombre,version:j.version,datos});ov.remove();toast('Ficha del proveedor guardada');await facConfirmarHerenciaAlGuardar(r.herencia);if(r.herencia?.data?.length)await facCargarCategorias();}catch(e){toast(e.message);btn.disabled=false;}
  };
 }
 
@@ -9826,6 +9826,16 @@ function facAvisarCategoriasHeredadas(herencia){
  facOfrecerDeshacer(herencia.id,{texto:`Categoría aplicada por NIF a ${num(herencia.total)} ${herencia.total===1?'ficha':'fichas'}`,
   deshacer:async()=>{await apiSend('POST',FAC_CAT_HERENCIA,{deshacer:herencia.id});await facCargarCategorias();}});
 }
+async function facConfirmarHerenciaAlGuardar(propuesta){
+ if(!propuesta?.data?.length)return;
+ const nombres=propuesta.data.map(f=>f.proveedor).join(', ');
+ if(!await confirmModal('También se aplicará a: '+nombres,{ok:'Aplicar',cancel:'Solo esta ficha'}))return;
+ try{
+  const {clave,huella}=propuesta;
+  const r=await apiSend('POST',FAC_CAT_HERENCIA,{clave,huella});
+  facAvisarCategoriasHeredadas(r);
+ }catch(e){toast('La ficha se guardó. '+e.message);}
+}
 async function facVistaCategoriasPorNif(){
  const ov=modal('Categorías por NIF','<div data-herencia>Cargando vista previa…</div><p role="alert"></p>');
  const caja=ov.querySelector('[data-herencia]');
@@ -9850,7 +9860,7 @@ async function facCatConfirmar(boton) {
  boton.disabled=true;
  try{
   const r=await apiSend('PUT','/api/facturas/categorias',{proveedor:p.proveedor,categorias:p.sugerencia.categorias,soloSiVacia:true});
-  facAvisarCategoriasHeredadas(r.herencia);
+  await facConfirmarHerenciaAlGuardar(r.herencia);
   await facCargarCategorias();
  }catch(e){toast(e.message);boton.disabled=false;}
 }
@@ -9921,7 +9931,7 @@ function facCatEditar(proveedor) {
     const pares = cat ? [{ categoria: cat, subcategoria: sub }, ...extras] : [...extras];
     try {
       const r=await apiSend("PUT", "/api/facturas/categorias", { proveedor, categorias: pares });
-      ov.remove(); toast("Categoría guardada");facAvisarCategoriasHeredadas(r.herencia);
+      ov.remove(); toast("Categoría guardada");await facConfirmarHerenciaAlGuardar(r.herencia);
       await facCargarCategorias();
     } catch (e) { toast(e.message); }
   });
@@ -11812,10 +11822,24 @@ async function facMetricasRegistro(){
  const caja=ov.querySelector('[data-auto]');
  try{
   const d=await apiRaw(FAC_AUTO_RUTA+'/metricas');
-  caja.innerHTML=`<h3>Registro por semana</h3><ul>${d.semanas.map(s=>`<li>${esc(s.semana)} · ${s.registrados?Math.round(s.automaticos/s.registrados*100):0}% · ${s.automaticos} de ${s.registrados}</li>`).join('')||'<li>Sin registros</li>'}</ul>
+  caja.innerHTML=`${d.ajustes?`<form data-auto-ajustes><h3>Registro en segundo plano</h3>
+   <label><input type="checkbox" name="activo" ${d.ajustes.activo?'checked':''}> Registrar compras comprobadas</label>
+   <label>Límite diario <input type="number" name="maximo" min="1" max="500" required value="${esc(d.ajustes.maximo)}"></label>
+   <button class="btn sm" type="submit">Guardar ajustes</button><p role="status"></p></form>`:''}<h3>Registro por semana</h3><ul>${d.semanas.map(s=>`<li>${esc(s.semana)} · ${s.registrados?Math.round(s.automaticos/s.registrados*100):0}% · ${s.automaticos} de ${s.registrados}</li>`).join('')||'<li>Sin registros</li>'}</ul>
    <h3>Causas de revisión más frecuentes</h3><ol>${d.causas.map(c=>`<li>${esc(c.causa)} · ${c.total}</li>`).join('')||'<li>Sin avisos de esta semana</li>'}</ol>
    <h3>Últimas decisiones automáticas</h3>${d.recientes.map(f=>`<div class="row"><span class="grow">#${esc(f.id)} · ${esc(f.motivo)}</span>
      <button type="button" class="btn sm" data-deshacer-auto="${esc(f.id)}">Deshacer</button></div>`).join('')}`;
+  const ajustes=caja.querySelector('[data-auto-ajustes]');
+  if(ajustes)ajustes.onsubmit=async e=>{
+   e.preventDefault();
+   const boton=ajustes.querySelector('button');
+   boton.disabled=true;
+   const estado=ajustes.querySelector('[role=status]');
+   try{
+    await apiSend('PUT',FAC_AUTO_RUTA+'/ajustes',{activo:ajustes.elements.activo.checked,maximo:Number(ajustes.elements.maximo.value)});
+    estado.textContent='Ajustes guardados.';
+   }catch(error){estado.textContent=error.message;}finally{boton.disabled=false;}
+  };
   caja.querySelectorAll('[data-deshacer-auto]').forEach(b=>b.onclick=async()=>{
    if(!await confirmModal('¿Devolver este documento a revisión?',{ok:'Deshacer'}))return;
    b.disabled=true;

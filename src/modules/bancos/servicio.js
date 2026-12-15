@@ -125,7 +125,7 @@ const periodoYaImportado = (periodos, desde, hasta) =>
  coberturaExtractos(periodos,desde,hasta,{desdeHistorial:desde}).every(p=>p.cubierto);
 const avisoPeriodoImportado = "Este periodo ya está cubierto por extractos confirmados de esta cuenta.";
 
-export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
+export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recalculoNominas=true}) {
  const autenticar=auth(['direccion','contabilidad']);
  const permiso=(req,res,next)=>autenticar(req,res,()=>{
   if(req.user.rol!=='direccion'&&!puedeAccederBancos(req.user))return res.status(403).json({ok:false,error:'Bancos requiere acceso contable global. Pide a Dirección que revise tus permisos.'});
@@ -628,7 +628,8 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
       clasificacion_reparto=$8::jsonb,clasificacion_nota=$9 WHERE id=$1`,
     [m.id,plan.categoria,plan.local,plan.periodo,plan.modelo||null,plan.fecha||null,plan.comercio||null,
      plan.reparto?JSON.stringify(plan.reparto):null,plan.provisional?'Reparto provisional':null]);
-    await registrarAutomatico(db,m,plan.clave,'Clasificación de un movimiento identificado',plan);
+    await registrarAutomatico(db,m,plan.clave,'Clasificación de un movimiento identificado',
+     {...plan,recalculoPermitido:plan.clave==='clasificacion:nomina-repartida'&&plan.provisional===true});
    }
    data.push({id:m.id,fecha:m.fecha,concepto:m.concepto,importe:m.importe,categoria:plan.categoria,local:plan.local,periodo:plan.periodo,modelo:plan.modelo,motivo:plan.motivo,reparto:plan.reparto,provisional:plan.provisional});
   }
@@ -649,20 +650,25 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   });
  }));
  async function actualizarRepartosProvisionales(){
+  if(!recalculoNominas)return;
   return transaccion(pool,async db=>{
    const {rows}=await db.query(`SELECT m.*,bc.empresa,a.id AS automatico_id,a.detalle
     FROM banco_automaticos a JOIN banco_movimientos m ON m.id=a.movimiento JOIN banco_cuentas bc ON bc.id=m.cuenta_id
     WHERE a.regla='clasificacion:nomina-repartida' AND a.deshecho_en IS NULL AND (a.detalle->>'provisional')='true'
-      AND m.revisado AND NOT m.anulado AND m.clasificacion_nota='Reparto provisional'
+      AND (a.detalle->>'recalculoPermitido')='true' AND a.importe=m.importe
+      AND m.revisado AND NOT m.anulado AND m.categoria='Sueldos y nóminas' AND m.clasificacion_nota='Reparto provisional'
+      AND m.clasificacion_periodo=a.detalle->>'periodo' AND m.clasificacion_reparto=a.detalle->'reparto'
       AND NOT EXISTS(SELECT 1 FROM banco_cierres_conciliacion k WHERE k.cuenta_id=m.cuenta_id AND k.mes=to_char(m.fecha,'YYYY-MM'))
     ORDER BY m.id FOR UPDATE OF a,m SKIP LOCKED`);
    for(const m of rows){
     const actualizado=await repartoDeNomina(db,m,m.clasificacion_periodo,{provisional:false});
     if(!actualizado?.reparto.length)continue;
+    const recalculo={periodo:m.clasificacion_periodo,antes:m.clasificacion_reparto,despues:actualizado.reparto,
+     fecha:new Date().toISOString()};
     await db.query("UPDATE banco_movimientos SET clasificacion_reparto=$2::jsonb,clasificacion_nota=NULL WHERE id=$1",[m.id,JSON.stringify(actualizado.reparto)]);
-    await db.query("UPDATE banco_automaticos SET detalle=$2::jsonb WHERE id=$1",[m.automatico_id,JSON.stringify({...m.detalle,...actualizado})]);
+    await db.query("UPDATE banco_automaticos SET detalle=$2::jsonb WHERE id=$1",[m.automatico_id,JSON.stringify({...m.detalle,...actualizado,recalculo})]);
     await auditar(db,'recalcular_reparto_nomina',m.id,actorAutomatico.user.username,
-     {periodo:m.clasificacion_periodo,antes:m.clasificacion_reparto,despues:actualizado.reparto});
+     recalculo);
    }
   });
  }
@@ -1094,6 +1100,21 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas}) {
   const {rows}=await c.query('SELECT id FROM banco_movimientos WHERE id=ANY($1::bigint[]) AND NOT anulado ORDER BY id FOR UPDATE',[ids]);
   if(rows.length!==ids.length)throw error('Un movimiento ya no está disponible.',409);
   await comprobarCierre(c,ids,req);
+  const recalculo=a.detalle.recalculo;
+  if(recalculo&&!recalculo.deshecho){
+   const {rowCount}=await c.query(`UPDATE banco_movimientos SET clasificacion_reparto=$2::jsonb,
+    clasificacion_nota='Reparto provisional · recálculo deshecho'
+    WHERE id=$1 AND revisado AND categoria='Sueldos y nóminas' AND importe=$3
+      AND clasificacion_periodo=$4 AND clasificacion_reparto=$5::jsonb AND clasificacion_nota IS NULL`,
+    [a.movimiento,JSON.stringify(recalculo.antes),a.importe,recalculo.periodo,JSON.stringify(recalculo.despues)]);
+   if(!rowCount)throw error('El reparto ha cambiado. Ábrelo antes de deshacer.',409);
+   const deshecho={autor:req.user.username,fecha:new Date().toISOString()};
+   await c.query('UPDATE banco_automaticos SET detalle=$2::jsonb WHERE id=$1',
+    [a.id,JSON.stringify({...a.detalle,recalculoPermitido:false,provisional:true,reparto:recalculo.antes,recalculo:{...recalculo,deshecho}})]);
+   await auditar(c,'deshacer_recalculo_nomina',a.movimiento,deshecho.autor,
+    {antes:recalculo.despues,despues:recalculo.antes,periodo:recalculo.periodo});
+   return {};
+  }
   if(a.detalle.facturas){
    const pago=await deshacerConciliacion(c,req,a.movimiento);
    if(pago.advertencia)throw error(pago.advertencia,409);

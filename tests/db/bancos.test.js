@@ -400,6 +400,11 @@ test('Nóminas SLU: vista previa, reparto provisional, recálculo y deshacer',as
   assert.equal((await fila()).clasificacion_reparto.length,2);
   assert.equal((await fila()).clasificacion_nota,null);
   await llamar('POST','deshacer-automatico',{id:1});
+  assert.equal((await fila()).clasificacion_reparto.length,3);
+  assert.equal((await fila()).revisado,true);
+  await servicio.actualizarRepartosProvisionales();
+  assert.equal((await fila()).clasificacion_reparto.length,3);
+  await llamar('POST','deshacer-automatico',{id:1});
   assert.deepEqual(await fila(),{importe:'-900',revisado:false,clasificacion_reparto:null,clasificacion_nota:null});
  }finally{await db.fin();}
 });

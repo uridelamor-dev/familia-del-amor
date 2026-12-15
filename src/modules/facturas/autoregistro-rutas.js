@@ -1,9 +1,10 @@
+import {randomUUID} from 'node:crypto';
 import { aplicarEvidenciaCompra, avisosEvidenciaCabecera, claseNoCompra } from './evidencia-cabecera.js';
 import { aliasConMaestro, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
 import {EMPRESA_EVENTOS,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
-import {normNif} from './emisor.js';
-import {leerReglasLocal, entregaDeLecturas, TITULARES_LOCALES} from './reglas-local-compra.js';
+import {normNif,nifValido} from './emisor.js';
+import {leerReglasLocal, entregaDeLecturas, proponerLocalCompra, TITULARES_LOCALES} from './reglas-local-compra.js';
 import {conciliarDocumentos} from './conciliar-decision.js';
 import {tipoPorTitulo} from './tipo-documento.js';
 import {referenciasAlbaranValidas} from './referencias-albaran.js';
@@ -45,6 +46,48 @@ const esAvisoDetalle = a => /^(?:lineas?|detalle|unidades|productos)(?:$|[_ -])/
 const diaMadrid = fecha => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date(fecha));
 export const AUTO_RECEPCIONES_ELEGIBLES = `id NOT IN (3147,3025) AND NOT EXISTS (
  SELECT 1 FROM facturas_recepciones p WHERE p.id IN (3147,3025) AND p.hash=r.hash)`;
+
+const claveAjustesTrabajador='compras_registro_trabajador';
+export async function ajustesRegistroTrabajador(db){
+ const fila=await db.get('SELECT value FROM config WHERE key=?',[claveAjustesTrabajador]);
+ if(!fila)return {activo:true,maximo:30};
+ try{
+  const {activo,maximo}=JSON.parse(fila.value);
+  if(typeof activo==='boolean'&&Number.isInteger(maximo)&&maximo>=1&&maximo<=500)return {activo,maximo};
+ }catch{}
+ return {activo:false,maximo:30};
+}
+
+// El trabajador de recepciones mantiene el bloqueo compartido hasta guardar su resultado.
+// Reservar antes de escribir conserva el tope incluso si la aplicación se detiene entre ambas operaciones.
+export async function reservarRegistroTrabajador(db,id,ahora=new Date()){
+ if(protegida(id))return 'No se puede registrar esta recepción automáticamente.';
+ const {activo,maximo}=await ajustesRegistroTrabajador(db);
+ if(!activo)return 'El registro automático está desactivado.';
+ const prefijo='compras_registro_cupo:'+diaMadrid(ahora)+':';
+ const clave=prefijo+id;
+ if(await db.get('SELECT 1 FROM config WHERE key=?',[clave]))return null;
+ const usados=await db.get('SELECT COUNT(*)::int AS total FROM config WHERE key LIKE ?',[prefijo+'%']);
+ if(usados.total>=maximo)return 'Se alcanzó el límite diario de registro automático.';
+ await db.run('INSERT INTO config(key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING',[clave,ahora.toISOString()]);
+ return null;
+}
+
+export function registroSeguroTrabajador(plan,{primera,segunda,maestro,reglasEntrega,recibida,imputacion,posibleDuplicado=false}){
+ if(plan.accion!=='registrar'||plan.eventos||plan.comun||plan.imputacion||imputacion?.modo==='comun'||
+    posibleDuplicado||!maestro||plan.altaProveedor||plan.sinNif||plan.albaranes?.referenciaConDiferencia)return false;
+ const d=plan.datos;
+ if(!primera||!segunda||[d,primera,segunda].some(x=>x.total==null||x.total===''||!Number.isFinite(Number(x.total))))return false;
+ const nif=d.nif_receptor;
+ if(!nif||normNif(primera.nif_receptor)!==nif||normNif(segunda.nif_receptor)!==nif||
+    !nifValido(d.nif_proveedor)||normNif(primera.evidencia_emisor?.nif_literal||primera.nif_proveedor)!==d.nif_proveedor||
+    normNif(segunda.evidencia_emisor?.nif_literal||segunda.nif_proveedor)!==d.nif_proveedor)return false;
+ const limite=new Date(recibida);
+ limite.setUTCMonth(limite.getUTCMonth()-6);
+ if(![primera.fecha,segunda.fecha].every(f=>/^\d{4}-\d{2}-\d{2}$/.test(f||'')&&Date.parse(f)>=+limite&&f===d.fecha))return false;
+ const destinos=[primera,segunda].map(lectura=>proponerLocalCompra({nif_receptor:nif,direccion_entrega:lectura.direccion_entrega},reglasEntrega));
+ return destinos.every(p=>p?.local===plan.local)&&cuadraFiscalAutomatico(d);
+}
 
 export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura='FALSE',identidades}={}){
  const r=f.resultado||{}, primeraOriginal=origenDato(r), segundaOriginal=segundaLectura(r);
@@ -100,16 +143,16 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
     UNION ALL SELECT 1 FROM facturas_proveedor_fichas WHERE ${cifSql("datos->>'nif'")}=? LIMIT 1`,[nif,nif]):null,
   db.get("SELECT to_regclass('compras_reglas_aprendidas') AS tabla").then(r=>r?.tabla
    ?db.all('SELECT id,datos FROM compras_reglas_aprendidas WHERE nif=? AND retirado IS NULL ORDER BY id',[nif]):[]),
-  db.all(`SELECT f.id,f.numero_factura,f.tipo,f.local,f.empresa,f.total,${reservadaFactura} AS reservada,
+  db.all(`SELECT f.id,f.numero_factura,f.tipo,f.local,f.empresa,f.total,f.dup_estado,${reservadaFactura} AS reservada,
     COALESCE(NULLIF(r.resultado->'datos'->>'nif_receptor',''),l.cif) AS receptor,r.resultado->'datos'->>'codigo_cliente' AS codigo
     FROM facturas f LEFT JOIN facturas_locales l ON l.local=f.local
     LEFT JOIN LATERAL(SELECT resultado FROM facturas_recepciones WHERE resultado->>'facturaId'=f.id::text ORDER BY id DESC LIMIT 1) r ON TRUE
     WHERE (${cifSql('f.nif')}=? AND ?<>'' OR ${cifSql('f.nif')}='' AND LOWER(TRIM(f.proveedor))=LOWER(TRIM(?)))
-    AND COALESCE(f.dup_estado,'') NOT IN ('duplicado','duda')
+    AND COALESCE(f.dup_estado,'') NOT IN ('duplicado','duplicada','informativa')
     ORDER BY f.id DESC`,[nif,nif,identidad.proveedor||''])
  ]);
  const memoria=reglas.map(({id,datos})=>({...datos,id}));
- const fiables=historial.filter(h=>!h.reservada&&!protegida(h.id));
+ const fiables=historial.filter(h=>!h.reservada&&!protegida(h.id)&&h.dup_estado!=='duda');
  const altaProveedor=Boolean((!maestro&&!identidad.maestro&&nif&&identidad.alta)||sinNifAcreditado);
  const plan=decidirAutoRegistro({...f,datos,segunda:cabecera?{...cabecera,fecha:segunda.fecha,proveedor:segunda.proveedor}:segunda,avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
   creado:diaMadrid(f.creado)},{
@@ -141,6 +184,10 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   plan.motivo+=' · reparto '+(resuelto.criterio==='ventas'?'por ventas de '+resuelto.mes:'a partes iguales');
  }
  if(plan.eventos)return plan;
+ const numeroComparable=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+ const posibleDuplicado=historial.some(h=>numeroComparable(h.numero_factura)===numeroComparable(plan.datos.numero_factura));
+ plan.trabajadorSeguro=registroSeguroTrabajador(plan,{primera,segunda,maestro:!!maestro&&identidad.maestro,
+  reglasEntrega,recibida:diaMadrid(f.creado),imputacion,posibleDuplicado});
  const referencias=referenciasAlbaranValidas(plan.datos.referencias_albaranes);
  if(plan.datos.tipo==='factura'&&(referencias.length||fechasAlbaranesImpresas(plan.datos).length)) {
   const cuenta=await db.get('SELECT empresa FROM facturas_locales WHERE local=?',[plan.local]);
@@ -149,6 +196,7 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   const uniones=planAlbaranesAuto({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)),new Set(),{admitirFaltantes:true});
   if(uniones?.accion==='revisar'){
    const exactas=cotejarNumeros({...plan.datos,nif,local:plan.local,empresa:cuenta.empresa},albaranes.filter(a=>!protegida(a.id)));
+   plan.trabajadorSeguro=false;
    plan.albaranes={ids:exactas.coincidencias.map(a=>a.id),referenciaConDiferencia:true};
    plan.motivo+=' · revisa la diferencia entre factura y entregas';
   } else if(uniones){
@@ -252,6 +300,20 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
   if(!resultado)return res.status(409).json({error:'Los documentos cambiaron. Abre otra vez la vista previa.'});
   res.json({ok:true,resumen:resultado});
  }));
+ app.put(ruta+'/ajustes',auth,wrap(async(req,res)=>{
+  if(req.user?.rol!=='direccion')return res.status(403).json({error:'Solo Dirección puede cambiar el registro automático.'});
+  const {activo,maximo}=req.body||{};
+  if(typeof activo!=='boolean'||!Number.isInteger(maximo)||maximo<1||maximo>500)
+   return res.status(400).json({error:'Indica un límite de 1 a 500 documentos al día.'});
+  await transaccion(async tx=>{
+   const antes=await ajustesRegistroTrabajador(tx);
+   await tx.run('INSERT INTO config(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+    [claveAjustesTrabajador,JSON.stringify({activo,maximo})]);
+   await tx.run('INSERT INTO config(key,value) VALUES (?,?)',['compras_registro_ajustes:'+randomUUID(),
+    JSON.stringify({autor:actor(req),antes,despues:{activo,maximo}})]);
+  });
+  res.json({ok:true});
+ }));
  app.get(ruta+'/metricas',auth,wrap(async(req,res)=>{
   const locales=scope(req), filtro=locales.length?'AND local=ANY(?::text[])':'', params=locales.length?[locales]:[];
   const [semanas,causas,recientes]=await Promise.all([
@@ -266,7 +328,7 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
      FROM facturas_recepciones WHERE estado IN('registrado','duplicado','descartado','provisional') AND resultado->'autoRegistro' IS NOT NULL
      AND id NOT IN(3147,3025) ${filtro} ORDER BY actualizado DESC LIMIT 20`,params)
   ]);
-  res.json({ok:true,semanas,causas,recientes});
+  res.json({ok:true,semanas,causas,recientes,ajustes:req.user?.rol==='direccion'?await ajustesRegistroTrabajador(db):null});
  }));
  app.post(ruta+'/:id/deshacer',auth,wrap(async(req,res)=>{
   const id=req.params.id, locales=scope(req);

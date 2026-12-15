@@ -5,7 +5,7 @@ import {contextoIdentidadAuto,identificarAuto,nifTitularAuto} from '../../src/mo
 import {tipoPorTitulo} from '../../src/modules/facturas/tipo-documento.js';
 import {decidirAutoRegistro, fechaParaAutoRegistro, localParaAutoRegistro, planAlbaranesAuto, patronNumero, firmaPrevista} from '../../src/modules/facturas/autoregistro.js';
 
-import {planRecepcionAuto} from '../../src/modules/facturas/autoregistro-rutas.js';
+import {planRecepcionAuto,registroSeguroTrabajador,reservarRegistroTrabajador} from '../../src/modules/facturas/autoregistro-rutas.js';
 import {leerReglasLocal,proponerLocalCompra} from '../../src/modules/facturas/reglas-local-compra.js';
 
 const blanes='La Tapeta - Blanes';
@@ -253,4 +253,33 @@ test('La coincidencia exacta se revisa antes de avisar que el documento es antig
  const duplicados=[{id:9500,numero_factura:datos.numero_factura,total:datos.total,
    local:blanes,receptor:datos.nif_receptor,tipo:'factura'}];
  assert.equal(decidirAutoRegistro({id:5211,datos,segunda:datos,creado:hoy},{...contexto,duplicados}).accion,'duplicado');
+});
+
+test('El trabajador exige NIF impresos, dos direcciones exactas y comprobaciones en verde',()=>{
+ const original={...doc,direccion_entrega:'Carrer Muralla 21'};
+ const plan=decidir(original);
+ const contexto={primera:original,segunda:original,maestro:true,recibida:hoy};
+ assert.equal(registroSeguroTrabajador(plan,contexto),true);
+ assert.equal(registroSeguroTrabajador(plan,{...contexto,segunda:{...original,direccion_entrega:null}}),false);
+ assert.equal(registroSeguroTrabajador(plan,{...contexto,primera:{...original,nif_receptor:'B70190135'}}),false);
+ assert.equal(registroSeguroTrabajador(plan,{...contexto,maestro:false}),false);
+ assert.equal(registroSeguroTrabajador(plan,{...contexto,posibleDuplicado:true}),false);
+ assert.equal(registroSeguroTrabajador({...plan,eventos:true},contexto),false);
+ assert.equal(registroSeguroTrabajador({...plan,imputacion:{criterio:'ventas'}},contexto),false);
+});
+
+test('El cupo diario se puede apagar y un reintento no ocupa una segunda plaza',async()=>{
+ const config=new Map();
+ const db={get:async(sql,[key])=>sql.includes('COUNT')
+   ?{total:[...config.keys()].filter(k=>k.startsWith(key.slice(0,-1))).length}
+   :config.has(key)?{value:config.get(key)}:null,run:async(_,args)=>config.set(...args)};
+ const fecha=new Date('2026-12-15T19:00:00Z');
+ config.set('compras_registro_trabajador',JSON.stringify({activo:true,maximo:1}));
+ assert.equal(await reservarRegistroTrabajador(db,100,fecha),null);
+ assert.equal(await reservarRegistroTrabajador(db,100,fecha),null);
+ assert.match(await reservarRegistroTrabajador(db,101,fecha),/límite diario/);
+ assert.equal(await reservarRegistroTrabajador(db,101,new Date('2026-12-16T19:00:00Z')),null);
+ config.set('compras_registro_trabajador',JSON.stringify({activo:false,maximo:30}));
+ assert.match(await reservarRegistroTrabajador(db,100,fecha),/desactivado/);
+ assert.match(await reservarRegistroTrabajador(db,3147,fecha),/No se puede/);
 });
