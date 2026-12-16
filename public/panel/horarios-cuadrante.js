@@ -219,13 +219,14 @@
     const d = HOR.dias || [];
     const nT = (HOR.asignaciones || []).length;
     const est = !HOR.semana || !nT ? "" : HOR.semana.estado === "borrador"
-      ? `<span class="hc-estado" title="Versión ${HOR.semana.version}">Borrador</span>`
+      ? ""
       : `<span class="hc-estado ok" title="Versión ${HOR.semana.version}">${HOR.semana.estado === "cerrado" ? "Cerrado" : "Publicado"}</span>`;
     const minSemana = (HOR.asignaciones || []).filter(esTurno).reduce((s, a) => s + (+a.fin_min - +a.inicio_min), 0);
     const etiqueta = d.length ? rangoFechas(d[0], d[6]) : "";
 
     const cab = `<div class="hc-cab">
       <h1 class="hc-tit">Horarios<span class="hc-tit-l"> · ${esc(localCorto())}</span></h1>
+      <button type="button" class="hc-b hc-ajustes" data-act="hor-config">Ajustes</button>
       <div class="hc-sem">
         <button type="button" class="hc-b hc-cuad" data-act="hor-prev" aria-label="Semana anterior">‹</button>
         <button type="button" class="hc-semtxt" data-act="hor-hoy" title="Ir a esta semana">${esc(etiqueta)}</button>
@@ -236,7 +237,6 @@
         ? `<div class="hc-coste"><span>Coste de la semana</span><b class="tnum">${esc(decH(minSemana))} h · ${esc(eur(minSemana / 60 * P.fac.coste_hora))}</b></div>`
         : `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`}
       <div class="hc-acc">
-      <button type="button" class="hc-b" data-act="hor-config">Ajustes</button>
       ${ed ? `<button type="button" class="hc-b hc-rellenar" data-hc="rellenar" ${P.ocupado ? "disabled" : ""}>${P.prop ? "Otra propuesta" : "Rellenar huecos"}</button>` : ""}
       ${menuMas(ed)}
       ${ed ? `<button type="button" class="hc-b hc-pub" data-act="hor-publicar" ${nT ? "" : "disabled"}>Publicar</button>`
@@ -505,13 +505,12 @@
     }).join("");
     return `<div class="hc-bf">
         <span class="hc-et">TIPO DE TURNO</span>${tipos}
-        <span class="hc-esp"></span>
-        ${P.pila.length ? `<button type="button" class="hc-b hc-deshacer" data-hc="deshacer"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3L2 6l3 3M2 6h7a4 4 0 0 1 0 8H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Deshacer</button>` : ""}
-        <button type="button" class="hc-b hc-goma ${P.sel === "__goma" ? "on" : ""}" data-hc="goma" aria-pressed="${P.sel === "__goma"}">Borrar</button>
         ${P.tipo !== "turno" ? linea() : ""}</div>
       <div class="hc-bf">
         <span class="hc-et">EQUIPO</span>
-        <div class="hc-gente">${gente || '<span class="mut">No hay nadie en la plantilla de este local.</span>'}</div></div>`;
+        <div class="hc-gente">${gente || '<span class="mut">No hay nadie en la plantilla de este local.</span>'}</div>
+        ${P.pila.length ? `<button type="button" class="hc-b hc-deshacer" data-hc="deshacer"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3L2 6l3 3M2 6h7a4 4 0 0 1 0 8H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Deshacer</button>` : ""}
+        <button type="button" class="hc-b hc-goma ${P.sel === "__goma" ? "on" : ""}" data-hc="goma" aria-pressed="${P.sel === "__goma"}">Borrar</button></div>`;
   }
 
   // La línea del tiempo de partidos y refuerzos: se arrastran los puntos o se toca la línea.

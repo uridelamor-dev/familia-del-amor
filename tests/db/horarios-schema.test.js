@@ -33,6 +33,18 @@ describe("esquema de horarios (Postgres real)", { skip: HAY_BD ? false : motivoS
     }
   });
 
+  test("renombrar un puesto o un turno sembrado no lo hace reaparecer al volver a sembrar", async () => {
+    const L = "Local de prueba renombrar";
+    await sembrarLocal(db, L, AHORA);
+    await db.run(`UPDATE hor_areas SET nombre = 'DELANTE' WHERE local = ? AND nombre = 'SALA'`, [L]);
+    await db.run(`UPDATE hor_tramos SET nombre = 'MEDIODÍA' WHERE local = ? AND nombre = 'MAÑANA'`, [L]);
+    await sembrarLocal(db, L, AHORA);
+    const areas = await db.all(`SELECT nombre FROM hor_areas WHERE local = ? ORDER BY orden`, [L]);
+    assert.deepEqual(areas.map((a) => a.nombre), ["DELANTE", "BARRA", "COCINA"]);
+    const tramos = await db.all(`SELECT nombre FROM hor_tramos WHERE local = ? ORDER BY orden`, [L]);
+    assert.deepEqual(tramos.map((t) => t.nombre), ["MEDIODÍA", "TARDE", "FIESTA"]);
+  });
+
   test("sembrar un local deja SALA/COCINA y los tres tramos, y no duplica al repetir", async () => {
     await sembrarLocal(db, LOCAL, AHORA);
     await sembrarLocal(db, LOCAL, AHORA);

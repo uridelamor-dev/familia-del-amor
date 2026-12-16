@@ -53,7 +53,7 @@
 .hc-tabla{background:var(--hc-cel);border:1px solid var(--border);border-radius:16px;overflow:hidden}
 .hc-fila{display:grid;grid-template-columns:112px repeat(7,minmax(0,1fr));border-bottom:1px solid var(--border)}
 .hc-fila:last-child{border-bottom:0}
-.hc-cabdias{background:var(--surface2);align-items:center}
+.hc-cabdias{background:var(--hc-cab,#FAF8F3);align-items:center}
 .hc-dia{padding:9px 0;text-align:center;font-size:13px;font-weight:700;color:var(--ink3);letter-spacing:.04em}
 .hc-dia.hoy{color:var(--brand)}
 .hc-sec{padding:5px 14px;font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--ink3);background:var(--surface2);border-bottom:1px solid var(--border)}
@@ -66,7 +66,7 @@
 .hc-pp.ok{color:var(--success)}
 .hc-puesto.nopuede .hc-pn{color:var(--ink3);text-decoration:line-through}
 
-.hc-celda{position:relative;min-height:56px;margin:3px;padding:5px;border-radius:12px;border:2px solid transparent;background:var(--hc-cel);display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:4px;transition:opacity .12s}
+.hc-celda{position:relative;min-height:56px;margin:3px;padding:5px;border-radius:12px;border:2px solid transparent;background:var(--hc-cel);display:flex;flex-wrap:wrap;align-content:center;align-items:center;justify-content:center;gap:4px;transition:opacity .12s}
 .hc-celda.hueco{border:2px dashed var(--hc-falta-b)}
 .hc-celda.hueco-r{border:2px dashed var(--hc-ref-b)}
 .hc-celda.suyo{border:2px solid var(--hc-sel-b);background:var(--hc-sel-bg)}
@@ -83,8 +83,7 @@
   background:var(--pf,#EDE7DC);color:var(--pt,#4F4434);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .hc-ficha.parcial{border:1.5px dashed var(--pt,#4F4434)}
 .hc-ficha.vacante{background:var(--surface2);color:var(--ink3);border:1.5px dashed var(--border2)}
-.hc-sub{display:block;font-weight:500;font-size:11px}
-.hc-ficha.parcial,.hc-ficha.prop{border-radius:10px;text-align:center}
+.hc-sub{font-weight:500;font-size:11px;margin-left:4px}
 .hc-con-sel .hc-ficha:not(.prop){pointer-events:none}
 .hc-propc{position:relative;z-index:1;display:inline-flex;align-items:center;gap:2px;max-width:100%}
 .hc-ficha.prop{min-height:34px;padding:3px 6px;background:var(--hc-cel);border:2px dashed var(--pt,#4F4434)}
@@ -108,7 +107,7 @@
 .hc-tipo b{font-size:14px}
 .hc-tipo span{font-size:12px;font-weight:500}
 .hc-tipo.on{border-color:var(--brand);background:var(--brand);color:var(--brand-ink)}
-.hc-gente{display:flex;gap:6px;flex-wrap:wrap;flex:1 1 0;min-width:0}
+.hc-gente{display:contents}
 .hc-per{min-height:44px;padding:0 11px 0 13px;border-radius:999px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:7px;
   background:var(--pf);color:var(--pt);border:3px solid transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .hc-per.on{border-color:var(--ink);box-shadow:0 4px 10px color-mix(in srgb,var(--ink) 18%,transparent)}
@@ -139,12 +138,12 @@
   :root:not([data-theme="light"]) .hc-h:not(.pasa){background:rgba(0,0,0,.3);color:var(--ink2)}}
 
 /* Tablet en vertical: el puesto un poco más estrecho para que quepan los siete días. */
-@media (max-width:1320px){
-  .hc-coste,.hc-tit-l{display:none}
+@media (max-width:1180px){
+  .hc-coste{display:none}
   .hc-cab{gap:8px}
   .hc-b{padding:0 12px}
-  .hc-et{display:none}
 }
+@media (max-width:1000px){ .hc-tit-l,.hc-et{display:none} }
 @media (max-width:1100px){
   .hc-fila{grid-template-columns:92px repeat(7,minmax(0,1fr))}
   .hc-tit{font-size:21px}
@@ -181,8 +180,8 @@
 .hc-fac-form input{width:80px;min-height:40px;border-radius:10px;border:1px solid var(--border2);background:var(--surface);color:var(--ink);padding:0 8px;font:inherit}
 .hc-fac-nota{flex-basis:100%;font-size:12px;font-weight:500;color:var(--ink3)}
 
-:root[data-theme="dark"] .hc{--hc-falta:#F0A36F;--hc-falta-b:#9A5A33;--hc-ref-b:#4F7A62;--hc-sel-bg:#22352B;--hc-sel-b:#7FB394;--hc-cel:var(--surface)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .hc{--hc-falta:#F0A36F;--hc-falta-b:#9A5A33;--hc-ref-b:#4F7A62;--hc-sel-bg:#22352B;--hc-sel-b:#7FB394;--hc-cel:var(--surface)}}
+:root[data-theme="dark"] .hc{--hc-cab:var(--surface2);--hc-falta:#F0A36F;--hc-falta-b:#9A5A33;--hc-ref-b:#4F7A62;--hc-sel-bg:#22352B;--hc-sel-b:#7FB394;--hc-cel:var(--surface)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .hc{--hc-cab:var(--surface2);--hc-falta:#F0A36F;--hc-falta-b:#9A5A33;--hc-ref-b:#4F7A62;--hc-sel-bg:#22352B;--hc-sel-b:#7FB394;--hc-cel:var(--surface)}}
 
 /* Ajustes de horarios (horarios-ajustes.js) */
 .haj{gap:16px}
@@ -262,3 +261,14 @@
 }
 /* Menú plegado a iconos en Horarios: lo que no tiene icono no cabe y se esconde. */
 .app.collapsed a.navi[href="#contabilidad-hoy"],.app.collapsed .panel-revision{display:none}
+
+.hc-bf .hc-deshacer{margin-left:auto}
+.hc-bf .hc-deshacer + .hc-goma{margin-left:0}
+.hc-bf > .hc-goma:not(.hc-deshacer + .hc-goma){margin-left:auto}
+.hc-ajustes{color:var(--brand)}
+/* Tablet en vertical: casillas estrechas. La hora del partido o refuerzo baja a otra línea
+   en vez de cortarse («Edimar 1…»). */
+@media (max-width:1000px){
+  .hc-ficha.parcial,.hc-ficha.prop{white-space:normal;border-radius:10px;text-align:center}
+  .hc-ficha.parcial .hc-sub,.hc-ficha.prop .hc-sub{display:block;margin-left:0}
+}

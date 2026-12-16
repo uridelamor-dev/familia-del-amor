@@ -380,20 +380,27 @@ export async function migrarDescansos(x, ahora) {
 }
 
 export async function sembrarLocal(x, local, ahora) {
-  for (const a of AREAS_POR_DEFECTO) {
-    await x.run(
-      `INSERT INTO hor_areas (local, nombre, orden, creado_en) VALUES (?, ?, ?, ?)
-       ON CONFLICT (local, nombre) DO NOTHING`,
-      [local, a.nombre, a.orden, ahora]
-    );
-  }
-  for (const t of TRAMOS_POR_DEFECTO) {
-    await x.run(
-      `INSERT INTO hor_tramos (local, nombre, orden, inicio_min, fin_min, tipo, creado_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (local, nombre) DO NOTHING`,
-      [local, t.nombre, t.orden, t.inicio_min, t.fin_min, t.tipo || "turno", ahora]
-    );
-  }
+  // Solo se siembra un local que todavía no tiene NINGÚN puesto (o turno), activo o no.
+  // Antes se insertaba cada uno por defecto si no existía ESE nombre, así que renombrar
+  // «SALA» a «DELANTE» hacía que la siguiente lectura volviera a crear una «SALA» activa: un
+  // puesto fantasma que salía como fila nueva en el cuadrante. Un solo INSERT con todos los
+  // valores y un NOT EXISTS, para que la comprobación y la siembra vayan juntas.
+  await x.run(
+    `INSERT INTO hor_areas (local, nombre, orden, creado_en)
+     SELECT ?::text, v.nombre, v.orden, ?::text
+       FROM (VALUES ${AREAS_POR_DEFECTO.map(() => "(?::text, ?::int)").join(", ")}) AS v(nombre, orden)
+      WHERE NOT EXISTS (SELECT 1 FROM hor_areas WHERE local = ?)
+     ON CONFLICT (local, nombre) DO NOTHING`,
+    [local, ahora, ...AREAS_POR_DEFECTO.flatMap((a) => [a.nombre, a.orden]), local]
+  );
+  await x.run(
+    `INSERT INTO hor_tramos (local, nombre, orden, inicio_min, fin_min, tipo, creado_en)
+     SELECT ?::text, v.nombre, v.orden, v.ini, v.fin, v.tipo, ?::text
+       FROM (VALUES ${TRAMOS_POR_DEFECTO.map(() => "(?::text, ?::int, ?::int, ?::int, ?::text)").join(", ")}) AS v(nombre, orden, ini, fin, tipo)
+      WHERE NOT EXISTS (SELECT 1 FROM hor_tramos WHERE local = ?)
+     ON CONFLICT (local, nombre) DO NOTHING`,
+    [local, ahora, ...TRAMOS_POR_DEFECTO.flatMap((t) => [t.nombre, t.orden, t.inicio_min, t.fin_min, t.tipo || "turno"]), local]
+  );
   await x.run(
     `INSERT INTO hor_config (local, actualizado_en) VALUES (?, ?) ON CONFLICT (local) DO NOTHING`,
     [local, ahora]
