@@ -21683,7 +21683,14 @@ function loadNominas() {
     const filaLocal=(l,nivel=false)=>`<tr${nivel?' class="nominas-subcentro" hidden':''}><th scope="row">${esc(l.nombre||l.local)}
       ${l.subcentros?.length?` <button type="button" class="linkbtn" data-desglosar aria-expanded="false">${l.subcentros.some(s=>s.nombre==="La Cooperativa")?"incl. La Cooperativa":"Desglose"}</button>`:""}</th>
       <td>${l.trabajadores}</td>${[l.coste,l.liquido,l.pagado,l.diferencia].map(n=>`<td>${esc(euros(n))}</td>`).join("")}</tr>`;
-    resultado.innerHTML=`
+    // Carga de muchos meses a la vez (el año entero): aceptar de una vez los PDF que solo esperan
+    // a que Dirección confirme el mes. Los que tienen un problema de documento no entran.
+    const aceptables=direccion?pendientes.filter(p=>p.admitePeriodo&&p.id!=null):[];
+    const mesesAcept=[...new Set(aceptables.flatMap(p=>p.periodos))].sort();
+    const bloqueTodos=aceptables.length>1?`<section class="card nominas-bloque nominas-todos"><div class="ch"><h2>${aceptables.length} PDF esperan que confirmes su mes</h2><div class="acts">
+        <button class="btn sm primary" type="button" data-aceptar-todos>Aceptar todos</button></div></div>
+      <p class="mut">${mesesAcept.length?`De ${esc(fechaMesLargo(mesesAcept[0]).toLowerCase())} a ${esc(fechaMesLargo(mesesAcept.at(-1)).toLowerCase())}. `:""}Son meses antiguos o el primer PDF de un mes. Al aceptarlos cuentan en los totales y en la ficha de cada trabajador, y se crean las fichas de quien aún no esté en Equipo.</p></section>`:"";
+    resultado.innerHTML=`${bloqueTodos}
       <div class="nominas-estados">${todas.filter(e=>!otrasEmpresas.includes(e)||e===empresa).map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
       <div class="nominas-cifras">${[
         ["Coste empresa",euros(m.coste),""],
@@ -21720,6 +21727,17 @@ function loadNominas() {
       const mostrar=desglose.getAttribute("aria-expanded")==="false";
       desglose.setAttribute("aria-expanded",String(mostrar));
       for(let fila=desglose.closest("tr").nextElementSibling;fila?.classList.contains("nominas-subcentro");fila=fila.nextElementSibling)fila.hidden=!mostrar;
+      return;
+    }
+    if(e.target.closest("[data-aceptar-todos]")){
+      const ids=(datosMes.pendientes||[]).filter(p=>p.admitePeriodo&&p.id!=null).map(p=>String(p.id));
+      const meses=[...new Set((datosMes.pendientes||[]).filter(p=>p.admitePeriodo).flatMap(p=>p.periodos))].sort().map(p=>fechaMesLargo(p));
+      if(!await confirmModal(`¿Aceptar ${ids.length} PDF? Meses: ${meses.join(", ")}. Confirma que cada PDF es del mes que dice.`,{ok:"Aceptar todos"}))return;
+      try{
+        const r=await apiSend("POST","/api/rrhh/nominas/periodo/todos",{ids});
+        toast(`${r.aceptados} PDF aceptados${r.fallos?.length?` · ${r.fallos.length} no se pudieron aceptar`:""}`);
+        pintar((await apiRaw("/api/rrhh/nominas/meses")).data);
+      }catch(error){toast(error.message);}
       return;
     }
     const periodo=e.target.closest("[data-periodo-nomina]");

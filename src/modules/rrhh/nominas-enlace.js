@@ -82,17 +82,71 @@ export function emparejarNominas(trabajadores = [], personas = []) {
   return { trabajadores: salida, sinFicha };
 }
 
-// Una fila por NIF a partir de los recibos de todos los meses: el último recibo manda el nombre.
+// Una fila por NIF a partir de los recibos de todos los meses: el último recibo manda el nombre
+// y el local; se guarda también el primer mes y cuántos meses ha cobrado.
 export function personasDeRecibos(recibos = []) {
   const m = new Map();
   for (const r of recibos) {
     const nif = normalizarDni(r.nif);
     if (!nif) continue;
-    const prev = m.get(nif);
-    if (!prev || String(r.periodo) > String(prev.ultimo)) {
-      m.set(nif, { nif, nombre: r.nombre || prev?.nombre || "", ultimo: r.periodo, empresa: r.empresa, local: r.local || null,
-        meses: (prev?.meses || 0) + 1 });
-    } else prev.meses++;
+    const p = m.get(nif) || { nif, nombre: "", ultimo: "", primero: r.periodo, empresa: r.empresa, local: null, meses: 0, _vistos: new Set() };
+    if (!p._vistos.has(r.periodo)) { p._vistos.add(r.periodo); p.meses++; }
+    if (String(r.periodo) < String(p.primero)) p.primero = r.periodo;
+    if (String(r.periodo) >= String(p.ultimo)) {
+      p.ultimo = r.periodo; p.empresa = r.empresa || p.empresa;
+      if (r.nombre) p.nombre = r.nombre;
+      if (r.local) p.local = r.local;
+    }
+    m.set(nif, p);
   }
-  return [...m.values()];
+  return [...m.values()].map(({ _vistos, ...p }) => p);
+}
+
+const MINUS = new Set(["de", "del", "la", "las", "los", "y", "i", "d'"]);
+// «GARCIA LOPEZ, ANA» → «Ana Garcia Lopez». Sin coma se deja en el orden que venga.
+export function nombrePanelDeNomina(nombre) {
+  let n = String(nombre || "").replace(/\s+/g, " ").trim();
+  const coma = n.indexOf(",");
+  if (coma > 0) n = (n.slice(coma + 1) + " " + n.slice(0, coma)).trim();
+  return n.toLowerCase().split(" ").map((w, i) => (i > 0 && MINUS.has(w)) ? w
+    : w.replace(/(^|[-'’])(\p{L})/gu, (_, a, b) => a + b.toUpperCase())).join(" ");
+}
+
+const normLocal = (s) => String(s || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’']/g, "'");
+// El local que pone la nómina («Lloret», «Can Mateu») es el nombre corto del del panel
+// («La Tapeta - Lloret», «Can Mateu - Tordera»). Solo vale si casa con UNO.
+export function localPanelDeNomina(local, locales = []) {
+  const n = normLocal(local);
+  if (!n) return null;
+  const exacto = locales.filter((l) => normLocal(l) === n);
+  if (exacto.length === 1) return exacto[0];
+  const parte = locales.filter((l) => normLocal(l).split(" - ").some((t) => t.trim() === n));
+  return parte.length === 1 ? parte[0] : null;
+}
+
+const ultimoDia = (periodo) => { const [y, m] = String(periodo).split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+
+/**
+ * Qué fichas hay que crear a partir de las nóminas. Solo para quien NO tiene ficha: ni por DNI ni
+ * por un nombre que se le parezca (eso es una propuesta de enlace, no una persona nueva).
+ * Quien ya no cobra en el último mes que hay de su empresa se crea archivado, con la baja el último
+ * día de su último mes.
+ * @returns {{ crear: Array<{nif,nombre,local,fecha_alta,fecha_baja}>, omitidas: Array<{nif,nombre,motivo}> }}
+ */
+export function planAltasDesdeNominas({ fichas = [], personas = [], locales = [] }) {
+  const { sinFicha } = emparejarNominas(fichas, personas);
+  const ultimoEmpresa = new Map();
+  for (const p of personas) if (String(p.ultimo) > String(ultimoEmpresa.get(p.empresa) || "")) ultimoEmpresa.set(p.empresa, p.ultimo);
+  const crear = [], omitidas = [];
+  for (const p of sinFicha) {
+    const nombre = nombrePanelDeNomina(p.nombre);
+    const local = localPanelDeNomina(p.local, locales);
+    if (!dniValido(p.nif)) { omitidas.push({ nif: p.nif, nombre: p.nombre, motivo: "DNI no válido en la nómina" }); continue; }
+    if (tokensNombre(nombre).length < 2) { omitidas.push({ nif: p.nif, nombre: p.nombre, motivo: "La nómina no trae nombre y apellido" }); continue; }
+    if (!local) { omitidas.push({ nif: p.nif, nombre: p.nombre, motivo: p.local ? `No sé a qué local del panel corresponde «${p.local}»` : "La nómina no dice de qué local es" }); continue; }
+    const sigue = String(p.ultimo) >= String(ultimoEmpresa.get(p.empresa) || "");
+    crear.push({ nif: normalizarDni(p.nif), nombre, local, fecha_alta: String(p.primero) + "-01",
+      fecha_baja: sigue ? null : ultimoDia(p.ultimo), empresa: p.empresa, ultimo: p.ultimo });
+  }
+  return { crear, omitidas };
 }

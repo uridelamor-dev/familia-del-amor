@@ -77,3 +77,62 @@ describe("rutas del enlace con nóminas", () => {
     assert.match(f, /apiSend\("PUT", "\/api\/rrhh\/trabajador\/" \+ id, \{ dni: nif \}\)/);
   });
 });
+
+import { nombrePanelDeNomina, localPanelDeNomina, planAltasDesdeNominas } from "../../src/modules/rrhh/nominas-enlace.js";
+const LOCALES = ["La Tapeta - Blanes", "La Tapeta - Lloret", "La Tapeta - Girona", "Can Mateu - Tordera", "La Tapa Ibérica - Tordera", "Botiga d'en Mateu - Tordera", "Tribeca - Palafolls", "Oficina"];
+describe("fichas nuevas a partir de las nóminas", () => {
+  test("el nombre de la gestoría se pone en orden y con mayúsculas", () => {
+    assert.equal(nombrePanelDeNomina("GARCIA DE LA FUENTE, ANA MARIA"), "Ana Maria Garcia de la Fuente");
+    assert.equal(nombrePanelDeNomina("PEREZ SOLA, MARTA"), "Marta Perez Sola");
+  });
+  test("el local corto de la nómina se convierte en el del panel, y solo si casa con uno", () => {
+    assert.equal(localPanelDeNomina("Lloret", LOCALES), "La Tapeta - Lloret");
+    assert.equal(localPanelDeNomina("Can Mateu", LOCALES), "Can Mateu - Tordera");
+    assert.equal(localPanelDeNomina("La Tapa Ibérica", LOCALES), "La Tapa Ibérica - Tordera");
+    assert.equal(localPanelDeNomina("Oficina", LOCALES), "Oficina");
+    assert.equal(localPanelDeNomina("Tordera", LOCALES), null);
+    assert.equal(localPanelDeNomina("Local sin asignar", LOCALES), null);
+  });
+  test("se crea quien no tiene ficha; quien ya no cobra, archivado con baja a fin de su último mes", () => {
+    const personas = personasDeRecibos([
+      { nif: "11111111H", nombre: "PEREZ SOLA, MARTA", periodo: "2026-06", empresa: "E", local: "Lloret" },
+      { nif: "11111111H", nombre: "PEREZ SOLA, MARTA", periodo: "2026-07", empresa: "E", local: "Lloret" },
+      { nif: "22222222J", nombre: "RUIZ, JUAN", periodo: "2026-11", empresa: "E", local: "Blanes" },
+      { nif: "33333333P", nombre: "GOMEZ VIDAL, CARLOS", periodo: "2026-11", empresa: "E", local: "Blanes" },
+    ]);
+    const { crear } = planAltasDesdeNominas({ fichas: [{ id: 1, nombre: "Carlos", dni: "33333333P" }], personas, locales: LOCALES });
+    assert.deepEqual(crear.map((c) => [c.nombre, c.local, c.fecha_alta, c.fecha_baja]), [
+      ["Marta Perez Sola", "La Tapeta - Lloret", "2026-06-01", "2026-07-31"],
+      ["Juan Ruiz", "La Tapeta - Blanes", "2026-11-01", null],
+    ]);
+  });
+  test("quien tiene una ficha con su nombre no se crea dos veces: eso es una propuesta de enlace", () => {
+    const personas = personasDeRecibos([{ nif: "11111111H", nombre: "PEREZ SOLA, MARTA", periodo: "2026-11", empresa: "E", local: "Lloret" }]);
+    const r = planAltasDesdeNominas({ fichas: [{ id: 1, nombre: "Marta Pérez Sola" }], personas, locales: LOCALES });
+    assert.equal(r.crear.length, 0);
+  });
+  test("sin local reconocible, o sin nombre y apellido, no se crea y se dice por qué", () => {
+    const personas = personasDeRecibos([
+      { nif: "11111111H", nombre: "PEREZ SOLA, MARTA", periodo: "2026-11", empresa: "E", local: null },
+      { nif: "22222222J", nombre: "JUAN", periodo: "2026-11", empresa: "E", local: "Blanes" },
+    ]);
+    const r = planAltasDesdeNominas({ fichas: [], personas, locales: LOCALES });
+    assert.equal(r.crear.length, 0);
+    assert.equal(r.omitidas.length, 2);
+  });
+});
+
+describe("candados de las fichas creadas desde nóminas", () => {
+  const server = readFileSync(new URL("../../server.js", import.meta.url), "utf8");
+  const f = server.slice(server.indexOf("async function crearFichasDesdeNominasYa"), server.indexOf("// Lo que se le cuenta a quien acaba de dar el alta."));
+  test("solo con PDF ya aceptados por Dirección", () => assert.match(f, /personas\(\{ soloAceptados: true \}\)/));
+  test("sin acceso: contraseña aleatoria que nadie sabe y sin PIN", () => {
+    assert.match(f, /bcrypt\.hash\(crypto\.randomBytes\(24\)/);
+    assert.doesNotMatch(f, /pin_hash/);
+  });
+  test("se compara con TODAS las fichas, de cualquier rol y estado", () => assert.match(f, /SELECT id, nombre, dni FROM users", \[\]/));
+  test("aceptar en bloque es solo para Dirección de Nóminas", () => {
+    const panel = readFileSync(new URL("../../src/modules/rrhh/nominas-panel.js", import.meta.url), "utf8");
+    assert.match(panel, /'\/api\/rrhh\/nominas\/periodo\/todos',\.\.\.protegido\(true,/);
+  });
+});

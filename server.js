@@ -204,6 +204,7 @@ import { sanearSolicitud, transitar, solapesVivos, turnosDurante, paraTrabajador
 import { stockNecesario as invStockNecesario, cantidadAPedir as invCantidadAPedir, construirRevision as invConstruirRevision, lineasPropuestaPedido as invLineasPedido, sanitizarCantidad as invSanitizarCantidad, esEstadoPedidoValido, esMMDDValido } from "./src/modules/inventario/calculo.js";
 import { construyeTimeline, antiguedad as rrhhAntiguedad, documentosPorCaducar, resumenEquipoPorLocal, diasHastaCumple } from "./src/modules/rrhh/ficha.js";
 import { primerUsuarioLibre } from "./src/modules/rrhh/usuario.js";
+import { planAltasDesdeNominas } from "./src/modules/rrhh/nominas-enlace.js";
 import { tocaRefrescar, sirveGuardado, edadEnPalabras, claveRango, CLAVE_VIVO,
          CADA_MIN as AG_CACHE_MIN } from "./src/modules/agora/cache.js";
 import { puedePreguntarse, siguesATiempo, enlaceResena, clasificarRespuesta, veredictoFinal,
@@ -3035,7 +3036,16 @@ async function pollGmail({ dias = GM_DIAS } = {}) {
 
       if(pdfNominas.length){
         try {
-          await archivoNominas.agregar(pdfNominas,{actor:'email:'+senderEmail,canal:'email'});
+          // El archivo admite 10 PDF y 50 MB por vez: un correo con todas las nóminas del año se
+          // guarda por tandas, y lo que ya estaba se descarta solo (no se duplica).
+          let nuevosNom=0;
+          for(let i=0;i<pdfNominas.length;){
+            const tanda=[];let peso=0;
+            while(i<pdfNominas.length&&tanda.length<10&&(!tanda.length||peso+pdfNominas[i].pdf.length<=50*1024*1024)){peso+=pdfNominas[i].pdf.length;tanda.push(pdfNominas[i++]);}
+            const rNom=await archivoNominas.agregar(tanda,{actor:'email:'+senderEmail,canal:'email'});
+            nuevosNom+=rNom?.nuevos?.length||0;
+          }
+          if(nuevosNom)crearFichasDesdeNominas('email:'+senderEmail).catch(e=>console.error('[nominas] fichas:',e.message));
           procesados+=pdfNominas.length;
         } catch { fallosRecepcion++; }
       }
@@ -11835,6 +11845,7 @@ registrarAnalisisNominas(app, {
  auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
  // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
  trabajadores:async req=>(await dbAll("SELECT id,nombre,local,dni FROM users WHERE rol IN ('trabajador','encargado') ORDER BY nombre")).filter(w=>rrhhPuedeLocal(req,w.local)),
+ alCambiar:actor=>crearFichasDesdeNominas(actor),
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:0}}),
  usuarioActual:async id=>{
   const usuario=await dbGet("SELECT username,rol,modulos,activo,fecha_baja FROM users WHERE id = ?",[id]);
@@ -12035,6 +12046,61 @@ async function rrhhAltaTransaccion(req, datos, extras = {}) {
     await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally { client.release(); }
+}
+
+// Fichas a partir de las nóminas (Uriel, dic 2026): quien cobra nómina y no está en Equipo se
+// crea solo, con lo que trae el recibo —nombre, DNI, local— y SIN acceso al panel: la contraseña
+// es aleatoria y nadie la sabe; el usuario y el PIN se dan después, como siempre. Quien ya no
+// cobra en el último mes de su empresa nace archivado, con la baja a fin de su último mes.
+// Solo con PDF ya aceptados por Dirección, y nunca para quien tiene una ficha con su DNI o con
+// un nombre que se le parezca (eso se enlaza, no se duplica). Va en serie: una carga a la vez.
+let fichasNominasEnCurso = Promise.resolve();
+function crearFichasDesdeNominas(actor) {
+  const run = fichasNominasEnCurso.then(() => crearFichasDesdeNominasYa(actor));
+  fichasNominasEnCurso = run.catch(() => {});
+  return run;
+}
+async function crearFichasDesdeNominasYa(actor) {
+  if (!archivoNominas) return { creadas: [] };
+  const personas = await archivoNominas.personas({ soloAceptados: true });
+  if (!personas.length) return { creadas: [] };
+  const fichas = await dbAll("SELECT id, nombre, dni FROM users", []);
+  const { crear, omitidas } = planAltasDesdeNominas({ fichas, personas, locales: INV_LOCALES });
+  const creadas = [];
+  for (const c of crear) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const q = (sql, p = []) => client.query(toPositional(sql), p);
+      // Volver a mirar dentro de la transacción: otra carga pudo crearla mientras tanto.
+      if ((await q("SELECT 1 FROM users WHERE upper(replace(replace(coalesce(dni,''),' ',''),'-','')) = ?", [c.nif])).rowCount) { await client.query("ROLLBACK"); continue; }
+      const usados = (await q("SELECT username FROM users")).rows.map((r) => r.username);
+      const username = primerUsuarioLibre(c.nombre, usados);
+      if (!username) { await client.query("ROLLBACK"); continue; }
+      const ahora = isoConOffset(Date.now());
+      const hash = await bcrypt.hash(crypto.randomBytes(24).toString("base64"), 10);
+      const r = await q(`INSERT INTO users (username, password_hash, rol, nombre, local, dni, fecha_alta, fecha_baja, activo, pass_temporal, creado_en)
+                         VALUES (?,?,'trabajador',?,?,?,?,?,1,TRUE,?) RETURNING id`,
+        [username, hash, c.nombre, c.local, c.nif, c.fecha_alta, c.fecha_baja, ahora]);
+      const id = r.rows[0].id;
+      await q(`INSERT INTO rrhh_periodos (worker_id, local, fecha_alta, fecha_baja, creado_en, creado_por) VALUES (?,?,?,?,?,?)`,
+        [id, c.local, c.fecha_alta, c.fecha_baja, ahora, "nominas"]);
+      await q(`INSERT INTO rrhh_datos_alta (worker_id) VALUES (?) ON CONFLICT DO NOTHING`, [id]);
+      await client.query("COMMIT");
+      creadas.push({ id, nombre: c.nombre, local: c.local, archivada: !!c.fecha_baja });
+      await ficAuditar("usuario", id, "alta", actor || "nominas", {
+        local: c.local, workerId: id,
+        detalle: { username, rol: "trabajador", fecha_alta: c.fecha_alta, fecha_baja: c.fecha_baja, via: "nominas",
+                   nota: "Creada desde la nómina: fecha de alta = primer mes con nómina en el archivo; sin acceso al panel." },
+      }).catch(() => {});
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      console.error("[nominas] no se pudo crear la ficha:", e.message);
+    } finally { client.release(); }
+  }
+  if (creadas.length) { invalidarInternos(); console.log(`[nominas] ${creadas.length} ficha(s) creadas desde nóminas`); }
+  if (omitidas.length) console.log(`[nominas] ${omitidas.length} persona(s) de nóminas sin ficha que no se crean: ${omitidas.map((o) => o.motivo).join(" · ")}`);
+  return { creadas, omitidas };
 }
 
 // Lo que se le cuenta a quien acaba de dar el alta. Se dice lo que FALTA, porque es lo que

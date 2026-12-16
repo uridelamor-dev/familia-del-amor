@@ -321,8 +321,10 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
   }
   // Una fila por persona (NIF) con su nombre y su último mes: es lo que se cruza con las fichas
   // de Equipo. No devuelve importes ni IBAN.
-  async function personas(){
-    const {resultados}=estado(await leerArchivo(pool));
+  // soloAceptados: sin los PDF que Dirección aún no ha revisado (tampoco el primero de un mes).
+  async function personas({soloAceptados=false}={}){
+    const archivos=await leerArchivo(pool);
+    const {resultados}=estado(soloAceptados?archivos.filter(a=>!a.revision):archivos);
     return personasDeRecibos(resultados.flatMap(g=>g.recibos.map(r=>({nif:r.nif,nombre:r.nombre,periodo:g.periodo||r.periodo,empresa:g.empresa||r.empresa,local:r.local}))));
   }
   async function original(id,actor) {

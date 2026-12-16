@@ -105,7 +105,10 @@ export function resumenNominasVisible(analisis, permiso) {
   };
 }
 
-export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null }) {
+export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null }) {
+  // Tras guardar o aceptar nóminas: crear las fichas de quien aún no está en Equipo. Nunca
+  // bloquea ni hace fallar la respuesta.
+  const avisar = (actor) => { if (alCambiar) Promise.resolve().then(() => alCambiar(actor)).catch(() => {}); };
   const ruta = '/api/rrhh/nominas/analizar';
   const comprobar = async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -168,7 +171,21 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   }));
   app.post('/api/rrhh/nominas/periodo',...protegido(true,async(req,res)=>{
     await archivo.aceptarPeriodo(req.body?.id,req.actorNominas);
+    avisar(req.actorNominas);
     res.json({ok:true});
+  }));
+  // Aceptar de una vez todos los PDF pendientes por ser de un mes antiguo o nuevo (para cargar el
+  // año entero). Los que tienen un problema de documento o caen en un mes cerrado se quedan.
+  app.post('/api/rrhh/nominas/periodo/todos',...protegido(true,async(req,res)=>{
+    const ids=Array.isArray(req.body?.ids)?req.body.ids.map(String).filter(x=>/^\d{1,15}$/.test(x)):[];
+    if(!ids.length)return res.status(400).json({ok:false,error:'No hay PDF seleccionados.'});
+    let aceptados=0;const fallos=[];
+    for(const id of ids){
+      try{await archivo.aceptarPeriodo(id,req.actorNominas);aceptados++;}
+      catch(e){fallos.push({id,error:e.status?e.message:'No se pudo aceptar.'});}
+    }
+    if(aceptados)avisar(req.actorNominas);
+    res.json({ok:true,aceptados,fallos});
   }));
   app.post('/api/rrhh/nominas/iban',...protegido(true,async(req,res)=>{
     await archivo.proponerIban(String(req.body?.nif||'').trim().toUpperCase(),req.body?.iban,req.actorNominas);
@@ -194,6 +211,7 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
       const datos = archivo&&req.query?.archivar==='1'
         ? await archivo.agregar(archivos,{actor:req.actorNominas,canal:'manual'})
         : await analizar(archivos, { mesActual:hoy().slice(0,7) });
+      if(datos.nuevos?.length)avisar(req.actorNominas);
       res.json({ ok:true, data:resumenNominasVisible(datos, req.permisoNominas), guardados:datos.nuevos?.length });
     } catch (e) {
       res.status(e.status||400).json({ ok:false, error:e.status?e.message:'No se pudo analizar el envío. Comprueba los PDF y el tamaño total.' });
