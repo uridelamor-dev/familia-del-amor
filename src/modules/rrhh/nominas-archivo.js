@@ -1,3 +1,4 @@
+import { personasDeRecibos } from './nominas-enlace.js';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import { cotejarNominas, leerNominas } from './nominas-lectura.js';
 import { leerTextoNominas, dividirRecibos } from './nominas-pdf.js';
@@ -318,6 +319,12 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       iban:{pendiente:iban?.propuesta?descifrar(iban.propuesta,'iban:'+persona).toString():null,
         revision:iban?.huella_propuesta||null,ultimos:iban?.vigente?descifrar(iban.vigente,'iban:'+persona).toString().slice(-4):null}};
   }
+  // Una fila por persona (NIF) con su nombre y su último mes: es lo que se cruza con las fichas
+  // de Equipo. No devuelve importes ni IBAN.
+  async function personas(){
+    const {resultados}=estado(await leerArchivo(pool));
+    return personasDeRecibos(resultados.flatMap(g=>g.recibos.map(r=>({nif:r.nif,nombre:r.nombre,periodo:g.periodo||r.periodo,empresa:g.empresa||r.empresa,local:r.local}))));
+  }
   async function original(id,actor) {
     const {rows:[r]}=await pool.query('SELECT huella,original FROM nominas_archivo WHERE id=$1',[id]);
     if(!r)throw error('Archivo no encontrado.',404);
@@ -443,5 +450,5 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,cerrar?'cierre de mes':'reapertura',fiscal+':'+periodo);
     });
   }
-  return {agregar,listar,ficha,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
+  return {agregar,listar,ficha,personas,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
 }

@@ -11833,6 +11833,8 @@ registrarDocumentosMasivos(app,{
 });
 registrarAnalisisNominas(app, {
  auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
+ // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
+ trabajadores:async req=>(await dbAll("SELECT id,nombre,local,dni FROM users WHERE rol IN ('trabajador','encargado') ORDER BY nombre")).filter(w=>rrhhPuedeLocal(req,w.local)),
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:0}}),
  usuarioActual:async id=>{
   const usuario=await dbGet("SELECT username,rol,modulos,activo,fecha_baja FROM users WHERE id = ?",[id]);

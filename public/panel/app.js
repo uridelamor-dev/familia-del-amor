@@ -4177,6 +4177,110 @@ function rreColor(id) {
   return `--pf:hsl(${h} 70% 91%);--pt:hsl(${h} 55% 27%)`;
 }
 function rreIniciales(t) { return String(t || "?").trim().split(/\s+/).map((x) => x[0]).slice(0, 2).join("").toUpperCase(); }
+// ── Nóminas en la ficha ─────────────────────────────────────────────────────
+// La ficha y las nóminas se enlazan por el DNI: el que tiene la ficha y el que trae el recibo de
+// la gestoría. Si a la ficha le falta y hay un recibo con su nombre completo, se PROPONE; el enlace
+// se hace al confirmar, guardando ese DNI en la ficha. Solo para el perfil de Dirección de Nóminas.
+async function rrNomCargar() {
+  try {
+    const p = await apiRaw("/api/rrhh/nominas/analizar");
+    if (p.perfil !== "direccion" || !p.archivo) { RRSEG.nom = null; return; }
+    const r = await apiRaw("/api/rrhh/nominas/enlaces");
+    RRSEG.nom = { porId: new Map((r.data.trabajadores || []).map((t) => [String(t.id), t])), sinFicha: r.data.sinFicha || [] };
+  } catch { RRSEG.nom = null; return; }
+  if (CURRENT !== "rrhh") return;
+  if (RRSEG.sel && !RRSEG.nomFicha) {   // la ficha abierta se pidió antes de saber que había nóminas
+    try { RRSEG.nomFicha = (await apiRaw("/api/rrhh/nominas/trabajador/" + RRSEG.sel.id)).data; } catch {}
+  }
+  rrRepintar();
+}
+function rrNomDe(id) { return RRSEG.nom?.porId.get(String(id)) || null; }
+function rreEuros(c) { return c == null ? "—" : new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR", useGrouping: "always" }).format(c / 100); }
+function rreMes(p) { try { return cap(new Intl.DateTimeFormat("es-ES", { month: "long", year: "numeric" }).format(new Date(p + "-15T12:00:00"))); } catch { return p; } }
+function rrNomBarra() {
+  const N = RRSEG.nom; if (!N) return "";
+  const ids = new Set((RRSEG.workers || []).map((w) => String(w.id)));
+  const mios = [...N.porId.values()].filter((t) => ids.has(String(t.id)));
+  const enl = mios.filter((t) => t.estado === "enlazada").length;
+  const prop = mios.filter((t) => ["sugerencia", "dudosa"].includes(t.estado)).length;
+  const sin = N.sinFicha.length;
+  return `<div class="rre-nombar"><span class="rre-nombar-t">Nóminas</span>
+    <span><b>${enl}</b> de ${ids.size} enlazadas</span>
+    ${prop ? `<span class="aviso"><b>${prop}</b> por confirmar</span>` : ""}
+    ${sin ? `<span class="aviso"><b>${sin}</b> con nómina y sin ficha</span>` : ""}
+    ${prop || sin ? '<button class="btn sm" data-rre-nom="revisar">Revisar</button>' : ""}</div>`;
+}
+function rrNomPropuesta(id, c, dniDistinto) {
+  return `<div class="rre-nomprop"><div><b>${esc(c.nombre || "—")}</b>
+      <small>DNI ${esc(c.nif)} · ${c.meses} ${c.meses === 1 ? "nómina" : "nóminas"}, la última de ${esc(rreMes(c.ultimo).toLowerCase())}${c.local ? " · " + esc(c.local) : ""}</small>
+      ${dniDistinto ? `<small class="rre-alerta">Su ficha tiene otro DNI. Si enlazas, se sustituye por este.</small>` : ""}</div>
+    <button class="btn sm primary" data-rre-nom="enlazar" data-id="${id}" data-nif="${esc(c.nif)}">Enlazar</button></div>`;
+}
+function renderRRNominas() {
+  const w = RRSEG.sel; if (!w || !RRSEG.nom) return "";
+  const d = RRSEG.nomFicha || rrNomDe(w.id);
+  if (!d) return '<div class="card mut">Cargando nóminas…</div>';
+  if (d.estado === "enlazada" && d.recibos) {
+    const rec = [...d.recibos].sort((a, b) => String(b.periodo).localeCompare(String(a.periodo)) || String(a.empresa).localeCompare(String(b.empresa)));
+    const total = rec.reduce((s, r) => s + (Number.isSafeInteger(r.liquido) ? r.liquido : 0), 0);
+    return `<div class="card"><div class="ch"><h3>Nóminas</h3><span class="rre-enl">Enlazada por DNI ${esc(d.nif)}</span></div>
+      <p class="mut" style="margin:-4px 0 12px;font-size:13px">En la gestoría figura como <b>${esc(d.nombreNomina || "—")}</b>${d.iban?.ultimos ? ` · cobra en la cuenta •••• ${esc(d.iban.ultimos)}` : ""}.</p>
+      <div class="rre-tabla"><table><thead><tr><th>Mes</th><th>Empresa</th><th>Local</th><th class="r">Líquido</th><th class="r">Coste empresa</th><th></th></tr></thead><tbody>
+      ${rec.map((r) => `<tr><td>${esc(rreMes(r.periodo))}</td><td class="mut">${esc(r.empresa || "")}</td><td class="mut">${esc(r.local || "—")}</td>
+        <td class="r"><b>${esc(rreEuros(r.liquido))}</b></td><td class="r mut">${esc(rreEuros(r.coste))}</td>
+        <td class="r"><button class="btn sm" data-rre-nom="recibo" data-archivo="${Number(r.archivoId)}" data-pagina="${Number(r.pagina)}">Recibo</button></td></tr>`).join("")}
+      </tbody><tfoot><tr><td colspan="3">${rec.length} ${rec.length === 1 ? "nómina" : "nóminas"}</td><td class="r"><b>${esc(rreEuros(total))}</b></td><td colspan="2"></td></tr></tfoot></table></div></div>`;
+  }
+  if (d.estado === "enlazada") return '<div class="card mut">Cargando nóminas…</div>';
+  if (d.estado === "sugerencia") return `<div class="card"><div class="ch"><h3>¿Es esta su nómina?</h3></div>
+      <p class="mut" style="margin:-4px 0 12px;font-size:13px">Su ficha no tiene el DNI que trae la nómina, pero el nombre coincide. Al enlazar se guarda ese DNI en su ficha.</p>
+      ${rrNomPropuesta(w.id, d.candidato, d.dniDistinto)}</div>`;
+  if (d.estado === "dudosa") return `<div class="card"><div class="ch"><h3>¿Cuál es su nómina?</h3></div>
+      <p class="mut" style="margin:-4px 0 12px;font-size:13px">Hay más de una nómina con un nombre parecido. Elige la suya por el DNI.</p>
+      ${d.candidatos.map((c) => rrNomPropuesta(w.id, c, d.dniDistinto)).join("")}</div>`;
+  const t = (RRSEG.ficha && RRSEG.ficha.trabajador) || w;
+  return `<div class="card"><div class="ch"><h3>Nóminas</h3></div>
+    <p class="mut" style="margin:0 0 12px;font-size:13px">${t.dni ? `No hay ninguna nómina con su DNI (${esc(t.dni)}). Si ya cobra, revisa que el DNI de la ficha esté bien escrito.`
+      : "Su ficha no tiene DNI y no hay ninguna nómina con su nombre completo. Pon su DNI en los datos y se enlaza sola."}</p>
+    <button class="btn sm" data-act="rr-editar-datos" data-id="${w.id}">Editar datos</button></div>`;
+}
+async function rrNomEnlazar(id, nif) {
+  const w = (RRSEG.workers || []).find((x) => String(x.id) === String(id));
+  if (!await confirmModal(`Se guardará el DNI ${nif} en la ficha de ${w?.nombre || "esta persona"} y sus nóminas quedarán enlazadas.`, { ok: "Enlazar" })) return;
+  try {
+    await apiSend("PUT", "/api/rrhh/trabajador/" + id, { dni: nif });
+    toast("Nómina enlazada ✅");
+    document.querySelectorAll(".modal-ov.rre-modal-ov").forEach((x) => x.remove());
+    await rrNomCargar();
+    if (RRSEG.sel && String(RRSEG.sel.id) === String(id)) { RRSEG.fichaTab = "nominas"; await rrSelWorker(id); }
+  } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
+}
+function rrNomRevisar() {
+  const N = RRSEG.nom; if (!N) return;
+  const ws = RRSEG.workers || [];
+  const props = ws.map((w) => [w, rrNomDe(w.id)]).filter(([, t]) => t && ["sugerencia", "dudosa"].includes(t.estado));
+  const html = `${props.length ? `<h4 class="rre-h4">Por confirmar</h4>${props.map(([w, t]) => `<div class="rre-nomfila"><div class="rre-nomquien"><span class="rre-av" style="${rreColor(w.id)}">${esc(rreIniciales(w.nombre))}</span><b>${esc(w.nombre)}</b><span class="mut">ficha</span></div>
+      ${(t.estado === "sugerencia" ? [t.candidato] : t.candidatos).map((c) => rrNomPropuesta(w.id, c, t.dniDistinto)).join("")}</div>`).join("")}` : ""}
+    ${N.sinFicha.length ? `<h4 class="rre-h4">Con nómina y sin ficha en Equipo</h4><p class="mut" style="font-size:13px;margin:0 0 8px">Cobran, pero no tienen ficha en el panel (o su ficha no tiene DNI ni el nombre completo). Dales de alta o completa su ficha.</p>
+      ${N.sinFicha.map((p) => `<div class="rre-nomprop"><div><b>${esc(p.nombre || "—")}</b><small>DNI ${esc(p.nif)} · última nómina de ${esc(rreMes(p.ultimo).toLowerCase())}${p.local ? " · " + esc(p.local) : ""}</small></div></div>`).join("")}` : ""}`;
+  const ov = modal("Enlazar con nóminas", `<div class="rre rre-modal">${html || '<p class="mut">Todo enlazado.</p>'}</div>`);
+  ov.classList?.add("rre-modal-ov");
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("[data-rre-nom]"); if (!b) return;
+  const a = b.dataset.rreNom;
+  if (a === "revisar") rrNomRevisar();
+  else if (a === "enlazar") rrNomEnlazar(b.dataset.id, b.dataset.nif);
+  else if (a === "recibo") {
+    const ov = modal("Recibo de nómina", '<div class="nominas-pdf" aria-live="polite">Cargando recibo…</div>');
+    const caja = ov.querySelector(".nominas-pdf");
+    try {
+      const r = await fetch(`/api/rrhh/nominas/recibo/${Number(b.dataset.archivo)}/${Number(b.dataset.pagina)}`, { headers: { Authorization: "Bearer " + token() }, cache: "no-store" });
+      if (!r.ok) throw new Error();
+      facVistaDocumento(caja, URL.createObjectURL(await r.blob()), "application/pdf");
+    } catch { caja.textContent = "No se pudo abrir el recibo."; }
+  }
+});
 function renderRRSegSidebar() {
   const byLocal = {};
   // Se agrupa por CENTRO, no por la barra en la que cada uno se dio de alta: quien está en la
@@ -4203,7 +4307,7 @@ function renderRRSegSidebar() {
       const PILL = { baja_futura: "warn", pendiente: "warn", baja: "bad", desactivado: "bad" };
       const tag = est.clave && est.clave !== "activo" ? `<span class="rre-est ${PILL[est.clave] || ""}">${esc(est.etiqueta)}</span>` : "";
       const nombre = w.nombre || w.username || "—";
-      return `<button class="rre-fila${on ? " on" : ""}" data-act="rr-worker" data-id="${w.id}" data-q="${esc(String(nombre + " " + subTxt).toLowerCase())}" style="${rreColor(w.id)}"><span class="rre-av">${esc(rreIniciales(nombre))}</span><span class="rre-txt"><b>${esc(nombre)}</b><small>${esc(subTxt || w.rol || "")}</small></span>${tag}${done ? '<span class="rre-ok" title="Check-in del mes hecho">✓</span>' : ""}</button>`;
+      return `<button class="rre-fila${on ? " on" : ""}" data-act="rr-worker" data-id="${w.id}" data-q="${esc(String(nombre + " " + subTxt).toLowerCase())}" style="${rreColor(w.id)}"><span class="rre-av">${esc(rreIniciales(nombre))}</span><span class="rre-txt"><b>${esc(nombre)}</b><small>${esc(subTxt || w.rol || "")}</small></span>${tag}${["sugerencia", "dudosa"].includes(rrNomDe(w.id)?.estado) ? '<span class="rre-nomp" title="Tiene una nómina por enlazar"></span>' : ""}${done ? '<span class="rre-ok" title="Check-in del mes hecho">✓</span>' : ""}</button>`;
     }).join("");
     return `<div class="rre-grupo">${varios ? `<div class="rre-gcab"><span>${esc(loc)}</span><span title="Check-ins del mes">${hechos}/${ws.length}</span></div>` : ""}${items}</div>`;
   }).join("");
@@ -4572,6 +4676,10 @@ function renderRRFicha() {
       ${lab ? cifra(lab.bolsa?.puedeVerLibro ? `data-act="rr-libro" data-id="${w.id}"` : 'data-rre-tab="laboral"', "Bolsa de horas", esc(ficSigno(lab.bolsa?.saldo || 0))) : ""}
       ${f ? cifra(`data-act="rr-pin" data-id="${w.id}" title="Establecer un nuevo PIN de fichaje"`, "PIN de fichaje",
           f.pin?.visible ? esc(f.pin.visible) : f.pin?.tiene ? "Activo" : "Sin PIN", !f.pin?.tiene) : ""}
+      ${(() => { const n = RRSEG.nomFicha; if (!RRSEG.nom || !n) return "";
+          if (n.estado === "enlazada" && n.recibos?.length) { const u = [...n.recibos].sort((a, b) => String(b.periodo).localeCompare(String(a.periodo)))[0];
+            return cifra('data-rre-tab="nominas"', "Nómina de " + esc(rreMes(u.periodo).split(" ")[0].toLowerCase()), esc(rreEuros(u.liquido))); }
+          return cifra('data-rre-tab="nominas"', "Nómina", ["sugerencia", "dudosa"].includes(n.estado) ? "Por enlazar" : "Sin enlazar", true); })()}
       ${f ? cifra('data-rre-tab="datos"', "Datos de la ficha", faltanHero ? `Faltan ${faltanHero}` : "Completos", faltanHero > 0) : ""}
     </div>` : "";
   const hero = `<div class="card rre-hero"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div style="display:flex;gap:14px;align-items:center;min-width:0">${foto}<div style="min-width:0"><h2 class="rre-nom">${esc(t.nombre || t.username || "—")} ${estadoHero}</h2><div class="rre-linea">${esc(lineaHero)}</div></div></div>${esDir ? `<details class="rr-mas"><summary class="btn sm" title="Más acciones">···</summary>
@@ -4587,6 +4695,7 @@ function renderRRFicha() {
     ['datos','Datos personales',datos+renderRRPin(),f?.alta?.faltanFicha?.length||0],
     ['laboral','Situación laboral',renderRRLaboral(),RRSEG.lab?.asuntos?.length||0],
     ['documentos','Documentos',renderRRDocs(),f?.alertasDoc?.length||0],
+    ...(RRSEG.nom?[['nominas','Nóminas',renderRRNominas(),['sugerencia','dudosa'].includes(rrNomDe(w.id)?.estado)?1:0]]:[]),
     ...(esDir?[['seguimiento','Seguimiento',renderRRNotas(),0]]:[])
   ];
   const activa=pestañas.some(([k])=>k===RRSEG.fichaTab)?RRSEG.fichaTab:'datos';
@@ -5136,7 +5245,7 @@ function renderRRSeg() {
   return `<div class="rre"><div class="rre-cab"><h1>Equipo${loc ? `<span class="rre-l"> · ${esc(String(loc).replace(/^La Tapeta - /, ""))}</span>` : ""}</h1>
       <span class="rre-n">${n} ${n === 1 ? "persona" : "personas"}</span><span class="grow"></span>
       ${mas}<button class="btn primary" data-act="rr-worker-add">+ Añadir</button></div>`
-    + `<div id="rrAtencion"></div>` + renderRRResumen()
+    + `<div id="rrAtencion"></div>` + renderRRResumen() + `<div id="rrNomBarra">${rrNomBarra()}</div>`
     + `<div class="rrgrid"><div id="rrLista">${renderRRSegSidebar()}</div><div id="rrFicha">${renderRRFicha()}</div></div></div>`;
 }
 // ── Vacantes ──
@@ -5200,6 +5309,7 @@ async function loadRRHH() {
       if (RRSEG.sel) { const still = RRSEG.workers.find((w) => String(w.id) === String(RRSEG.sel.id)); RRSEG.sel = still || null; }
       view.innerHTML = renderRRSeg();
       rrPintarAtencion(document.getElementById("rrAtencion"));
+      rrNomCargar();
     } else if (RRTAB === "pulso") {
       // Dos peticiones separadas a propósito: una sabe QUIÉN contestó, la otra QUÉ se
       // contestó. Nunca se cruzan, ni siquiera aquí.
@@ -5231,15 +5341,17 @@ async function rrSelWorker(id) {
   // En el móvil la ficha queda debajo de la lista: se baja a ella al tocar a alguien.
   if (window.innerWidth <= 820) document.getElementById("rrFicha")?.scrollIntoView({ block: "start" });
   // Una respuesta lenta de la ficha anterior nunca debe sobrescribir la persona actual.
-  const [notas, fi, lab] = await Promise.all([
+  RRSEG.nomFicha = null;
+  const [notas, fi, lab, nomF] = await Promise.all([
     ["direccion", "rrhh"].includes(USER.rol)
       ? apiOptional("/api/rrhh/trabajador/" + id + "/notas").catch(() => []) : Promise.resolve([]),
     apiRaw("/api/rrhh/trabajador/" + id + "/ficha").catch(() => null),
     apiRaw("/api/rrhh/trabajador/" + id + "/ficha-laboral").catch(() => null),
+    RRSEG.nom ? apiRaw("/api/rrhh/nominas/trabajador/" + id).then((r) => r.data).catch(() => null) : Promise.resolve(null),
   ]);
   if (carga !== RRSEG.seleccionCarga || String(RRSEG.sel?.id) !== String(id)
       || local !== localActualFE() || CURRENT !== "rrhh" || RRTAB !== "seguimiento") return;
-  RRSEG.notas = notas || []; RRSEG.ficha = fi; RRSEG.lab = lab; RRSEG.cargandoFicha = false;
+  RRSEG.notas = notas || []; RRSEG.ficha = fi; RRSEG.lab = lab; RRSEG.nomFicha = nomF; RRSEG.cargandoFicha = false;
   rrRepintar();
 }
 // Repintar Equipo sin cambiar los bloques de fuera: el panel anima todo lo que entra en la
@@ -5249,6 +5361,7 @@ function rrRepintar() {
   if (l && f) {
     const q = document.getElementById("rreBuscar")?.value || "";
     l.innerHTML = renderRRSegSidebar(); f.innerHTML = renderRRFicha();
+    const nb = document.getElementById("rrNomBarra"); if (nb) nb.innerHTML = rrNomBarra();
     const b = document.getElementById("rreBuscar");
     if (b && q) { b.value = q; b.dispatchEvent(new Event("input", { bubbles: true })); }
     return;

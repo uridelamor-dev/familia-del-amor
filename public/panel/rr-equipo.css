@@ -79,14 +79,14 @@
 
 /* Cabecera de la ficha: línea de datos y cuatro cifras que llevan a su sitio */
 .rre-linea{font-size:13px;color:var(--ink3);line-height:1.45}
-.rre-cifras{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:16px}
+.rre-cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin-top:16px}
 .rre-cifra{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:58px;padding:9px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface2);color:var(--ink);text-align:left;cursor:pointer}
 .rre-cifra:hover{border-color:var(--border2)}
 .rre-cifra span{font-size:11.5px;font-weight:500;color:var(--ink3)}
 .rre-cifra b{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
 .rre-cifra b small{font-size:12px;font-weight:500;color:var(--ink3)}
 .rre-cifra.aviso{background:var(--warning-soft);border-color:color-mix(in srgb,var(--warning) 35%,var(--border))}
-@media(max-width:1000px){.rre-cifras{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.rre-cifras{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* Documentos: carpetas en fichas pequeñas, sin iconos gruesos */
 .rre .rr-doc-folders{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-top:10px}
@@ -112,3 +112,35 @@
 /* Botones de dentro de la ficha, más ligeros */
 .rre #rrFicha .btn.sm{min-height:34px;border-radius:10px;font-weight:600}
 .rre .rr-laboral-horas .lab-g{background:none;border:1px solid var(--border)}
+
+/* Nóminas: barra de enlaces, pestaña y propuestas */
+.rre #rrNomBarra:empty{display:none}
+.rre-nombar{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;padding:8px 8px 8px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface);font-size:13px;color:var(--ink2)}
+.rre-nombar-t{font-weight:600;color:var(--ink)}
+.rre-nombar b{font-weight:650;color:var(--ink)}
+.rre-nombar .aviso b{color:var(--warning)}
+.rre-nombar .btn{margin-left:auto;min-height:34px}
+.rre-nomp{flex:none;width:8px;height:8px;border-radius:50%;background:var(--warning)}
+.rre-enl{font-size:12px;font-weight:600;color:var(--success);background:var(--success-soft);padding:3px 9px;border-radius:999px}
+.rre-tabla{overflow-x:auto;margin:0 -4px}
+.rre-tabla table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+.rre-tabla th{font-size:11.5px;font-weight:600;color:var(--ink3);text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.rre-tabla td{padding:8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.rre-tabla .r{text-align:right}
+.rre-tabla tfoot td{border-bottom:0;font-size:12.5px;color:var(--ink3)}
+.rre-tabla .btn.sm{min-height:30px}
+@media(max-width:720px){.rre-tabla th:nth-child(2),.rre-tabla td:nth-child(2),.rre-tabla th:nth-child(5),.rre-tabla td:nth-child(5){display:none}}
+.rre-nomprop{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface2);margin-top:8px}
+.rre-nomprop>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rre-nomprop b{font-size:14px;font-weight:600}
+.rre-nomprop small{font-size:12px;color:var(--ink3)}
+.rre-nomprop small.rre-alerta{color:var(--danger)}
+.rre-modal{display:block;font-family:Inter,system-ui,sans-serif}
+.rre-h4{margin:4px 0 6px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--ink3)}
+.rre-h4:not(:first-child){margin-top:18px}
+.rre-nomfila{padding:10px 0;border-bottom:1px solid var(--border)}
+.rre-nomquien{display:flex;align-items:center;gap:8px;font-size:14px}
+.rre-nomquien .rre-av{width:28px;height:28px;font-size:11px}
+.rre-nomquien .mut{font-size:12px}
+
+.rre .rr-ficha-panel>*,.rre .rr-ficha-pestanas>*{min-width:0}

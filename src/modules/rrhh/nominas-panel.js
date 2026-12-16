@@ -1,6 +1,7 @@
 import { analizarPDFNominas } from './nominas-pdf.js';
 import { empresasNominas } from './nominas-lectura.js';
 import { puedeAccederModulo } from "../usuarios/permisos.js";
+import { emparejarNominas } from './nominas-enlace.js';
 
 export function configurarPerfilesNominas({ direccion = "direccion,nerea", administracion = "silvia" } = {}) {
   const nombres = valor => valor.toLowerCase().split(",").map(u => u.trim()).filter(Boolean);
@@ -104,7 +105,7 @@ export function resumenNominasVisible(analisis, permiso) {
   };
 }
 
-export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas }) {
+export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null }) {
   const ruta = '/api/rrhh/nominas/analizar';
   const comprobar = async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -130,6 +131,25 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   app.post('/api/rrhh/nominas/ficha',...protegido(true,async(req,res)=>{
     res.json({ok:true,data:await archivo.ficha(String(req.body?.nif||'').trim().toUpperCase(),req.actorNominas)});
   }));
+  // Enlace con la ficha de Equipo. La llave es el DNI de la ficha; el nombre solo propone.
+  // Solo el perfil de Dirección de Nóminas, como la ficha por NIF.
+  if(trabajadores){
+    app.get('/api/rrhh/nominas/enlaces',...protegido(true,async(req,res)=>{
+      const fichas=await trabajadores(req);
+      const r=emparejarNominas(fichas,await archivo.personas());
+      res.json({ok:true,data:{trabajadores:r.trabajadores,sinFicha:r.sinFicha.map(({nif,nombre,ultimo,empresa,local})=>({nif,nombre,ultimo,empresa,local}))}});
+    }));
+    app.get('/api/rrhh/nominas/trabajador/:id',...protegido(true,async(req,res)=>{
+      const fichas=await trabajadores(req);
+      const w=fichas.find(x=>String(x.id)===String(req.params.id));
+      if(!w)return res.status(404).json({ok:false,error:'Trabajador no encontrado.'});
+      const r=emparejarNominas([w],await archivo.personas()).trabajadores[0];
+      if(r.estado!=='enlazada')return res.json({ok:true,data:r});
+      const f=await archivo.ficha(r.nif,req.actorNominas);
+      res.json({ok:true,data:{...r,nombreNomina:f.nombre,recibos:f.recibos,
+        historial:f.historial,iban:{ultimos:f.iban.ultimos,pendiente:!!f.iban.pendiente}}});
+    }));
+  }
   app.get('/api/rrhh/nominas/archivo/:id',...protegido(true,async(req,res)=>{
     if(!/^\d{1,15}$/.test(req.params.id))return res.status(404).json({ok:false,error:'Archivo no encontrado.'});
     const pdf=await archivo.original(req.params.id,req.actorNominas);
