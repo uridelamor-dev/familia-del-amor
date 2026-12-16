@@ -297,7 +297,7 @@
       const nc = P.prop.length - nr;
       let quedan = 0; for (const o of faltas().values()) quedan += o.t + o.r;
       txt = `Propuesta: ${nc} ${nc === 1 ? "turno" : "turnos"}${nr ? ` y ${nr} ${nr === 1 ? "refuerzo" : "refuerzos"}` : ""} (borde discontinuo). Toca un nombre para fijarlo; «Otra propuesta» cambia el resto.`
-        + (quedan ? ` Quedan ${quedan} ${quedan === 1 ? "hueco" : "huecos"}: no hay más gente disponible sin pasar de horas o romper descansos.` : " Todo cubierto.");
+        + (quedan ? ` Quedan ${quedan} ${quedan === 1 ? "hueco" : "huecos"}: no hay más gente disponible sin pasar de su contrato (más 2 h de margen) o romper descansos.` : " Todo cubierto.");
       cls = "on";
       botones = `<button type="button" class="hc-fb" data-hc="prop-descartar">Descartar</button>
         <button type="button" class="hc-fb hc-fb-main" data-hc="prop-aceptar" ${P.prop.length ? "" : "disabled"}>Aceptar propuesta</button>`;
@@ -777,7 +777,7 @@
       if (!P.prop.length) {
         P.prop = null;
         let quedan = 0; for (const o of faltas().values()) quedan += o.t + o.r;
-        avisar(quedan ? "No hay nadie más disponible para los huecos que quedan sin pasar de horas o romper descansos." : "No hay huecos por cubrir: los mínimos ya están puestos.", quedan ? "aviso" : "ok");
+        avisar(quedan ? "No hay nadie más disponible para los huecos que quedan sin pasar de su contrato (más 2 h de margen) o romper descansos." : "No hay huecos por cubrir: los mínimos ya están puestos.", quedan ? "aviso" : "ok");
       }
     } catch (e) { if (e.message !== "noauth") avisar(e.message, "aviso"); }
     finally { P.ocupado = false; pintar(); }

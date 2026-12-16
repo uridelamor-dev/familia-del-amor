@@ -272,3 +272,7 @@
   .hc-ficha.parcial,.hc-ficha.prop{white-space:normal;border-radius:10px;text-align:center}
   .hc-ficha.parcial .hc-sub,.hc-ficha.prop .hc-sub{display:block;margin-left:0}
 }
+/* Una propuesta con hora («Ernesto 20:30–23») va en dos líneas, como en el diseño: con la ×
+   al lado no cabe en una sin cortarse. */
+.hc-ficha.prop:has(.hc-sub){white-space:normal;border-radius:12px;text-align:center;line-height:1.25}
+.hc-ficha.prop .hc-sub{display:block;margin-left:0}
