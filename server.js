@@ -13035,7 +13035,7 @@ app.get("/api/horarios/plantilla", requireAuth(HORARIOS_ROLES), async (req, res)
 
     const [areas, tramos, equipo, necesidades, contratos, ausencias, disponibilidad] = await Promise.all([
       dbAll(`SELECT id, nombre, orden FROM hor_areas WHERE local = ? AND activo ORDER BY orden, nombre`, [local]),
-      dbAll(`SELECT id, nombre, orden, inicio_min, fin_min FROM hor_tramos WHERE local = ? AND activo ORDER BY orden, inicio_min`, [local]),
+      dbAll(`SELECT id, nombre, orden, inicio_min, fin_min, tipo FROM hor_tramos WHERE local = ? AND activo ORDER BY orden, inicio_min`, [local]),
       dbAll(`SELECT id, nombre, username FROM users WHERE local = ANY(?) AND rol IN ('trabajador','encargado')
              AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL ORDER BY nombre`, [personasDe(local)]),
       dbAll(`SELECT id, area_id, tramo_id, dow, minimo, objetivo,
@@ -13223,7 +13223,7 @@ app.get("/api/horarios/capacidades", requireAuth(HORARIOS_ROLES), async (req, re
     const [equipo, areas, filas] = await Promise.all([
       dbAll(`SELECT id, nombre, username, puesto, areas_configuradas_en, areas_configuradas_por
                FROM users WHERE local = ANY(?) AND ${SQL_PLANTILLA} AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL
-              ORDER BY nombre`, [local]),
+              ORDER BY nombre`, [personasDe(local)]),
       dbAll(`SELECT id, nombre, orden FROM hor_areas WHERE local = ? AND activo ORDER BY orden, nombre`, [local]),
       dbAll(`SELECT wa.worker_id, wa.area_id, wa.principal FROM hor_worker_areas wa
                JOIN users u ON u.id = wa.worker_id WHERE u.local = ANY(?)`, [personasDe(local)]).catch(() => []),
@@ -13611,7 +13611,7 @@ app.post("/api/horarios/generar", requireAuth(HORARIOS_ROLES), async (req, res) 
     const [cfg, areas, tramos, trabajadores, necesidades, ausencias, contratos, disponibilidad] = await Promise.all([
       dbGet(`SELECT descanso_min_horas FROM hor_config WHERE local = ?`, [local]),
       dbAll(`SELECT id, nombre, orden FROM hor_areas WHERE local = ? AND activo ORDER BY orden, nombre`, [local]),
-      dbAll(`SELECT id, nombre, orden, inicio_min, fin_min FROM hor_tramos WHERE local = ? AND activo ORDER BY orden`, [local]),
+      dbAll(`SELECT id, nombre, orden, inicio_min, fin_min, tipo FROM hor_tramos WHERE local = ? AND activo ORDER BY orden`, [local]),
       dbAll(`SELECT id, nombre, username, areas_configuradas_en FROM users WHERE local = ANY(?) AND rol IN ('trabajador','encargado')
              AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL ORDER BY nombre`, [personasDe(local)]),
       dbAll(`SELECT * FROM hor_necesidades WHERE local = ?`, [local]),

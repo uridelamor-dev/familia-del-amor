@@ -66,6 +66,7 @@ export function construirHuecos({ lunes, necesidades = [], tramos = [], objetivo
     } else {
       const tramo = porTramo.get(String(n.tramo_id));
       if (!tramo) continue;                                 // necesidad de un tramo borrado
+      if (tramo.tipo === "descanso") continue;             // la FIESTA no se cubre: se calcula sola
       inicio = Number(tramo.inicio_min); fin = Number(tramo.fin_min);
     }
 
