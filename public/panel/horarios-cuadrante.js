@@ -86,12 +86,19 @@
   const diaCorto = (dia) => { const i = (HOR.dias || []).indexOf(dia); return i >= 0 ? WD[i].toLowerCase() : dia; };
   const localCorto = () => String(HOR.local || "").split(" - ").pop();
 
-  // Cada persona, su color: el mismo siempre (por su id), para reconocerla de un vistazo.
-  const TONOS = [18, 212, 140, 295, 45, 230, 345, 175, 30, 85, 260, 0, 120, 320];
-  const tonoPersona = (id) => {
+  // Cada persona, su color: la paleta del diseño (fondo, texto y su tono para el modo oscuro),
+  // por orden en el equipo del local; pasadas las diez, un tono calculado.
+  const PALETA = [["#FCE3D6", "#8A3B12", 20], ["#DCEBFB", "#1D4E80", 210], ["#DDF1E2", "#1F5C33", 135], ["#F4E1F5", "#6E2A72", 295],
+    ["#FFF0C2", "#6B4E00", 45], ["#E1E6FA", "#2E3D84", 230], ["#FBDDE3", "#8A1F38", 345], ["#DCF2F0", "#145953", 175],
+    ["#EDE7DC", "#4F4434", 35], ["#E8F3D2", "#3F5A12", 85]];
+  const TONOS = [260, 0, 120, 320, 190, 60];
+  function colorPersona(id) {
+    const i = (HOR.equipo || []).findIndex((w) => String(w.id) === String(id));
+    if (i >= 0 && i < PALETA.length) { const [f, t, h] = PALETA[i]; return `--h:${h};--pf:${f};--pt:${t}`; }
     const n = Math.abs(Number(id) || String(id).split("").reduce((s, c) => s + c.charCodeAt(0), 0));
-    return TONOS[n % TONOS.length];
-  };
+    const h = TONOS[n % TONOS.length];
+    return `--h:${h};--pf:hsl(${h} 70% 91%);--pt:hsl(${h} 55% 27%)`;
+  }
 
   function puede(workerId, areaId) {
     const c = P.extra?.caps;
@@ -453,7 +460,7 @@
     const sub = completo ? "" : `<span class="hc-sub">${esc(segTxt([[+a.inicio_min, +a.fin_min]]))}</span>`;
     const nom = a.worker_id == null ? "Sin asignar" : (a.nombre || horNombre(a.worker_id));
     const aviso = a.worker_id != null && !puede(a.worker_id, area.id) ? "⚠ " : "";
-    const tono = a.worker_id == null ? "" : ` style="--h:${tonoPersona(a.worker_id)}"`;
+    const tono = a.worker_id == null ? "" : ` style="${colorPersona(a.worker_id)}"`;
     if (a._prop) {
       const i = P.prop.indexOf(P.prop.find((x) => x.worker_id === a.worker_id && x.dia === a.dia && x.area_id === a.area_id && +x.inicio_min === +a.inicio_min));
       return `<span class="hc-propc"><button type="button" class="hc-ficha prop"${tono} data-hc-prop="${i}" title="${esc(a.porque || "")}" aria-label="Fijar a ${esc(nom)}">${esc(aviso + nom)}${sub}</button><button type="button" class="hc-x" data-hc-prop="${i}" data-hc-quitar aria-label="Quitar la propuesta de ${esc(nom)}">×</button></span>`;
@@ -492,7 +499,7 @@
       const min = minutosDe(w.id), obj = contratoMin(w.id);
       const est = obj == null ? "" : min > obj ? "pasa" : min === obj ? "justo" : "";
       const on = String(P.sel) === String(w.id);
-      return `<button type="button" class="hc-per ${on ? "on" : ""}" data-hc-per="${w.id}" aria-pressed="${on}" style="--h:${tonoPersona(w.id)}"
+      return `<button type="button" class="hc-per ${on ? "on" : ""}" data-hc-per="${w.id}" aria-pressed="${on}" style="${colorPersona(w.id)}"
         aria-label="${esc(nombre(w))}: ${esc(horas(min))}${obj != null ? " de " + esc(horas(obj)) : ""}. Toca para elegir, mantén pulsado para ver su semana">
         <span>${esc(nombre(w))}</span><span class="hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span></button>`;
     }).join("");
