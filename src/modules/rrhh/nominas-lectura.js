@@ -240,7 +240,10 @@ export function cotejarNominas(lecturas,{mesActual=null}={}) {
         if(cuadra&&recibos.length===1&&filas.length===1){
           const [recibo]=recibos,[resumen]=filas;
           recibo.seguridadSocial=resumen.seguridadSocial??null;
-          if(recibo.formato==='reciboB')recibo.coste=resumen.coste;
+          // El coste de empresa: el recibo B no lo trae nunca, y hay recibos A (sobre todo los de
+          // meses antiguos) que no imprimen «Coste Total Empresa». Si el recibo cuadra con su fila
+          // del resumen, el coste es el del resumen.
+          if(recibo.formato==='reciboB'||recibo.coste==null)recibo.coste=resumen.coste??null;
         }
         const centros=[...new Set(filas.map(r=>r.centro).filter(Boolean))];
         if(centros.length===1){
@@ -257,7 +260,7 @@ export function cotejarNominas(lecturas,{mesActual=null}={}) {
     resultados.push({...g,trabajadores:new Set(g.recibos.map(r=>r.nif)).size,
       liquido:g.recibos.length&&g.recibos.every(r=>r.liquido!=null)?sum(g.recibos,'liquido'):null,
       liquidoResumen:a?.liquido??(resumenB.length?sum(resumenB.flatMap(r=>r.trabajadores),'liquido'):null),
-      coste:g.recibos.length&&g.recibos.every(r=>r.coste!=null)?sum(g.recibos,'coste'):g.resumen.at(-1)?.total??null,
+      coste:g.recibos.length&&g.recibos.every(r=>r.coste!=null)?sum(g.recibos,'coste'):g.resumen.at(-1)?.total??a?.coste??null,
       avisos:localAvisos});
   }
   return {resultados,avisos};

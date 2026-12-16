@@ -161,3 +161,11 @@ test('lee el detalle PDF por línea y verifica el total y registros de Norma 34.
   assert.equal(leerDetalleNorma3414(a.map(s=>s.padEnd(600)).join('\r\n'))[0].importe,80000);
   assert.throws(()=>leerDetalleNorma3414(a.map(s=>s.replace('80000','81000').padEnd(600)).slice(0,-1).join('\n')),/fichero Norma/);
 });
+
+test('si el recibo no imprime el coste de empresa, se toma del resumen', () => {
+  const sinCoste = reciboA.replace(/\nCoste Total Empresa.*$/m, '');
+  const { resultados } = cotejarNominas([leerNominas([sinCoste], '197.NOMINES 102026.pdf'), leerNominas([resumenA], 'resumen.pdf')]);
+  assert.equal(resultados[0].coste, 125_000);
+  assert.equal(resultados[0].recibos[0].coste, 125_000);
+  assert.doesNotMatch(resultados[0].avisos.join(' '), /no cuadra con los recibos/);
+});
