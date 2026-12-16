@@ -205,6 +205,8 @@ import { stockNecesario as invStockNecesario, cantidadAPedir as invCantidadAPedi
 import { construyeTimeline, antiguedad as rrhhAntiguedad, documentosPorCaducar, resumenEquipoPorLocal, diasHastaCumple } from "./src/modules/rrhh/ficha.js";
 import { primerUsuarioLibre } from "./src/modules/rrhh/usuario.js";
 import { planAltasDesdeNominas } from "./src/modules/rrhh/nominas-enlace.js";
+import { pdfsDeEml } from "./src/modules/facturas/eml.js";
+import { PROMPT_CLASIFICAR, TIPOS_NOMINA, interpretarClasificacion } from "./src/modules/rrhh/nominas-ia.js";
 import { tocaRefrescar, sirveGuardado, edadEnPalabras, claveRango, CLAVE_VIVO,
          CADA_MIN as AG_CACHE_MIN } from "./src/modules/agora/cache.js";
 import { puedePreguntarse, siguesATiempo, enlaceResena, clasificarRespuesta, veredictoFinal,
@@ -2847,12 +2849,15 @@ async function getDriveAccessToken() {
 
 // ── Gmail: funciones de polling ────────────────────────────────────────────
 
-function flattenParts(payload, result = []) {
+// Las partes que cuelgan de un correo adjunto (message/rfc822: alguien reenvió correos «como
+// archivo adjunto») se marcan: de ahí solo se sacan nóminas, nunca facturas para Compras.
+function flattenParts(payload, result = [], dentroEml = false) {
   if (!payload) return result;
-  if (payload.parts) {
-    for (const part of payload.parts) flattenParts(part, result);
+  const esEml = payload.mimeType === "message/rfc822";
+  if (payload.parts && payload.parts.length) {
+    for (const part of payload.parts) flattenParts(part, result, dentroEml || esEml);
   } else {
-    result.push(payload);
+    result.push(dentroEml ? { ...payload, _dentroEml: true } : payload);
   }
   return result;
 }
@@ -2957,9 +2962,10 @@ async function pollGmail({ dias = GM_DIAS } = {}) {
       const localConocido = regla?.local || null;
 
       const parts = flattenParts(msg.payload);
+      const esEmlAdjunto = (p) => p.mimeType === "message/rfc822" || /\.eml$/i.test(p.filename || "");
       const adjuntos = parts.filter(p =>
-        p.filename && (p.body?.attachmentId || p.body?.data) &&
-        (p.mimeType === "application/pdf" || p.mimeType?.startsWith("image/"))
+        (p.body?.attachmentId || p.body?.data) &&
+        ((p.filename && (p.mimeType === "application/pdf" || p.mimeType?.startsWith("image/"))) || esEmlAdjunto(p))
       );
 
       if (adjuntos.length === 0) {
@@ -2995,6 +3001,35 @@ async function pollGmail({ dias = GM_DIAS } = {}) {
           if(attData.data.length > Math.ceil(MAX_DOCUMENTO * 4 / 3) + 4) throw Object.assign(new Error('Supera 20 MB. Divide el adjunto y envíalo en un nuevo correo.'),{permanente:true});
           const buffer = Buffer.from(attData.data.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 
+          // Correo reenviado como adjunto (.eml): se abre y se sacan las nóminas de dentro. Lo
+          // demás que traiga (facturas viejas, cartas, subvenciones) NO entra en Compras.
+          if (esEmlAdjunto(parte) || parte._dentroEml) {
+            const dentro = esEmlAdjunto(parte) ? pdfsDeEml(buffer)
+              : parte.mimeType === 'application/pdf' ? [{ nombre: parte.filename, pdf: buffer }] : [];
+            for (const d of dentro) {
+              let esNomina = await correspondeNominas({ nombre: d.nombre, pdf: d.pdf });
+              let ia = null;
+              // Lo que el lector no reconoce se lo enseñamos a Claude para que diga qué es.
+              if (!esNomina) {
+                ia = await clasificarDocumentoGestoria(d).catch((e) => ({ tipo: "otro", resumen: "No se pudo clasificar: " + e.message }));
+                esNomina = TIPOS_NOMINA.has(ia.tipo);
+              }
+              if (esNomina) {
+                if (!archivoNominas) { fallosRecepcion++; break; }
+                pdfNominas.push(d);
+                continue;
+              }
+              // No es nómina: no entra en Compras. Queda anotado con lo que la IA dice que es.
+              const clave = `eml:${msgId}:${crypto.createHash("sha256").update(d.pdf).digest("hex").slice(0, 24)}`;
+              await dbRun(`INSERT INTO facturas_recepciones(clave,hash,canal,local,nombre,mime,estado,resultado)
+                VALUES(?,?,'Email',?,?,'application/pdf','descartado',?::jsonb) ON CONFLICT(clave) DO NOTHING`,
+                [clave, crypto.createHash("sha256").update(clave).digest("hex"), localConocido, d.nombre,
+                 JSON.stringify({ clasificacion: "Documento de gestoría (" + (ia?.tipo || "otro").replace("_", " ") + ")",
+                   motivo: (ia?.resumen || "Llegó dentro de un correo reenviado y no es una nómina.") + " No se ha llevado a Compras." })]).catch(() => {});
+            }
+            if (!dentro.length) console.warn(`[Gmail] ${senderEmail}: correo adjunto sin PDF («${parte.filename || 'sin nombre'}»)`);
+            continue;
+          }
           if (parte.mimeType === 'application/pdf' && await correspondeNominas({nombre:parte.filename,pdf:buffer})) {
             if (!archivoNominas) {
               // Se queda en el buzón. Nunca entra en Compras ni se devuelve al remitente.
@@ -12046,6 +12081,18 @@ async function rrhhAltaTransaccion(req, datos, extras = {}) {
     await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally { client.release(); }
+}
+
+// Claude mira un PDF de la gestoría que el lector no reconoce y dice qué es (ver nominas-ia.js).
+async function clasificarDocumentoGestoria({ nombre, pdf }) {
+  if (!process.env.ANTHROPIC_API_KEY) return { tipo: "otro", resumen: "Sin IA configurada para clasificarlo." };
+  if (pdf.length > 25 * 1024 * 1024) return { tipo: "otro", resumen: "Demasiado grande para leerlo con IA." };
+  const ai = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 60000 });
+  const r = await ai.messages.create({ model: "claude-haiku-4-5-20251001", max_tokens: 300, system: PROMPT_CLASIFICAR,
+    messages: [{ role: "user", content: [
+      { type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf.toString("base64") } },
+      { type: "text", text: "Nombre del archivo: " + String(nombre || "").slice(0, 200) } ] }] });
+  return interpretarClasificacion(extractText(r));
 }
 
 // Fichas a partir de las nóminas (Uriel, dic 2026): quien cobra nómina y no está en Equipo se
