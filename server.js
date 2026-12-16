@@ -227,6 +227,7 @@ import { ensureSchemaFirmas, registrarBorradoresFirma } from "./src/modules/rrhh
 import { ensureSchemaEscandallos } from "./src/modules/escandallos/schema.js";
 import { registrarEscandallos } from "./src/modules/escandallos/rutas.js";
 import { validarTurno, resumenOperativo } from "./src/modules/horarios/operativa.js";
+import { prevision as facPrevision, rangoHistoria as facRango, validarAjustes as facValidar, OBJETIVO_DEFECTO as FAC_OBJETIVO } from "./src/modules/horarios/facturacion.js";
 import { construirCuadrante } from "./src/modules/horarios/cuadrante.js";
 import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/solver.js";
 import { construirPdfSemana, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
@@ -13316,6 +13317,52 @@ app.put("/api/horarios/capacidades/:workerId", requireAuth(HORARIOS_ROLES), asyn
 // empieza el mes de nómina y a qué jornada pertenece un fichaje de madrugada— y que hasta
 // ahora solo se podían cambiar entrando en la base a mano.
 const CONFIG_ROLES = ["direccion", "rrhh", "encargado"];   // el encargado, solo lectura
+
+// «€ Facturación» del cuadrante: cuánto se suele vender cada día de esa semana (de
+// ventas_diarias, solo lectura) y el coste por hora con el que se calcula lo que hay que
+// facturar. Es dinero: lo ven dirección y RR. HH.; el coste solo lo cambia dirección.
+const FAC_ROLES = ["direccion", "rrhh"];
+app.get("/api/horarios/facturacion", requireAuth(FAC_ROLES), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const lunes = lunesDe(String(req.query.lunes || ""));
+    if (!lunes) return res.status(400).json({ ok: false, error: "Semana no válida" });
+    const { desde, hasta } = facRango(lunes);
+    const [cfg, filas] = await Promise.all([
+      dbGet(`SELECT fac_coste_hora::float AS coste_hora, fac_objetivo_pct AS objetivo_pct FROM hor_config WHERE local = ?`, [local]),
+      dbAll(`SELECT local, dia, ventas::float AS ventas FROM ventas_diarias WHERE local = ANY(?) AND dia >= ? AND dia <= ?`,
+        [barrasDelCentro(local, "ventas"), desde, hasta]),
+    ]);
+    res.json({ ok: true, local, lunes,
+      coste_hora: cfg?.coste_hora ?? null, objetivo_pct: cfg?.objetivo_pct ?? FAC_OBJETIVO,
+      puedeEditar: req.user.rol === "direccion",
+      historia: { desde, hasta }, prevision: facPrevision(filas, diasSemana(lunes)) });
+  } catch (e) {
+    console.error("[horarios] facturacion:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo calcular la previsión" });
+  }
+});
+
+app.put("/api/horarios/facturacion", requireAuth(["direccion"]), async (req, res) => {
+  try {
+    const local = horLocal(req, req.body?.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const v = facValidar(req.body || {});
+    if (v.error) return res.status(400).json({ ok: false, error: v.error });
+    const antes = await dbGet(`SELECT fac_coste_hora::float AS coste_hora, fac_objetivo_pct AS objetivo_pct FROM hor_config WHERE local = ?`, [local]);
+    await dbRun(`INSERT INTO hor_config (local) VALUES (?) ON CONFLICT (local) DO NOTHING`, [local]);
+    await dbRun(`UPDATE hor_config SET fac_coste_hora = ?, fac_objetivo_pct = ?, actualizado_en = ? WHERE local = ?`,
+      [v.coste_hora, v.objetivo_pct, isoConOffset(Date.now()), local]);
+    await ficAuditar("config", null, "cambiar_ajuste", req.user.username, {
+      local, detalle: { ajuste: "facturacion", antes: antes || null, ahora: v },
+    }).catch(() => {});
+    res.json({ ok: true, coste_hora: v.coste_hora, objetivo_pct: v.objetivo_pct });
+  } catch (e) {
+    console.error("[horarios] guardar facturacion:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo guardar" });
+  }
+});
 
 app.get("/api/horarios/config-operativa", requireAuth(CONFIG_ROLES), async (req, res) => {
   try {

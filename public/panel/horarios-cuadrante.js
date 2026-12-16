@@ -37,7 +37,10 @@
     prop: null,             // propuesta de «Rellenar huecos»: turnos aún no guardados
     propInfo: null,
     verAvisos: false,
+    money: false,           // capa «€ Facturación»
+    fac: null, facClave: "", facNo: false, facEditar: false,
   };
+  try { P.money = localStorage.getItem("hor_facturacion") === "1"; } catch { /* sin almacenamiento */ }
 
   // ── Cuándo se pinta ──────────────────────────────────────────────────────
   const activo = () => !clasica && typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
@@ -55,6 +58,7 @@
       return html;
     }
     cargarExtra();
+    if (P.money && P.facClave !== `${HOR.local}|${HOR.lunes}`) { if (P.facClave) P.fac = null; setTimeout(cargarFacturacion, 0); }
     return pantalla();
   };
 
@@ -191,10 +195,9 @@
   }
 
   // Minutos de cada persona esta semana (guardado + propuesto).
+  // Se cuentan aquí, de lo que hay en pantalla (guardado + propuesto): así cambian al momento.
   function minutosDe(id) {
-    const b = balance(id);
-    const prop = (P.prop || []).filter((a) => String(a.worker_id) === String(id)).reduce((s, a) => s + (+a.fin_min - +a.inicio_min), 0);
-    return (b?.minutos || 0) + prop;
+    return todos().filter((a) => String(a.worker_id) === String(id)).reduce((s, a) => s + (+a.fin_min - +a.inicio_min), 0);
   }
   function contratoMin(id) {
     const b = balance(id);
@@ -204,6 +207,7 @@
 
   // ── La pantalla ──────────────────────────────────────────────────────────
   function pantalla() {
+    P.vista = `${HOR.local}|${HOR.lunes}`;
     const ed = editable();
     const d = HOR.dias || [];
     const nT = (HOR.asignaciones || []).length;
@@ -221,7 +225,9 @@
         <button type="button" class="hc-b hc-cuad" data-act="hor-next" aria-label="Semana siguiente">›</button>
         ${est}
       </div>
-      <div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>
+      ${P.fac?.coste_hora > 0
+        ? `<div class="hc-coste"><span>Coste de la semana</span><b class="tnum">${esc(decH(minSemana))} h · ${esc(eur(minSemana / 60 * P.fac.coste_hora))}</b></div>`
+        : `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`}
       <div class="hc-acc">
       <button type="button" class="hc-b" data-act="hor-config">Ajustes</button>
       ${ed ? `<button type="button" class="hc-b hc-rellenar" data-hc="rellenar" ${P.ocupado ? "disabled" : ""}>${P.prop ? "Otra propuesta" : "Rellenar huecos"}</button>` : ""}
@@ -326,7 +332,9 @@
     const quien = P.mirar;
     const huecos = faltas();
     const lista = todos();
-    const cab = `<div class="hc-fila hc-cabdias"><div></div>${dias.map((dia, i) =>
+    const esquina = P.facNo ? "<div></div>"
+      : `<button type="button" class="hc-eur ${P.money ? "on" : ""}" data-hc="money" aria-pressed="${P.money}">€ Facturación</button>`;
+    const cab = `<div class="hc-fila hc-cabdias">${esquina}${dias.map((dia, i) =>
       `<div class="hc-dia ${dia === hoy ? "hoy" : ""}">${WD[i].toUpperCase()} ${Number(dia.slice(-2))}</div>`).join("")}</div>`;
     const secciones = tramosTurno().map((tramo) => {
       const filas = (HOR.areas || []).map((area) => {
@@ -363,9 +371,81 @@
             <span class="hc-pn">${esc(cap(String(area.nombre).toLowerCase()))}</span>
             ${pista ? `<span class="hc-pp ${noP ? "" : faltan ? "falta" : "ok"}">${esc(pista)}</span>` : ""}</button>${celdas}</div>`;
       }).join("");
-      return `<div class="hc-sec">${esc(String(tramo.nombre).toUpperCase())} · ${esc(corto(+tramo.inicio_min))} a ${esc(corto(+tramo.fin_min, true))}</div>${filas}`;
+      return `<div class="hc-sec">${esc(String(tramo.nombre).toUpperCase())} · ${esc(corto(+tramo.inicio_min))} a ${esc(corto(+tramo.fin_min, true))}</div>${filas}${filaFacturarTramo(tramo)}`;
     }).join("");
-    return `<div class="hc-tabla">${cab}${secciones || '<div class="hc-vacio">Este local aún no tiene turnos ni puestos. Ponlos en <b>Ajustes</b>.</div>'}</div>`;
+    return `<div class="hc-tabla">${cab}${secciones || '<div class="hc-vacio">Este local aún no tiene turnos ni puestos. Ponlos en <b>Ajustes</b>.</div>'}${filaTotalDia()}</div>`;
+  }
+
+  // ── € Facturación ────────────────────────────────────────────────────────
+  // Lo que hay que facturar para que el personal puesto quede en el objetivo, por turno y por
+  // día, y al lado cuánto se suele vender ese día (mismo día de la semana, últimas 8 semanas).
+  // La cuenta se hace aquí con lo que hay en pantalla: cambia en cuanto se toca una casilla.
+  const eur = (v) => Math.round(v).toLocaleString("es-ES") + " €";
+  const facturar = (min) => {
+    const c = Number(P.fac?.coste_hora), o = Number(P.fac?.objetivo_pct) || 30;
+    return c > 0 && min > 0 ? Math.round((min / 60) * c / (o / 100)) : 0;
+  };
+  const solape = (a, f, e) => Math.max(0, Math.min(+a.fin_min, e) - Math.max(+a.inicio_min, f));
+  const verDinero = () => P.money && !P.facNo;
+
+  function filaFacturarTramo(tramo) {
+    if (!verDinero() || !(P.fac?.coste_hora > 0)) return "";
+    const lista = todos();
+    const celdas = (HOR.dias || []).map((dia) => {
+      const min = lista.filter((a) => a.dia === dia).reduce((s, a) => s + solape(a, +tramo.inicio_min, +tramo.fin_min), 0);
+      return `<div class="hc-fac-c tnum">${min ? esc(eur(facturar(min))) : "—"}</div>`;
+    }).join("");
+    return `<div class="hc-fila hc-fac"><div class="hc-fac-l">FACTURAR · ${esc(String(tramo.nombre).toUpperCase())}</div>${celdas}</div>`;
+  }
+
+  function filaTotalDia() {
+    if (!verDinero()) return "";
+    if (!P.fac) return `<div class="hc-fac-total hc-fac-msg">Calculando lo que se suele vender…</div>`;
+    const objetivo = Number(P.fac.objetivo_pct) || 30;
+    if (!(P.fac.coste_hora > 0) || P.facEditar) {
+      if (!P.fac.puedeEditar) return `<div class="hc-fac-total hc-fac-msg">Para ver cuánto hay que facturar falta el coste por hora del personal. Lo pone dirección.</div>`;
+      return `<form class="hc-fac-total hc-fac-form" data-hc-fac-form>
+        <span>Para calcular lo que hay que facturar:</span>
+        <label>Coste por hora (empresa) <input name="coste_hora" type="number" inputmode="decimal" min="1" max="199" step="0.5" value="${P.fac.coste_hora ?? ""}" required> €</label>
+        <label>Personal al <input name="objetivo_pct" type="number" inputmode="numeric" min="5" max="80" step="1" value="${objetivo}" required> % de la venta</label>
+        <button type="submit" class="hc-b hc-pub">Guardar</button>
+        ${P.fac.coste_hora > 0 ? '<button type="button" class="hc-b" data-hc="fac-cancelar">Cancelar</button>' : ""}
+        <span class="hc-fac-nota">Sueldo bruto + Seguridad Social de empresa, dividido por las horas. Es una media del local.</span></form>`;
+    }
+    const lista = todos();
+    const celdas = (HOR.dias || []).map((dia, i) => {
+      const min = lista.filter((a) => a.dia === dia).reduce((s, a) => s + (+a.fin_min - +a.inicio_min), 0);
+      const nec = facturar(min);
+      const pv = (P.fac.prevision || [])[i];
+      const prev = pv && pv.mediana != null ? `prev. ${pv.lo.toLocaleString("es-ES")}–${eur(pv.hi)}` : "sin historia";
+      let est = "", cls = "";
+      if (nec && pv && pv.mediana != null) {
+        if (pv.lo >= nec) { est = "cubre ✓"; cls = "ok"; }
+        else if (pv.mediana >= nec) { est = "justo"; cls = "justo"; }
+        else { est = "faltan " + eur(nec - pv.mediana); cls = "no"; }
+      }
+      return `<div class="hc-fac-d ${cls}" title="${esc(pv?.muestras ? `Mediana de ${pv.muestras} ${diaCorto(dia)} anteriores: ${eur(pv.mediana || 0)}` : "Menos de 3 días con ventas para prever")}">
+        <b class="tnum">${nec ? esc(eur(nec)) : "—"}</b><span>${esc(prev)}</span><span class="est">${esc(est)}</span></div>`;
+    }).join("");
+    const lbl = `personal al ${objetivo} %`;
+    return `<div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>TOTAL DÍA</b>
+      ${P.fac.puedeEditar ? `<button type="button" class="hc-fac-edit" data-hc="fac-editar" title="Cambiar coste por hora y objetivo">${esc(lbl)} · ${esc(String(P.fac.coste_hora).replace(".", ","))} €/h</button>` : `<span>${esc(lbl)}</span>`}</div>${celdas}</div>`;
+  }
+
+  async function cargarFacturacion() {
+    if (!P.money || P.facNo) return;
+    const clave = `${HOR.local}|${HOR.lunes}`;
+    if (P.facClave === clave || P.facCargando === clave) return;
+    P.facCargando = clave;
+    try {
+      const j = await apiRaw(`/api/horarios/facturacion?local=${encodeURIComponent(HOR.local)}&lunes=${HOR.lunes}`);
+      if (`${HOR.local}|${HOR.lunes}` !== clave) return;
+      P.fac = j; P.facClave = clave;
+    } catch (e) {
+      // Sin permiso (encargado) la capa simplemente no existe para esa persona.
+      if (/permis|403|acceso|autoriz/i.test(e.message || "")) P.facNo = true;
+      else if (e.message !== "noauth") avisar("No se pudo calcular la previsión: " + e.message, "aviso");
+    } finally { P.facCargando = ""; pintar(); }
   }
 
   function ficha(a, tramo, area) {
@@ -483,31 +563,77 @@
   function avisar(txt, tipo = "ok") { P.aviso = txt; P.avisoTipo = tipo; }
 
   // ── Escribir en el servidor ──────────────────────────────────────────────
-  const destino = () => (HOR.semana?.id ? { semana_id: HOR.semana.id } : { local: HOR.local, lunes: (HOR.dias || [])[0] });
+  // Todo cambio se aplica primero en pantalla (al instante) y se guarda detrás, en una cola que
+  // va de uno en uno y en orden. Un turno recién puesto lleva un id provisional («tmp-N») hasta
+  // que el servidor contesta con el suyo. Cuando la cola se vacía se relee la semana para que
+  // lo que se ve sea exactamente lo guardado. Si algo falla, se avisa y se relee: la pantalla
+  // nunca se queda mintiendo.
+  // La semana se fija al tocar, no al guardar: si mientras la cola trabaja se cambia de semana
+  // o de local, cada turno va a la semana donde se puso. Con local + lunes el servidor usa el
+  // borrador de esa semana (o lo crea), y se niega si está publicada.
+  const destino = () => ({ local: HOR.local, lunes: (HOR.dias || [])[0] });
   const idReal = (id) => { let x = id; while (P.idNuevo.has(String(x))) x = P.idNuevo.get(String(x)); return x; };
+  const cola = { p: Promise.resolve(), n: 0, error: false, ver: 0 };
+  let tmpN = 0;
 
-  async function crear(datos) {
-    const r = await apiSend("POST", "/api/horarios/asignacion", { ...destino(), tipo: "turno", ...datos });
-    if (r.semana) HOR.semana = r.semana;
-    if (r.aviso?.mensaje) avisar(r.aviso.mensaje, "aviso");
+  function enCola(fn) {
+    cola.n++;
+    cola.p = cola.p
+      .then(() => (cola.error ? null : fn()))
+      .catch((e) => {
+        cola.error = true;
+        if (e.message !== "noauth") avisar(`No se ha podido guardar: ${e.message}. Vuelvo a cargar la semana tal como está guardada.`, "aviso");
+      })
+      .finally(() => {
+        cola.n--;
+        if (!cola.n) {
+          if (cola.error) { P.pila = []; P.idNuevo.clear(); }
+          cola.error = false;
+          refrescar();
+        }
+      });
+  }
+
+  async function crearSrv(datos, dest) {
+    const r = await apiSend("POST", "/api/horarios/asignacion", { ...dest, tipo: "turno", ...datos });
+    if (r.semana && HOR.local === dest.local && HOR.lunes === dest.lunes) HOR.semana = r.semana;
+    if (r.aviso?.mensaje) { avisar(r.aviso.mensaje, "aviso"); pintar(); }
     return r.asignacion;
   }
-  async function borrar(id) { await apiSend("DELETE", `/api/horarios/asignacion/${encodeURIComponent(idReal(id))}`); }
+
+  // En pantalla ya, en el servidor después.
+  function ponerLocal(datos) {
+    const a = { id: "tmp-" + (++tmpN), tipo: "turno", fin_abierto: false, ...datos };
+    HOR.asignaciones = [...(HOR.asignaciones || []), a];
+    cola.ver++;
+    const dest = destino();
+    enCola(async () => { const n = await crearSrv(datos, dest); if (n) P.idNuevo.set(String(a.id), String(n.id)); });
+    return a;
+  }
+  function quitarLocal(a) {
+    HOR.asignaciones = (HOR.asignaciones || []).filter((x) => x !== a && String(x.id) !== String(a.id));
+    cola.ver++;
+    enCola(() => apiSend("DELETE", `/api/horarios/asignacion/${encodeURIComponent(idReal(a.id))}`));
+  }
+  const buscar = (id) => { const r = String(idReal(id)); return (HOR.asignaciones || []).find((x) => String(x.id) === r || String(x.id) === String(id)); };
   const copia = (a) => ({ worker_id: a.worker_id, dia: a.dia, area_id: a.area_id, tramo_id: a.tramo_id,
     inicio_min: +a.inicio_min, fin_min: +a.fin_min, fin_abierto: !!a.fin_abierto, tipo: a.tipo || "turno", nota: a.nota || null });
 
-  // Recargar la semana sin el esqueleto de carga: el cuadrante no parpadea a cada toque.
+  // Releer la semana sin esqueleto de carga. Si mientras tanto se ha tocado algo, la respuesta
+  // ya es vieja y se descarta: la cola volverá a pedirla cuando acabe.
   async function refrescar() {
+    const ver = cola.ver;
     try {
       const j = await apiRaw(`/api/horarios/semana?local=${encodeURIComponent(HOR.local)}&lunes=${HOR.lunes}`);
-      if (CURRENT !== "horarios") return;
+      if (CURRENT !== "horarios" || cola.n || ver !== cola.ver || j.lunes && j.lunes !== HOR.lunes) return;
       HOR = { ...HOR, ...j, conflictos: HOR.conflictos };
+      cacheSem.set(claveSem(HOR.local, HOR.lunes), j);
       pintar();
       if (HOR.semana && typeof horConflictos === "function") horConflictos(true);
     } catch (e) { if (e.message !== "noauth") toast("No se pudo actualizar: " + e.message); }
   }
 
-  async function ponerEn(dia, tramoId, areaId, workerId, deshacer) {
+  function ponerEn(dia, tramoId, areaId, workerId, deshacer) {
     const tramo = tramosTurno().find((t) => String(t.id) === String(tramoId));
     if (!tramo) return;
     // Un refuerzo en una casilla que tiene uno pendiente entra justo en las horas que pide
@@ -515,97 +641,129 @@
     const pend = P.tipo === "refuerzo" ? (faltas().get(`${dia}|${tramoId}|${areaId}`)?.refs || [])[0] : null;
     const segs = P.tipo === "turno" ? [[+tramo.inicio_min, +tramo.fin_min]]
       : P.tipo === "refuerzo" ? [pend ? [pend.ini, pend.ini + pend.dur] : P.refuerzo.slice()]
-      : P.partido.map((s) => s.slice());
+      : P.partido.map((x) => x.slice());
     // Nadie está en dos sitios a la vez: lo que choca con las horas nuevas ese día se quita.
     const choca = turnosDe(workerId).filter((a) => a.dia === dia && segs.some(([f, e]) => +a.inicio_min < e && f < +a.fin_min));
-    for (const a of choca) { await borrar(a.id); deshacer.push({ op: "crear", datos: copia(a), id: a.id }); }
-    for (const s of segs) {
-      const t = tramoDe(s, tramo);
-      const n = await crear({ worker_id: Number(workerId), dia, area_id: Number(areaId), tramo_id: t ? t.id : Number(tramoId), inicio_min: s[0], fin_min: s[1] });
-      if (n) deshacer.push({ op: "borrar", id: n.id });
+    for (const a of choca) { quitarLocal(a); deshacer.push({ op: "crear", datos: copia(a), id: a.id }); }
+    for (const sg of segs) {
+      const t = tramoDe(sg, tramo);
+      const a = ponerLocal({ worker_id: Number(workerId), dia, area_id: Number(areaId), tramo_id: t ? t.id : Number(tramoId), inicio_min: sg[0], fin_min: sg[1] });
+      deshacer.push({ op: "borrar", id: a.id });
     }
   }
 
-  async function tocarCelda(dia, tramoId, areaId) {
-    if (P.ocupado) return;
+  function guardarDeshacer(deshacer) {
+    if (deshacer.length) P.pila.push(deshacer.reverse());
+    if (P.pila.length > 30) P.pila.shift();
+  }
+
+  function tocarCelda(dia, tramoId, areaId) {
     if (!P.sel) { P.empujon = true; pintar(); return; }
     P.aviso = ""; P.empujon = false;
-    const enCelda = (HOR.asignaciones || []).filter((a) => a.dia === dia && String(a.tramo_id) === String(tramoId)
-      && String(a.area_id) === String(areaId) && esTurno(a));
-    const deshacer = [];
     if (P.sel !== "__goma") {
       const aus = ausente(P.sel, dia);
       if (aus) { avisar(`${nombre(persona(P.sel))} no está disponible ese día (${cap(String(aus.tipo || "ausencia").replace("_", " "))}).`, "aviso"); pintar(); return; }
     }
-    P.ocupado = true;
-    try {
-      if (P.sel === "__goma") {
-        for (const a of enCelda) { await borrar(a.id); deshacer.push({ op: "crear", datos: copia(a), id: a.id }); }
-      } else {
-        const mios = enCelda.filter((a) => String(a.worker_id) === String(P.sel));
-        if (mios.length) for (const a of mios) { await borrar(a.id); deshacer.push({ op: "crear", datos: copia(a), id: a.id }); }
-        else await ponerEn(dia, tramoId, areaId, P.sel, deshacer);
-      }
-    } catch (e) { if (e.message !== "noauth") avisar(e.message, "aviso"); }
-    finally {
-      P.ocupado = false;
-      if (deshacer.length) P.pila.push(deshacer.reverse());
-      if (P.pila.length > 30) P.pila.shift();
-      await refrescar();
+    const enCelda = (HOR.asignaciones || []).filter((a) => a.dia === dia && String(a.tramo_id) === String(tramoId)
+      && String(a.area_id) === String(areaId) && esTurno(a));
+    const deshacer = [];
+    const quitar = (lista) => lista.forEach((a) => { quitarLocal(a); deshacer.push({ op: "crear", datos: copia(a), id: a.id }); });
+    if (P.sel === "__goma") quitar(enCelda);
+    else {
+      const mios = enCelda.filter((a) => String(a.worker_id) === String(P.sel));
+      if (mios.length) quitar(mios);
+      else ponerEn(dia, tramoId, areaId, P.sel, deshacer);
     }
+    guardarDeshacer(deshacer);
+    pintar();
   }
 
   // Tocar el nombre de un puesto: la persona elegida, los 7 días en ese puesto y turno.
-  async function llenarFila(tramoId, areaId) {
-    if (P.ocupado) return;
+  function llenarFila(tramoId, areaId) {
     if (!P.sel || P.sel === "__goma") { P.empujon = true; pintar(); return; }
     P.aviso = ""; P.empujon = false;
     const deshacer = [];
     let saltados = 0;
-    P.ocupado = true; avisar("Poniendo toda la semana…", "on"); pintar();
-    try {
-      for (const dia of HOR.dias || []) {
-        if (ausente(P.sel, dia)) { saltados++; continue; }
-        const ya = turnosDe(P.sel).some((a) => a.dia === dia && String(a.tramo_id) === String(tramoId) && String(a.area_id) === String(areaId));
-        if (ya) continue;
-        await ponerEn(dia, tramoId, areaId, P.sel, deshacer);
-        // Para que el día siguiente vea lo que acaba de ponerse (los choques se miran en memoria).
-        const j = await apiRaw(`/api/horarios/semana?local=${encodeURIComponent(HOR.local)}&lunes=${HOR.lunes}`);
-        HOR = { ...HOR, ...j };
-      }
-      P.aviso = "";
-      if (saltados) avisar(`Puesto toda la semana. ${saltados === 1 ? "Se ha saltado 1 día" : `Se han saltado ${saltados} días`} en que no está disponible.`, "ok");
-    } catch (e) { if (e.message !== "noauth") avisar(e.message, "aviso"); }
-    finally {
-      P.ocupado = false;
-      if (deshacer.length) P.pila.push(deshacer.reverse());
-      await refrescar();
+    for (const dia of HOR.dias || []) {
+      if (ausente(P.sel, dia)) { saltados++; continue; }
+      const ya = turnosDe(P.sel).some((a) => a.dia === dia && String(a.tramo_id) === String(tramoId) && String(a.area_id) === String(areaId));
+      if (!ya) ponerEn(dia, tramoId, areaId, P.sel, deshacer);
+    }
+    if (saltados) avisar(`Puesto toda la semana. ${saltados === 1 ? "Se ha saltado 1 día" : `Se han saltado ${saltados} días`} en que no está disponible.`, "ok");
+    guardarDeshacer(deshacer);
+    pintar();
+  }
+
+  function deshacerUltimo() {
+    const ops = P.pila.pop();
+    if (!ops) return;
+    for (const o of ops) {
+      if (o.op === "borrar") { const x = buscar(o.id); if (x) quitarLocal(x); }
+      else { const a = ponerLocal(o.datos); if (o.id != null) P.idNuevo.set(String(o.id), String(a.id)); }
+    }
+    avisar("Cambio deshecho.");
+    pintar();
+  }
+
+  // ── Cambiar de semana al instante ─────────────────────────────────────────
+  // Cada semana leída se guarda en memoria, y al abrir una se leen también la anterior y la
+  // siguiente. Así ‹ y › pintan al momento con lo último que se sabe y, detrás, se lee la
+  // semana de nuevo: si ha cambiado algo, se repinta. Si mientras tanto se toca una casilla,
+  // la lectura vieja se descarta (manda lo que se acaba de tocar).
+  const cacheSem = new Map();
+  const claveSem = (local, lunes) => `${local}|${lunes}`;
+  const leerSemana = (local, lunes) => apiRaw(`/api/horarios/semana?local=${encodeURIComponent(local)}&lunes=${lunes}`)
+    .then((j) => { cacheSem.set(claveSem(local, lunes), j); if (cacheSem.size > 24) cacheSem.delete(cacheSem.keys().next().value); return j; });
+  const sumarSemanas = (lunes, n) => new Date(Date.parse(lunes + "T12:00:00Z") + n * 7 * 86400000).toISOString().slice(0, 10);
+  function precargarVecinas(local, lunes) {
+    for (const n of [-1, 1]) {
+      const l = sumarSemanas(lunes, n);
+      if (!cacheSem.has(claveSem(local, l))) leerSemana(local, l).catch(() => {});
     }
   }
 
-  async function deshacerUltimo() {
-    const ops = P.pila.pop();
-    if (!ops || P.ocupado) return;
-    P.ocupado = true; P.aviso = "";
-    try {
-      for (const o of ops) {
-        if (o.op === "borrar") await borrar(o.id);
-        else { const n = await crear(o.datos); if (n && o.id != null) P.idNuevo.set(String(o.id), String(n.id)); }
-      }
-      avisar("Cambio deshecho.");
-    } catch (e) { if (e.message !== "noauth") avisar("No se pudo deshacer: " + e.message, "aviso"); }
-    finally { P.ocupado = false; await refrescar(); }
+  if (typeof loadHorarios === "function") {
+    const cargaBase = loadHorarios;
+    const cargar = async function () {
+      if (typeof horScope === "function") horScope();
+      if (!HOR.lunes && typeof resLunes === "function") HOR.lunes = resLunes(todayStr());
+      if (clasica || HOR.periodo !== "semana" || HOR.vista !== "areas" || !HOR.local) return cargaBase.apply(this, arguments);
+      const view = document.getElementById("view");
+      const local = HOR.local, lunes = HOR.lunes, carga = ++HOR.carga;
+      if (typeof horLimpiaDrag === "function") horLimpiaDrag();
+      // Recargar la MISMA semana (tras publicar, editar un turno…) deja la pantalla como está
+      // hasta que llega la respuesta: lo guardado en memoria podría ser de antes del cambio.
+      const misma = !!view.querySelector(".hc") && P.vista === claveSem(local, lunes);
+      const guardada = misma ? null : cacheSem.get(claveSem(local, lunes));
+      if (guardada && !cola.n) { HOR = { ...HOR, ...guardada, conflictos: null }; view.innerHTML = renderHorarios(); ajustarAlto(); }
+      else if (!guardada && !misma) view.innerHTML = typeof skeleton === "function" ? skeleton() : "";
+      const ver = cola.ver;
+      try {
+        const j = await leerSemana(local, lunes);
+        if (carga !== HOR.carga || local !== HOR.local || lunes !== HOR.lunes || CURRENT !== "horarios") return;
+        if (!cola.n && ver === cola.ver) {
+          HOR = { ...HOR, ...j, conflictos: guardada ? HOR.conflictos : null };
+          view.innerHTML = renderHorarios(); ajustarAlto();
+        }
+        if (HOR.semana && typeof horConflictos === "function") horConflictos(true);
+        precargarVecinas(local, lunes);
+      } catch (e) { if (e.message !== "noauth" && !guardada) view.innerHTML = errorCard(e.message); }
+    };
+    window.loadHorarios = cargar;
+    try { if (typeof VIEWS === "object" && VIEWS) VIEWS.horarios = cargar; } catch { /* sin mapa de vistas */ }
   }
 
   // ── Rellenar huecos ──────────────────────────────────────────────────────
   // Pide al generador SOLO lo que falta (respeta lo ya puesto) y lo enseña en la rejilla con
   // borde discontinuo. Nada se guarda hasta fijar un nombre o aceptar la propuesta. Volver a
-  // pedir intenta no repetir a la misma persona en el mismo sitio.
+  // pedir intenta no repetir a la misma persona en el mismo sitio. Es lo único que espera al
+  // servidor, porque la propuesta la calcula él; antes se vacía la cola para que vea lo último.
   async function rellenar() {
     if (P.ocupado) return;
     P.ocupado = true; P.sel = null; avisar("Buscando a quién poner…", "on"); pintar();
     const evitar = (P.prop || []).map((a) => `${a.dia}|${a.area_id}|${a.worker_id}`).concat(P.propInfo?.evitar || []);
     try {
+      await cola.p;
       const j = await apiSend("POST", "/api/horarios/generar", { local: HOR.local, lunes: HOR.lunes, rellenar: true, evitar });
       P.prop = j.asignaciones || [];
       P.propInfo = { evitar };
@@ -618,37 +776,36 @@
     } catch (e) { if (e.message !== "noauth") avisar(e.message, "aviso"); }
     finally { P.ocupado = false; pintar(); }
   }
-  async function fijarPropuesta(i) {
+  function fijarPropuesta(i) {
     const a = P.prop?.[i];
-    if (!a || P.ocupado) return;
-    P.ocupado = true;
-    try {
-      const n = await crear({ worker_id: a.worker_id, dia: a.dia, area_id: a.area_id, tramo_id: a.tramo_id ?? tramoDe([+a.inicio_min, +a.fin_min])?.id,
-        inicio_min: +a.inicio_min, fin_min: +a.fin_min });
-      P.prop.splice(i, 1);
-      if (!P.prop.length) P.prop = null;
-      if (n) P.pila.push([{ op: "borrar", id: n.id }]);
-    } catch (e) { if (e.message !== "noauth") avisar(e.message, "aviso"); }
-    finally { P.ocupado = false; await refrescar(); }
+    if (!a) return;
+    P.prop.splice(i, 1);
+    if (!P.prop.length) P.prop = null;
+    const n = ponerLocal({ worker_id: a.worker_id, dia: a.dia, area_id: a.area_id, tramo_id: a.tramo_id ?? tramoDe([+a.inicio_min, +a.fin_min])?.id,
+      inicio_min: +a.inicio_min, fin_min: +a.fin_min });
+    P.pila.push([{ op: "borrar", id: n.id }]);
+    pintar();
   }
-  async function aceptarPropuesta() {
-    if (!P.prop?.length || P.ocupado) return;
-    P.ocupado = true;
-    const antes = new Set((HOR.asignaciones || []).map((a) => String(a.id)));
-    try {
-      await apiSend("POST", "/api/horarios/generar/aceptar", { local: HOR.local, lunes: HOR.lunes, reemplazar: false,
-        // Un refuerzo llega sin tramo: se le pone el de sus horas para que salga en su fila.
-        asignaciones: P.prop.map((a) => ({ ...a, tramo_id: a.tramo_id ?? tramoDe([+a.inicio_min, +a.fin_min])?.id ?? null })) });
-      const n = P.prop.length;
-      P.prop = null; P.propInfo = null;
-      avisar(`Propuesta guardada: ${n} ${n === 1 ? "turno" : "turnos"} en el borrador. Revísalo antes de publicar.`);
-    } catch (e) { if (e.message !== "noauth") avisar(e.message, "aviso"); }
-    finally {
-      P.ocupado = false;
-      await refrescar();
-      const nuevos = (HOR.asignaciones || []).filter((a) => !antes.has(String(a.id)));
-      if (nuevos.length) { P.pila.push(nuevos.map((a) => ({ op: "borrar", id: a.id }))); pintar(); }
-    }
+  function aceptarPropuesta() {
+    if (!P.prop?.length) return;
+    // Un refuerzo llega sin tramo: se le pone el de sus horas para que salga en su fila.
+    const lista = P.prop.map((a) => ({ ...a, tramo_id: a.tramo_id ?? tramoDe([+a.inicio_min, +a.fin_min])?.id ?? null }));
+    const n = lista.length;
+    const temporales = lista.map((a) => ({ id: "tmp-" + (++tmpN), tipo: "turno", ...copia(a) }));
+    HOR.asignaciones = [...(HOR.asignaciones || []), ...temporales];
+    P.prop = null; P.propInfo = null;
+    cola.ver++;
+    avisar(`Propuesta guardada: ${n} ${n === 1 ? "turno" : "turnos"} en el borrador. Revísalo antes de publicar.`);
+    pintar();
+    const { local, lunes } = destino();
+    const url = `/api/horarios/semana?local=${encodeURIComponent(local)}&lunes=${lunes}`;
+    enCola(async () => {
+      const antes = new Set(((await apiRaw(url)).asignaciones || []).map((a) => String(a.id)));
+      await apiSend("POST", "/api/horarios/generar/aceptar", { local, lunes, reemplazar: false, asignaciones: lista });
+      const j = await apiRaw(url);
+      const nuevos = (j.asignaciones || []).filter((a) => !antes.has(String(a.id)));
+      if (nuevos.length) P.pila.push(nuevos.map((a) => ({ op: "borrar", id: a.id })));
+    });
   }
 
   // ── Eventos ──────────────────────────────────────────────────────────────
@@ -672,7 +829,11 @@
     const celda = e.target.closest("[data-hc-celda]");
     if (celda && editable()) {
       const fichaGuardada = e.target.closest(".hc-ficha[data-act]");
-      if (fichaGuardada && !P.sel) return;          // abre el turno, como siempre
+      if (fichaGuardada && !P.sel) {
+        // Abre el turno, como siempre; uno recién puesto espera a tener su id del servidor.
+        if (String(fichaGuardada.dataset.id).startsWith("tmp-")) { e.preventDefault(); e.stopPropagation(); avisar("Guardando ese turno… tócalo otra vez en un momento."); pintar(); }
+        return;
+      }
       e.preventDefault(); e.stopPropagation();
       tocarCelda(celda.dataset.dia, celda.dataset.tramo, celda.dataset.area);
       return;
@@ -701,6 +862,13 @@
       else if (k === "rellenar") rellenar();
       else if (k === "prop-descartar") { P.prop = null; P.propInfo = null; P.aviso = ""; pintar(); }
       else if (k === "prop-aceptar") aceptarPropuesta();
+      else if (k === "money") {
+        P.money = !P.money;
+        try { localStorage.setItem("hor_facturacion", P.money ? "1" : "0"); } catch { /* sin almacenamiento */ }
+        pintar();
+      }
+      else if (k === "fac-editar") { P.facEditar = true; pintar(); }
+      else if (k === "fac-cancelar") { P.facEditar = false; pintar(); }
       else if (k === "avisos") { P.verAvisos = !P.verAvisos; const c = document.getElementById("horAvisos"); if (c) c.innerHTML = avisosHtml(HOR.conflictos); }
       return;
     }
@@ -714,6 +882,21 @@
     }
     const tipo = e.target.closest("[data-hc-tipo]");
     if (tipo) { P.tipo = tipo.getAttribute("data-hc-tipo"); P.aviso = ""; pintar(); }
+  });
+
+  document.addEventListener("submit", async (e) => {
+    const f = e.target.closest?.("[data-hc-fac-form]");
+    if (!f) return;
+    e.preventDefault();
+    const d = new FormData(f);
+    try {
+      const r = await apiSend("PUT", "/api/horarios/facturacion", { local: HOR.local,
+        coste_hora: String(d.get("coste_hora")).replace(",", "."), objetivo_pct: d.get("objetivo_pct") });
+      P.fac = { ...P.fac, coste_hora: r.coste_hora, objetivo_pct: r.objetivo_pct };
+      P.facEditar = false;
+      avisar("Guardado. La facturación se calcula con " + String(r.coste_hora).replace(".", ",") + " €/h y el personal al " + r.objetivo_pct + " %.");
+    } catch (err) { if (err.message !== "noauth") avisar(err.message, "aviso"); }
+    pintar();
   });
 
   // Mantener pulsado un nombre: se resalta su semana mientras se mantiene.

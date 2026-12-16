@@ -52,6 +52,11 @@ export async function ensureSchemaHorarios(x) {
   // panel, y de ese nombre pasaría a depender que la fila se rellene o no.
   await x.run(`ALTER TABLE hor_tramos ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'turno'`);
 
+  // La capa «€ Facturación» del cuadrante: coste medio por hora (empresa) y el % de la venta que
+  // puede ser personal. Vacías = la capa pide que se rellenen; no se inventa ningún coste.
+  await x.run(`ALTER TABLE hor_config ADD COLUMN IF NOT EXISTS fac_coste_hora NUMERIC`);
+  await x.run(`ALTER TABLE hor_config ADD COLUMN IF NOT EXISTS fac_objetivo_pct INTEGER`);
+
   // ── Qué trabajo sabe hacer cada persona ────────────────────────────────────
   //
   // El generador sabía las horas de todo el mundo, sus vacaciones y sus descansos, pero no

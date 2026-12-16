@@ -18,7 +18,7 @@ test("solo usa los endpoints de horarios que ya existían", () => {
   const permitidos = new Set([
     "/api/horarios/asignacion", "/api/horarios/asignacion/", "/api/horarios/semana",
     "/api/horarios/generar", "/api/horarios/generar/aceptar",
-    "/api/horarios/capacidades", "/api/horarios/plantilla",
+    "/api/horarios/capacidades", "/api/horarios/plantilla", "/api/horarios/facturacion",
   ]);
   for (const u of usados) assert.ok(permitidos.has(u), `endpoint inesperado: ${u}`);
 });
@@ -38,4 +38,12 @@ test("la propuesta del generador no reemplaza lo ya puesto", () => {
 test("la vista clásica sigue disponible", () => {
   assert.match(js, /data-hc="clasica"/);
   assert.match(js, /data-hc="tactil"/);
+});
+
+test("los cambios se ven al momento y se guardan en cola, en orden", () => {
+  assert.match(js, /function enCola\(/);
+  assert.match(js, /function ponerLocal\(/);
+  assert.match(js, /function quitarLocal\(/);
+  // la semana se fija al tocar: un cambio no puede acabar en otra semana
+  assert.match(js, /const dest = destino\(\);/);
 });

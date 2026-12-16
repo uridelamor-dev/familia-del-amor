@@ -155,3 +155,25 @@
   .hc-sem{margin-left:auto}
   .hc-acc{flex-basis:100%;justify-content:flex-start}
 }
+
+/* € Facturación */
+.hc-eur{margin:4px;min-height:36px;border-radius:10px;font-size:12px;font-weight:700;border:1px solid var(--border2);background:var(--surface);color:var(--brand)}
+.hc-eur.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+.hc-fac{background:var(--surface2)}
+.hc-fac-l{padding:6px 0 6px 14px;font-size:11px;font-weight:700;color:var(--ink3);line-height:1.3;display:flex;flex-direction:column;gap:2px;justify-content:center}
+.hc-fac-l b{font-size:12px;color:var(--ink)}
+.hc-fac-c{padding:6px 0;text-align:center;font-size:13px;font-weight:700;color:var(--ink)}
+.hc-fac-total{background:var(--surface2)}
+.hc-fac-d{margin:4px 3px;padding:6px 4px;border-radius:10px;text-align:center;display:flex;flex-direction:column;gap:2px}
+.hc-fac-d b{font-size:14px;color:var(--ink)}
+.hc-fac-d span{font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hc-fac-d .est{font-weight:700}
+.hc-fac-d.ok{background:var(--success-soft)}.hc-fac-d.ok .est{color:var(--success)}
+.hc-fac-d.justo{background:var(--warning-soft)}.hc-fac-d.justo .est{color:var(--warning,#8A5A00)}
+.hc-fac-d.no{background:var(--accent-soft)}.hc-fac-d.no .est{color:var(--accent)}
+.hc-fac-edit{font-size:11px;color:var(--brand);text-align:left;text-decoration:underline;padding:0;min-height:24px}
+.hc-fac-msg{padding:12px 14px;font-size:14px;color:var(--ink2)}
+.hc-fac-form{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 14px;font-size:14px;font-weight:600;color:var(--ink2)}
+.hc-fac-form label{display:flex;align-items:center;gap:6px}
+.hc-fac-form input{width:80px;min-height:40px;border-radius:10px;border:1px solid var(--border2);background:var(--surface);color:var(--ink);padding:0 8px;font:inherit}
+.hc-fac-nota{flex-basis:100%;font-size:12px;font-weight:500;color:var(--ink3)}
