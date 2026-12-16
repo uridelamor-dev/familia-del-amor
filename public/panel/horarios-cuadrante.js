@@ -43,7 +43,7 @@
   try { P.money = localStorage.getItem("hor_facturacion") === "1"; } catch { /* sin almacenamiento */ }
 
   // ── Cuándo se pinta ──────────────────────────────────────────────────────
-  const activo = () => !clasica && typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
+  const activo = () => !clasica && !window.HOR_AJUSTES?.abierto && typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
     && HOR.periodo === "semana" && HOR.vista === "areas";
   const editable = () => horEditable();
 
@@ -964,6 +964,21 @@
   const finArrastre = () => { if (arrastre) { arrastre = null; pintar(); } };
   document.addEventListener("pointerup", finArrastre);
   document.addEventListener("pointercancel", finArrastre);
+
+  // En el cuadrante y en sus Ajustes el menú lateral se pliega a iconos (modo que el panel ya
+  // tiene): el diseño se hizo para el ancho entero y en tablet los 240 px del menú se comen la
+  // semana. Al salir de Horarios vuelve a como estaba. En el móvil no se toca (allí es un cajón).
+  let plegadoPorMi = false;
+  function plegarMenu() {
+    const app = document.getElementById("appEl");
+    if (!app) return;
+    const quiero = window.innerWidth > 720 && typeof CURRENT !== "undefined" && CURRENT === "horarios"
+      && !!document.querySelector("#view .hc");
+    if (quiero && !app.classList.contains("collapsed")) { app.classList.add("collapsed"); plegadoPorMi = true; requestAnimationFrame(ajustarAlto); }
+    else if (!quiero && plegadoPorMi) { app.classList.remove("collapsed"); plegadoPorMi = false; }
+  }
+  new MutationObserver(plegarMenu).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener("resize", plegarMenu);
 
   // Cambiar de local o de semana suelta a la persona elegida y la propuesta: son de otro cuadrante.
   let ultimo = "";
