@@ -677,3 +677,16 @@ describe("el generador respeta las áreas", () => {
     assert.equal(sin.resumen.areasCortas.length, 0);
   });
 });
+
+describe("la fila de FIESTA no se cubre", () => {
+  test("una necesidad puesta sobre el tramo de descanso no crea huecos", async () => {
+    const { construirHuecos } = await import("../../src/modules/horarios/solver.js");
+    const huecos = construirHuecos({
+      lunes: "2026-12-14",
+      tramos: [{ id: 1, nombre: "MAÑANA", inicio_min: 480, fin_min: 960 }, { id: 3, nombre: "FIESTA", inicio_min: 0, fin_min: 1440, tipo: "descanso" }],
+      necesidades: [{ area_id: 1, tramo_id: 1, dow: 0, minimo: 2 }, { area_id: 1, tramo_id: 3, dow: 0, minimo: 3 }],
+    });
+    assert.equal(huecos.length, 2);
+    assert.ok(huecos.every((h) => h.tramo_id === 1));
+  });
+});
