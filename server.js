@@ -13631,9 +13631,16 @@ app.post("/api/horarios/generar", requireAuth(HORARIOS_ROLES), async (req, res) 
 
     // Una sola carga de capacidades para toda la generación: el solver las consulta en memoria.
     const caps = await horCapacidades(local);
+    // «Rellenar huecos»: se parte de lo que ya hay en el borrador y solo se propone lo que
+    // falta. Sin `rellenar`, el generador se comporta como siempre (semana desde cero).
+    const existentes = req.body?.rellenar === true
+      ? await dbAll(`SELECT a.* FROM hor_asignaciones a JOIN hor_semanas s ON s.id = a.semana_id
+                      WHERE s.local = ? AND s.lunes = ? AND s.estado = 'borrador'`, [local, lunes])
+      : [];
+    const evitar = Array.isArray(req.body?.evitar) ? req.body.evitar.map(String).slice(0, 500) : [];
     const r = generarSemana({
       lunes, areas, tramos, trabajadores, necesidades, ausencias, contratos, disponibilidad,
-      capacidades: caps.indice,
+      capacidades: caps.indice, existentes, evitar,
       objetivos: req.body?.solo_minimos !== true,
       ajustes: cfg?.descanso_min_horas ? { descansoHoras: Number(cfg.descanso_min_horas) } : {},
     });

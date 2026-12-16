@@ -690,3 +690,32 @@ describe("la fila de FIESTA no se cubre", () => {
     assert.ok(huecos.every((h) => h.tramo_id === 1));
   });
 });
+
+describe("rellenar huecos sobre un cuadrante empezado", () => {
+  const LUNES = "2026-12-14";
+  const TRAMOS = [{ id: 1, nombre: "MAÑANA", inicio_min: 480, fin_min: 960 }];
+  const AREAS = [{ id: 1, nombre: "SALA" }];
+  const EQUIPO = [{ id: 1, nombre: "Ana" }, { id: 2, nombre: "Bea" }, { id: 3, nombre: "Carla" }];
+  const NEC = [{ area_id: 1, tramo_id: 1, dow: 0, minimo: 2 }];
+
+  test("lo que ya está puesto cubre su hueco y solo se propone lo que falta", () => {
+    const r = generarSemana({ lunes: LUNES, tramos: TRAMOS, areas: AREAS, trabajadores: EQUIPO, necesidades: NEC,
+      existentes: [{ worker_id: 1, dia: LUNES, area_id: 1, tramo_id: 1, inicio_min: 480, fin_min: 960, tipo: "turno" }] });
+    assert.equal(r.asignaciones.length, 1);
+    assert.notEqual(r.asignaciones[0].worker_id, 1, "Ana ya está puesta: no se la vuelve a proponer");
+  });
+
+  test("pedir otra propuesta intenta no repetir a la misma persona en el mismo sitio", () => {
+    const a = generarSemana({ lunes: LUNES, tramos: TRAMOS, areas: AREAS, trabajadores: EQUIPO, necesidades: [{ ...NEC[0], minimo: 1 }] });
+    const quien = a.asignaciones[0].worker_id;
+    const b = generarSemana({ lunes: LUNES, tramos: TRAMOS, areas: AREAS, trabajadores: EQUIPO, necesidades: [{ ...NEC[0], minimo: 1 }],
+      evitar: [`${LUNES}|1|${quien}`] });
+    assert.notEqual(b.asignaciones[0].worker_id, quien);
+  });
+
+  test("si solo hay una persona posible, se repite igual: evitar no deja huecos", () => {
+    const b = generarSemana({ lunes: LUNES, tramos: TRAMOS, areas: AREAS, trabajadores: [EQUIPO[0]], necesidades: [{ ...NEC[0], minimo: 1 }],
+      evitar: [`${LUNES}|1|1`] });
+    assert.equal(b.asignaciones.length, 1);
+  });
+});

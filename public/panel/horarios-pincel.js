@@ -29,11 +29,19 @@
     mirar: null,            // persona que se está mirando (mantener pulsado)
     ocupado: false,
     aviso: "",
+    prop: null,             // propuesta de «Rellenar huecos»: lista de turnos aún no guardados
+    propInfo: null,
   };
 
   // ── Cuándo se pinta ──────────────────────────────────────────────────────
   const visible = () => typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
     && HOR.periodo === "semana" && HOR.vista === "areas" && horEditable();
+
+  // Los avisos llegan después de pintar la rejilla: al llegar se vuelven a poner los «falta».
+  if (typeof horAvisosHtml === "function") {
+    const avisos = horAvisosHtml;
+    window.horAvisosHtml = function () { queueMicrotask(decorar); return avisos.apply(this, arguments); };
+  }
 
   const base = renderHorarios;
   window.renderHorarios = function () {
@@ -93,6 +101,17 @@
       return { txt: `${w ? nombre(w) : ""} · ${horas(b?.minutos || 0)}${b?.objetivo_min != null ? " de " + horas(b.objetivo_min) : ""} · ${libres.length ? "libra " + libres.join(", ") : "sin días libres"}`, cls: "mira" };
     }
     if (P.sel === "__goma") return { txt: "Modo borrar: toca una casilla para vaciarla. Toca «Borrar» otra vez para salir.", cls: "goma" };
+    if (P.sel && P.tipo === "refuerzo") {
+      const pend = [];
+      for (const [k, o] of faltas()) {
+        if (!o.r) continue;
+        const [dia, , area] = k.split("|");
+        const an = (HOR.areas || []).find((x) => String(x.id) === area)?.nombre || "";
+        const i = (HOR.dias || []).indexOf(dia);
+        o.refs.forEach((r) => pend.push(`${cap(String(an).toLowerCase())} ${i >= 0 ? WD[i].toLowerCase() : dia} ${hhmm(r.ventana_inicio_min)}–${hFin(r.ventana_inicio_min + r.duracion_min)}`));
+      }
+      if (pend.length) return { txt: `Poniendo a ${nombre(persona(P.sel) || {})} de refuerzo · pendientes: ${pend.slice(0, 3).join(", ")}${pend.length > 3 ? ` y ${pend.length - 3} más` : ""} · al tocar la casilla entra en esas horas`, cls: "on" };
+    }
     if (P.sel) {
       const w = persona(P.sel);
       const que = P.tipo === "turno" ? "turno completo" : P.tipo === "refuerzo" ? "refuerzo " + franja(...P.refuerzo) : "partido " + P.partido.map((s) => franja(...s)).join(" + ");
@@ -118,7 +137,11 @@
       <div class="horp-ayuda ${a.cls}" role="status">${esc(a.txt)}</div>
       <div class="horp-fila"><span class="horp-et">Tipo</span>${tipos}
         <span class="horp-esp"></span>
-        <button type="button" class="btn sm" data-act="hor-generar">Rellenar huecos</button></div>
+        <button type="button" class="btn sm horp-rellenar" data-horp="rellenar">${P.prop ? "Otra propuesta" : "Rellenar huecos"}</button></div>
+      ${P.prop ? `<div class="horp-prop">
+        <span>${esc(textoPropuesta())}</span><span class="horp-esp"></span>
+        <button type="button" class="btn sm" data-horp="prop-descartar">Descartar</button>
+        <button type="button" class="btn sm primary" data-horp="prop-aceptar" ${P.prop.length ? "" : "disabled"}>Aceptar propuesta</button></div>` : ""}
       ${P.tipo !== "turno" ? linea() : ""}
       <div class="horp-fila"><span class="horp-et">Equipo</span><div class="horp-gente">${gente || '<span class="mut">No hay nadie en la plantilla de este local.</span>'}</div>
         ${P.pila.length ? '<button type="button" class="btn sm" data-horp="deshacer">↶ Deshacer</button>' : ""}
@@ -148,6 +171,27 @@
     decorar();
   }
 
+  // Lo que falta en cada casilla, sacado de los avisos «bajo mínimo» del servidor: los mismos
+  // números que salen en «Cosas a tener en cuenta», puestos donde se ven.
+  function faltas() {
+    const out = new Map();
+    const c = HOR.conflictos;
+    if (!c) return out;
+    for (const x of [...(c.bloquean || []), ...(c.avisan || [])]) {
+      if (x.tipo !== "bajo_minimo" || x.area_id == null || !(Number(x.falta) > 0)) continue;
+      let tramoId = x.tramo_id;
+      if (x.refuerzo) {
+        const ini = x.refuerzo.ventana_inicio_min;
+        tramoId = tramoDe([ini, ini + x.refuerzo.duracion_min])?.id;
+      }
+      const k = `${x.dia}|${tramoId}|${x.area_id}`;
+      const o = out.get(k) || { t: 0, r: 0, refs: [] };
+      if (x.refuerzo) { o.r += Number(x.falta); o.refs.push(x.refuerzo); } else o.t += Number(x.falta);
+      out.set(k, o);
+    }
+    return out;
+  }
+
   // ── Retoques sobre la rejilla ya pintada ─────────────────────────────────
   function decorar() {
     const raiz = document.getElementById("view");
@@ -156,14 +200,39 @@
     const sel = P.sel && P.sel !== "__goma" ? P.sel : null;
     const quien = P.mirar || sel;
     const suyos = quien ? new Set(turnosDe(quien).map((a) => `${a.dia}|${a.tramo_id}|${a.area_id}`)) : null;
+    const huecos = faltas();
     raiz.querySelectorAll("[data-horcell][data-tramo]").forEach((c) => {
       const clave = `${c.dataset.dia}|${c.dataset.tramo}|${c.dataset.area}`;
+      c.querySelectorAll(".horp-falta").forEach((n) => n.remove());
+      const f = huecos.get(clave);
+      c.classList.toggle("horp-hueco", !!f);
+      if (f) {
+        const t = document.createElement("span");
+        t.className = "horp-falta";
+        t.textContent = "falta " + [f.t ? String(f.t) : "", f.r ? f.r + "R" : ""].filter(Boolean).join(" + ");
+        c.appendChild(t);
+      }
       c.classList.toggle("horp-suyo", !!suyos && suyos.has(clave));
       c.classList.toggle("horp-apagado", !!P.mirar && !suyos.has(clave));
       c.classList.toggle("horp-nopuede", !!sel && !P.mirar && !puede(sel, c.dataset.area));
       const aus = sel ? ausente(sel, c.dataset.dia) : null;
       c.classList.toggle("horp-ausente", !!aus);
       if (aus) c.setAttribute("data-horp-aus", cap(aus.tipo || "ausencia")); else c.removeAttribute("data-horp-aus");
+    });
+    // Los nombres de la propuesta, con borde discontinuo, en su casilla.
+    raiz.querySelectorAll("[data-horp-prop-caja]").forEach((n) => n.remove());
+    (P.prop || []).forEach((a, i) => {
+      const t = a.tramo_id ?? tramoDe([+a.inicio_min, +a.fin_min])?.id;
+      const c = raiz.querySelector(`[data-horcell][data-dia="${a.dia}"][data-tramo="${t}"][data-area="${a.area_id}"]`);
+      if (!c) return;
+      const tramo = tramosTurno().find((x) => String(x.id) === String(t));
+      const otraHora = !tramo || +tramo.inicio_min !== +a.inicio_min || +tramo.fin_min !== +a.fin_min;
+      const caja = document.createElement("span");
+      caja.className = "horp-propc";
+      caja.setAttribute("data-horp-prop-caja", "");
+      caja.innerHTML = `<button type="button" class="horp-prop-chip" data-horp-prop="${i}"${horTono(a.area_id)}
+          title="${esc(a.porque || "")}" aria-label="Fijar a ${esc(a.nombre || "")}">${otraHora ? `<span class="hf">${esc(hhmm(a.inicio_min) + "–" + hFin(a.fin_min))}</span>` : ""}${esc(a.nombre || "")}</button><button type="button" class="horp-prop-x" data-horp-prop="${i}" data-horp-quitar aria-label="Quitar la propuesta de ${esc(a.nombre || "")}">×</button>`;
+      c.insertBefore(caja, c.querySelector(".hormas, .horp-falta"));
     });
     // La etiqueta de la fila: tachada si la persona elegida no hace ese puesto.
     raiz.querySelectorAll(".hortramo:not(.desc) .horarea").forEach((lbl) => {
@@ -216,7 +285,12 @@
   async function ponerEn(dia, tramoId, areaId, workerId, deshacer) {
     const tramo = tramosTurno().find((t) => String(t.id) === String(tramoId));
     if (!tramo) return;
-    const segs = P.tipo === "turno" ? [[+tramo.inicio_min, +tramo.fin_min]] : P.tipo === "refuerzo" ? [P.refuerzo.slice()] : P.partido.map((s) => s.slice());
+    // Un refuerzo en una casilla que tiene uno pendiente entra justo en las horas que pide
+    // («falta 1R»): cuenta como cubierto si dura lo configurado y cae dentro de su horquilla.
+    const pend = P.tipo === "refuerzo" ? (faltas().get(`${dia}|${tramoId}|${areaId}`)?.refs || [])[0] : null;
+    const segs = P.tipo === "turno" ? [[+tramo.inicio_min, +tramo.fin_min]]
+      : P.tipo === "refuerzo" ? [pend ? [pend.ventana_inicio_min, pend.ventana_inicio_min + pend.duracion_min] : P.refuerzo.slice()]
+      : P.partido.map((s) => s.slice());
     // Nadie está en dos sitios a la vez: lo que choca con las horas nuevas ese día se quita.
     const choca = turnosDe(workerId).filter((a) => a.dia === dia && segs.some(([f, e]) => +a.inicio_min < e && f < +a.fin_min));
     for (const a of choca) { await borrar(a.id); deshacer.push({ op: "crear", datos: copia(a), id: a.id }); }
@@ -293,11 +367,65 @@
     finally { P.ocupado = false; await refrescar(); }
   }
 
+  // ── Rellenar huecos ──────────────────────────────────────────────────────
+  // Pide al generador SOLO lo que falta (respeta lo ya puesto) y lo enseña en la rejilla con
+  // borde discontinuo. Nada se guarda hasta fijar un nombre o aceptar la propuesta. Volver a
+  // pedir intenta no repetir a la misma persona en el mismo sitio.
+  function textoPropuesta() {
+    const n = P.prop.length, f = P.propInfo?.faltan || 0;
+    return `Propuesta: ${n} ${n === 1 ? "turno" : "turnos"} (borde discontinuo). Toca un nombre para fijarlo, la × para quitarlo.`
+      + (f ? ` Quedan ${f} ${f === 1 ? "hueco" : "huecos"} sin nadie posible.` : n ? " Cubre todos los mínimos." : "");
+  }
+  async function rellenar() {
+    if (P.ocupado) return;
+    P.ocupado = true; P.aviso = "Buscando a quién poner…"; repintarBandeja();
+    const evitar = (P.prop || []).map((a) => `${a.dia}|${a.area_id}|${a.worker_id}`).concat(P.propInfo?.evitar || []);
+    try {
+      const j = await apiSend("POST", "/api/horarios/generar", { local: HOR.local, lunes: HOR.lunes, rellenar: true, evitar });
+      P.prop = j.asignaciones || [];
+      P.propInfo = { faltan: (j.sinCubrir || []).filter((x) => x.obligatorio).length, evitar, quitadas: 0, capacidad: j.resumen?.capacidad?.mensaje || "" };
+      P.aviso = P.propInfo.capacidad || "";
+      if (!P.prop.length && !P.propInfo.faltan) { P.prop = null; P.aviso = "No hay huecos por cubrir: los mínimos ya están puestos."; }
+    } catch (e) { if (e.message !== "noauth") P.aviso = e.message; }
+    finally { P.ocupado = false; repintarBandeja(); }
+  }
+  async function fijarPropuesta(i) {
+    const a = P.prop?.[i];
+    if (!a || P.ocupado) return;
+    P.ocupado = true;
+    try {
+      const n = await crear({ worker_id: a.worker_id, dia: a.dia, area_id: a.area_id, tramo_id: a.tramo_id ?? tramoDe([a.inicio_min, a.fin_min])?.id,
+        inicio_min: a.inicio_min, fin_min: a.fin_min });
+      P.prop.splice(i, 1);
+      if (n) P.pila.push([{ op: "borrar", id: n.id }]);
+    } catch (e) { if (e.message !== "noauth") P.aviso = e.message; }
+    finally { P.ocupado = false; await refrescar(); }
+  }
+  async function aceptarPropuesta() {
+    if (!P.prop?.length || P.ocupado) return;
+    P.ocupado = true;
+    const antes = new Set((HOR.asignaciones || []).map((a) => String(a.id)));
+    try {
+      const r = await apiSend("POST", "/api/horarios/generar/aceptar", { local: HOR.local, lunes: HOR.lunes, reemplazar: false,
+        // Un refuerzo llega sin tramo: se le pone el de sus horas para que salga en su fila.
+        asignaciones: P.prop.map((a) => ({ ...a, tramo_id: a.tramo_id ?? tramoDe([+a.inicio_min, +a.fin_min])?.id ?? null })) });
+      P.prop = null; P.propInfo = null;
+      P.aviso = r.mensaje || "Propuesta guardada en el borrador.";
+    } catch (e) { if (e.message !== "noauth") P.aviso = e.message; }
+    finally {
+      P.ocupado = false;
+      await refrescar();
+      const nuevos = (HOR.asignaciones || []).filter((a) => !antes.has(String(a.id)));
+      if (nuevos.length) { P.pila.push(nuevos.map((a) => ({ op: "borrar", id: a.id }))); repintarBandeja(); }
+    }
+  }
+
   // ── Eventos ──────────────────────────────────────────────────────────────
   // En captura: con alguien elegido, el toque en una casilla es del pincel y no abre el
   // diálogo de siempre. Sin nadie elegido no se toca nada y la rejilla va como antes.
   document.addEventListener("click", (e) => {
     if (!document.getElementById("horPincel") || !P.sel) return;
+    if (e.target.closest("[data-horp-prop]")) return;
     const celda = e.target.closest("#view [data-horcell][data-tramo]");
     if (celda) {
       e.preventDefault(); e.stopPropagation();
@@ -328,7 +456,20 @@
     const k = acc.getAttribute("data-horp");
     if (k === "goma") { P.sel = P.sel === "__goma" ? null : "__goma"; P.aviso = ""; repintarBandeja(); }
     else if (k === "deshacer") deshacerUltimo();
+    else if (k === "rellenar") rellenar();
+    else if (k === "prop-descartar") { P.prop = null; P.propInfo = null; P.aviso = ""; repintarBandeja(); }
+    else if (k === "prop-aceptar") aceptarPropuesta();
   });
+
+  // Los nombres propuestos, dentro de la rejilla: tocar el nombre lo fija; la × lo quita.
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("#view [data-horp-prop]");
+    if (!b || !P.prop) return;
+    e.preventDefault(); e.stopPropagation();
+    const i = Number(b.getAttribute("data-horp-prop"));
+    if (b.hasAttribute("data-horp-quitar")) { P.prop.splice(i, 1); P.propInfo.quitadas++; repintarBandeja(); }
+    else fijarPropuesta(i);
+  }, true);
 
   // Mantener pulsado un nombre: se resalta su semana mientras se mantiene.
   let reloj = null;

@@ -208,6 +208,12 @@ export function puntuar(worker, hueco, ctx) {
     solapan({ inicio_min: Number(d.inicio_min), fin_min: Number(d.fin_min) }, hueco));
 
   const finesDeSemana = mias.filter((a) => a.dow === 5 || a.dow === 6).length;
+  // ¿Le siguen quedando dos días libres SEGUIDOS esta semana si se le pone este? Solo
+  // desempata: si no hay otra forma de cubrir, se le pone igual.
+  const lunesH = suma(hueco.dia, -Number(hueco.dow || 0));
+  const trabaja = new Set(mias.map((a) => a.dia)); trabaja.add(hueco.dia);
+  let libresJuntos = 0;
+  for (let k = 0; k < 6; k++) if (!trabaja.has(suma(lunesH, k)) && !trabaja.has(suma(lunesH, k + 1))) { libresJuntos = 1; break; }
   const cierres = mias.filter((a) => a.fin_min > 1380).length;   // acaba pasadas las 23:00
 
   return {
@@ -220,6 +226,7 @@ export function puntuar(worker, hueco, ctx) {
     // que el generador queme a tres personas el lunes y luego no tenga a nadie el jueves.
     seguidos: diasSeguidosCon(mias, hueco.dia),
     prefiere: prefiere ? 1 : 0,
+    libresJuntos,
     finesDeSemana, cierres,
     id: Number(worker.id) || 0,
   };
@@ -228,6 +235,7 @@ export function puntuar(worker, hueco, ctx) {
 const mejorQue = (a, b) =>
   b.deficitH - a.deficitH ||
   b.prefiere - a.prefiere ||
+  b.libresJuntos - a.libresJuntos ||
   a.seguidos - b.seguidos ||
   a.finesDeSemana - b.finesDeSemana ||
   a.cierres - b.cierres ||
@@ -244,6 +252,12 @@ export function generarSemana({
   // memoria: una consulta por persona × hueco sería exactamente el N+1 que este módulo
   // lleva evitando desde el principio.
   capacidades = null,
+  // «Rellenar huecos»: lo que ya está en el cuadrante se respeta. Ocupa a su persona (horas,
+  // descansos, días seguidos) y cubre el hueco que le toca, así que solo se propone lo que falta.
+  existentes = [],
+  // Volver a pedir propuesta: se intenta no repetir a la misma persona en el mismo sitio y día
+  // que la vez anterior. Claves `dia|area_id|worker_id`. Es una preferencia, no un veto.
+  evitar = [],
 } = {}) {
   const huecos = construirHuecos({ lunes, necesidades, tramos, objetivos });
   const asignadas = new Map();          // worker_id → [asignaciones ya puestas]
@@ -252,6 +266,21 @@ export function generarSemana({
   const sinCubrir = [];
 
   const pendientes = huecos.slice();
+  const diasSem = diasSemana(lunes);
+  for (const a of existentes || []) {
+    if ((a.tipo || "turno") !== "turno" || a.worker_id == null || !diasSem.includes(String(a.dia))) continue;
+    const ya = { ...a, dow: diasSem.indexOf(String(a.dia)), inicio_min: Number(a.inicio_min), fin_min: Number(a.fin_min) };
+    if (!asignadas.has(String(a.worker_id))) asignadas.set(String(a.worker_id), []);
+    asignadas.get(String(a.worker_id)).push(ya);
+    const cubre = (h) => h.dia === String(a.dia) && String(h.area_id) === String(a.area_id) && (h.ventana
+      ? (ya.fin_min - ya.inicio_min === h.ventana.duracion && ya.inicio_min >= h.ventana.inicio && ya.fin_min <= h.ventana.fin)
+      : String(h.tramo_id) === String(a.tramo_id));
+    // Primero se descuenta un mínimo; solo si no queda ninguno, un hueco del ideal.
+    let i = pendientes.findIndex((h) => h.obligatorio && cubre(h));
+    if (i < 0) i = pendientes.findIndex(cubre);
+    if (i >= 0) pendientes.splice(i, 1);
+  }
+  const evitarSet = new Set((evitar || []).map(String));
   const nombreArea = new Map((areas || []).map((a) => [String(a.id), a.nombre]));
   const nombreTramo = new Map((tramos || []).map((t) => [String(t.id), t.nombre]));
 
@@ -307,7 +336,8 @@ export function generarSemana({
     const ordenados = elegido.aptos
       .map(({ w, colocacion }) => ({ w, colocacion, p: puntuar(w, { ...elegido.h, ...colocacion }, ctx) }))
       .sort((a, b) => mejorQue(a.p, b.p));
-    const { w, colocacion, p } = ordenados[0];
+    const repetido = (x) => evitarSet.has(`${elegido.h.dia}|${elegido.h.area_id}|${x.w.id}`);
+    const { w, colocacion, p } = ordenados.find((x) => !repetido(x)) || ordenados[0];
 
     const asig = {
       worker_id: w.id, nombre: w.nombre || w.username,

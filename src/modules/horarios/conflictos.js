@@ -278,6 +278,10 @@ export function detectarConflictos({
       const tramo = esRefuerzo ? { nombre: n.etiqueta || "refuerzo" } : idxTramo.get(String(n.tramo_id));
       add({
         tipo: "bajo_minimo", severidad: AVISA, dia,
+        // Datos para pintar el hueco en su casilla («falta 1», «falta 1R»). El mensaje sigue
+        // siendo el mismo; esto solo se añade.
+        area_id: n.area_id, tramo_id: esRefuerzo ? null : n.tramo_id, falta: Number(n.minimo || 0) - hay,
+        refuerzo: esRefuerzo ? { duracion_min: Number(n.duracion_min), ventana_inicio_min: Number(n.ventana_inicio_min), ventana_fin_min: Number(n.ventana_fin_min) } : null,
         mensaje: `${dia}, ${tramo ? tramo.nombre : "?"} en ${area ? area.nombre : "?"}: hay ${hay} y hacen falta ${n.minimo}.`,
       });
     }
