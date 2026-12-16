@@ -437,3 +437,24 @@ describe("bajo_minimo con refuerzos", () => {
     assert.equal(c.length, 0);
   });
 });
+
+describe("bajo_minimo dice en qué casilla falta gente", () => {
+  // El cuadrante táctil pinta «falta 1» y «falta 1R» en la casilla: necesita el área, el tramo
+  // y cuánta gente falta, además del mensaje de siempre.
+  const LUNES = "2026-08-17", LUN = "2026-08-17";
+  const AREAS = [{ id: 10, nombre: "SALA" }];
+  const TRAMOS = [{ id: 1, nombre: "MAÑANA", inicio_min: 480, fin_min: 960 }];
+  test("un turno bajo mínimo lleva área, tramo y cuántos faltan", () => {
+    const c = detectarConflictos({ lunes: LUNES, areas: AREAS, tramos: TRAMOS, asignaciones: [],
+      necesidades: [{ area_id: 10, tramo_id: 1, dow: 0, minimo: 2 }] }).find((x) => x.tipo === "bajo_minimo");
+    assert.equal(c.area_id, 10); assert.equal(c.tramo_id, 1); assert.equal(c.falta, 2); assert.equal(c.refuerzo, null);
+  });
+  test("un refuerzo sin cubrir lleva su duración y su horquilla", () => {
+    const c = detectarConflictos({ lunes: LUNES, areas: AREAS, asignaciones: [],
+      necesidades: [{ area_id: 10, tramo_id: null, dow: 0, minimo: 1, duracion_min: 180, ventana_inicio_min: 780, ventana_fin_min: 960 }] })
+      .find((x) => x.tipo === "bajo_minimo");
+    assert.equal(c.tramo_id, null); assert.equal(c.falta, 1);
+    assert.deepEqual(c.refuerzo, { duracion_min: 180, ventana_inicio_min: 780, ventana_fin_min: 960 });
+    assert.equal(c.dia, LUN);
+  });
+});
