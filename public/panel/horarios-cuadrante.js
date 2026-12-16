@@ -985,20 +985,9 @@
   document.addEventListener("pointerup", finArrastre);
   document.addEventListener("pointercancel", finArrastre);
 
-  // En el cuadrante y en sus Ajustes el menú lateral se pliega a iconos (modo que el panel ya
-  // tiene): el diseño se hizo para el ancho entero y en tablet los 240 px del menú se comen la
-  // semana. Al salir de Horarios vuelve a como estaba. En el móvil no se toca (allí es un cajón).
-  let plegadoPorMi = false;
-  function plegarMenu() {
-    const app = document.getElementById("appEl");
-    if (!app) return;
-    const quiero = window.innerWidth > 720 && typeof CURRENT !== "undefined" && CURRENT === "horarios"
-      && !!document.querySelector("#view .hc");
-    if (quiero && !app.classList.contains("collapsed")) { app.classList.add("collapsed"); plegadoPorMi = true; requestAnimationFrame(ajustarAlto); }
-    else if (!quiero && plegadoPorMi) { app.classList.remove("collapsed"); plegadoPorMi = false; }
-  }
-  new MutationObserver(plegarMenu).observe(document.documentElement, { childList: true, subtree: true });
-  window.addEventListener("resize", plegarMenu);
+  // El menú lateral se queda como en el resto del panel (Uriel lo pidió así): Horarios no lo
+  // pliega. Si la ventana cambia de tamaño, se reajusta la altura del cuadrante.
+  window.addEventListener("resize", () => requestAnimationFrame(ajustarAlto));
 
   // Cambiar de local o de semana suelta a la persona elegida y la propuesta: son de otro cuadrante.
   let ultimo = "";
