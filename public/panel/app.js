@@ -4162,44 +4162,72 @@ function renderRRCand(rows) {
 }
 // ── Seguimiento (maestro-detalle) ──
 function rrWorkerLlamada(id) { return RRSEG.llamadas.find((l) => String(l.worker_id) === String(id) && l.realizada); }
+// Color de cada persona: la misma paleta y el mismo orden que el cuadrante de Horarios, para
+// que Ana sea del mismo color en las dos pantallas.
+const RRE_PALETA = [["#FCE3D6", "#8A3B12"], ["#DCEBFB", "#1D4E80"], ["#DDF1E2", "#1F5C33"], ["#F4E1F5", "#6E2A72"],
+  ["#FFF0C2", "#6B4E00"], ["#E1E6FA", "#2E3D84"], ["#FBDDE3", "#8A1F38"], ["#DCF2F0", "#145953"],
+  ["#EDE7DC", "#4F4434"], ["#E8F3D2", "#3F5A12"]];
+function rreColor(id) {
+  const ws = RRSEG.workers || [], w = ws.find((x) => String(x.id) === String(id));
+  const k = w ? (centroFE(w.local, "personal") || "") : "";
+  const grupo = ws.filter((x) => (centroFE(x.local, "personal") || "") === k);
+  const i = grupo.findIndex((x) => String(x.id) === String(id));
+  if (i >= 0 && i < RRE_PALETA.length) return `--pf:${RRE_PALETA[i][0]};--pt:${RRE_PALETA[i][1]}`;
+  const h = [260, 0, 120, 320, 190, 60][Math.abs(Number(id) || 0) % 6];
+  return `--pf:hsl(${h} 70% 91%);--pt:hsl(${h} 55% 27%)`;
+}
+function rreIniciales(t) { return String(t || "?").trim().split(/\s+/).map((x) => x[0]).slice(0, 2).join("").toUpperCase(); }
 function renderRRSegSidebar() {
   const byLocal = {};
   // Se agrupa por CENTRO, no por la barra en la que cada uno se dio de alta: quien está en la
   // Cooperativa y quien está en La Tapeta son la misma plantilla, y salían como dos equipos.
   // La ficha de cada uno conserva su barra; lo que cambia es cómo se junta la lista.
   RRSEG.workers.forEach((w) => { const k = centroFE(w.local, "personal") || "Sin local"; (byLocal[k] = byLocal[k] || []).push(w); });
+  const varios = Object.keys(byLocal).length > 1;
   const groups = Object.keys(byLocal).sort().map((loc) => {
     const ws = byLocal[loc];
     const hechos = ws.filter((w) => rrWorkerLlamada(w.id)).length;
     const items = ws.map((w) => {
       const done = !!rrWorkerLlamada(w.id);
       const on = RRSEG.sel && String(RRSEG.sel.id) === String(w.id);
-      // Antes ponía solo el nombre y el rol —«Juan Pérez / trabajador»— que es lo único que
-      // ya se sabe al buscarle. Ahora la segunda línea dice lo que se venía a mirar.
+      // La segunda línea dice lo que se viene a mirar: su puesto y, si aplica, cuándo entra o se va.
       const est = w.estado || {};
-      const sub = [w.puesto, est.clave === "baja_futura" ? "se va el " + String(w.fecha_baja || "").slice(5)
+      const area = colorDePersona(w.areas);
+      const sub = [w.puesto,
+                   est.clave === "baja_futura" ? "se va el " + String(w.fecha_baja || "").slice(5)
                            : est.clave === "pendiente" ? "empieza el " + String(w.fecha_alta || "").slice(5)
                            : est.clave === "baja" ? "hasta el " + String(w.fecha_baja || "").slice(0, 10)
-                           : est.clave === "desactivado" ? "cuenta desactivada" : null].filter(Boolean).join(" · ");
+                           : est.clave === "desactivado" ? "cuenta desactivada" : null].filter(Boolean);
+      if (area && area.nombre) sub.unshift(cap(String(area.nombre).toLowerCase()));
+      const subTxt = sub.join(" · ");
       const PILL = { baja_futura: "warn", pendiente: "warn", baja: "bad", desactivado: "bad" };
-      const tag = est.clave && est.clave !== "activo" ? `<span class="pill ${PILL[est.clave] || ""}">${esc(est.etiqueta)}</span>` : "";
-      return `<button class="row" data-act="rr-worker" data-id="${w.id}" style="width:100%;text-align:left;background:${on ? "var(--surface2)" : "transparent"}"><span class="sdot" style="background:${done ? "var(--success)" : "var(--border2)"};width:8px;height:8px;border-radius:999px;flex:none"></span><span class="grow rr-fila" style="min-width:0"><span class="t1">${esc(w.nombre || w.username || "—")}</span><span class="t2">${esc(sub || w.rol || "")}</span></span>${etiquetaArea(w.areas)}${tag}</button>`;
+      const tag = est.clave && est.clave !== "activo" ? `<span class="rre-est ${PILL[est.clave] || ""}">${esc(est.etiqueta)}</span>` : "";
+      const nombre = w.nombre || w.username || "—";
+      return `<button class="rre-fila${on ? " on" : ""}" data-act="rr-worker" data-id="${w.id}" data-q="${esc(String(nombre + " " + subTxt).toLowerCase())}" style="${rreColor(w.id)}"><span class="rre-av">${esc(rreIniciales(nombre))}</span><span class="rre-txt"><b>${esc(nombre)}</b><small>${esc(subTxt || w.rol || "")}</small></span>${tag}${done ? '<span class="rre-ok" title="Check-in del mes hecho">✓</span>' : ""}</button>`;
     }).join("");
-    return `<div><div class="ch" style="padding:10px 14px 4px;margin:0"><h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink3)">${esc(loc)}</h3><span class="pill ${hechos === ws.length ? "ok" : ""}">${hechos}/${ws.length}</span></div><div class="rows">${items}</div></div>`;
+    return `<div class="rre-grupo">${varios ? `<div class="rre-gcab"><span>${esc(loc)}</span><span title="Check-ins del mes">${hechos}/${ws.length}</span></div>` : ""}${items}</div>`;
   }).join("");
-  const addBtn = '<button class="btn sm" data-act="rr-worker-add">+ Añadir</button>';
-  const agoraBtn = '<button class="btn sm" data-act="rr-agora-import" title="Enlazar operadores de Ágora">Ágora</button>';
   // El filtro DICE cuántos hay de cada. Uno que esconde gente sin decir cuánta hace pensar
   // que la plantilla es más pequeña de lo que es.
   const c = RRSEG.cuentas;
   const est = RRSEG.estado || "activos";
-  const filtro = c ? `<div class="invsecs rr-equipo-filtros">
-      ${[["activos", `En plantilla (${c.activos})`], ["bajas", `Archivados (${c.bajas})`], ["todos", `Todos (${c.total})`]]
-        .map(([k, t]) => `<button class="btn sm ${est === k ? "primary" : ""}" data-act="rr-estado" data-estado="${k}">${esc(t)}</button>`).join("")}
+  const filtro = c ? `<div class="rre-seg" role="group" aria-label="Qué personas ver">
+      ${[["activos", "En plantilla", c.activos], ["bajas", "Archivados", c.bajas], ["todos", "Todos", c.total]]
+        .map(([k, t, n]) => `<button class="${est === k ? "on" : ""}" data-act="rr-estado" data-estado="${k}">${esc(t)} <span>${n}</span></button>`).join("")}
     </div>` : "";
   const vacio = est === "bajas" ? "No hay trabajadores archivados en este establecimiento." : "Sin trabajadores.";
-  return `<div class="card p0"><div class="ch" style="padding:16px 16px 0"><h3>Equipo</h3><span style="display:flex;gap:6px">${agoraBtn}${["direccion","rrhh"].includes(USER.rol)?'<button class="btn sm" data-act="rr-confirmaciones">Confirmaciones</button>':''}${addBtn}</span></div>${filtro}${groups || `<div class="mut" style="padding:14px">${vacio}</div>`}</div>`;
+  const buscar = (RRSEG.workers || []).length > 6 ? `<input class="rre-buscar" id="rreBuscar" type="search" placeholder="Buscar persona…" autocomplete="off" aria-label="Buscar persona">` : "";
+  return `<div class="rre-lista">${filtro}${buscar}${groups || `<div class="mut" style="padding:14px">${vacio}</div>`}<div class="rre-nada mut" hidden>Nadie con ese nombre.</div></div>`;
 }
+// Buscar en la lista sin volver a pintar nada: solo se esconden filas.
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "rreBuscar") return;
+  const q = e.target.value.trim().toLowerCase(), lista = e.target.closest(".rre-lista");
+  let n = 0;
+  lista.querySelectorAll(".rre-fila").forEach((b) => { const ve = !q || b.dataset.q.includes(q); b.hidden = !ve; if (ve) n++; });
+  lista.querySelectorAll(".rre-grupo").forEach((g) => { g.hidden = !g.querySelector(".rre-fila:not([hidden])"); });
+  lista.querySelector(".rre-nada").hidden = n > 0;
+});
 function renderRRCheckin() {
   const w = RRSEG.sel; if (!w) return "";
   const ll = RRSEG.llamadas.find((l) => String(l.worker_id) === String(w.id));
@@ -4524,10 +4552,10 @@ function renderRRFicha() {
   const resumenCabecera = `${t.puesto || "Pendiente"} · ${t.local || "Pendiente"} · Alta: ${altaCabecera}`;
   const pinCabecera = f ? `<button class="btn sm" style="margin-top:10px;white-space:normal" data-act="rr-pin" data-id="${w.id}" title="Establecer un nuevo PIN de fichaje">${f.pin?.visible ? `PIN: ${esc(f.pin.visible)} · Cambiar` : f.pin?.tiene ? "PIN no recuperable · Cambiar" : "Asignar PIN"}</button>` : "";
   const ini = (t.nombre || t.username || "?").split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
-  const foto = t.foto_url ? `<img src="${esc(t.foto_url)}" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover;flex:none">` : `<span class="avatar" style="width:56px;height:56px;font-size:20px;flex:none">${esc(ini)}</span>`;
+  const foto = t.foto_url ? `<img src="${esc(t.foto_url)}" alt="" class="rre-foto">` : `<span class="rre-av rre-av-g" style="${rreColor(w.id)}">${esc(ini)}</span>`;
   const dato = (lab, val) => val ? `<div><div class="t2">${lab}</div><div class="t1">${esc(val)}</div></div>` : "";
   const datos = `<div class="card"><div class="ch"><h3>Datos</h3><button class="btn sm" data-act="rr-editar-datos" data-id="${w.id}">Editar</button></div><div class="grid g3" style="gap:12px">${dato("Teléfono", t.telefono)}${dato("Email", t.email)}${dato("Categoría", t.puesto)}${dato("Alta", (t.fecha_alta || "").slice(0, 10))}${dato("Nacimiento", (t.fecha_nac || "").slice(0, 10))}${esDir ? dato("DNI/NIE", t.dni) + dato("Dirección", t.direccion) + dato("Código postal", t.codigo_postal) + dato("Población", t.poblacion) + dato("País", t.pais) + dato("IBAN", t.iban) + dato("Jornada", t.tipo_jornada) + dato("Tipo de contrato", t.tipo_contrato?.replaceAll("_", " ")) + dato("Camiseta", t.talla_camiseta) + dato("Sudadera", t.talla_sudadera) + dato("Talla anterior (sin prenda)", t.talla_ropa) : ""}${baja && t.fecha_baja ? dato("Baja", (t.fecha_baja || "").slice(0, 10)) : ""}</div>${rrAreasEnDatos()}${rrDatosPendientes()}</div>`;
-  const hero = `<div class="card hero"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div style="display:flex;gap:14px;align-items:center;min-width:0">${foto}<div style="min-width:0"><div class="eyebrow">Ficha</div><h2 style="margin:0;font-size:19px">${esc(t.nombre || t.username || "—")} ${estado}</h2><div class="t2">${esc(resumenCabecera)}</div>${pinCabecera}</div></div>${esDir ? `<details class="rr-mas"><summary class="btn sm" title="Más acciones">···</summary>
+  const hero = `<div class="card rre-hero"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div style="display:flex;gap:14px;align-items:center;min-width:0">${foto}<div style="min-width:0"><h2 class="rre-nom">${esc(t.nombre || t.username || "—")} ${estado}</h2><div class="t2">${esc(resumenCabecera)}</div>${pinCabecera}</div></div>${esDir ? `<details class="rr-mas"><summary class="btn sm" title="Más acciones">···</summary>
       <div class="rr-mas-menu">
         <button class="btn sm" data-act="rr-reset-pass" data-id="${w.id}" data-nombre="${esc(t.nombre || "")}">Restablecer contraseña</button>
         <button class="btn sm" data-act="rr-alta-gestoria" data-id="${w.id}">Enviar alta a gestoría</button>
@@ -4543,6 +4571,9 @@ function renderRRFicha() {
     ...(esDir?[['seguimiento','Seguimiento',renderRRNotas(),0]]:[])
   ];
   const activa=pestañas.some(([k])=>k===RRSEG.fichaTab)?RRSEG.fichaTab:'datos';
+  // Recién tocada la persona: su cabecera sale ya (con lo que trae la lista) y el resto espera
+  // a la ficha sin dejar la pantalla en blanco ni moverla.
+  if(RRSEG.cargandoFicha)return `<div class="rr-ficha-pestanas">${hero}<div class="rre-cargando"><span></span><span></span><span></span></div></div>`;
   return `<div class="rr-ficha-pestanas">${hero}
     <div class="rr-ficha-tabs" role="tablist" aria-label="Apartados de la ficha">${pestañas.map(([k,t,html,n])=>`<button type="button" role="tab" id="rr-ficha-tab-${k}" aria-controls="rr-ficha-panel-${k}" aria-selected="${k===activa}" tabindex="${k===activa?0:-1}" data-act="rr-ficha-tab" data-tab="${k}">${t}${n?`<span class="rr-tab-aviso" aria-label="${n} pendientes">${n}</span>`:''}</button>`).join('')}</div>
     ${pestañas.map(([k,t,html])=>`<section class="rr-ficha-panel" role="tabpanel" id="rr-ficha-panel-${k}" aria-labelledby="rr-ficha-tab-${k}" ${k===activa?'':'hidden'}>${html||'<p class="mut">No se ha podido cargar este apartado. Vuelve a seleccionar al trabajador para intentarlo de nuevo.</p>'}</section>`).join('')}</div>`;
@@ -5073,10 +5104,20 @@ setInterval(()=>{if(document.visibilityState==='visible'&&token())refrescarAviso
 function renderRRSeg() {
   // El hueco de la bandeja va ARRIBA y se rellena aparte: es lo primero que tiene que ver un
   // responsable al entrar, y no debe retrasar el resto de la pantalla si tarda.
-  return rrPh() + rrTabs()
-    + (['direccion','rrhh'].includes(USER.rol) ? '<div class="toolbar rr-equipo-toolbar"><span class="btn primary">Equipo</span><button class="btn" data-act="rr-cumple-config">Calendario de cumpleaños</button><button class="btn" data-act="rr-doc-masivos">Subida masiva de documentos</button></div>' : '')
+  // Rehecha con el estilo del cuadrante de Horarios (Uriel, dic 2026): menos cajas, letra Inter,
+  // cada persona con su color. Las acciones y los data-act son los mismos de siempre.
+  const esDir = ['direccion','rrhh'].includes(USER.rol);
+  const loc = localActualFE() || "";
+  const n = (RRSEG.workers || []).length;
+  const mas = `<details class="rr-mas rre-mas"><summary class="btn">Más ▾</summary><div class="rr-mas-menu">
+      <button class="btn sm" data-act="rr-agora-import">Enlazar operadores de Ágora</button>
+      ${esDir ? '<button class="btn sm" data-act="rr-confirmaciones">Confirmaciones</button><button class="btn sm" data-act="rr-cumple-config">Calendario de cumpleaños</button><button class="btn sm" data-act="rr-doc-masivos">Subida masiva de documentos</button>' : ''}
+    </div></details>`;
+  return `<div class="rre"><div class="rre-cab"><h1>Equipo${loc ? `<span class="rre-l"> · ${esc(String(loc).replace(/^La Tapeta - /, ""))}</span>` : ""}</h1>
+      <span class="rre-n">${n} ${n === 1 ? "persona" : "personas"}</span><span class="grow"></span>
+      ${mas}<button class="btn primary" data-act="rr-worker-add">+ Añadir</button></div>`
     + `<div id="rrAtencion"></div>` + renderRRResumen()
-    + `<div class="rrgrid">${renderRRSegSidebar()}<div id="rrFicha">${renderRRFicha()}</div></div>`;
+    + `<div class="rrgrid"><div id="rrLista">${renderRRSegSidebar()}</div><div id="rrFicha">${renderRRFicha()}</div></div></div>`;
 }
 // ── Vacantes ──
 function renderRRVac(rows) {
@@ -5166,6 +5207,9 @@ async function rrSelWorker(id) {
   RRSEG.seleccionCarga = carga;
   if(String(RRSEG.sel?.id)!==String(id))RRSEG.fichaTab=vistaDeUrl().sub==="documentos"?"documentos":"datos";
   RRSEG.sel = w; RRSEG.ficha = null; RRSEG.lab = null; RRSEG.notas = [];
+  RRSEG.cargandoFicha = true; rrRepintar();
+  // En el móvil la ficha queda debajo de la lista: se baja a ella al tocar a alguien.
+  if (window.innerWidth <= 820) document.getElementById("rrFicha")?.scrollIntoView({ block: "start" });
   // Una respuesta lenta de la ficha anterior nunca debe sobrescribir la persona actual.
   const [notas, fi, lab] = await Promise.all([
     ["direccion", "rrhh"].includes(USER.rol)
@@ -5175,7 +5219,20 @@ async function rrSelWorker(id) {
   ]);
   if (carga !== RRSEG.seleccionCarga || String(RRSEG.sel?.id) !== String(id)
       || local !== localActualFE() || CURRENT !== "rrhh" || RRTAB !== "seguimiento") return;
-  RRSEG.notas = notas || []; RRSEG.ficha = fi; RRSEG.lab = lab;
+  RRSEG.notas = notas || []; RRSEG.ficha = fi; RRSEG.lab = lab; RRSEG.cargandoFicha = false;
+  rrRepintar();
+}
+// Repintar Equipo sin cambiar los bloques de fuera: el panel anima todo lo que entra en la
+// pantalla, y sustituirla entera a cada toque hacía que «parpadeara» como si recargase.
+function rrRepintar() {
+  const l = document.getElementById("rrLista"), f = document.getElementById("rrFicha");
+  if (l && f) {
+    const q = document.getElementById("rreBuscar")?.value || "";
+    l.innerHTML = renderRRSegSidebar(); f.innerHTML = renderRRFicha();
+    const b = document.getElementById("rreBuscar");
+    if (b && q) { b.value = q; b.dispatchEvent(new Event("input", { bubbles: true })); }
+    return;
+  }
   const v = document.getElementById("view"); if (v) v.innerHTML = renderRRSeg();
 }
 function rrRepaintFicha() { const f = document.getElementById("rrFicha"); if (f) f.innerHTML = renderRRFicha(); else if (CURRENT === "rrhh") loadRRHH(); }
@@ -5186,7 +5243,7 @@ async function rrCheckinSave() {
   try {
     await apiSend("POST", "/api/rrhh/llamada", { worker_id: w.id, mes: RRSEG.mes, respuestas, comentario_libre, autor: rrAutor() });
     RRSEG.llamadas = (await apiOptional("/api/rrhh/llamadas/" + RRSEG.mes)) || RRSEG.llamadas;
-    toast("Check-in registrado ✅"); if (document.getElementById("view")) document.getElementById("view").innerHTML = renderRRSeg();
+    toast("Check-in registrado ✅"); rrRepintar();
   } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
 function rrCheckinEdit() { const w = RRSEG.sel; if (!w) return; RRSEG.llamadas = RRSEG.llamadas.map((l) => (String(l.worker_id) === String(w.id) ? { ...l, realizada: 0 } : l)); rrRepaintFicha(); }

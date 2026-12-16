@@ -1,0 +1,78 @@
+/* RR. HH. → Equipo, con el mismo lenguaje que el cuadrante de Horarios: letra Inter, bordes
+   finos, sin sombras ni degradados, y cada persona con su color (la misma paleta y orden).
+   Todo va dentro de .rre para no tocar el resto del panel. */
+.rre{display:flex;flex-direction:column;gap:14px;font-family:Inter,system-ui,sans-serif;
+  --rre-sel:#EEF4EF;--rre-selb:#2F4A3A}
+:root[data-theme="dark"] .rre{--rre-sel:#22352B;--rre-selb:#7FB394}
+.rre button,.rre input,.rre select,.rre textarea{font-family:inherit}
+
+/* Cabecera */
+.rre-cab{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rre-cab h1{margin:0;font-size:24px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
+.rre-l{color:var(--ink3);font-weight:600}
+.rre-n{font-size:13px;color:var(--ink3);font-weight:500}
+.rre-cab .btn{min-height:44px;padding:0 14px;border-radius:12px;font-size:14px;font-weight:600;box-shadow:none}
+.rre-cab .btn.primary{border:none}
+.rre-mas{position:relative;margin-left:auto}
+.rre-mas .rr-mas-menu{display:flex;flex-direction:column;gap:2px;padding:6px;min-width:250px;border-radius:14px}
+.rre-mas .rr-mas-menu .btn{justify-content:flex-start;border:0;background:none;min-height:44px;font-size:14px;font-weight:500;box-shadow:none}
+.rre-mas .rr-mas-menu .btn:hover{background:var(--surface2)}
+.rre #rrAtencion:empty{display:none}
+
+/* Rejilla */
+.rre .rrgrid{grid-template-columns:300px minmax(0,1fr);gap:16px}
+@media(max-width:1100px){.rre .rrgrid{grid-template-columns:260px minmax(0,1fr)}}
+@media(max-width:820px){.rre .rrgrid{grid-template-columns:minmax(0,1fr)}}
+.rre .rrgrid>*{min-width:0}
+
+/* Lista de personas */
+.rre-lista{display:flex;flex-direction:column;gap:2px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:14px;position:sticky;top:12px;max-height:calc(100vh - 150px);overflow:auto}
+@media(max-width:820px){.rre-lista{position:static;max-height:none}}
+.rre-seg{display:flex;gap:2px;padding:3px;margin-bottom:6px;background:var(--surface2);border-radius:11px}
+.rre-seg button{flex:1;min-height:36px;padding:0 6px;border:0;border-radius:9px;background:none;color:var(--ink3);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.rre-seg button span{font-weight:500;opacity:.75}
+.rre-seg button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px #0000001a}
+.rre-buscar{width:100%;box-sizing:border-box;min-height:40px;margin:0 0 6px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--ink);font-size:14px}
+.rre-gcab{display:flex;justify-content:space-between;padding:10px 8px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3)}
+.rre-grupo[hidden],.rre-fila[hidden],.rre-nada[hidden]{display:none}
+.rre-nada{padding:10px 8px;font-size:13px}
+.rre-fila{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:6px 8px;border:1px solid transparent;border-radius:11px;background:none;color:var(--ink);text-align:left;cursor:pointer}
+.rre-fila:hover{background:var(--surface2)}
+.rre-fila.on{background:var(--rre-sel);border-color:var(--rre-selb)}
+.rre-av{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--pf);color:var(--pt);font-size:12.5px;font-weight:700;letter-spacing:.02em}
+.rre-txt{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
+.rre-txt b{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rre-txt small{font-size:12px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rre-est{flex:none;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--surface2);color:var(--ink2)}
+.rre-est.warn{background:var(--warning-soft)}
+.rre-est.bad{background:var(--danger-soft,#fbe4e2);color:var(--danger)}
+.rre-ok{flex:none;color:var(--success);font-size:13px;font-weight:700}
+
+/* Ficha */
+.rre #rrFicha .card{box-shadow:none;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.rre #rrFicha .card .ch h3{font-size:15px;font-weight:600}
+.rre-hero{padding:18px 20px}
+.rre-av-g{width:52px;height:52px;font-size:18px}
+.rre-foto{width:52px;height:52px;border-radius:50%;object-fit:cover;flex:none}
+.rre-nom{margin:0 0 2px;font-size:20px;font-weight:700;letter-spacing:-.01em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rre-nom .pill{font-size:11px;font-weight:600;padding:2px 8px}
+.rre .rr-ficha-pestanas{display:flex;flex-direction:column;gap:12px}
+.rre .rr-ficha-tabs{gap:0 22px;padding:0 2px}
+.rre .rr-ficha-tabs button{font-size:14px;font-weight:500;border-bottom-width:2px}
+.rre .rr-ficha-tabs button[aria-selected=true]{font-weight:600;color:var(--ink);border-bottom-color:var(--ink)}
+.rre .rr-ficha-panel{gap:12px}
+.rre #rrFicha .btn{box-shadow:none}
+.rre-cargando{display:flex;flex-direction:column;gap:10px;padding:4px 0;min-height:70vh}
+.rre-cargando span{height:54px;border-radius:14px;background:var(--surface2);animation:rrePulso 1.2s ease-in-out infinite}
+.rre-cargando span:nth-child(2){height:120px}
+@keyframes rrePulso{50%{opacity:.55}}
+
+/* Móvil */
+@media(max-width:720px){
+  .rre-cab h1{font-size:21px}
+  .rre-cab .rre-n{display:none}
+  .rre-hero{padding:14px}
+  .rre .rr-ficha-tabs{gap:0 16px;overflow-x:auto;flex-wrap:nowrap}
+  .rre .rr-ficha-tabs button{white-space:nowrap}
+}
+@media(max-width:480px){.rre-mas .rr-mas-menu{position:fixed;left:12px;right:12px;top:auto}}
