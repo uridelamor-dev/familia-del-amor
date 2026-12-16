@@ -4244,18 +4244,18 @@ function renderRRCheckin() {
 function renderRRNotas() {
   if (!['direccion', 'rrhh'].includes(USER.rol) || !RRSEG.sel) return '';
   const campo = (id, label, type = 'text') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" ${type === 'date' ? `value="${rrHoy()}"` : ''}></div>`;
-  const form = `<div class="card"><div class="ch"><h3>Historial privado de conversaciones</h3></div>
-    <p class="mut">Solo RR. HH. y dirección. Registra qué se habló y qué se acordó.</p>
+  const hayNotas = (RRSEG.notas || []).length > 0;
+  const form = `<details class="card rre-nueva" ${hayNotas ? "" : "open"}><summary><span><b>Nueva conversación</b><small>Solo RR. HH. y dirección. Registra qué se habló y qué se acordó.</small></span><span class="rre-mas-i" aria-hidden="true"></span></summary>
     <div class="form-grid">${campo('rrNotaFecha','Fecha de la conversación','date')}${campo('rrNotaAsunto','Asunto')}${campo('rrNotaPersona','Quién habló con el trabajador')}${campo('rrNotaCanal','Cómo (en persona, teléfono…)')}</div>
     <div class="field"><label>Qué se habló</label><textarea id="rrNotaCont" rows="3" maxlength="6000"></textarea></div>
     <div class="field"><label>Acuerdos y próximos pasos</label><textarea id="rrNotaAcuerdos" rows="3" maxlength="4000"></textarea></div>
-    <button class="btn primary" data-act="rr-nota-add">Guardar conversación</button></div>`;
+    <button class="btn primary" data-act="rr-nota-add">Guardar conversación</button></details>`;
   const notas = [...(RRSEG.notas || [])].sort((a,b) => String(b.fecha_conversacion || b.creado_en).localeCompare(String(a.fecha_conversacion || a.creado_en)));
   const list = notas.map(n => `<div class="card"><div class="t2">${esc(n.fecha_conversacion || String(n.creado_en || '').slice(0,10))} · Registrado por ${esc(n.autor || '—')}</div>
     <h3>${esc(n.asunto || 'Nota')}</h3><p class="mut">${esc([n.interlocutor, n.canal].filter(Boolean).join(' · '))}</p>
     <div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(n.contenido)}</div>
     ${n.acuerdos ? `<h4>Acuerdos y próximos pasos</h4><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(n.acuerdos)}</div>` : ''}</div>`).join('');
-  return form + (list || '<div class="card mut">Sin conversaciones registradas.</div>');
+  return form + (list || '<div class="rre-vacio mut">Todavía no hay conversaciones registradas.</div>');
 }
 function rrHoy() { return new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Madrid'}); }
 const RR_CATEGORIAS = ['Ayudante de camarero','Camarero','Ayudante de cocinero','Cocinero','Encargado','Segundo encargado','Dependiente','Ayudante de camarero · Nivel IV'];
@@ -4555,7 +4555,26 @@ function renderRRFicha() {
   const foto = t.foto_url ? `<img src="${esc(t.foto_url)}" alt="" class="rre-foto">` : `<span class="rre-av rre-av-g" style="${rreColor(w.id)}">${esc(ini)}</span>`;
   const dato = (lab, val) => val ? `<div><div class="t2">${lab}</div><div class="t1">${esc(val)}</div></div>` : "";
   const datos = `<div class="card"><div class="ch"><h3>Datos</h3><button class="btn sm" data-act="rr-editar-datos" data-id="${w.id}">Editar</button></div><div class="grid g3" style="gap:12px">${dato("Teléfono", t.telefono)}${dato("Email", t.email)}${dato("Categoría", t.puesto)}${dato("Alta", (t.fecha_alta || "").slice(0, 10))}${dato("Nacimiento", (t.fecha_nac || "").slice(0, 10))}${esDir ? dato("DNI/NIE", t.dni) + dato("Dirección", t.direccion) + dato("Código postal", t.codigo_postal) + dato("Población", t.poblacion) + dato("País", t.pais) + dato("IBAN", t.iban) + dato("Jornada", t.tipo_jornada) + dato("Tipo de contrato", t.tipo_contrato?.replaceAll("_", " ")) + dato("Camiseta", t.talla_camiseta) + dato("Sudadera", t.talla_sudadera) + dato("Talla anterior (sin prenda)", t.talla_ropa) : ""}${baja && t.fecha_baja ? dato("Baja", (t.fecha_baja || "").slice(0, 10)) : ""}</div>${rrAreasEnDatos()}${rrDatosPendientes()}</div>`;
-  const hero = `<div class="card rre-hero"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div style="display:flex;gap:14px;align-items:center;min-width:0">${foto}<div style="min-width:0"><h2 class="rre-nom">${esc(t.nombre || t.username || "—")} ${estado}</h2><div class="t2">${esc(resumenCabecera)}</div>${pinCabecera}</div></div>${esDir ? `<details class="rr-mas"><summary class="btn sm" title="Más acciones">···</summary>
+  // Cabecera: quién es y, de un vistazo, lo que se viene a mirar. Cada cifra lleva a su sitio.
+  const lab = RRSEG.lab, cv = lab?.contrato?.vigente || null;
+  const fCorta = (d) => { const x = String(d || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(x)) return "";
+    try { return new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" }).format(new Date(x + "T12:00:00")).replace(".", ""); } catch { return x; } };
+  const areasHero = lab?.areas?.configurado ? (lab.areas.data || []).map((a) => cap(String(a.nombre).toLowerCase())).join(" · ")
+    : (colorDePersona(w.areas)?.nombre ? cap(String(colorDePersona(w.areas).nombre).toLowerCase()) : "");
+  const lineaHero = [areasHero, t.puesto, cv ? cv.horas_semana + " h/semana" : null,
+    fCorta(t.fecha_alta) ? "en el equipo desde el " + fCorta(t.fecha_alta) : null,
+    String(t.local || "").replace(/^La Tapeta - /, "")].filter(Boolean).join(" · ");
+  const estadoHero = est && est.clave !== "activo" ? estado : (!est && baja ? estado : "");
+  const faltanHero = f?.alta?.faltanFicha?.length || 0;
+  const cifra = (attrs, lab, val, aviso) => `<button class="rre-cifra${aviso ? " aviso" : ""}" ${attrs}><span>${lab}</span><b>${val}</b></button>`;
+  const cifrasHero = (f || lab) ? `<div class="rre-cifras">
+      ${lab ? cifra('data-rre-tab="laboral"', "Esta semana", esc(String(Math.round((lab.horas?.semana?.planificadas || 0) / 6) / 10).replace(".", ",") + " h") + (cv ? ` <small>de ${esc(cv.horas_semana)} h</small>` : "")) : ""}
+      ${lab ? cifra(lab.bolsa?.puedeVerLibro ? `data-act="rr-libro" data-id="${w.id}"` : 'data-rre-tab="laboral"', "Bolsa de horas", esc(ficSigno(lab.bolsa?.saldo || 0))) : ""}
+      ${f ? cifra(`data-act="rr-pin" data-id="${w.id}" title="Establecer un nuevo PIN de fichaje"`, "PIN de fichaje",
+          f.pin?.visible ? esc(f.pin.visible) : f.pin?.tiene ? "Activo" : "Sin PIN", !f.pin?.tiene) : ""}
+      ${f ? cifra('data-rre-tab="datos"', "Datos de la ficha", faltanHero ? `Faltan ${faltanHero}` : "Completos", faltanHero > 0) : ""}
+    </div>` : "";
+  const hero = `<div class="card rre-hero"><div style="display:flex;justify-content:space-between;gap:12px;align-items:start"><div style="display:flex;gap:14px;align-items:center;min-width:0">${foto}<div style="min-width:0"><h2 class="rre-nom">${esc(t.nombre || t.username || "—")} ${estadoHero}</h2><div class="rre-linea">${esc(lineaHero)}</div></div></div>${esDir ? `<details class="rr-mas"><summary class="btn sm" title="Más acciones">···</summary>
       <div class="rr-mas-menu">
         <button class="btn sm" data-act="rr-reset-pass" data-id="${w.id}" data-nombre="${esc(t.nombre || "")}">Restablecer contraseña</button>
         <button class="btn sm" data-act="rr-alta-gestoria" data-id="${w.id}">Enviar alta a gestoría</button>
@@ -4563,7 +4582,7 @@ function renderRRFicha() {
         <button class="btn sm danger" data-act="rr-worker-del" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Eliminar del sistema</button>
         <p class="mut" style="margin:8px 0 0;font-size:11.5px;max-width:230px;line-height:1.5">Borra su acceso y su ficha.
           Para alguien que se va, lo que toca es <b>Dar de baja</b>: conserva su histórico.</p>
-      </div></details>` : ""}</div></div>`;
+      </div></details>` : ""}</div>${cifrasHero}</div>`;
   const pestañas=[
     ['datos','Datos personales',datos+renderRRPin(),f?.alta?.faltanFicha?.length||0],
     ['laboral','Situación laboral',renderRRLaboral(),RRSEG.lab?.asuntos?.length||0],
@@ -4578,6 +4597,7 @@ function renderRRFicha() {
     <div class="rr-ficha-tabs" role="tablist" aria-label="Apartados de la ficha">${pestañas.map(([k,t,html,n])=>`<button type="button" role="tab" id="rr-ficha-tab-${k}" aria-controls="rr-ficha-panel-${k}" aria-selected="${k===activa}" tabindex="${k===activa?0:-1}" data-act="rr-ficha-tab" data-tab="${k}">${t}${n?`<span class="rr-tab-aviso" aria-label="${n} pendientes">${n}</span>`:''}</button>`).join('')}</div>
     ${pestañas.map(([k,t,html])=>`<section class="rr-ficha-panel" role="tabpanel" id="rr-ficha-panel-${k}" aria-labelledby="rr-ficha-tab-${k}" ${k===activa?'':'hidden'}>${html||'<p class="mut">No se ha podido cargar este apartado. Vuelve a seleccionar al trabajador para intentarlo de nuevo.</p>'}</section>`).join('')}</div>`;
 }
+document.addEventListener('click',e=>{const b=e.target.closest?.('[data-rre-tab]');if(!b)return;rrFichaTab(b.dataset.rreTab);document.querySelector('.rr-ficha-tabs')?.scrollIntoView({block:'nearest',behavior:'smooth'});});
 function rrFichaTab(tab){
  const root=document.getElementById('rrFicha');if(!root)return;
  const botones=[...root.querySelectorAll('[data-act="rr-ficha-tab"]')];

@@ -76,3 +76,39 @@
   .rre .rr-ficha-tabs button{white-space:nowrap}
 }
 @media(max-width:480px){.rre-mas .rr-mas-menu{position:fixed;left:12px;right:12px;top:auto}}
+
+/* Cabecera de la ficha: línea de datos y cuatro cifras que llevan a su sitio */
+.rre-linea{font-size:13px;color:var(--ink3);line-height:1.45}
+.rre-cifras{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:16px}
+.rre-cifra{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:58px;padding:9px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface2);color:var(--ink);text-align:left;cursor:pointer}
+.rre-cifra:hover{border-color:var(--border2)}
+.rre-cifra span{font-size:11.5px;font-weight:500;color:var(--ink3)}
+.rre-cifra b{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
+.rre-cifra b small{font-size:12px;font-weight:500;color:var(--ink3)}
+.rre-cifra.aviso{background:var(--warning-soft);border-color:color-mix(in srgb,var(--warning) 35%,var(--border))}
+@media(max-width:1000px){.rre-cifras{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Documentos: carpetas en fichas pequeñas, sin iconos gruesos */
+.rre .rr-doc-folders{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-top:10px}
+.rre .rr-doc-folder{flex-direction:row;justify-content:flex-start;gap:10px;min-height:52px;padding:8px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--ink);transform:none}
+.rre .rr-doc-folder:hover{background:var(--surface2);border-color:var(--border2);transform:none}
+.rre .rr-doc-folder svg{width:22px;height:18px;flex:none;color:var(--ink3)}
+.rre .rr-doc-folder strong{flex:1;min-height:0;justify-content:flex-start;font-size:13.5px;font-weight:600;text-align:left}
+.rre .rr-doc-folder-count{position:static;order:3;min-width:22px;padding:1px 7px;border-radius:999px;background:var(--surface2);color:var(--ink3);font-size:11.5px;font-weight:600;text-align:center}
+.rre .rr-doc-empty svg{width:40px;height:32px;color:var(--ink3);opacity:.6}
+
+/* Seguimiento: el formulario plegado bajo «Nueva conversación» */
+.rre-nueva>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none}
+.rre-nueva>summary::-webkit-details-marker{display:none}
+.rre-nueva>summary span:first-child{display:flex;flex-direction:column;gap:2px}
+.rre-nueva>summary b{font-size:15px;font-weight:600}
+.rre-nueva>summary small{font-size:12.5px;color:var(--ink3)}
+.rre-mas-i{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;border:1px solid var(--border2);font-size:18px;line-height:1;color:var(--ink2)}
+.rre-mas-i::after{content:"+"}
+.rre-nueva[open] .rre-mas-i::after{content:"−"}
+.rre-nueva[open]>summary{margin-bottom:14px}
+.rre-vacio{padding:18px;text-align:center;font-size:13.5px;border:1px dashed var(--border2);border-radius:14px}
+
+/* Botones de dentro de la ficha, más ligeros */
+.rre #rrFicha .btn.sm{min-height:34px;border-radius:10px;font-weight:600}
+.rre .rr-laboral-horas .lab-g{background:none;border:1px solid var(--border)}
