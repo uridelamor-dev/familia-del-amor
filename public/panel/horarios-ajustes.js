@@ -132,7 +132,7 @@
     const v = document.getElementById("view");
     if (!v) return;
     const y = v.closest(".content")?.scrollTop;
-    v.innerHTML = pantalla();
+    if (window.HOR_PONER_HTML) window.HOR_PONER_HTML(v, pantalla()); else v.innerHTML = pantalla();
     if (y != null) v.closest(".content").scrollTop = y;
   }
   function pintarEstado() {

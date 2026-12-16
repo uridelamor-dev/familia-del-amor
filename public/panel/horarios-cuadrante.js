@@ -530,6 +530,27 @@
       <div class="hc-linea" data-hc-linea><div class="hc-riel"></div>${barras}${puntos}<div class="hc-marcas">${marcas.join("")}</div></div></div>`;
   }
 
+  // Repintar SIN cambiar el bloque de fuera. El panel anima todo lo que entra en la pantalla
+  // (#view.enter > *: medio segundo desde transparente), y cambiar el bloque entero a cada
+  // toque repetía esa animación: el parpadeo. Si ya hay un cuadrante (o Ajustes) en pantalla
+  // se cambia solo lo de dentro y la animación no vuelve a saltar.
+  function ponerHtml(v, html) {
+    const actual = v.firstElementChild;
+    const t = document.createElement("template");
+    t.innerHTML = String(html).trim();
+    const nuevo = t.content.firstElementChild;
+    if (actual && nuevo && t.content.childElementCount === 1 && v.childElementCount === 1
+        && actual.classList.contains("hc") && nuevo.classList.contains("hc")) {
+      const alto = actual.classList.contains("alto");
+      actual.className = nuevo.className;
+      if (alto) actual.classList.add("alto");
+      actual.innerHTML = nuevo.innerHTML;
+      return;
+    }
+    v.innerHTML = html;
+  }
+  window.HOR_PONER_HTML = ponerHtml;
+
   function pintar() {
     if (!activo()) return;
     const v = document.getElementById("view");
@@ -538,7 +559,7 @@
     const cont = v.closest(".content");
     const sy = cont?.scrollTop;
     const tabla = v.querySelector(".hc-tabla")?.scrollTop;
-    v.innerHTML = renderHorarios();
+    ponerHtml(v, renderHorarios());
     window.scrollTo(0, y);
     if (sc != null) v.closest(".main, main").scrollTop = sc;
     if (cont && sy != null) cont.scrollTop = sy;
@@ -741,7 +762,7 @@
       // hasta que llega la respuesta: lo guardado en memoria podría ser de antes del cambio.
       const misma = !!view.querySelector(".hc") && P.vista === claveSem(local, lunes);
       const guardada = misma ? null : cacheSem.get(claveSem(local, lunes));
-      if (guardada && !cola.n) { HOR = { ...HOR, ...guardada, conflictos: null }; view.innerHTML = renderHorarios(); ajustarAlto(); }
+      if (guardada && !cola.n) { HOR = { ...HOR, ...guardada, conflictos: null }; ponerHtml(view, renderHorarios()); ajustarAlto(); }
       else if (!guardada && !misma) view.innerHTML = typeof skeleton === "function" ? skeleton() : "";
       const ver = cola.ver;
       try {
@@ -749,7 +770,7 @@
         if (carga !== HOR.carga || local !== HOR.local || lunes !== HOR.lunes || CURRENT !== "horarios") return;
         if (!cola.n && ver === cola.ver) {
           HOR = { ...HOR, ...j, conflictos: guardada ? HOR.conflictos : null };
-          view.innerHTML = renderHorarios(); ajustarAlto();
+          ponerHtml(view, renderHorarios()); ajustarAlto();
         }
         if (HOR.semana && typeof horConflictos === "function") horConflictos(true);
         precargarVecinas(local, lunes);
