@@ -9212,7 +9212,8 @@ function renderFacturas(list, pend, stats, empresas) {
       <div class="toolbar"><button type="button" class="btn sm" data-act="fac-reaplicar-reglas">Reaplicar reglas a pendientes</button>
         <button type="button" class="btn sm" data-act="fac-provisionales">Proformas y presupuestos</button>
         <button type="button" class="btn sm" data-act="fac-reglas-aprendidas">Reglas aprendidas</button>
-        <button type="button" class="btn sm" data-act="fac-metricas-registro">Actividad de registro automático</button></div>
+        <button type="button" class="btn sm" data-act="fac-metricas-registro">Actividad de registro automático</button>
+        <button type="button" class="btn sm" data-act="fac-foto-pdf">Foto y PDF de la misma factura</button></div>
       <div id="facRecepciones" aria-live="polite"></div>
       <div id="facOtrasComprobaciones">
       <div id="facRecepcionesFiltros"></div>
@@ -12268,6 +12269,41 @@ function facSeguimientosRecepcion(caja, tareas) {
       }
     };
   });
+}
+
+// Foto del local + PDF del proveedor de la misma factura. Las seguras se juntan solas; aquí se
+// ven las que necesitan una persona y las ya juntadas, con su «Deshacer».
+async function facFotoPdf(){
+ const ov=modal('Foto y PDF de la misma factura','<div data-fp>Buscando parejas…</div>');
+ const caja=ov.querySelector('[data-fp]');
+ const pintar=async()=>{
+  let d;
+  try{d=await apiRaw('/api/facturas/foto-pdf');}catch(e){caja.innerHTML=`<p role="alert">${esc(e.message)}</p>`;return;}
+  const lado=(f,et)=>`<div class="fp-lado"><span class="fp-et">${et}</span><b>${esc(f.proveedor||'Sin proveedor')}</b>
+    <span>${esc(f.numero_factura||'sin número')} · ${esc(fechaCorta(f.fecha)||f.fecha||'')}</span>
+    <span class="mut">${esc(nombreCortoLocal(f.local))}${Number(f.pagado)?' · pagada':''}${f.conciliada_banco?' · en Bancos':''}</span>
+    <button type="button" class="btn sm" data-act="fac-ficha" data-id="${Number(f.id)}">Ver</button></div>`;
+  const filas=d.parejas.map((p,i)=>`<div class="fp-par ${p.nivel}">
+    <div class="fp-cab"><span class="fp-nivel">${p.nivel==='segura'?'Casi seguro':'Puede ser'}</span><b>${eur2(p.pdf.total)}</b></div>
+    <div class="fp-dos">${lado(p.pdf,'PDF')}${lado(p.foto,'Foto')}</div>
+    <p class="fp-motivos">${p.motivos.map(esc).join(' · ')}</p>
+    ${p.conservar?`<p class="mut">${esc(p.porque)}</p>`:`<p class="fp-aviso">${esc(p.porque)}</p>`}
+    <div class="toolbar"><button type="button" class="btn primary" data-fp-juntar="${i}" ${p.conservar?'':'disabled'}>Es la misma: quédate con el PDF</button>
+     <button type="button" class="btn" data-fp-distintas="${i}">Son distintas</button></div></div>`).join('');
+  const hechas=d.juntadas.map(j=>`<div class="row"><div class="grow"><div class="t1">${esc(j.proveedor||'')} · ${eur2(j.total)}</div>
+    <div class="t2">${j.origen==='automatico'?'Sola':'Por '+esc(j.autor)} · ${esc(fechaCorta(String(j.creado_en).slice(0,10)))}${j.deshecho_en?' · deshecha':''}</div></div>
+    ${j.deshecho_en?'':`<button type="button" class="btn sm" data-fp-deshacer="${Number(j.id)}">Deshacer</button>`}</div>`).join('');
+  caja.innerHTML=`<p class="mut">El PDF manda el proveedor y no tiene errores de lectura: es el que se queda. La foto se guarda apartada, no se borra.</p>
+   <p role="status" data-fp-msg></p>
+   <h4>Por decidir · ${d.parejas.length}</h4>${filas||'<p class="mut">No hay ninguna pareja pendiente.</p>'}
+   <details ${d.parejas.length?'':'open'}><summary>Ya juntadas · ${d.juntadas.length}</summary><div class="rows">${hechas||'<p class="mut">Todavía ninguna.</p>'}</div></details>`;
+  const msg=caja.querySelector('[data-fp-msg]');
+  const accion=async(b,fn)=>{b.disabled=true;try{const r=await fn();toast(r.mensaje||'Hecho');await pintar();facRefresh({mantenerRevision:true}).catch(()=>{});}catch(e){msg.textContent=e.message;b.disabled=false;}};
+  caja.querySelectorAll('[data-fp-juntar]').forEach(b=>b.onclick=()=>{const p=d.parejas[+b.dataset.fpJuntar];accion(b,()=>apiSend('POST','/api/facturas/foto-pdf/juntar',{pdfId:Number(p.pdf.id),fotoId:Number(p.foto.id)}));});
+  caja.querySelectorAll('[data-fp-distintas]').forEach(b=>b.onclick=()=>{const p=d.parejas[+b.dataset.fpDistintas];accion(b,()=>apiSend('POST','/api/facturas/foto-pdf/distintas',{pdfId:Number(p.pdf.id),fotoId:Number(p.foto.id)}));});
+  caja.querySelectorAll('[data-fp-deshacer]').forEach(b=>b.onclick=()=>accion(b,()=>apiSend('POST',`/api/facturas/foto-pdf/${b.dataset.fpDeshacer}/deshacer`,{})));
+ };
+ await pintar();
 }
 
 const FAC_AUTO_RUTA='/api/facturas/auto-registro';
@@ -22768,6 +22804,7 @@ document.addEventListener("click", (e) => {
   else if (act === "fac-303") fac303();
   else if (act === "fac-factura-vinculada") facAbrirFacturaVinculada(t.dataset.id);
   else if (act === "fac-ficha") facFicha(t.getAttribute("data-id"));
+  else if (act === "fac-foto-pdf") facFotoPdf();
   else if (act === "fac-export") facExport();
   else if (act === "fac-filtros") facAbrirFiltros();
   else if (act === "fac-quitar-filtro") facQuitarFiltro(t.getAttribute("data-k"));

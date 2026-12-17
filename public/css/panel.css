@@ -2651,3 +2651,17 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .prv-caja:has(#prUnir)>h3{flex-basis:100%}
 .prv-modal .modal-b>*{flex-shrink:0}
 .prv-modal .prv-pie{margin-top:auto}
+/* Foto y PDF de la misma factura */
+.fp-par{border:1px solid var(--line,#e3ddd2);border-radius:14px;padding:12px 14px;margin:10px 0;background:var(--surface,#fff)}
+.fp-par.segura{border-color:#9cc7a8}
+.fp-cab{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.fp-nivel{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:#fff1d6;color:#8a5a00}
+.fp-par.segura .fp-nivel{background:#e3f3e7;color:#22663a}
+.fp-dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fp-lado{display:flex;flex-direction:column;gap:3px;padding:10px;border-radius:10px;background:var(--surface2,#f6f2ea);font-size:13.5px;min-width:0}
+.fp-lado b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fp-lado .btn{align-self:flex-start;margin-top:4px}
+.fp-et{font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ink2,#777)}
+.fp-motivos{font-size:13px;margin:8px 0 4px}
+.fp-aviso{font-size:13px;color:#9b2c20}
+@media (max-width:560px){.fp-dos{grid-template-columns:1fr}}

@@ -57,6 +57,7 @@ import {prepararReglaLocal,guardarReglaLocal,registrarMemoria} from './src/modul
 import {prepararUnionGrupo,resumenGrupo,ejecutarUnionGrupo} from './src/modules/facturas/unir-proveedores-grupo.js';
 import { filtroRevision } from './src/modules/facturas/ambito-revision.js';
 import { resolverDuplicado } from './src/modules/facturas/duplicados-decision.js';
+import { FOTO_PDF_SCHEMA, buscarParejas as fotoPdfParejas, juntarPareja as fotoPdfJuntar, deshacerJuntado as fotoPdfDeshacer, marcarDistintas as fotoPdfDistintas, juntarSolas as fotoPdfJuntarSolas, ultimasJuntadas as fotoPdfUltimas } from './src/modules/facturas/foto-pdf.js';
 import { FIRMAS_PANEL_SCHEMA, registrarFirmasPanel } from './src/modules/rrhh/firmas/panel.js';
 import { MASIVOS_SCHEMA, registrarDocumentosMasivos } from './src/modules/rrhh/documentos-masivos.js';
 import { configurarPerfilesNominas, permisoNominas, registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
@@ -2497,6 +2498,7 @@ async function initDB() {
     }
 
     await client.query(RECEPCION_SCHEMA);
+    try { await client.query(FOTO_PDF_SCHEMA); } catch (e) { console.error('[DB] foto-pdf:', e.message); }
     await client.query(AUTOREGISTRO_SCHEMA);
     await client.query(IMPUTACION_COMPRAS_SCHEMA);
     await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
@@ -9025,6 +9027,55 @@ app.get("/api/facturas/duplicados", requireAuth(["direccion", "contabilidad"]), 
     console.error("[facturas] duplicados:", e.message);
     res.status(500).json({ ok: false, error: "No se pudieron cargar" });
   }
+});
+
+// ── Foto y PDF de la misma factura ───────────────────────────────────────────────────────
+// Toda la lógica vive en src/modules/facturas/foto-pdf.js. Aquí solo la transacción y el acceso.
+async function fotoPdfTx(fn){
+ const client=await pool.connect();
+ try{await client.query('BEGIN');const r=await fn((s,p)=>client.query(s,p));await client.query('COMMIT');return r;}
+ catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+const fotoPdfResync=afectadas=>{for(const f of afectadas||[])resincronizarSheetsFactura({getToken:getDriveAccessToken,dbGet,dbAll,dbRun},f.local,f.fecha).catch(()=>{});};
+const fotoPdfQ=(s,p)=>pool.query(s,p);
+async function fotoPdfSiToca(){
+ const hechas=await fotoPdfJuntarSolas(fotoPdfTx,fotoPdfQ);
+ for(const h of hechas)fotoPdfResync(h.afectadas);
+ if(hechas.length)console.log(`[foto-pdf] ${hechas.length} juntadas solas`);
+}
+app.get('/api/facturas/foto-pdf',requireAuth(['direccion','contabilidad']),async(req,res)=>{
+ try{
+  const parejas=(await fotoPdfParejas(fotoPdfQ,{})).filter(p=>puedeAccederFactura(req,p.pdf.local)&&puedeAccederFactura(req,p.foto.local));
+  const juntadas=(await fotoPdfUltimas(fotoPdfQ,{})).filter(j=>puedeAccederFactura(req,j.local));
+  res.json({ok:true,parejas,juntadas});
+ }catch(e){console.error('[foto-pdf]',e.message);res.status(500).json({ok:false,error:'No se pudo cargar la lista.'});}
+});
+app.post('/api/facturas/foto-pdf/juntar',requireAuth(['direccion','contabilidad']),async(req,res)=>{
+ try{
+  const {pdfId,fotoId}=req.body||{};
+  if(!Number.isSafeInteger(pdfId)||!Number.isSafeInteger(fotoId))return res.status(400).json({ok:false,error:'Faltan las dos facturas.'});
+  const r=await fotoPdfTx(q=>fotoPdfJuntar(q,{pdfId,fotoId,autor:req.user.nombre||req.user.username,puedeAcceder:f=>puedeAccederFactura(req,f.local)}));
+  fotoPdfResync(r.afectadas);
+  res.json({ok:true,mensaje:r.intercambio?'Juntadas: se mantiene el registro con su pago, ahora con los datos del PDF.':'Juntadas: se queda el PDF y la foto se aparta.',id:r.id});
+ }catch(e){res.status(409).json({ok:false,error:e.message});}
+});
+app.post('/api/facturas/foto-pdf/distintas',requireAuth(['direccion','contabilidad']),async(req,res)=>{
+ try{
+  const {pdfId,fotoId}=req.body||{};
+  if(!Number.isSafeInteger(pdfId)||!Number.isSafeInteger(fotoId))return res.status(400).json({ok:false,error:'Faltan las dos facturas.'});
+  const filas=await dbAll('SELECT local FROM facturas WHERE id=ANY(?::int[])',[[pdfId,fotoId]]);
+  if(filas.length!==2||filas.some(f=>!puedeAccederFactura(req,f.local)))return res.status(403).json({ok:false,error:'Sin acceso a este local.'});
+  await fotoPdfDistintas(fotoPdfQ,{pdfId,fotoId,autor:req.user.nombre||req.user.username});
+  res.json({ok:true,mensaje:'Apuntado: son facturas distintas y no se volverán a proponer.'});
+ }catch(e){res.status(409).json({ok:false,error:e.message});}
+});
+app.post('/api/facturas/foto-pdf/:id/deshacer',requireAuth(['direccion','contabilidad']),async(req,res)=>{
+ try{
+  if(!/^\d+$/.test(req.params.id))return res.status(400).json({ok:false,error:'Identificador no válido.'});
+  const r=await fotoPdfTx(q=>fotoPdfDeshacer(q,{id:Number(req.params.id),autor:req.user.nombre||req.user.username,puedeAcceder:f=>puedeAccederFactura(req,f.local)}));
+  fotoPdfResync(r.afectadas);
+  res.json({ok:true,mensaje:'Deshecho: las dos vuelven a estar como antes.'});
+ }catch(e){res.status(409).json({ok:false,error:e.message});}
 });
 
 // Decidir sin borrar los documentos: se excluye la copia o se conservan ambos.
@@ -28673,6 +28724,8 @@ const server = app.listen(PORT, async () => {
   // llegaría: media hora de retraso ya es una promesa rota. La pasada no hace nada si WhatsApp
   // está caído, así que un despliegue no pierde nada — se recupera solo al reconectar.
   setInterval(() => { capVaciarCola().catch(() => {}); }, 30 * 1000);
+  // Foto + PDF de la misma factura: las seguras se juntan solas cada 10 minutos.
+  setInterval(() => { fotoPdfSiToca().catch((e) => console.error('[foto-pdf]', e.message)); }, 10 * 60 * 1000);
   // La segunda red, cada cinco minutos y con el mismo ritmo que la de Wallet. No es el mecanismo
   // normal: si encuentra algo del día de hoy, es que el alta no dejó su fila y hay que mirarlo.
   setInterval(() => { capReconciliar().catch(() => {}); }, 5 * 60 * 1000);
