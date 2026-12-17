@@ -38,7 +38,9 @@ test('la lectura individual de factura comprueba ámbito y rol',async()=>{
  const ctx=vm.createContext({puedeLocal,barrasDelCentro,ambitoDeRuta,ALBARAN_VINCULADO_SQL,
   app:{get:(_path,_middleware,fn)=>{handler=fn;}},requireAuth:r=>{roles=Array.from(r);},
   dbGet:async(sql,args)=>{consultas.push({sql,args:Array.from(args)});return {id:999,local:'La Tapeta - Girona',drive_thumb:'privado'};},
-  estadoPago:()=>({}),instanteMadrid:()=>({fecha:'2026-11-17'})});
+  estadoPago:()=>({}),instanteMadrid:()=>({fecha:'2026-11-17'}),revisarFacturas:(f)=>f,
+  // Sin acceso de grupo: así se prueba que el local del documento sigue mandando.
+  puedeAccederComprasGrupo:()=>false,contabilidadGlobal:()=>false,AMBITO_EVENTOS:'__eventos__'});
  const cuadre=server.slice(server.indexOf('async function actualizarCuadreVisibleTickets('),server.indexOf('app.get("/api/facturas",'));
  vm.runInContext(acceso+cuadre+route,ctx);
  assert.deepEqual(roles,['direccion','contabilidad']);

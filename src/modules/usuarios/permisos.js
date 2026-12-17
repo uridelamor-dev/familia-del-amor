@@ -140,6 +140,13 @@ export function sanearModulos(rol, modulosGuardados, catalogo = CATALOGO_MODULOS
  * ENDURECE; no añadirla no rompe nada. Es la forma segura de cerrar esto por partes.
  */
 export const MODULO_POR_RUTA = [
+  // CONTABILIDAD (auditoría 18 dic 2026, G1): sin estas entradas, un usuario de contabilidad
+  // limitado a Nóminas y Fichajes podía leer y cambiar todas las facturas llamando a la API.
+  // Una ruta puede servir a varios módulos (lista): basta con tener uno de ellos. Productos
+  // y Proveedores leen de las mismas tablas de compras, así que comparten el prefijo.
+  ["/api/facturas/subir", ["subirfactura", "facturas"]],
+  ["/api/facturas", ["facturas", "productos"]],
+  ["/api/ventas", "analitica"],
   ["/api/bancos", "bancos"],
   ["/api/conversaciones", "conversaciones"],
   ["/api/tienda/admin", "tienda"],
@@ -176,7 +183,13 @@ export const MODULO_POR_RUTA = [
   ["/api/sara", "sara"],
 ];
 
-/** Módulo al que pertenece una ruta, o null si no está mapeada (no se comprueba). */
+/** ¿Puede este usuario (con su allowlist) entrar a la ruta? Sin allowlist o sin mapa, sí. */
+export function moduloPermitido(modulos, mod) {
+  if (!mod || !Array.isArray(modulos) || !modulos.length) return true;
+  return [].concat(mod).some((m) => modulos.includes(m));
+}
+
+/** Módulo (o lista de módulos) al que pertenece una ruta, o null si no está mapeada (no se comprueba). */
 export function moduloDeRuta(ruta) {
   const r = String(ruta || "").split("?")[0];
   for (const [pre, mod] of MODULO_POR_RUTA) if (r === pre || r.startsWith(pre + "/") || r.startsWith(pre)) return mod;

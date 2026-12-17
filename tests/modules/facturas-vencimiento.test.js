@@ -199,7 +199,9 @@ describe("el servidor no cobra dos veces ni paga lo que no toca", () => {
     // Son la entrega, no el pago: su importe ya va en la factura que los agrupa. Meterlos
     // aquí sería pagar dos veces lo mismo.
     assert.match(pagos, /const cobertura = coberturaAlbaranesPagados\(f,/);
-    assert.match(pagos, /f.en_prevision = !cobertura && reglaLocal\?\.forma!=="efectivo" && cargoPrevisible\(f,c\)/);
+    // La regla que manda es la del local o, si no hay, la acordada; en efectivo no se prevé cargo.
+    assert.match(pagos, /const regla=reglaLocal\|\|acordada;/);
+    assert.match(pagos, /f.en_prevision = !cobertura && regla\?\.forma!=="efectivo" && cargoPrevisible\(f,c\)/);
   });
 
   test("y las dudosas también, mientras no se decida si están repetidas", () => {
@@ -239,7 +241,8 @@ describe("la factura trae su vencimiento cuando lo lleva escrito", () => {
   });
   test("y al guardar se calcula con lo pactado si el papel no dice nada", () => {
     // Con la empresa: el mismo proveedor puede tener condiciones distintas en cada una.
-    assert.match(facturas, /const condicion = condicionesPagoLocal\(reglaLocal\) \|\| \(pagoDireccion \? condicionesPagoDireccion\(reglaDireccion\) : await condicionesDePago\(dbGet, datos\.proveedor, empresa\)/);
+    // Orden: regla del local → regla de Dirección → lo acordado → condiciones del proveedor.
+    assert.match(facturas, /const condicion = condicionesPagoLocal\(reglaLocal\) \|\| \(pagoDireccion \? condicionesPagoDireccion\(reglaDireccion\) :\s*condicionesPagoLocal\(acordada\) \|\| await condicionesDePago\(dbGet, datos\.proveedor, empresa\)\)/);
   });
 });
 

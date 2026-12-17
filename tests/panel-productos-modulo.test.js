@@ -18,30 +18,30 @@ describe("Productos es un módulo, no una pestaña", () => {
     assert.equal(m.porLocal, true);
   });
 
-  test("y en el menú del panel, JUSTO debajo de Compras", () => {
+  test("y en el menú del panel, dentro de Contabilidad y después de Compras", () => {
     const nav = panel.slice(panel.indexOf("const NAV = ["), panel.indexOf("const TITLES"));
     const iFac = nav.indexOf('["facturas", "Compras"');
     const iProd = nav.indexOf('["productos", "Productos"');
     assert.ok(iFac > -1 && iProd > -1, "faltan las entradas de menú");
     assert.ok(iProd > iFac, "Productos tiene que ir DESPUÉS de Compras");
-    // Entre las dos entradas solo puede haber comentarios: ninguna otra opción de menú.
+    // Entre medias solo pueden ir Bancos y Proveedores, que son del mismo circuito de compras.
     const enMedio = nav.slice(iFac, iProd).split("\n").slice(1)
-      .filter((l) => /^\s*\[/.test(l));
-    assert.deepEqual(enMedio, [], "no puede haber otra entrada de menú entre Compras y Productos");
+      .filter((l) => /^\s*\[/.test(l)).map((l) => l.trim().match(/^\["([^"]+)"/)[1]);
+    assert.deepEqual(enMedio, ["bancos", "proveedores"], "el orden del menú de Contabilidad ha cambiado");
   });
 
   test("tiene su vista y su cabecera propia", () => {
     assert.match(panel, /productos: loadProductos/);
     assert.match(panel, /async function loadProductos\(/);
     assert.match(panel, /function productosHeader\(/);
-    assert.match(panel, /<h1>Productos<\/h1>/);
+    assert.match(panel, /contabilidadTitulo\("Productos","Productos"\)/);
   });
 
   test("Compras se queda con sus pestañas y sin «Qué compramos»", () => {
     const i = panel.indexOf("function facHeader()");
     const fn = panel.slice(i, panel.indexOf("\n}\n", i));
     assert.doesNotMatch(fn, /"Qué compramos"/);
-    assert.match(fn, /\["facturas", "Facturas"\], \["pagos", "Pagos"\], \["conciliar", "Conciliaciones"\], \["config", "Configuración"\]/);
+    assert.match(fn, /\["facturas", "Facturas"\], \["albaranes", "Albaranes"\], \["pagos", "Previsión de pagos"\], \["conciliar", "Facturas y sus albaranes"\]/);
     assert.doesNotMatch(fn, /qué se compra/, "el subtítulo ya no promete lo que se ha llevado a otra pantalla");
   });
 

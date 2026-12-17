@@ -44,9 +44,9 @@ describe("nuestro CIF nunca se guarda como NIF de un proveedor", () => {
   });
 
   test("y una factura correcta no se toca", () => {
-    const r = corregirEmisorReceptor({ proveedor: "TRANSGOURMET", nif_proveedor: "A08000006",
+    const r = corregirEmisorReceptor({ proveedor: "TRANSGOURMET", nif_proveedor: "A08000002",
       nombre_receptor: "DEL AMOR URIEL SLU", nif_receptor: "B70799135" }, NUESTRAS);
-    assert.equal(r.datos.nif_proveedor, "A08000006");
+    assert.equal(r.datos.nif_proveedor, "A08000002");
     assert.equal(r.aviso, null);
   });
 
@@ -89,7 +89,7 @@ describe("y tampoco agrupa proveedores en la pantalla de repetidos", () => {
   test("y el servidor le pasa los CIF de la casa", () => {
     const ep = server.slice(server.indexOf('app.get("/api/facturas/proveedores-duplicados"'), server.indexOf('app.post("/api/facturas/nif-propio/limpiar"'));
     assert.match(ep, /SELECT DISTINCT cif FROM facturas_locales/);
-    assert.match(ep, /gruposDuplicados\(filas, \{ nuestrosCif: nuestros \}\)/);
+    assert.match(ep, /gruposDuplicados\(\w+, \{ nuestrosCif: nuestros \}\)/);
   });
 });
 

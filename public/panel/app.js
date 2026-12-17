@@ -23,7 +23,15 @@ function fechaCorta(iso) { if (!esFechaISO(iso)) return ""; try { return new Int
 function fechaMini(iso) { if (!esFechaISO(iso)) return ""; try { return new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short" }).format(new Date(String(iso).slice(0, 10) + "T12:00:00")); } catch { return ""; } }
 const token = () => localStorage.getItem("token");
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
-function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2600); }
+// Un aviso que dura lo que se tarda en leerlo: los mensajes de error ahora dicen qué hacer y son
+// más largos que «Guardado ✅». «noauth» no se enseña: la sesión caducada ya lleva al login.
+function toast(msg) {
+  let txt = String(msg ?? "");
+  if (/(^|: )noauth$/.test(txt)) return;
+  txt = txt.replace(/^Error: (?=[A-ZÁÉÍÓÚÑ¿¡«])/, "");
+  const t = document.getElementById("toast"); t.textContent = txt; t.classList.add("show");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), Math.min(9000, Math.max(2600, txt.length * 55)));
+}
 const LOCALES = (typeof window !== "undefined" && window.LOCALES) ? window.LOCALES : [];
 // Centros sin atención al público (la oficina): ni reservas ni ventas de TPV.
 const LOCALES_SIN_PUBLICO = (typeof window !== "undefined" && window.LOCALES_SIN_PUBLICO) ? window.LOCALES_SIN_PUBLICO : [];
@@ -32,10 +40,36 @@ const sinPublico = (l) => LOCALES_SIN_PUBLICO.includes(String(l || ""));
 const MODULOS_SOLO_PUBLICO = new Set(["reservas", "analitica"]);
 
 // ── Capa de datos ────────────────────────────────────────────────────────────
+// ESTÁNDAR DE ERRORES (docs/estandares/errores.md): todo fallo llega a la pantalla como una frase
+// que dice QUÉ ha pasado y QUÉ hacer. Aquí se juntan los tres casos que antes salían crudos:
+// sin conexión («Failed to fetch»), una respuesta que no es JSON (un 502 en HTML salía como
+// «Unexpected token '<'») y el error del servidor, que ahora trae `accion` y, si es un fallo
+// interno, una referencia para rastrearlo.
+async function pedirPanel(path, opt) {
+  try { return await fetch(path, opt); }
+  catch { throw Object.assign(new Error("No hay conexión con el panel. Revisa la conexión a internet y vuelve a intentarlo; no se ha guardado nada."), { red: true }); }
+}
+async function leerJsonPanel(r) {
+  const tipo = r.headers.get("content-type") || "";
+  if (!tipo.includes("json")) {
+    throw Object.assign(new Error(r.status >= 500
+      ? "El servidor no está respondiendo ahora mismo (puede estar reiniciándose). Espera un minuto y vuelve a intentarlo; no se ha guardado nada."
+      : "La respuesta del servidor no se ha podido leer. Recarga la página y vuelve a intentarlo."), { status: r.status });
+  }
+  return r.json();
+}
+function errorDePanel(j, r) {
+  const partes = [j.error || "No se ha podido completar."];
+  if (j.accion && !partes[0].includes(j.accion)) partes.push(j.accion);
+  else if (j.ref && !partes.join(" ").includes(j.ref)) partes.push(`(referencia ${j.ref})`);
+  const e = new Error(partes.join(" "));
+  e.status = r && r.status; if (j.ref) e.ref = j.ref; if (j.codigo) e.codigo = j.codigo; if (j.accion) e.accion = j.accion;
+  return e;
+}
 async function api(path) {
-  const r = await fetch(path, { headers: { Authorization: "Bearer " + token() } });
+  const r = await pedirPanel(path, { headers: { Authorization: "Bearer " + token() } });
   if (await fueraDeSesion(r)) throw new Error("noauth");
-  const j = await r.json(); if (!j.ok) throw new Error(j.error || "Error del servidor"); return j.data;
+  const j = await leerJsonPanel(r); if (!j.ok) throw errorDePanel(j, r); return j.data;
 }
 async function apiOptional(path) {
   try { const r = await fetch(path, { headers: { Authorization: "Bearer " + token() } }); if (!r.ok) return null; const j = await r.json(); return j.ok ? j.data : null; } catch { return null; }
@@ -49,14 +83,14 @@ async function apiDashboard(path) {
 async function apiSend(method, path, body) {
   const opt = { method, headers: { Authorization: "Bearer " + token() } };
   if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  const r = await fetch(path, opt);
+  const r = await pedirPanel(path, opt);
   if (await fueraDeSesion(r)) throw new Error("noauth");
-  const j = await r.json();
+  const j = await leerJsonPanel(r);
   if (!j.ok) {
     // El mensaje sigue siendo el mismo para todo el panel; lo que se añade es lo que trae la
     // respuesta para poder explicarlo: sin esto, un fallo por etapas llegaba a la pantalla como
     // una frase suelta y se perdía justo el dato que dice dónde mirar.
-    const e = new Error(j.error || "Error del servidor");
+    const e = errorDePanel(j, r);
     if (j.etapa) e.etapa = j.etapa;
     if (j.detalle) e.detalle = j.detalle;
     throw e;
@@ -3076,7 +3110,7 @@ let CLI_FID = null;
 let CLI_POBLACIONES = [];
 let CLI_POB_CARGA=null;
 let _cliTimer = null;
-async function apiRaw(path) { const r = await fetch(path, { headers: { Authorization: "Bearer " + token() } }); if (await fueraDeSesion(r)) throw new Error("noauth"); const j = await r.json(); if (!j.ok) throw new Error(j.error || "Error"); return j; }
+async function apiRaw(path) { const r = await pedirPanel(path, { headers: { Authorization: "Bearer " + token() } }); if (await fueraDeSesion(r)) throw new Error("noauth"); const j = await leerJsonPanel(r); if (!j.ok) throw errorDePanel(j, r); return j; }
 // El mes de HOY como «MM». El filtro «cumpleaños este mes» mandaba un `1` literal —la marca
 // de «casilla activada»— y el servidor lo leía como el mes 01: en agosto no salía nadie y en
 // enero salía media lista. El mes tiene que viajar, no un booleano.
@@ -12045,7 +12079,7 @@ function facFicha(id, documento = null) {
     } catch { toast("No se pudo descargar"); }
   });
   ov.querySelector("#ficDel").addEventListener("click", async () => {
-    if (!(await confirmModal("¿Eliminar esta factura? Se quitará de la BD y de los Sheets.", { ok: "Eliminar", danger: true }))) return;
+    if (!(await confirmModal("¿Borrar esta compra? Deja de contar en gastos, pagos e IVA y se quita de las hojas de cálculo. Si está conciliada con el banco o tiene albaranes enlazados no se borrará: te dirá qué deshacer antes. Queda una copia en la auditoría. Si es un repetido, mejor márcala como duplicado.", { ok: "Borrar compra", danger: true }))) return;
     try { await apiSend("DELETE", "/api/facturas/" + id); ov.remove(); toast("Factura eliminada ✅"); facRefresh({mantenerRevision:true}); } catch (e) { toast("Error: " + e.message); }
   });
   ov.querySelector("#ficSave").addEventListener("click", async (e) => {
@@ -16370,9 +16404,10 @@ async function facAvisoLibrosAnuales() {
 async function facReproyectar() { toast("Reintentando volcado a Sheets…"); try { const j = await apiSend("POST", "/api/facturas/reproyectar"); toast(`Volcado: ${num(j.sincronizados || 0)} factura(s) sincronizadas${j.fallidos ? ` · ${num(j.fallidos)} grupo(s) con error` : ""} ✅`); loadFacturas(); } catch (e) { toast("Error: " + e.message); } }
 async function facEmpezarCero() {
   if (!(await confirmModal("¿EMPEZAR DE CERO? Se borrarán TODAS las facturas de la base de datos (no los archivos de Drive). Úsalo solo para reiniciar el sistema.", { ok: "Sí, borrar todo", danger: true }))) return;
-  if (!(await confirmModal("Confirmación final: esto no se puede deshacer. ¿Seguro?", { ok: "Empezar de cero", danger: true }))) return;
-  try { const j = await apiSend("POST", "/api/facturas/reset-test"); toast("Base de datos de facturas limpiada ✅"); loadFacturas(); }
-  catch (e) { toast("Error: " + e.message); }
+  const frase = await promptModal("Esto no se puede deshacer. Para confirmarlo, escribe BORRAR TODAS LAS FACTURAS", { placeholder: "BORRAR TODAS LAS FACTURAS", ok: "Empezar de cero" });
+  if (!frase) return;
+  try { await apiSend("POST", "/api/facturas/reset-test", { confirmacion: frase }); toast("Base de datos de facturas limpiada ✅"); loadFacturas(); }
+  catch (e) { toast(e.message); }
 }
 const facVal = (id) => { const e = document.getElementById(id); return e ? e.value.trim() : ""; };
 async function configurarLocal(local) {

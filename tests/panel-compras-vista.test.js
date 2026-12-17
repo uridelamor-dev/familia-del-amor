@@ -94,7 +94,8 @@ describe("los importes se escriben igual en toda la pantalla", () => {
     assert.match(cola, /Pendientes de revisión/);
     assert.match(cola, /id="facRecepciones"/);
     assert.match(cola, /facCalidadAvisos[\s\S]*facDups[\s\S]*facPendientes/);
-    assert.match(cola, /[\s\S]*Compra ya contabilizada[\s\S]*Posibles duplicados de compras[\s\S]*Entrada antigua/);
+    // Orden: avisos de compras registradas → posibles duplicados → documentos antiguos sin local.
+    assert.match(cola, /Avisos de compras ya registradas[\s\S]*Compra ya contabilizada[\s\S]*Posibles duplicados[\s\S]*Documentos antiguos sin local[\s\S]*Entrada antigua/);
   });
 
   test("los miles se separan también con cuatro cifras", () => {

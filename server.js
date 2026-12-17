@@ -72,6 +72,7 @@ import { crearEnvioAccesos } from './src/modules/rrhh/acceso-bienvenida.js';
 import { CONFIRMACION_SCHEMA, registrarConfirmaciones } from './src/modules/rrhh/confirmacion-alta.js';
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
 import { evaluarArranque } from "./src/modules/rrhh/puesta-en-marcha.js";
+import { capturarAsync, manejadorErrores, responderError, INCIDENCIAS_SCHEMA } from "./src/modules/errores/errores.js";
 import { nombresCortos } from "./src/modules/horarios/pdf/nombres.js";
 import {crearPlanificacionPersonal,leerPersonal} from './src/modules/informes/planificacion-personal.js';
 import {crearDecisionesHistorico,cabeceraHistorica} from './src/modules/facturas/repaso-decision.js';
@@ -184,7 +185,7 @@ import { loadAgoraConfigs, configsFromRows, publicConfig, normHost as agoraNormH
 import { candidatosDiagnostico, ordenarResultados } from "./src/integrations/agora/diagnostico.js";
 import { extraerScripts, extraerRutasApi, clasificarRutas, extraerClrTypes, clasificarInformes } from "./src/integrations/agora/descubrir.js";
 import { getInforme, listaInformes, calcularTotales } from "./src/integrations/agora/reports.js";
-import { CATALOGO_MODULOS, modulosDeRol, modulosEfectivos, sanearModulos, moduloDeRuta } from "./src/modules/usuarios/permisos.js";
+import { CATALOGO_MODULOS, modulosDeRol, modulosEfectivos, sanearModulos, moduloDeRuta, moduloPermitido } from "./src/modules/usuarios/permisos.js";
 import { localesDe, localPermitido, localesPermitidos, puedeLocal, sanearLocalesExtra, parseLocales } from "./src/modules/usuarios/locales.js";
 import { contabilidadGlobal, puedeAccederBancos, puedeAccederComprasGrupo } from "./src/modules/usuarios/contabilidad-global.js";
 // Centros: dos barras que son un mismo negocio (Blanes + Cooperativa). Traduce el local
@@ -483,6 +484,16 @@ async function dbAll(sql, params = []) {
   return result.rows;
 }
 // dbRun returns the first row if the query has RETURNING, otherwise undefined.
+// Registro técnico de incidencias (ver src/modules/errores/errores.js). Si falla, solo se pierde
+// el registro: nunca se convierte en otro error.
+async function registrarIncidencia(f) {
+  try {
+    await pool.query(`INSERT INTO incidencias_tecnicas (ref, metodo, ruta, usuario, rol, codigo, mensaje, pila) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [f.ref, f.metodo, f.ruta, f.usuario, f.rol, f.codigo, f.mensaje, f.pila]);
+  } catch { /* sin registro, pero sin más fallos */ }
+}
+const responderErrorContable = (req, res, e, opciones = {}) => responderError(req, res, e, { registrar: registrarIncidencia, ...opciones });
+
 async function dbRun(sql, params = []) {
   const result = await pool.query(toPositional(sql), params);
   return result.rows[0] || undefined;
@@ -700,6 +711,11 @@ const hoyISO = () => instanteMadrid(new Date()).fecha;
 const hoyMas = (n) => sumaDias(hoyISO(), n);
 
 const app = express();
+// Contabilidad: un manejador async que falla pasa a `next()` en vez de tumbar el proceso, y el
+// error se contesta con el estándar del panel (src/modules/errores/errores.js). Va AQUÍ, antes
+// de registrar ninguna ruta, porque solo envuelve las que se registran después.
+const PREFIJOS_CONTABILIDAD = ["/api/facturas", "/api/bancos", "/api/inventario", "/api/ventas", "/api/escandallos"];
+capturarAsync(app, PREFIJOS_CONTABILIDAD);
 const PORT = process.env.PORT || 5000;
 // JWT endurecido (Iteración 1A): en producción exige un secreto FUERTE o el proceso NO arranca
 // (refuse-to-boot); en desarrollo usa un secreto fijo estable. Nunca queda un fallback inseguro.
@@ -2501,6 +2517,7 @@ async function initDB() {
 
     await client.query(RECEPCION_SCHEMA);
     try { await client.query(FOTO_PDF_SCHEMA); } catch (e) { console.error('[DB] foto-pdf:', e.message); }
+    try { await client.query(INCIDENCIAS_SCHEMA); } catch (e) { console.error('[DB] incidencias:', e.message); }
     await client.query(AUTOREGISTRO_SCHEMA);
     await client.query(IMPUTACION_COMPRAS_SCHEMA);
     await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
@@ -3338,7 +3355,7 @@ app.get("/api/facturas/drive-diagnostico", requireAuth(["direccion", "contabilid
     res.json({ ok: true, ...out });
   } catch (e) {
     console.error("[facturas] diagnóstico drive:", e.message);
-    res.status(500).json({ ok: false, error: e.message });
+    responderErrorContable(req, res, e);
   }
 });
 
@@ -3378,7 +3395,7 @@ app.post("/api/facturas/drive-colocar-raiz", requireAuth(["direccion", "contabil
     res.json({ ok: true, url: mv.webViewLink, mensaje: `«${mv.name}» ya está en Mi unidad, con todo lo que tiene dentro.` });
   } catch (e) {
     console.error("[facturas] colocar raíz:", e.message);
-    res.status(500).json({ ok: false, error: e.message });
+    responderErrorContable(req, res, e);
   }
 });
 
@@ -3388,7 +3405,7 @@ app.post("/api/facturas/reproyectar", requireAuth(["direccion", "contabilidad"])
     const r = await reproyectarPendientes({ getToken: getDriveAccessToken, dbGet, dbAll, dbRun });
     await setConfig("facturas_ultimo_reintento", new Date().toISOString());
     res.json({ ok: true, ...r });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Selector de canales contables: no concede acceso al panel general de WhatsApp.
@@ -3415,7 +3432,7 @@ app.post("/api/facturas/grupos", requireAuth(["direccion", "contabilidad"]), asy
     );
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorContable(req, res, err);
   }
 });
 
@@ -3598,7 +3615,7 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
     }
     if(req.body.cargos_base!==undefined){
       try {req.body.cargos_base=validarCargosBase(req.body.cargos_base);}
-      catch(e){return res.status(400).json({error:e.message});}
+      catch(e){return responderErrorContable(req, res, e, { status: 400 });}
       if(JSON.stringify(leerCargosBase(antes.cargos_base))!==JSON.stringify(req.body.cargos_base_antes))return res.status(409).json({error:'Los cargos han cambiado. Vuelve a abrir el detalle antes de guardar.'});
     }
     let reglaLocal;
@@ -3606,9 +3623,9 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
       if(!contabilidadGlobal(req.user))return res.status(403).json({error:'Guardar reglas compartidas requiere acceso a todos los locales de Contabilidad.'});
       const establecimientos=await dbAll('SELECT local,empresa,local_contable FROM facturas_locales');
       try{reglaLocal=prepararReglaLocal({...antes,...req.body},establecimientos,req.user.nombre||req.user.username);}
-      catch(e){return res.status(400).json({error:e.message});}
+      catch(e){return responderErrorContable(req, res, e, { status: 400 });}
     }
-    try{ajustesFiscales({...antes,...req.body});}catch(e){return res.status(400).json({error:e.message});}
+    try{ajustesFiscales({...antes,...req.body});}catch(e){return responderErrorContable(req, res, e, { status: 400 });}
     const importesModificados=['base_imponible','cuota_iva','total','recargo_equivalencia','retencion','otros_cargos']
       .some(k=>req.body[k]!==undefined && (req.body[k]==='' || req.body[k]==null
         ? antes[k]!=null : antes[k]==null || Number(req.body[k])!==Number(antes[k])));
@@ -3721,10 +3738,10 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
         if (antes && antes.local && antes.fecha) await resincronizarSheetsFactura(deps, antes.local, antes.fecha);
         if (despues && despues.local && despues.fecha && (despues.local !== antes?.local || despues.fecha !== antes?.fecha)) await resincronizarSheetsFactura(deps, despues.local, despues.fecha);
       } catch (e) {
-    if(e.code==="P3001")return res.status(409).json({ok:false,error:e.message}); console.error("[PATCH factura] resync:", e.message); }
+    if(e.code==="P3001")return responderErrorContable(req, res, e, { status: 409 }); console.error("[PATCH factura] resync:", e.message); }
     })();
   } catch (e) {
-    if(e.code==="P3001")return res.status(409).json({ok:false,error:e.message}); res.status(500).json({ ok: false, error: e.message }); }
+    if(e.code==="P3001")return responderErrorContable(req, res, e, { status: 409 }); responderErrorContable(req, res, e); }
 });
 
 /**
@@ -3778,39 +3795,69 @@ app.post("/api/facturas/:id/fecha", requireAuth(["direccion", "contabilidad"]), 
     })();
   } catch (e) {
     console.error("[facturas] cambiar fecha:", e.message);
-    res.status(500).json({ ok: false, error: e.message });
+    responderErrorContable(req, res, e);
   }
 });
 
 // Eliminar una factura (errores). Quita la fila y re-proyecta la pestaña afectada.
+// Borrar una compra. Es un borrado de verdad, así que antes se comprueba TODO lo que dejaría
+// colgando (auditoría de contabilidad, 18 dic 2026, G3) y se guarda la fila entera en la
+// auditoría para poder reconstruirla:
+//   · que sea de un local de quien borra;
+//   · que no esté reservada para una conciliación ni conciliada con un cargo del banco
+//     (el cargo quedaría «conciliado con nada» y no se podría volver a conciliar);
+//   · que no tenga albaranes enlazados ni sea la factura de un abono o de un recibo mensual.
 app.delete("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: "Ese identificador de factura no es válido. No se ha borrado nada." });
+  const client = await pool.connect();
   try {
-    const row = await dbGet("SELECT local, fecha FROM facturas WHERE id = ?", [req.params.id]);
-    await dbRun("DELETE FROM facturas WHERE id = ?", [req.params.id]);
-    res.json({ ok: true });
+    await client.query("BEGIN");
+    const row = (await client.query(`SELECT f.*, ${RESERVADA_CONCILIACION} AS reservada FROM facturas f WHERE f.id = $1 FOR UPDATE OF f`, [id])).rows[0];
+    if (!row) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "Esa compra ya no existe: quizá la ha borrado otra persona. Recarga la lista." }); }
+    if (!puedeAccederFactura(req, row.local)) { await client.query("ROLLBACK"); return res.status(403).json({ ok: false, error: "Esta compra es de un local al que no tienes acceso. No se ha borrado nada." }); }
+    const motivos = [];
+    if (row.reservada) motivos.push("está reservada para una conciliación pendiente");
+    const banco = (await client.query("SELECT count(*)::int AS n FROM banco_conciliaciones WHERE factura_id = $1", [id])).rows[0].n;
+    if (banco) motivos.push("está conciliada con un cargo del banco (deshaz antes la conciliación en Bancos)");
+    const albaranes = (await client.query("SELECT count(*)::int AS n FROM facturas WHERE conciliado_con = $1::text AND id <> $2", [String(id), id])).rows[0].n;
+    if (albaranes) motivos.push(`tiene ${albaranes} albarán${albaranes === 1 ? "" : "es"} enlazado${albaranes === 1 ? "" : "s"} (desvincúlalos antes en «Facturas y sus albaranes»)`);
+    const hijos = (await client.query("SELECT count(*)::int AS n FROM facturas WHERE abono_factura_id = $1 OR factura_mensual_id = $1", [id])).rows[0].n;
+    if (hijos) motivos.push("hay abonos o tickets que dependen de ella");
+    if (motivos.length) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ ok: false, error: `No se ha borrado: esta compra ${motivos.join("; ")}.`, accion: "Resuelve eso primero o, si es un repetido, márcala como duplicado en lugar de borrarla." });
+    }
+    await client.query("DELETE FROM facturas WHERE id = $1", [id]);
+    await client.query("COMMIT");
+    // La fila entera queda en la auditoría: es la única copia de lo borrado.
+    const { drive_thumb, ...copia } = row;
+    await ficAuditar("facturas", id, "borrar", req.user.username, { local: row.local, detalle: { copia } }).catch((e) => console.error("[DELETE factura] auditoría:", e.message));
+    res.json({ ok: true, mensaje: `Compra borrada (${row.proveedor || "sin proveedor"}${row.numero_factura ? " · " + row.numero_factura : ""}). Queda copia en la auditoría.` });
     if (row && row.local && row.fecha) {
       (async () => { try { await resincronizarSheetsFactura({ getToken: getDriveAccessToken, dbGet, dbAll, dbRun }, row.local, row.fecha); } catch (e) { console.error("[DELETE factura] resync:", e.message); } })();
     }
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); responderErrorContable(req, res, e); }
+  finally { client.release(); }
 });
 
 // Vista previa sin escrituras: agrupación por empresa fiscal y ejercicio.
 app.get("/api/facturas/libros-anuales", requireAuth(["direccion", "contabilidad"]), async (req,res) => {
   try { res.json({ok:true,data:await planAnuales({dbAll})}); }
-  catch(e) { res.status(500).json({ok:false,error:e.message}); }
+  catch(e) { responderErrorContable(req, res, e); }
 });
 
 // Aviso de esta migración, una sola vez para la organización, también entre dispositivos.
 app.post('/api/facturas/libros-anuales/aviso', requireAuth(["direccion", "contabilidad"]), async (req,res) => {
   try {
     res.json({ok:true,...await avisoAnualesUnaVez({dbGet,dbAll,dbRun})});
-  } catch(e) { res.status(500).json({ok:false,error:e.message}); }
+  } catch(e) { responderErrorContable(req, res, e); }
 });
 
 // Actualiza exclusivamente los nuevos libros anuales. Los Sheets históricos se conservan.
 app.post("/api/facturas/reparar", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try { const r = await repararTodosLosSheets({ getToken: getDriveAccessToken, dbGet, dbAll, dbRun }); res.json({ ok: true, ...r }); }
-  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Export CSV de la tabla de facturas (con los mismos filtros).
@@ -3842,10 +3889,10 @@ async function facturasCsv(req, res) {
 
 app.get("/api/facturas/export.csv", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    await facturasCsv(req, res); } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+    await facturasCsv(req, res); } catch (e) { responderErrorContable(req, res, e); }
 });
 app.post("/api/facturas/export.csv", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
-  try { await facturasCsv(req, res); } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  try { await facturasCsv(req, res); } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Subir una factura MANUALMENTE desde el panel (mismo pipeline que WhatsApp/correo/Drive).
@@ -3923,7 +3970,7 @@ function extraerFolderId(input) {
 }
 app.get("/api/facturas/drive-carpetas", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try { res.json({ ok: true, data: await dbAll("SELECT local, folder_id, folder_url FROM facturas_drive_carpetas ORDER BY local") }); }
-  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  catch (e) { responderErrorContable(req, res, e); }
 });
 app.post("/api/facturas/drive-carpetas", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   const { local, folder } = req.body || {};
@@ -3935,21 +3982,21 @@ app.post("/api/facturas/drive-carpetas", requireAuth(["direccion", "contabilidad
     await dbRun(`INSERT INTO facturas_drive_carpetas (local, folder_id, folder_url) VALUES (?, ?, ?) ON CONFLICT(local) DO UPDATE SET folder_id = EXCLUDED.folder_id, folder_url = EXCLUDED.folder_url`,
       [localCanon, folderId, String(folder).trim()]);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 app.delete("/api/facturas/drive-carpetas/:local", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try { await dbRun("DELETE FROM facturas_drive_carpetas WHERE local = ?", [req.params.local]); res.json({ ok: true }); }
-  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Estado + reconstrucción del Sheet maestro consolidado.
 app.get("/api/facturas/master", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try { const id = await getConfig("drive_facturas_master_sheet_id"); res.json({ ok: true, sheet_id: id || null, url: id ? `https://docs.google.com/spreadsheets/d/${id}` : null }); }
-  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  catch (e) { responderErrorContable(req, res, e); }
 });
 app.post("/api/facturas/reconstruir-maestro", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try { const r = await reconstruirSheetMaestro({ getToken: getDriveAccessToken, dbGet, dbAll, dbRun }); res.json({ ok: true, ...r }); }
-  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  catch (e) { responderErrorContable(req, res, e); }
 });
 
 app.patch("/api/facturas/:id/pago", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
@@ -3969,7 +4016,7 @@ app.patch("/api/facturas/:id/pago", requireAuth(["direccion", "contabilidad"]), 
     let detalle;
     if(pagado){
       try { detalle=datosPagoManual(req.body||{},hoy); }
-      catch(e){ return res.status(400).json({ok:false,error:e.message}); }
+      catch(e){ return responderErrorContable(req, res, e, { status: 400 }); }
     }
     const quien=req.user.username||req.user.nombre;
     const guardada=await dbGet(`UPDATE facturas SET pagado=?,fecha_pago=?,pago_origen='manual',
@@ -4054,7 +4101,7 @@ app.post("/api/facturas/pago-lote", requireAuth(["direccion", "contabilidad"]), 
     let detalle;
     if(pagado) {
       try { detalle=datosPagoManual(req.body||{},instanteMadrid(new Date()).fecha); }
-      catch(e){ return res.status(400).json({ok:false,error:e.message}); }
+      catch(e){ return responderErrorContable(req, res, e, { status: 400 }); }
     }
     // Solo las que pueda tocar: un encargado no marca las de otro establecimiento.
     const suyas = await dbAll(`SELECT id, local FROM facturas WHERE id = ANY(?)
@@ -4091,7 +4138,7 @@ app.post("/api/facturas/email-reglas", requireAuth(["direccion", "contabilidad"]
     );
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorContable(req, res, err);
   }
 });
 
@@ -4116,7 +4163,7 @@ app.post("/api/facturas/locales", requireAuth(["direccion", "contabilidad"]), as
     );
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorContable(req, res, err);
   }
 });
 
@@ -4508,7 +4555,7 @@ app.post("/api/facturas/recepciones/:id/borrador", requireAuth(["direccion", "co
         && esNifPropio(nif,await dbAll('SELECT cif FROM facturas_locales'))) {
         throw new Error('Ese NIF corresponde a uno de nuestros titulares. Comprueba el NIF del emisor en el original.');
       }
-    } catch(e) { return res.status(400).json({ok:false,error:e.message}); }
+    } catch(e) { return responderErrorContable(req, res, e, { status: 400 }); }
     const actualizado=await dbRun(`UPDATE facturas_recepciones
       SET resultado=jsonb_set(COALESCE(resultado,'{}'::jsonb),'{borrador}',?::jsonb),actualizado=NOW()
       WHERE id=? AND estado IN ('revision','paginas') AND xmin::text=? RETURNING id,resultado`,[JSON.stringify(borrador),req.params.id,f.version]);
@@ -4565,7 +4612,7 @@ app.post("/api/facturas/recepciones/:id/nif-provisional", requireAuth(["direccio
       const local=localRevisionRecepcion(req);
       if (local !== undefined) datos.local=local;
     } catch(error) {
-      return res.status(400).json({ok:false,error:error.message});
+      return responderErrorContable(req, res, error, { status: 400 });
     }
     if (!String(datos.proveedor || '').trim() || datos.nif_proveedor) {
       return res.status(400).json({ok:false,error:'Indica el proveedor y deja vacío el NIF que no figura en el original.'});
@@ -4598,7 +4645,7 @@ app.get('/api/facturas/reglas-local',requireAuth(['direccion']),async (req,res,n
 });
 app.put('/api/facturas/reglas-local',requireAuth(['direccion']),async (req,res,next)=>{
  let reglas;
- try {reglas=validarReglasLocal(req.body?.reglas);}catch(e){return res.status(400).json({error:e.message});}
+ try {reglas=validarReglasLocal(req.body?.reglas);}catch(e){return responderErrorContable(req, res, e, { status: 400 });}
  try {
   await dbRun('INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[claveReglasLocal,JSON.stringify(reglas)]);
   res.json({ok:true});
@@ -4860,7 +4907,7 @@ app.post("/api/facturas/pendientes/:id/descartar", requireAuth(["direccion", "co
   await client.query('UPDATE facturas_pendientes SET descartado_en=$1,descartado_por=$2 WHERE id=$3',[new Date().toISOString(),req.user.username||req.user.nombre,p.id]);
   const deshacer=await guardarDeshacerRevision((s,p)=>client.query(s,p),{tipo:'descarte',antes:[p],autor:String(req.user.id||req.user.username)});
   await client.query('COMMIT');res.json({ok:true,deshacer});
- }catch(e){await client.query('ROLLBACK');res.status(409).json({ok:false,error:e.message});}finally{client.release();}
+ }catch(e){await client.query('ROLLBACK');responderErrorContable(req, res, e, { status: 409 });}finally{client.release();}
 });
 app.post('/api/facturas/revision/deshacer',requireAuth(['direccion','contabilidad']),async(req,res)=>{
  const client=await pool.connect();
@@ -4869,7 +4916,7 @@ app.post('/api/facturas/revision/deshacer',requireAuth(['direccion','contabilida
   const r=await deshacerRevision((s,p)=>client.query(s,p),{token:req.body.token,autor:String(req.user.id||req.user.username),puedeAcceder:(f,tipo)=>tipo==='descarte'?!localesScope(req).length:puedeAccederLocal(req,f.local)});
   await client.query('COMMIT');res.json({ok:true});
   if(r.tipo==='duplicado')for(const f of r.afectadas)resincronizarSheetsFactura({getToken:getDriveAccessToken,dbGet,dbAll,dbRun},f.local,f.fecha).catch(()=>{});
- }catch(e){await client.query('ROLLBACK');res.status(409).json({ok:false,error:e.message});}finally{client.release();}
+ }catch(e){await client.query('ROLLBACK');responderErrorContable(req, res, e, { status: 409 });}finally{client.release();}
 });
 
 // Vista previa del archivo pendiente SIN salir del panel: hacemos de proxy del fichero de
@@ -4887,7 +4934,7 @@ app.get("/api/facturas/pendientes/:id/archivo", requireAuth(["direccion", "conta
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(meta.name || "factura")}"`);
     const buf = Buffer.from(await dl.arrayBuffer());
     res.end(buf);
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 /**
@@ -5062,7 +5109,7 @@ app.post("/api/facturas/pendientes/:id/asignar", requireAuth(["direccion", "cont
     // Asegura Sheets por local + maestro consistentes con la BD (fondo, no fatal).
     (async () => { try { await resincronizarSheetsFactura({ getToken: getDriveAccessToken, dbGet, dbAll, dbRun }, local, pendiente.fecha); } catch (e) { console.error("[asignar] resync:", e.message); } })();
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorContable(req, res, err);
   }
 });
 
@@ -5120,13 +5167,24 @@ app.post("/api/facturas/pendientes/fusionar", requireAuth(["direccion", "contabi
     if (noRetirados.length) console.error(`[fusionar] Quedan ${noRetirados.length} archivo(s) viejos sin retirar en Drive (revisar a mano):`, noRetirados.join(", "));
 
     res.json({ ok: true, paginas: archivos.length, pendiente: !!result.pendiente, proveedor: result.datos && result.datos.proveedor, total: result.datos && result.datos.total, empresa: result.empresa, driveUrl: result.driveUrl, drive_sin_retirar: noRetirados.length || undefined });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Empezar de cero: limpia TODO el estado de facturas en la BD (no borra archivos de Drive,
 // eso se hace a mano). Deja el sistema listo para volcar desde cero, sin referencias colgando.
-app.post("/api/facturas/reset-test", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+// «Empezar de cero»: borra TODO el libro de compras. Existió para las pruebas del arranque y en
+// producción es un botón que destruye la contabilidad entera de un clic (o con una cuenta robada).
+// Por eso: en producción NO EXISTE; fuera de producción, solo Dirección y escribiendo la frase.
+// Queda auditado. (Auditoría de contabilidad, 18 dic 2026, hallazgo C1.)
+const FRASE_EMPEZAR_CERO = "BORRAR TODAS LAS FACTURAS";
+app.post("/api/facturas/reset-test", requireAuth(["direccion"]), async (req, res) => {
+  if (PROD) return res.status(404).json({ ok: false, error: "Esta acción no existe en el panel de producción." });
+  if (String(req.body?.confirmacion || "").trim() !== FRASE_EMPEZAR_CERO) {
+    return res.status(400).json({ ok: false, error: `Para borrar todas las facturas hay que escribir «${FRASE_EMPEZAR_CERO}». No se ha borrado nada.` });
+  }
   try {
+    const antes = await dbGet("SELECT count(*)::int AS n FROM facturas").catch(() => ({ n: null }));
+    await ficAuditar("facturas", 0, "empezar_de_cero", req.user.username, { detalle: { facturas: antes?.n } }).catch(() => {});
     await dbRun("DELETE FROM facturas");
     await dbRun("DELETE FROM facturas_pendientes");
     await dbRun("DELETE FROM facturas_emails_procesados");
@@ -5139,7 +5197,7 @@ app.post("/api/facturas/reset-test", requireAuth(["direccion", "contabilidad"]),
     try { await dbRun("CREATE UNIQUE INDEX IF NOT EXISTS uq_facturas_pend_hash ON facturas_pendientes(file_hash) WHERE file_hash IS NOT NULL"); } catch (e) { console.error("[reset] uq_pend_hash:", e.message); }
     res.json({ ok: true, mensaje: "Base de datos de facturas limpiada. Ahora borra el contenido de Drive (y los Sheets si quieres) y vuelve a subir." });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorContable(req, res, err);
   }
 });
 
@@ -5148,7 +5206,7 @@ app.post("/api/facturas/migrar-estructura", requireAuth(["direccion", "contabili
     const resultado = await migrarEstructuraDrive({ getToken: getDriveAccessToken, dbAll, dbGet, dbRun });
     res.json({ ok: true, ...resultado });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorContable(req, res, err);
   }
 });
 
@@ -5785,8 +5843,7 @@ function requireAuth(roles = []) {
       // solo escondía botones: quien supiera la URL seguía pudiendo llamar a la API. El mapa
       // de rutas es incompleto a propósito; lo que no está en él se comporta como antes.
       const mod = moduloDeRuta(req.path);
-      if (mod && payload.rol !== "direccion" && Array.isArray(payload.modulos) && payload.modulos.length
-          && !payload.modulos.includes(mod)) {
+      if (mod && payload.rol !== "direccion" && !moduloPermitido(payload.modulos, mod)) {
         return res.status(403).json({ ok: false, error: "No tienes acceso a este módulo." });
       }
       req.user = payload;
@@ -7775,7 +7832,7 @@ app.post('/api/facturas/proveedores-unir/preview', requireAuth(['direccion','con
   if(!contabilidadGlobal(req.user))throw Error('La unión afecta a todos los locales. La cuenta necesita acceso a todos los locales de Contabilidad.');
   const plan=await prepararUnion((s,p)=>client.query(s,p),req.body.origen,req.body.destino);
   await client.query('COMMIT');res.json({ok:true,...resumenUnion(plan)});
- }catch(e){await client.query('ROLLBACK');res.status(400).json({error:e.message});}
+ }catch(e){await client.query('ROLLBACK');responderErrorContable(req, res, e, { status: 400 });}
  finally{client.release();}
 });
 app.post('/api/facturas/proveedores-unir', requireAuth(['direccion','contabilidad']), async(req,res)=>{
@@ -7786,7 +7843,7 @@ app.post('/api/facturas/proveedores-unir', requireAuth(['direccion','contabilida
   if(!contabilidadGlobal(req.user))throw Error('La unión afecta a todos los locales. La cuenta necesita acceso a todos los locales de Contabilidad.');
   const result=await ejecutarUnion((s,p)=>client.query(s,p),req.body,req.user.username||req.user.nombre);
   await client.query('COMMIT');res.json({ok:true,...result});
- }catch(e){await client.query('ROLLBACK');res.status(409).json({error:e.message});}
+ }catch(e){await client.query('ROLLBACK');responderErrorContable(req, res, e, { status: 409 });}
  finally{client.release();}
 });
 
@@ -7799,7 +7856,7 @@ for(const paso of ['preview','confirmar'])app.post('/api/facturas/proveedores-un
   if(!contabilidadGlobal(req.user))throw Error('La unión afecta a todos los locales. La cuenta necesita acceso a todos los locales de Contabilidad.');
   const result=paso==='preview'?resumenGrupo(await prepararUnionGrupo((s,p)=>client.query(s,p),req.body.nombres)):await ejecutarUnionGrupo((s,p)=>client.query(s,p),req.body,req.user.username||req.user.nombre);
   await client.query('COMMIT');res.json({ok:true,...result});
- }catch(e){await client.query('ROLLBACK');res.status(409).json({ok:false,error:e.message});}finally{client.release();}
+ }catch(e){await client.query('ROLLBACK');responderErrorContable(req, res, e, { status: 409 });}finally{client.release();}
 });
 
 for(const paso of ['preview','confirmar'])app.post('/api/facturas/proveedores-repetidos/'+paso,requireAuth(['direccion','contabilidad']),async(req,res)=>{
@@ -7835,7 +7892,7 @@ for(const paso of ['preview','confirmar'])app.post('/api/facturas/proveedores-re
   }
   await client.query('COMMIT');
   res.json({ok:true,grupos:planes,total:planes.filter(p=>!p.conflicto).reduce((n,p)=>n+p.nombres.length-1,0)});
- }catch(e){await client.query('ROLLBACK');res.status(409).json({ok:false,error:e.message});}
+ }catch(e){await client.query('ROLLBACK');responderErrorContable(req, res, e, { status: 409 });}
  finally{client.release();}
 });
 
@@ -7896,7 +7953,7 @@ app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion']), async(
   });
   if(!versionGuardada)return res.status(409).json({error:'La regla cambió. Vuelve a abrir la ficha.'});
   res.json({ok:true,version:versionGuardada});
- }catch(e){if(e.message?.startsWith('Indica')||e.message?.startsWith('Selecciona'))return res.status(400).json({error:e.message});next(e);}
+ }catch(e){if(e.message?.startsWith('Indica')||e.message?.startsWith('Selecciona'))return responderErrorContable(req, res, e, { status: 400 });next(e);}
 });
 
 // La versión evita sobrescribir una ficha que otra persona acaba de editar.
@@ -8096,7 +8153,7 @@ app.put("/api/facturas/proveedor-ficha", requireAuth(["direccion","contabilidad"
   });
   if(!saved)return res.status(409).json({error:"Otra persona ha actualizado esta ficha. Ciérrala y vuelve a abrirla antes de guardar."});
   res.json({ok:true,version:saved.version,herencia:saved.herencia});
- }catch(e){res.status(400).json({error:e.message});}
+ }catch(e){responderErrorContable(req, res, e, { status: 400 });}
 });
 
 // Ficha de un proveedor: sus datos, su gasto y cómo se le ha corregido el nombre.
@@ -8242,7 +8299,7 @@ app.post("/api/facturas/somos-nosotros", requireAuth(["direccion", "contabilidad
       mensaje: `Apuntado: «${nombre}» somos nosotros. ${filas.length ? `${filas.length} ${filas.length === 1 ? "factura queda marcada" : "facturas quedan marcadas"} para que mires quién las emite.` : ""} Las próximas ya no entrarán así.` });
   } catch (e) {
     console.error("[facturas] somos-nosotros:", e.message);
-    res.status(500).json({ ok: false, error: e.message });
+    responderErrorContable(req, res, e);
   }
 });
 
@@ -8265,7 +8322,7 @@ app.post("/api/facturas/nif-propio/limpiar", requireAuth(["direccion", "contabil
       mensaje: `${n} ${n === 1 ? "factura tenía" : "facturas tenían"} un CIF vuestro como NIF del proveedor. Se ha dejado en blanco.` });
   } catch (e) {
     console.error("[facturas] limpiar nif propio:", e.message);
-    res.status(500).json({ ok: false, error: e.message });
+    responderErrorContable(req, res, e);
   }
 });
 
@@ -8315,7 +8372,7 @@ app.put("/api/facturas/proveedor", requireAuth(["direccion", "contabilidad"]), a
       validarIdentidadUnion(identidades, empresasIdentidad);
     } catch (e) {
       await client.query('ROLLBACK');
-      return res.status(409).json({ok:false,error:e.message});
+      return responderErrorContable(req, res, e, { status: 409 });
     }
     let cambiadas = 0;
     if (req.body?.aplicarHistorico !== false && todos.length) {
@@ -9059,7 +9116,7 @@ app.post('/api/facturas/foto-pdf/juntar',requireAuth(['direccion','contabilidad'
   const r=await fotoPdfTx(q=>fotoPdfJuntar(q,{pdfId,fotoId,autor:req.user.nombre||req.user.username,puedeAcceder:f=>puedeAccederFactura(req,f.local)}));
   fotoPdfResync(r.afectadas);
   res.json({ok:true,mensaje:r.intercambio?'Juntadas: se mantiene el registro con su pago, ahora con los datos del PDF.':'Juntadas: se queda el PDF y la foto se aparta.',id:r.id});
- }catch(e){res.status(409).json({ok:false,error:e.message});}
+ }catch(e){responderErrorContable(req, res, e, { status: 409 });}
 });
 app.post('/api/facturas/foto-pdf/distintas',requireAuth(['direccion','contabilidad']),async(req,res)=>{
  try{
@@ -9069,7 +9126,7 @@ app.post('/api/facturas/foto-pdf/distintas',requireAuth(['direccion','contabilid
   if(filas.length!==2||filas.some(f=>!puedeAccederFactura(req,f.local)))return res.status(403).json({ok:false,error:'Sin acceso a este local.'});
   await fotoPdfDistintas(fotoPdfQ,{pdfId,fotoId,autor:req.user.nombre||req.user.username});
   res.json({ok:true,mensaje:'Apuntado: son facturas distintas y no se volverán a proponer.'});
- }catch(e){res.status(409).json({ok:false,error:e.message});}
+ }catch(e){responderErrorContable(req, res, e, { status: 409 });}
 });
 app.post('/api/facturas/foto-pdf/:id/deshacer',requireAuth(['direccion','contabilidad']),async(req,res)=>{
  try{
@@ -9077,7 +9134,7 @@ app.post('/api/facturas/foto-pdf/:id/deshacer',requireAuth(['direccion','contabi
   const r=await fotoPdfTx(q=>fotoPdfDeshacer(q,{id:Number(req.params.id),autor:req.user.nombre||req.user.username,puedeAcceder:f=>puedeAccederFactura(req,f.local)}));
   fotoPdfResync(r.afectadas);
   res.json({ok:true,mensaje:'Deshecho: las dos vuelven a estar como antes.'});
- }catch(e){res.status(409).json({ok:false,error:e.message});}
+ }catch(e){responderErrorContable(req, res, e, { status: 409 });}
 });
 
 // Decidir sin borrar los documentos: se excluye la copia o se conservan ambos.
@@ -9090,7 +9147,7 @@ app.post("/api/facturas/duplicados/:id/resolver", requireAuth(["direccion", "con
   await client.query('COMMIT');
   for(const f of r.afectadas)resincronizarSheetsFactura({getToken:getDriveAccessToken,dbGet,dbAll,dbRun},f.local,f.fecha).catch(()=>{});
   res.json({ok:true,mensaje:r.mensaje,deshacer});
- }catch(e){await client.query('ROLLBACK');res.status(409).json({ok:false,error:e.message});}finally{client.release();}
+ }catch(e){await client.query('ROLLBACK');responderErrorContable(req, res, e, { status: 409 });}finally{client.release();}
 });
 
 // ── Categorías de proveedor ─────────────────────────────────────────────────
@@ -23198,7 +23255,7 @@ app.put("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
     });
     if (!respuesta) return res.status(409).json({error:"Completa todas las filas del catálogo actual, incluidos los ceros contados."});
     res.json({ok:true});
-  } catch(e) { if(e.code==="P3001")return res.status(409).json({ok:false,error:e.message});next(e); }
+  } catch(e) { if(e.code==="P3001")return responderErrorContable(req, res, e, { status: 409 });next(e); }
 });
 app.put("/api/inventario/mensual/config",requireAuth(["direccion","contabilidad"]),async(req,res,next)=>{
   const {local,dia,aviso_whatsapp} = req.body||{};
@@ -23233,7 +23290,7 @@ app.get("/api/inventario/proveedores", requireAuth(INV_ROLES), async (req, res) 
       }
     }
     res.json({ ok: true, data: rows });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Sugerencias de proveedores ya vistos en facturas de compra (para no duplicar al configurar).
@@ -23267,7 +23324,7 @@ app.get("/api/inventario/facturas-proveedores", requireAuth(INV_ROLES), async (r
         LIMIT 2000`,
       [mios.length > 0, mios.length ? mios : [""]]);
     res.json({ ok: true, data: rows || [], ambito: mios.length ? mios : "todos" });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Crear / editar / borrar proveedor (configuración).
@@ -23292,7 +23349,7 @@ app.put("/api/inventario/proveedores/:id", requireAuth(INV_ROLES), async (req, r
     await dbRun(`UPDATE inv_proveedores SET nombre = ?, activo = ?, orden = ?, factura_proveedor = ? WHERE id = ?`,
       [nombre || p.nombre, invBool(req.body.activo, p.activo), invNum(req.body.orden ?? p.orden), req.body.factura_proveedor ?? p.factura_proveedor, p.id]);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 app.delete("/api/inventario/proveedores/:id", requireAuth(INV_ROLES), async (req, res) => {
   try {
@@ -23301,7 +23358,7 @@ app.delete("/api/inventario/proveedores/:id", requireAuth(INV_ROLES), async (req
     if (!puedeAccederLocal(req, p.local)) return res.status(403).json({ ok: false, error: "Sin acceso a este local" });
     await dbRun("DELETE FROM inv_proveedores WHERE id = ?", [p.id]);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Productos de un proveedor (configuración por local).
@@ -23312,7 +23369,7 @@ app.get("/api/inventario/productos", requireAuth(INV_ROLES), async (req, res) =>
     if (!puedeAccederLocal(req, p.local)) return res.status(403).json({ ok: false, error: "Sin acceso a este local" });
     const rows = await invProductosDe(p.id, false);
     res.json({ ok: true, data: rows, proveedor: { id: p.id, nombre: p.nombre, local: p.local } });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 function invProductoPayload(body, prev = {}) {
   const temp = body.temporada_stock;
@@ -23347,7 +23404,7 @@ app.post("/api/inventario/productos", requireAuth(INV_ROLES), async (req, res) =
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       [p.id, p.local, d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido,d.zona,JSON.stringify(d.stock_semana), new Date().toISOString()]);
     res.json({ ok: true, id: row.id });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 app.put("/api/inventario/productos/:id", requireAuth(INV_ROLES), async (req, res) => {
   try {
@@ -23361,7 +23418,7 @@ app.put("/api/inventario/productos/:id", requireAuth(INV_ROLES), async (req, res
       `UPDATE inv_productos SET nombre=?, unidad=?, stock_minimo=?, stock_objetivo=?, temporada_stock=?, temporada_inicio=?, temporada_fin=?, activo=?, orden=?, observaciones=?, agora_product_id=?, multiplo_pedido=?, zona=?, stock_semana=? WHERE id=?`,
       [d.nombre, d.unidad, d.stock_minimo, d.stock_objetivo, d.temporada_stock, d.temporada_inicio, d.temporada_fin, d.activo, d.orden, d.observaciones, d.agora_product_id,d.multiplo_pedido,d.zona,JSON.stringify(d.stock_semana), prod.id]);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 app.delete("/api/inventario/productos/:id", requireAuth(INV_ROLES), async (req, res) => {
   try {
@@ -23370,7 +23427,7 @@ app.delete("/api/inventario/productos/:id", requireAuth(INV_ROLES), async (req, 
     if (!puedeAccederLocal(req, prod.local)) return res.status(403).json({ ok: false, error: "Sin acceso a este local" });
     await dbRun("DELETE FROM inv_productos WHERE id = ?", [prod.id]);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // ── El catálogo de un proveedor: qué se le puede añadir sin escribirlo a mano ────────────────
@@ -23474,7 +23531,7 @@ app.get("/api/inventario/proveedores/:id/catalogo", requireAuth(INV_ROLES), asyn
       otros_locales: marcarYaConfigurados(fus.otrosLocales, existentes),
       ya_configurados: existentes.length,
     });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Alta de VARIOS productos de una vez. Una transacción: un lote de cuarenta que se queda a medias
@@ -23549,7 +23606,7 @@ app.post("/api/inventario/productos/lote", requireAuth(INV_ROLES), async (req, r
     res.json({ ok: true, creados: altas.length, reactivados: reactivar.length, omitidos, ids });
   } catch (e) {
     try { await client.query("ROLLBACK"); } catch { /* la conexión ya estaba mal */ }
-    res.status(500).json({ ok: false, error: e.message });
+    responderErrorContable(req, res, e);
   } finally { client.release(); }
 });
 
@@ -23575,7 +23632,7 @@ app.get("/api/inventario/sesion", requireAuth(INV_ROLES), async (req, res) => {
       observacion: byId[pr.id]?.observacion || "",
     }));
     res.json({ ok: true, sesion, proveedor: { id: p.id, nombre: p.nombre, local: p.local }, productos: data });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // 5) Guardado automático de una cantidad contada (nunca negativa).
@@ -23606,7 +23663,7 @@ app.post("/api/inventario/sesion/:id/linea", requireAuth(INV_ROLES), async (req,
       [sesion.id, prod.id, cantidad, req.body.observacion || null, new Date().toISOString()]);
     await client.query("COMMIT"); committed = true;
     res.json({ ok: true, cantidad });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
   finally { try { if(!committed) await client.query("ROLLBACK"); } finally { client.release(); } }
 });
 
@@ -23623,7 +23680,7 @@ app.get("/api/inventario/sesion/:id/revision", requireAuth(INV_ROLES), async (re
     const revision = invConstruirRevision(productos, cant, hoyMMDD(),new Date(instanteMadrid(new Date()).fecha+"T12:00:00Z").getUTCDay());
     const pedido = await dbGet("SELECT id, estado FROM inv_pedidos WHERE sesion_id = ? AND estado <> 'CANCELLED' ORDER BY id DESC LIMIT 1", [sesion.id]);
     res.json({ ok: true, sesion, proveedor: prov ? { id: prov.id, nombre: prov.nombre, local: prov.local } : null, revision, pedido_existente: pedido || null });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // 7) Generar propuesta de pedido (DRAFT) desde el inventario. Idempotente: si ya existe un
@@ -23674,7 +23731,7 @@ app.get("/api/inventario/pedidos", requireAuth(INV_ROLES), async (req, res) => {
       FROM inv_pedidos ped LEFT JOIN inv_proveedores prov ON prov.id = ped.proveedor_id
       WHERE ped.local = ? ORDER BY ped.creado_en DESC LIMIT 200`, [local]);
     res.json({ ok: true, data: rows });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 async function estadoOperativoPedido(db,ped) {
   const proveedor = await db.get("SELECT * FROM inv_proveedores WHERE id=?",[ped.proveedor_id]);
@@ -23779,7 +23836,7 @@ app.get("/api/inventario/pedido/:id", requireAuth(INV_ROLES), async (req, res) =
     const {proveedor:prov,lineas,pieza} = await estadoOperativoPedido({get:dbGet,all:dbAll},ped);
     const modoPrueba = process.env.INVENTARIO_ENVIOS_REALES!=="1" || !PROD || pedidoPrueba(ped);
     res.json({ok:true,pedido:ped,proveedor:prov?{id:prov.id,nombre:prov.nombre,local:prov.local}:null,lineas,pieza,modoPrueba});
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 app.put("/api/inventario/pedido/:id", requireAuth(INV_ROLES), async (req,res,next) => {
   try {
@@ -23850,7 +23907,7 @@ app.get("/api/inventario/historial", requireAuth(INV_ROLES), async (req, res) =>
       FROM inv_sesiones s LEFT JOIN inv_proveedores prov ON prov.id = s.proveedor_id
       WHERE s.local = ? AND s.estado = 'finalizado' ORDER BY s.finalizado_en DESC LIMIT 200`, [local]);
     res.json({ ok: true, data: rows });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // Comunicados
@@ -28843,6 +28900,9 @@ async function procesarPendientesWA() {
 // y log seguro en servidor. Debe registrarse DESPUÉS de todas las rutas.
 const pepaEmailQueue = createPepaEmailQueue({pool});
 registerPepaEmailRoutes(app,{pool,auth:requireAuth,urlencoded:express.urlencoded,queue:pepaEmailQueue});
+// Errores de Contabilidad con el estándar del panel: mensaje claro, sin detalle técnico, y una
+// referencia que queda en `incidencias_tecnicas` para poder rastrearlo.
+app.use(manejadorErrores({ prefijos: PREFIJOS_CONTABILIDAD, registrar: registrarIncidencia }));
 app.use(errorHandler);
 
 const server = app.listen(PORT, async () => {

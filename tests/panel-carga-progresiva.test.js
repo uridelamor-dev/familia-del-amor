@@ -9,7 +9,7 @@ function compras(){
  const pendientes=deferred(),stats=deferred();
  const cajas={'#facPendientes':{innerHTML:''},'#facEstadisticas':{innerHTML:''}};
  const view={innerHTML:'',isConnected:true,querySelector:s=>cajas[s]};
- const ctx=vm.createContext({clearTimeout,_facTimer:null,_facSeq:0,FACTAB:'facturas',CURRENT:'facturas',
+ const ctx=vm.createContext({location:{hash:''},clearTimeout,_facTimer:null,_facSeq:0,FACTAB:'facturas',CURRENT:'facturas',
  document:{getElementById:()=>view},skeleton:()=> 'loading',facScope(){},facRevisionQS:()=>'',viendoVarios:()=>false,facFiltrosActivos:()=>[],FACF:{},
  apiOptional:p=>p.includes('pendientes')?pendientes.promise:p.includes('stats')?stats.promise:Promise.resolve(['empresa']),
  pidePorLocales:async()=>({data:[{id:1}]}),facQS:()=>'',facSumaTotales:()=>({}),

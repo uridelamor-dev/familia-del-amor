@@ -2,20 +2,34 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {moduloDeRuta,modulosDeRol,localForzado} from '../../src/modules/usuarios/permisos.js';
+import {moduloDeRuta,moduloPermitido,modulosDeRol,localForzado} from '../../src/modules/usuarios/permisos.js';
 const server=fs.readFileSync(new URL('../../server.js',import.meta.url),'utf8');
 const source=server.slice(server.indexOf('function requireAuth(roles'),server.indexOf('// Ámbito por local a nivel de servidor'));
 function acceso(roles,path,payload={rol:'contabilidad'}){
- const auth=vm.runInNewContext(source+';requireAuth',{jwt:{verify:()=>payload},JWT_SECRET:'test',moduloDeRuta});
+ const auth=vm.runInNewContext(source+';requireAuth',{jwt:{verify:()=>payload},JWT_SECRET:'test',moduloDeRuta,moduloPermitido});
  let status=200,passed=false;
  const res={status(n){status=n;return this;},json(){return this;}};
  auth(roles)({headers:{authorization:'Bearer prueba'},path},res,()=>{passed=true;});
  return {status,passed};
 }
 const routes=[...server.matchAll(/app\.(get|post|put|patch|delete)\(['"](\/api\/facturas[^'"]*)['"],\s*requireAuth\((\[[^\]]*\])/g)].map(m=>({method:m[1],path:m[2],roles:vm.runInNewContext(m[3])}));
+// Reservadas a Dirección A PROPÓSITO: deciden cómo y cuándo se paga (reglas de pago por local,
+// pago de Dirección) o reescriben históricos de precios. Contabilidad las ve aplicadas, no las fija.
+const SOLO_DIRECCION=new Set(['post /api/facturas/reset-test','patch /api/facturas/:id/pago-direccion','get /api/facturas/reglas-local','put /api/facturas/reglas-local',
+ 'get /api/facturas/umbral-producto','put /api/facturas/umbral-producto','put /api/facturas/proveedor-pago-local',
+ 'get /api/facturas/referencias-historicas','post /api/facturas/referencias-historicas']);
 test('Contabilidad supera el middleware real en todas las acciones de facturas',()=>{
  assert.ok(routes.length>90);
- for(const r of routes)assert.deepEqual(acceso(r.roles,r.path),{status:200,passed:true},`${r.method} ${r.path}`);
+ for(const r of routes){
+  const esperado=SOLO_DIRECCION.has(`${r.method} ${r.path}`)?{status:403,passed:false}:{status:200,passed:true};
+  assert.deepEqual(acceso(r.roles,r.path),esperado,`${r.method} ${r.path}`);
+ }
+});
+test('las rutas reservadas a Dirección siguen existiendo y solo para Dirección',()=>{
+ for(const ruta of SOLO_DIRECCION){
+  const r=routes.filter(x=>`${x.method} ${x.path}`===ruta);assert.ok(r.length,ruta);
+  for(const x of r)assert.deepEqual([...x.roles],['direccion'],ruta);
+ }
 });
 test('las acciones de Contabilidad siguen cerradas a trabajadores y marketing',()=>{
  for(const r of routes)for(const rol of ['trabajador','marketing'])assert.equal(acceso(r.roles,r.path,{rol}).status,403,r.path);
@@ -37,4 +51,14 @@ test('el acceso a configuración fiscal es visible para Contabilidad y Direcció
  for(const rol of ['direccion','contabilidad','rrhh','trabajador']){
   assert.equal(vm.runInNewContext(condition,{USER:{rol}}),['direccion','contabilidad'].includes(rol));
  }
+});
+
+test('la allowlist de módulos también protege Compras y Analítica en la API (G1)',()=>{
+ const soloRrhh={rol:'contabilidad',modulos:['nominas','fichajes']};
+ for(const r of routes.filter(r=>!r.path.startsWith('/api/facturas/subir')))assert.equal(acceso(r.roles,r.path,soloRrhh).status,403,`${r.method} ${r.path}`);
+ assert.equal(acceso(['direccion','contabilidad'],'/api/ventas/resumen',soloRrhh).status,403);
+ // Productos lee de las mismas compras: quien tiene Productos sigue entrando.
+ assert.equal(acceso(['direccion','contabilidad'],'/api/facturas/productos',{rol:'contabilidad',modulos:['productos']}).passed,true);
+ // Y el encargado con «Subir factura» sigue pudiendo subir.
+ assert.equal(acceso(['direccion','contabilidad','encargado'],'/api/facturas/subir',{rol:'encargado',modulos:['subirfactura']}).passed,true);
 });

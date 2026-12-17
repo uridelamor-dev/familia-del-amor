@@ -176,8 +176,10 @@ test('el cliente del panel acepta las respuestas reales de las nuevas rutas de C
   },e=>{throw e;});
   return payload;
  }
- const raw=runInNewContext(panel.match(/^async function apiRaw\(path\) .+$/m)[0]+'\napiRaw',{
-  fetch:async ruta=>({json:()=>ejecutar('get',ruta)}),token:()=>'',fueraDeSesion:async()=>false,
+ // apiRaw usa las piezas comunes de lectura de respuestas (estándar de errores del panel).
+ const piezas=['pedirPanel','leerJsonPanel','errorDePanel'].map(n=>{const i=panel.indexOf((n==='errorDePanel'?'function ':'async function ')+n+'(');return panel.slice(i,panel.indexOf('\n}\n',i)+3);}).join('\n');
+ const raw=runInNewContext(piezas+panel.match(/^async function apiRaw\(path\) .+$/m)[0]+'\napiRaw',{
+  fetch:async ruta=>({headers:{get:()=> 'application/json'},json:()=>ejecutar('get',ruta)}),token:()=>'',fueraDeSesion:async()=>false,
  });
  const tickets=await raw('/api/facturas/:id/tickets-mensuales');
  assert.equal(tickets.disponibles.length,1);

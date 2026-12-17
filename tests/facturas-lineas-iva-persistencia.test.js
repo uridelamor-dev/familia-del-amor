@@ -35,7 +35,8 @@ async function guardar(body,{acceso=true,factura={},detalle}={}){
   actualizarAvisosTrasCorreccion,validarCargosBase,leerCargosBase,isoConOffset:()=>'2026-11-16T12:00:00Z',vencimientoManualValido:()=>true,normNif:v=>String(v),nifValido:()=>true,esNifPropio:()=>false,puedeAccederFactura:()=>acceso,ajustesFiscales:()=>0,
   pool:{connect:async()=>client},toPositional:x=>x,validarSuma,mensajeValidacion,huellaRevision,validarIva,porcentajeDeIvaValidado,
   recordarProveedorRevision:async()=>{aprendizajes++;},ficAuditar:async()=>{},reubicarEnDrive:async()=>{},
-  resincronizarSheetsFactura:async()=>{},getDriveAccessToken:()=>{},dbAll:async()=>[],dbRun:async()=>{},console});
+  resincronizarSheetsFactura:async()=>{},getDriveAccessToken:()=>{},dbAll:async()=>[],dbRun:async()=>{},console,
+  responderErrorContable:(req,res,e,o={})=>res.status(o.status||e.status||500).json({ok:false,error:e.message})});
  const res={status(n){status=n;return this;},json(v){result=v;return this;}};
  await handler({params:{id:'510'},body,user:{username:'contabilidad'}},res);
  return {status,result,f,original,writes,lineas,aprendizajes};
