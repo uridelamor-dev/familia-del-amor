@@ -231,7 +231,7 @@
       }).join("");
       const refs = A.refs.map((r, i) => ({ r, i })).filter(({ r }) => r.area_id === Number(a.id) && refVisible(r)).map(({ r, i }) =>
         `<button type="button" class="haj-ref ${A.editRef === i ? "on" : ""}" style="left:${pct(r.ini)}%;width:${pct(r.fin) - pct(r.ini)}%" data-haj="ref" data-i="${i}"
-          aria-label="Refuerzo de ${r.n} en ${esc(a.nombre)} de ${esc(hhmm(r.ini))} a ${esc(hhmm(r.fin))}. Tocar para cambiar">+${r.n} · ${esc(corto(r.ini))}–${esc(corto(r.fin, true))}</button>`).join("");
+          aria-label="Refuerzo de ${r.n} en ${esc(a.nombre)} de ${esc(hhmm(r.ini))} a ${esc(hhmm(r.fin))}. Tocar para cambiar">+${r.n} de ${esc(corto(r.ini))} a ${esc(corto(r.fin, true))}</button>`).join("");
       // Cuánta gente a la vez como mucho el primer día elegido: base de su turno + refuerzos.
       const d0 = A.sel[0];
       let pico = 0;
@@ -241,9 +241,9 @@
         A.refs.forEach((r) => { if (r.area_id === Number(a.id) && r.dias.includes(d0) && q >= r.ini && q < r.fin) c += r.n; });
         pico = Math.max(pico, c);
       }
-      return `<div class="haj-carril-n"><b>${esc(cap1(a.nombre))}</b><span>hasta ${pico} a la vez</span></div>
+      return `<div class="haj-carril-n"><b>${esc(cap1(a.nombre))}</b><span>máximo ${pico === 1 ? "1 persona" : `${pico} personas`} a la vez</span></div>
         <div class="haj-carril">${rejilla.join("")}${bases}${refs}</div>
-        <button type="button" class="haj-anadir" data-haj="ref-nuevo" data-a="${a.id}">+ Refuerzo</button>`;
+        <button type="button" class="haj-anadir" data-haj="ref-nuevo" data-a="${a.id}" aria-label="Añadir un refuerzo en ${esc(a.nombre)}">+ Refuerzo<small>alguien más unas horas</small></button>`;
     }).join("");
 
     const r = A.refs[A.editRef];
@@ -271,12 +271,19 @@
     const objetivo = Number(A.fac?.objetivo_pct) || 30;
     const puedeObj = !!A.fac?.puedeEditar;
 
-    return `<section class="haj-caja haj-gente"><div class="haj-fila"><h2>3 · Cuánta gente necesitas</h2><span class="hc-esp"></span>
-        <span class="haj-ley"><i class="b"></i>Turno</span><span class="haj-ley"><i class="r"></i>Refuerzo</span></div>
+    const diasSel = A.sel.length === 7 ? "toda la semana" : diasTxt(A.sel);
+    return `<section class="haj-caja haj-gente"><div class="haj-fila"><h2>3 · Cuánta gente necesitas</h2></div>
+      <ol class="haj-pasos">
+        <li><b>Elige los días</b> que quieres cambiar (puedes marcar varios).</li>
+        <li><b>En cada puesto, pon cuántas personas</b> hacen falta en la mañana y en la tarde con − y +.</li>
+        <li><b>¿Hace falta alguien más solo unas horas?</b> (por ejemplo, al mediodía) Toca «+ Refuerzo» y elige las horas.</li>
+      </ol>
       <div class="haj-fila">${dias}
         <button type="button" class="haj-atajo" data-haj="sel" data-v="0,1,2,3">Lun a jue</button>
         <button type="button" class="haj-atajo" data-haj="sel" data-v="4,5,6">Vie a dom</button>
         <button type="button" class="haj-atajo" data-haj="sel" data-v="0,1,2,3,4,5,6">Toda la semana</button></div>
+      <div class="haj-fila haj-editando"><span>Estás cambiando: <b>${esc(diasSel)}</b></span><span class="hc-esp"></span>
+        <span class="haj-ley"><i class="b"></i>Turno entero</span><span class="haj-ley"><i class="r"></i>Refuerzo (unas horas)</span></div>
       <div class="haj-carriles"><div></div><div class="haj-marcas">${marcas.join("")}</div><div></div>${carriles}</div>
       ${editor}
       <div class="haj-pie"><b>El ${esc(LARGO[d0])}: ${personas} ${personas === 1 ? "turno completo" : "turnos completos"} + ${nRef} ${nRef === 1 ? "refuerzo" : "refuerzos"} · unas ${String(Math.round(min / 6) / 10).replace(".", ",")} h de trabajo.</b>

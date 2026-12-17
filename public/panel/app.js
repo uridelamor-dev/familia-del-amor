@@ -4951,7 +4951,7 @@ function rrIrAsunto(a) {
     case "horarios":
       if (a.lunes) HOR.lunes = a.lunes; go("horarios"); break;
     case "areas":
-      HORCFG.tab = "areas"; go("horarios"); setTimeout(horConfig, 60); break;
+      HORCFG.tab = "areas"; HORCFG.directo = true; go("horarios"); setTimeout(horConfig, 60); break;
     case "ficha":
     case "documentos":
       RRTAB = "seguimiento"; go("rrhh");
@@ -6838,8 +6838,14 @@ const horAMin = (hhmm, finDeTurno = false) => {
   return finDeTurno && v === 0 ? 1440 : v;
 };
 
+// Turnos, gente, puestos y contratos ya se ponen en Ajustes (horarios-ajustes.js): aquí solo
+// quedan las tres cosas que Ajustes no tiene. Las otras pestañas solo salen si alguien llega a
+// ellas por un enlace directo, para no dejarlo en blanco.
+const HORCFG_PROPIAS = ["ausencias", "disp", "ajustes"];
 async function horConfig() {
-  const ov = modal("Configuración de " + nombreCortoLocal(HOR.local), '<p class="mut">Cargando…</p>');
+  if (!HORCFG_PROPIAS.includes(HORCFG.tab) && !HORCFG.directo) HORCFG.tab = "ausencias";
+  HORCFG.directo = false;
+  const ov = modal("Más ajustes de " + nombreCortoLocal(HOR.local), '<p class="mut">Cargando…</p>');
   // Ancho: la rejilla son 7 días × 2 números y los refuerzos llevan dos horas dentro. Con
   // los 520 px del diálogo normal se corta el domingo, que es justo la columna que más se
   // mira. Se toca `width` y no `max-width` porque .modal fija el ancho, no el máximo.
@@ -6861,6 +6867,7 @@ async function horConfig() {
     ov.querySelector(".modal-b").innerHTML = `
       <div class="toolbar invsecs" style="margin-bottom:14px;flex-wrap:nowrap">
         ${[["turnos", "Turnos"], ["necesidades", "Cuánta gente hace falta"], ["areas", "Quién hace qué"], ["contratos", "Contratos"], ["ausencias", "Vacaciones y bajas"], ["disp", "Disponibilidad"], ["ajustes", "Cómo cuenta las horas"]]
+          .filter(([k]) => HORCFG_PROPIAS.includes(k) || k === HORCFG.tab)
           .map(([k, t]) => `<button class="btn ${HORCFG.tab === k ? "primary" : ""}" data-horcfgtab="${k}">${t}</button>`).join("")}
       </div>
       <div id="horCfgCuerpo">${
@@ -22554,7 +22561,7 @@ document.addEventListener("click", (e) => {
   // y no se reimplementa aquí: dos editores del mismo dato acaban discrepando.
   else if (act === "rr-areas") {
     const f = RRSEG.lab;
-    if (f) { HOR.local = f.trabajador.local; HORCFG.tab = "areas"; go("horarios"); setTimeout(horConfig, 60); }
+    if (f) { HOR.local = f.trabajador.local; HORCFG.tab = "areas"; HORCFG.directo = true; go("horarios"); setTimeout(horConfig, 60); }
   }
   else if (act === "rr-pin") rrAsignarPin(t.getAttribute("data-id"));
   else if (act === "rr-reset-pass") rrResetPassword(t.getAttribute("data-id"), t.getAttribute("data-nombre"));

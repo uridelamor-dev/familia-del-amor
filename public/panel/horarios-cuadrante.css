@@ -313,3 +313,13 @@
   .haj-pers .haj-nc{display:inline}
 }
 @media (max-width:720px){ .haj-equipo{grid-template-columns:1fr} }
+
+/* Ajustes · 3: los tres pasos, qué días se están cambiando y el «+ Refuerzo» explicado. */
+.haj-pasos{margin:2px 0 12px;padding-left:20px;font-size:14px;color:var(--ink2);line-height:1.55}
+.haj-pasos li{margin:2px 0}.haj-pasos b{color:var(--ink)}
+.haj-editando{margin:10px 0 4px;font-size:14px;color:var(--ink2)}
+.haj-editando b{color:var(--ink)}
+.haj-anadir{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;line-height:1.2}
+.haj-anadir small{font-size:11px;font-weight:500;color:var(--ink3)}
+@media (max-width:720px){ .haj-pasos{font-size:13px} .haj-editando{flex-wrap:wrap;row-gap:6px} }
+@media (max-width:720px){ .haj-carriles .haj-anadir{position:sticky;left:0;width:min(330px,calc(100vw - 60px));justify-self:start} }
