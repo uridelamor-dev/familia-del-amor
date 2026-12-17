@@ -2735,3 +2735,8 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .rr-ficha-tabs button[aria-selected=true] .rr-tab-aviso{background:#fff;color:var(--hc-sel-b,#2F4A3C)}
 .rr-ficha-tabs button:focus-visible{outline:2px solid var(--brand);outline-offset:-3px;border-radius:0}
 @media(max-width:540px){.rr-ficha-tabs button{font-size:12.5px;padding:0 12px}}
+/* Horarios → Varias semanas */
+.hor-varias{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto}
+.hor-varias-fila{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border,#e6dfd3);border-radius:10px;cursor:pointer;min-height:44px;background:var(--surface,#fff)}
+.hor-varias-fila:has(input:checked){border-color:var(--brand,#2F4A3C);background:var(--brand-soft,#eef4ef)}
+.hor-varias-fila input{width:18px;height:18px;accent-color:var(--brand,#2F4A3C)}

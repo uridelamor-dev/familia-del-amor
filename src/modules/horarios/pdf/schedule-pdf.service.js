@@ -16,11 +16,10 @@ const fechaLegible = (iso) => {
   return p.length === 3 ? `${Number(p[2])} ${MESES[Number(p[1]) - 1]} ${p[0]}` : String(iso || "");
 };
 
-// datos: { local, lunes, dias, bloques, estado, version, publicadoEn }
-export function construirPdfSemana(datos, { ahora, pagina = A4_APAISADO, permitirA3 = true } = {}) {
+// Layout de una semana: A4, y A3 si en A4 se iría a tres hojas o más.
+function layoutDe(datos, { pagina = A4_APAISADO, permitirA3 = true } = {}) {
   const conNombres = { ...datos, nombresDia: DIAS_NOMBRE };
   let layout = calcularLayout(conNombres, { pagina });
-
   // Si con A4 se van tres o más páginas, es que hay tanta gente que el documento deja de
   // leerse de un vistazo. Antes de romperlo en trozos, se prueba con A3: sigue siendo una
   // hoja que se cuelga en la pared, y es lo que hace un cuadrante grande.
@@ -31,14 +30,42 @@ export function construirPdfSemana(datos, { ahora, pagina = A4_APAISADO, permiti
       layout.avisos.push("Había demasiada gente para A4: se ha usado A3 para que siga siendo legible.");
     }
   }
+  return layout;
+}
 
-  const publicado = datos.estado === "publicado";
+// datos: { local, lunes, dias, bloques, estado, version, publicadoEn }
+export function construirPdfSemana(datos, opciones = {}) {
+  const layout = layoutDe(datos, opciones);
   const doc = crearDoc({
-    ancho: layout.pagina.ancho, alto: layout.pagina.alto, ahora,
+    ancho: layout.pagina.ancho, alto: layout.pagina.alto, ahora: opciones.ahora,
     titulo: `Horario ${datos.local || ""} ${datos.lunes || ""}`,
     autor: "Familia del Amor",
   });
+  dibujarSemana(doc, datos, layout, opciones.ahora);
+  return { buffer: serializar(doc), layout, perdidos: doc.perdidos };
+}
 
+/**
+ * Varias semanas en un solo PDF, una detrás de otra y cada una con sus hojas. Sirve para mandar
+ * al grupo «la 3.ª, la 4.ª y la 1.ª del mes que viene» de una vez. Todas las hojas van al mismo
+ * tamaño: si alguna semana necesita A3, el documento entero va en A3.
+ */
+export function construirPdfSemanas(lista, { ahora } = {}) {
+  if (!lista.length) throw new Error("Elige al menos una semana");
+  let layouts = lista.map((d) => layoutDe(d));
+  if (layouts.some((l) => l.pagina === A3_APAISADO)) layouts = lista.map((d) => layoutDe(d, { pagina: A3_APAISADO, permitirA3: false }));
+  const pagina = layouts[0].pagina;
+  const doc = crearDoc({
+    ancho: pagina.ancho, alto: pagina.alto, ahora,
+    titulo: `Horarios ${lista[0].local || ""} ${lista[0].lunes || ""} – ${lista[lista.length - 1].lunes || ""}`,
+    autor: "Familia del Amor",
+  });
+  lista.forEach((d, i) => dibujarSemana(doc, d, layouts[i], ahora));
+  return { buffer: serializar(doc), layouts, perdidos: doc.perdidos };
+}
+
+function dibujarSemana(doc, datos, layout, ahora) {
+  const publicado = datos.estado === "publicado";
   const VERDE = [0.184, 0.29, 0.235], CREMA = [0.96, 0.94, 0.89];
   const W = layout.pagina.ancho, H = layout.pagina.alto;
   layout.paginas.forEach((pl, i) => {
@@ -90,7 +117,6 @@ export function construirPdfSemana(datos, { ahora, pagina = A4_APAISADO, permiti
     texto(doc, pg, der - anchoAprox(pie, 7), yPie, pie, { tam: 7, color: [0.55, 0.55, 0.52] });
   });
 
-  return { buffer: serializar(doc), layout, perdidos: doc.perdidos };
 }
 
 const anchoAprox = (txt, tam, fuente) => anchoTexto(txt, tam, fuente);

@@ -6688,17 +6688,18 @@ function horAcciones() {
   const turnos = (HOR.asignaciones || []).filter((a) => (a.tipo || "turno") === "turno").length;
   const pdf = `<button class="btn" data-act="hor-pdf" ${n && HOR.semana ? "" : "disabled"}>${ic("receipt", 15)} PDF</button>`;
   const config = '<button class="btn" data-act="hor-config">Configuración</button>';
+  const varias = '<button class="btn" data-act="hor-varias">Varias semanas…</button>';
   const menu = contenido => `<details class="hor-menu"><summary class="btn sm">Más ···</summary><div class="hor-menu-panel">${contenido}</div></details>`;
   if (horEditable()) {
     return menu(`<button class="btn" data-act="hor-generar">Proponer horario</button>
       <button class="btn" data-act="hor-copiar">Copiar semana</button>
-      <button class="btn" data-act="hor-plantillas">Plantillas</button>${pdf}${config}
+      <button class="btn" data-act="hor-plantillas">Plantillas</button>${pdf}${varias}${config}
       ${turnos ? '<button class="btn danger" data-act="hor-vaciar">Vaciar semana</button>' : ''}`)
       + `<button class="btn primary" data-act="hor-publicar" ${n ? "" : "disabled"}>Publicar</button>`;
   }
-  if (HOR.semana.estado === "cerrado") return menu(`<button class="btn" data-act="hor-historico">Versiones</button>${pdf}${config}`);
+  if (HOR.semana.estado === "cerrado") return menu(`<button class="btn" data-act="hor-historico">Versiones</button>${pdf}${varias}${config}`);
   return menu(`<button class="btn" data-act="hor-historico">Versiones</button>${pdf}${config}
-    <button class="btn" data-act="hor-wa">Mandar al grupo</button>`)
+    <button class="btn" data-act="hor-wa">Mandar al grupo</button>${varias}`)
     + `<button class="btn primary" data-act="hor-nueva-version">Cambiar horario</button>`;
 }
 document.addEventListener('click', e => {
@@ -7599,6 +7600,15 @@ const horHoras = (min) => `${Math.floor((min || 0) / 60)} h${(min || 0) % 60 ? "
 // primera vez se pregunta a qué grupo y SIEMPRE se confirma antes de enviar.
 async function horMandarAlGrupo() {
   if (!HOR.semana) return;
+  const g = await horElegirGrupo(); if (!g) return;
+  if (!await confirmModal(`Se manda el horario de esta semana a «${g.nombre}», con el PDF adjunto. Lo verá todo el grupo.`, { ok: "Mandarlo" })) return;
+  toast("Mandando…");
+  try { const r = await apiSend("POST", `/api/horarios/semana/${HOR.semana.id}/whatsapp`, { grupo_jid: g.grupo }); toast(r.mensaje || "Mandado ✅"); }
+  catch (e) { toast(e.message); }
+}
+
+// El grupo de WhatsApp del local: el guardado, o se pregunta la primera vez. null si no se puede.
+async function horElegirGrupo() {
   let j;
   try { j = await apiRaw(`/api/horarios/grupos?local=${encodeURIComponent(HOR.local)}`); }
   catch (e) { return toast(e.message); }
@@ -7622,12 +7632,55 @@ async function horMandarAlGrupo() {
     });
     if (!grupo) return;
   }
-  const nombreGrupo = (j.grupos.find((g) => g.id === grupo) || {}).name || "el grupo";
-  if (!await confirmModal(`Se manda el horario de esta semana a «${nombreGrupo}», con el PDF adjunto. Lo verá todo el grupo.`, { ok: "Mandarlo" })) return;
+  return { grupo, nombre: (j.grupos.find((g) => g.id === grupo) || {}).name || "el grupo" };
+}
 
-  toast("Mandando…");
-  try { const r = await apiSend("POST", `/api/horarios/semana/${HOR.semana.id}/whatsapp`, { grupo_jid: grupo }); toast(r.mensaje || "Mandado ✅"); }
-  catch (e) { toast(e.message); }
+// Varias semanas en un solo PDF: «la 3.ª, la 4.ª y la 1.ª del mes que viene». Se eligen entre
+// las publicadas; un borrador no sale del panel.
+async function horVariasSemanas() {
+  let j;
+  try { j = await apiRaw(`/api/horarios/semanas-publicadas?local=${encodeURIComponent(HOR.local)}`); }
+  catch (e) { return toast(e.message); }
+  if (!j.data.length) return toast("No hay semanas publicadas todavía");
+  const actual = HOR.semana && HOR.semana.estado === "publicado" ? String(HOR.semana.lunes) : "";
+  const corta = (iso) => fechaDia(iso).replace(/ \d{4}$/, "");
+  const ov = modal("Mandar varias semanas", `
+    <p class="mut" style="margin:0 0 12px;line-height:1.5">Elige las semanas publicadas que quieres juntar. Salen en un solo PDF, una hoja por semana.</p>
+    <div class="hor-varias">${j.data.map((w) => `<label class="hor-varias-fila">
+      <input type="checkbox" value="${w.id}" ${String(w.lunes) === actual ? "checked" : ""}>
+      <span><b>${esc(corta(w.lunes))} – ${esc(fechaDia(w.domingo))}</b>${w.version > 1 ? ` <small class="mut">v${w.version}</small>` : ""}</span></label>`).join("")}</div>
+    <p class="mut" id="horVariasN" style="margin:10px 0 0;font-size:13px"></p>
+    <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px">
+      <button class="btn" data-close>Cancelar</button>
+      <button class="btn" id="horVariasPdf">Descargar PDF</button>
+      <button class="btn primary" id="horVariasWa">Mandar al grupo</button></div>`);
+  const ids = () => [...ov.querySelectorAll(".hor-varias input:checked")].map((i) => i.value);
+  const pintar = () => {
+    const n = ids().length;
+    ov.querySelector("#horVariasN").textContent = n ? `${n} ${n === 1 ? "semana elegida" : "semanas elegidas"}` : "Elige al menos una semana";
+    ov.querySelector("#horVariasPdf").disabled = ov.querySelector("#horVariasWa").disabled = !n;
+  };
+  ov.addEventListener("change", pintar); pintar();
+  ov.querySelector("#horVariasPdf").onclick = async () => {
+    toast("Preparando el PDF…");
+    try {
+      const r = await fetch(`/api/horarios/semanas/pdf?local=${encodeURIComponent(HOR.local)}&ids=${ids().join(",")}`, { headers: { Authorization: "Bearer " + token() } });
+      if (!r.ok) { const e = await r.json().catch(() => ({})); return toast(e.error || "No se pudo generar el PDF"); }
+      const nombre = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "horarios.pdf";
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a"); a.href = url; a.download = nombre;
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      toast("PDF descargado ✅");
+    } catch { toast("No se pudo generar el PDF"); }
+  };
+  ov.querySelector("#horVariasWa").onclick = async () => {
+    const elegidas = ids(); if (!elegidas.length) return;
+    const g = await horElegirGrupo(); if (!g) return;
+    if (!await confirmModal(`Se mandan ${elegidas.length} ${elegidas.length === 1 ? "semana" : "semanas"} a «${g.nombre}», en un PDF. Lo verá todo el grupo.`, { ok: "Mandarlas" })) return;
+    toast("Mandando…");
+    try { const r = await apiSend("POST", "/api/horarios/semanas/whatsapp", { local: HOR.local, ids: elegidas, grupo_jid: g.grupo }); ov.remove(); toast(r.mensaje || "Mandado ✅"); }
+    catch (e) { toast(e.message); }
+  };
 }
 
 /**
@@ -22730,6 +22783,7 @@ document.addEventListener("click", (e) => {
   else if (act === "hor-historico") horHistorico();
   else if (act === "hor-pdf") horPdf();
   else if (act === "hor-wa") horMandarAlGrupo();
+  else if (act === "hor-varias") horVariasSemanas();
   else if (act === "hor-generar") horGenerar();
   else if (act === "hor-config") horConfig();
   else if (act === "dp-open") dpOpen(t);

@@ -237,7 +237,7 @@ import { validarTurno, resumenOperativo } from "./src/modules/horarios/operativa
 import { prevision as facPrevision, rangoHistoria as facRango, validarAjustes as facValidar, OBJETIVO_DEFECTO as FAC_OBJETIVO } from "./src/modules/horarios/facturacion.js";
 import { construirCuadrante } from "./src/modules/horarios/cuadrante.js";
 import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/solver.js";
-import { construirPdfSemana, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
+import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
 import { ensureSchemaFichajes } from "./src/modules/fichajes/schema.js";
 import { ensureSchemaPromos } from "./src/modules/promos/schema.js";
 // Vales impresos: cupones anónimos con QR para repartir en mano.
@@ -13419,10 +13419,80 @@ app.get("/api/horarios/semana/:id/pdf", requireAuth(HORARIOS_ROLES), async (req,
   }
 });
 
+// ── Varias semanas en un PDF ────────────────────────────────────────────────
+// Para mandar de una vez «la 3.ª, la 4.ª y la 1.ª del mes siguiente». Solo semanas
+// PUBLICADAS del mismo local: un borrador no sale del panel, ni suelto ni en un lote.
+async function horSemanasElegidas(req, local, ids) {
+  const lista = [...new Set((Array.isArray(ids) ? ids : String(ids || "").split(",")).map(Number).filter((n) => n > 0))].slice(0, 8);
+  if (!lista.length) { const e = new Error("Elige al menos una semana"); e.status = 400; throw e; }
+  const filas = await dbAll(`SELECT * FROM hor_semanas WHERE id = ANY(?) ORDER BY lunes`, [lista]);
+  if (filas.length !== lista.length || filas.some((f) => f.local !== local)) { const e = new Error("Alguna semana no es de este local"); e.status = 400; throw e; }
+  const sinPublicar = filas.filter((f) => f.estado !== "publicado");
+  if (sinPublicar.length) { const e = new Error(`Publica antes la semana del ${sinPublicar.map((f) => fechaLarga(f.lunes)).join(", ")}`); e.status = 409; throw e; }
+  return filas;
+}
+async function horPdfDeSemanas(filas) {
+  const lista = [];
+  for (const f of filas) lista.push((await horPdfDeSemana(f, { soloDatos: true })).datos);
+  const { buffer, perdidos } = construirPdfSemanas(lista, { ahora: isoConOffset(Date.now()) });
+  if (perdidos.length) console.warn("[horarios] PDF con caracteres sustituidos:", [...new Set(perdidos)].join(" "));
+  const primero = filas[0], ultimo = filas[filas.length - 1];
+  const limpio = String(primero.local).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return { buffer, nombre: `horarios-${limpio}-${primero.lunes}_${sumaDias(ultimo.lunes, 6)}.pdf`, desde: primero.lunes, hasta: sumaDias(ultimo.lunes, 6) };
+}
+
+// Las semanas que se pueden elegir: publicadas, desde hace cuatro semanas en adelante.
+app.get("/api/horarios/semanas-publicadas", requireAuth(HORARIOS_ROLES), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const desde = sumaDias(lunesDe(instanteANegocio(Date.now()).diaNegocio), -28);
+    const filas = await dbAll(`SELECT id, lunes, version, publicado_en FROM hor_semanas
+                                WHERE local = ? AND estado = 'publicado' AND lunes >= ? ORDER BY lunes LIMIT 20`, [local, desde]);
+    res.json({ ok: true, data: filas.map((f) => ({ ...f, domingo: sumaDias(f.lunes, 6) })) });
+  } catch (e) { res.status(500).json({ ok: false, error: "No se pudieron cargar las semanas" }); }
+});
+
+app.get("/api/horarios/semanas/pdf", requireAuth(HORARIOS_ROLES), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const { buffer, nombre } = await horPdfDeSemanas(await horSemanasElegidas(req, local, req.query.ids));
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="${nombre}"`);
+    res.send(buffer);
+  } catch (e) { res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : "No se pudo generar el PDF" }); }
+});
+
+app.post("/api/horarios/semanas/whatsapp", requireAuth(HORARIOS_ROLES), async (req, res) => {
+  try {
+    const local = horLocal(req, req.body?.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const filas = await horSemanasElegidas(req, local, req.body?.ids);
+    const cfg = await dbGet(`SELECT wa_grupo_jid FROM hor_config WHERE local = ?`, [local]);
+    const grupo = String(req.body?.grupo_jid || cfg?.wa_grupo_jid || "").trim();
+    if (!grupo) return res.status(400).json({ ok: false, error: "Elige primero a qué grupo de WhatsApp se manda el horario de este local" });
+    if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no está conectado ahora mismo" });
+    const { buffer, nombre, desde, hasta } = await horPdfDeSemanas(filas);
+    const texto = `📅 *Horarios del ${fechaLarga(desde)} al ${fechaLarga(hasta)}*\n${local}\n` +
+      filas.map((f) => `· Semana del ${fechaLarga(f.lunes)}${f.version > 1 ? ` (versión ${f.version})` : ""}`).join("\n") +
+      `\n\nCada uno lo tiene también en su perfil, en familiadelamor.org.`;
+    await sendMensajeAGrupo(grupo, texto);
+    await sendDocumentoAGrupo(grupo, buffer, nombre, "application/pdf");
+    if (!cfg?.wa_grupo_jid) await dbRun(`UPDATE hor_config SET wa_grupo_jid = ? WHERE local = ?`, [grupo, local]);
+    for (const f of filas) await ficAuditar("horario", f.id, "enviar_grupo", req.user.username,
+      { local, detalle: { lunes: f.lunes, version: f.version, grupo, lote: filas.map((x) => x.lunes) } }).catch(() => {});
+    res.json({ ok: true, mensaje: `${filas.length} ${filas.length === 1 ? "semana mandada" : "semanas mandadas"} al grupo.` });
+  } catch (e) {
+    console.error("[horarios] whatsapp varias:", e.message);
+    res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : "No se pudo mandar al grupo: " + e.message });
+  }
+});
+
 // Construye el PDF de una semana. Compartido por la descarga y por el envío al grupo:
 // tienen que ser EL MISMO documento, byte a byte, o el que se manda por WhatsApp y el que
 // se imprime dejarían de ser lo mismo.
-async function horPdfDeSemana(s) {
+async function horPdfDeSemana(s, { soloDatos = false } = {}) {
   const dias = diasSemana(s.lunes);
   const pub = await dbGet(`SELECT snapshot FROM hor_publicaciones WHERE semana_id = ?`, [s.id]);
   let areas, tramos, asignaciones, equipo, ausencias = [];
@@ -13448,10 +13518,9 @@ async function horPdfDeSemana(s) {
   }
   // Nombre de pila, como en la pantalla. El snapshot guarda el completo; aquí solo cambia cómo se escribe.
   const cuadrante = construirCuadrante({ lunes: s.lunes, tramos, areas, asignaciones, trabajadores: nombresCortos(equipo), ausencias });
-  const { buffer, layout, perdidos } = construirPdfSemana(
-    { local: s.local, lunes: s.lunes, dias, bloques: cuadrante.bloques, estado: s.estado, version: s.version },
-    { ahora: isoConOffset(Date.now()) }
-  );
+  const datos = { local: s.local, lunes: s.lunes, dias, bloques: cuadrante.bloques, estado: s.estado, version: s.version };
+  if (soloDatos) return { datos, dias };
+  const { buffer, layout, perdidos } = construirPdfSemana(datos, { ahora: isoConOffset(Date.now()) });
   if (perdidos.length) console.warn("[horarios] PDF con caracteres sustituidos:", [...new Set(perdidos)].join(" "));
   return { buffer, layout, dias, nombre: nombreFichero({ local: s.local, lunes: s.lunes, domingo: dias[6], version: s.version, estado: s.estado }) };
 }
