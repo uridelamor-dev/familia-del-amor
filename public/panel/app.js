@@ -12612,7 +12612,7 @@ async function facRevisionRecepcion(id) {
     form.onsubmit=e=>{
       e.preventDefault();
       const error=ov.querySelector('#revError');
-      const malos=[...form.elements].filter(x=>x.willValidate&&!x.checkValidity());
+      const malos=Array.from(form.elements||[]).filter(x=>x?.willValidate&&typeof x.checkValidity==='function'&&!x.checkValidity());
       if(malos.length){
         const nombre=x=>{
           if(x.dataset.linea!=null){
@@ -12632,7 +12632,7 @@ async function facRevisionRecepcion(id) {
       if(!registrar){if(error)error.textContent='Todavía se está cargando el documento. Espera un segundo y vuelve a tocar «Registrar».';return;}
       return registrar(e);
     };
-    form.addEventListener('input',e=>{if(e.target.getAttribute?.('aria-invalid')==='true'&&e.target.checkValidity())e.target.removeAttribute('aria-invalid');});
+    form.addEventListener?.('input',e=>{if(e.target.getAttribute?.('aria-invalid')==='true'&&e.target.checkValidity())e.target.removeAttribute('aria-invalid');});
     const caja=ov.querySelector('#revOriginal');
     const originalCargado=(async()=>{
       try {
