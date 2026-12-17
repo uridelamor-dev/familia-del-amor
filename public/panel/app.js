@@ -9939,12 +9939,96 @@ async function proveedorDetalle(nombre) {
  ov.querySelector('#prUnir').onclick=()=>proveedorUnir(nombre,ov);
  ov.querySelector('#prDocs').onclick=()=>{ov.remove();FACF.q=nombre;facTab('facturas',true);};
  ov.querySelector('#prProductos').onclick=()=>{ov.remove();COMP.proveedor=nombre;go('productos');};
+ provOrganizarFicha(ov);
  ov.querySelector('#prSave').onclick=async()=>{
   const datos={}; ov.querySelectorAll('[data-pcampo]').forEach(el=>datos[el.dataset.pcampo]=el.type==='checkbox'?(el.checked?'si':''):el.value.trim());
   datos.condiciones=[...ov.querySelectorAll('[data-condicion]')].map(el=>Object.fromEntries([...el.querySelectorAll('[data-ck]')].map(i=>[i.dataset.ck,i.value.trim()])));
   const btn=ov.querySelector('#prSave');btn.disabled=true;
   try {const r=await apiSend('PUT','/api/facturas/proveedor-ficha',{nombre,version:j.version,datos});ov.remove();toast('Ficha del proveedor guardada');await facConfirmarHerenciaAlGuardar(r.herencia);if(r.herencia?.data?.length)await facCargarCategorias();}catch(e){toast(e.message);btn.disabled=false;}
  };
+}
+
+// La ficha del proveedor, por pestañas y con el estilo de Horarios. NO cambia ningún campo ni
+// cómo se guarda: solo reparte lo que ya había (todo sigue dentro del mismo modal, así que
+// «Guardar ficha» y los «Guardar» de cada regla de pago leen exactamente lo mismo que antes).
+let PROV_PESTANA = "datos";
+function provOrganizarFicha(ov) {
+  const b = ov.querySelector(".modal-b");
+  if (!b || b.querySelector(".prv-tabs")) return;
+  const hijos = [...b.children];
+  const barra = hijos.find((c) => c.classList.contains("toolbar") && c.querySelector("#prDocs"));
+  const h3 = (t) => hijos.find((c) => c.tagName === "H3" && c.textContent.trim().startsWith(t));
+  const conSiguiente = (h) => (h ? [h, h.nextElementSibling].filter(Boolean) : []);
+  const fiscal = conSiguiente(h3("Datos fiscales")), pedidos = conSiguiente(h3("Contacto para pedidos"));
+  const inline = b.querySelector("#prFiscalInline");
+  const abonos = b.querySelector("[data-proveedor-seguimiento]");
+  const imput = hijos.find((c) => c.tagName === "SECTION" && /Imputaci/.test(c.querySelector("h3")?.textContent || ""));
+  const sec = b.querySelector("details.prov-secondary"), secBody = sec?.querySelector(".prov-secondary-body");
+  const pie = b.querySelector("#prSave")?.parentElement;
+  const masOpc = inline?.querySelector(":scope > details.fac-review-other-actions");
+  const kpis = inline?.querySelector(".kpis4");
+
+  const panel = (k) => { const d = document.createElement("div"); d.className = "prv-panel"; d.dataset.prvPanel = k; return d; };
+  const P = { datos: panel("datos"), pagos: panel("pagos"), pedidos: panel("pedidos"), contactos: panel("contactos"), mas: panel("mas") };
+  const caja = (titulo, nota, ...nodos) => {
+    const c = document.createElement("section"); c.className = "prv-caja";
+    c.innerHTML = `<h3>${esc(titulo)}</h3>${nota ? `<p class="prv-nota">${esc(nota)}</p>` : ""}`;
+    nodos.flat().filter(Boolean).forEach((n) => { if (n.tagName === "H3" && n.parentElement !== c) n.remove(); else c.append(n); });
+    return c;
+  };
+  P.datos.append(
+    caja("Datos fiscales", "Cómo aparece en sus facturas.", fiscal.slice(1)),
+    caja("Para hacer pedidos", "A quién se escribe y por dónde.", pedidos.slice(1)));
+  if (inline) {
+    const reglas = inline.querySelector(".proveedor-pago-local");
+    const general = [...inline.querySelectorAll(":scope > details")].find((d) => d !== masOpc);
+    P.pagos.append(caja("Cómo se le paga", "", reglas), general ? caja("Nombre, NIF y condiciones generales", "Cambia el nombre o el NIF en todas sus facturas, y la regla de pago general.", general) : "", abonos ? caja("Abonos esperados", "", abonos) : "");
+    if (general) general.open = true;
+    if (abonos) abonos.open = true;
+  }
+  if (secBody) {
+    const kids = [...secBody.children];
+    const idx = (t) => kids.findIndex((c) => c.tagName === "H3" && c.textContent.trim().startsWith(t));
+    const iC = idx("Contactos"), iP = idx("Pedidos y entregas");
+    const docs = kids.find((c) => c.dataset?.provDocumentos != null);
+    const contactos = kids.slice(iC + 1, iP > iC ? iP : undefined).filter((c) => c.tagName === "DETAILS");
+    const porLocal = iP >= 0 ? kids.slice(iP + 1) : [];
+    const notas = porLocal.find((c) => c.classList?.contains("field") && /Notas/.test(c.textContent));
+    P.pedidos.append(
+      caja("Días y horas de pedido y entrega", "Por local: cuándo se pide, cuándo llega y el pedido mínimo.", porLocal.filter((c) => c !== notas)),
+      docs ? caja("Cómo llegan sus documentos", "", docs) : "");
+    P.contactos.append(caja("Contactos", "Comercial, administración y reparto.", contactos), notas ? caja("Notas", "", notas) : "");
+    contactos.forEach((d) => { d.open = true; });
+    docs?.querySelector("h3")?.remove();
+  }
+  const unir = barra?.querySelector("#prUnir");
+  P.mas.append(imput ? caja("Imputación", "A qué local o empresa va su gasto.", imput) : "",
+    caja("Otras acciones", "", unir, masOpc?.querySelector("button")));
+  imput?.querySelector("h3")?.remove();
+  masOpc?.remove();
+  sec?.remove(); inline?.remove(); fiscal[0]?.remove(); pedidos[0]?.remove();
+
+  const cab = document.createElement("div"); cab.className = "prv-cab";
+  if (kpis) cab.append(kpis);
+  const rapidos = document.createElement("div"); rapidos.className = "prv-rapidos";
+  ["#prDocs", "#prProductos"].forEach((id) => { const x = barra?.querySelector(id); if (x) rapidos.append(x); });
+  cab.append(rapidos);
+  barra?.remove();
+  const nombres = [["datos", "Datos"], ["pagos", "Pagos"], ["pedidos", "Pedidos"], ["contactos", "Contactos"], ["mas", "Más"]];
+  const tabs = document.createElement("div"); tabs.className = "prv-tabs hc-vistas"; tabs.setAttribute("role", "tablist");
+  tabs.innerHTML = nombres.map(([k, t]) => `<button type="button" role="tab" data-prv-tab="${k}">${t}</button>`).join("");
+  const elegir = (k) => {
+    PROV_PESTANA = k;
+    tabs.querySelectorAll("[data-prv-tab]").forEach((x) => { const on = x.dataset.prvTab === k; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+    Object.entries(P).forEach(([kk, el]) => { el.hidden = kk !== k; });
+  };
+  tabs.onclick = (e) => { const t = e.target.closest("[data-prv-tab]"); if (t) elegir(t.dataset.prvTab); };
+  b.prepend(cab, tabs, ...Object.values(P));
+  // Lo que no se haya reconocido no se pierde: va a «Más».
+  [...b.children].filter((c) => ![cab, tabs, pie, ...Object.values(P)].includes(c)).forEach((c) => P.mas.append(c));
+  if (pie) { pie.classList.add("prv-pie"); b.append(pie); }
+  elegir(P[PROV_PESTANA] ? PROV_PESTANA : "datos");
+  ov.querySelector(".modal").classList.add("prv-modal");
 }
 
 async function proveedorUnir(origen, ficha) {
