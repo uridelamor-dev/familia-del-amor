@@ -560,7 +560,7 @@
   function ficha(a, tramo, area) {
     const completo = +a.inicio_min === +tramo.inicio_min && +a.fin_min === +tramo.fin_min;
     const sub = completo ? "" : `<span class="hc-sub">${esc(segTxt([[+a.inicio_min, +a.fin_min]]))}</span>`;
-    const nom = a.worker_id == null ? "Sin asignar" : (a.nombre || horNombre(a.worker_id));
+    const nom = a.worker_id == null ? "Sin asignar" : nombre(persona(a.worker_id) || { nombre: a.nombre || horNombre(a.worker_id) });
     const aviso = a.worker_id != null && !puede(a.worker_id, area.id) ? "⚠ " : "";
     const tono = a.worker_id == null ? "" : ` style="${colorPersona(a.worker_id)}"`;
     if (a._prop) {
