@@ -70,7 +70,17 @@
 
   // ── Datos ─────────────────────────────────────────────────────────────────
   const tramosTurno = () => (HOR.tramos || []).filter((t) => String(t.tipo || "turno") !== "descanso");
-  const nombre = (w) => w?.nombre || w?.username || "—";
+  // En el cuadrante se usa el nombre de pila («Ana»), que cabe en la casilla. Si dos personas del
+  // equipo se llaman igual, se añade la inicial del apellido («Maria P.», «Maria F.»).
+  const nombreCompleto = (w) => w?.nombre || w?.username || "—";
+  const pila = (t) => String(t || "").trim().split(/\s+/)[0] || "—";
+  const nombre = (w) => {
+    const n = nombreCompleto(w), p = pila(n);
+    const iguales = (HOR.equipo || []).filter((x) => pila(nombreCompleto(x)).toLowerCase() === p.toLowerCase());
+    if (iguales.length < 2) return p;
+    const resto = n.trim().split(/\s+/).slice(1).find((x) => /^[\p{L}]/u.test(x) && x.length > 2);
+    return resto ? `${p} ${resto[0].toUpperCase()}.` : n;
+  };
   const persona = (id) => (HOR.equipo || []).find((w) => String(w.id) === String(id));
   const balance = (id) => (HOR.operativa?.personas || []).find((p) => String(p.worker_id) === String(id));
   const esTurno = (a) => (a.tipo || "turno") === "turno";
@@ -500,7 +510,7 @@
       const est = obj == null ? "" : min > obj ? "pasa" : min === obj ? "justo" : "";
       const on = String(P.sel) === String(w.id);
       return `<button type="button" class="hc-per ${on ? "on" : ""}" data-hc-per="${w.id}" aria-pressed="${on}" style="${colorPersona(w.id)}"
-        aria-label="${esc(nombre(w))}: ${esc(horas(min))}${obj != null ? " de " + esc(horas(obj)) : ""}. Toca para elegir, mantén pulsado para ver su semana">
+        title="${esc(nombreCompleto(w))}" aria-label="${esc(nombreCompleto(w))}: ${esc(horas(min))}${obj != null ? " de " + esc(horas(obj)) : ""}. Toca para elegir, mantén pulsado para ver su semana">
         <span>${esc(nombre(w))}</span><span class="hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span></button>`;
     }).join("");
     return `<div class="hc-bf">
