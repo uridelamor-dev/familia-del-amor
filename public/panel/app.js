@@ -9537,7 +9537,13 @@ function facFechasEditables(ov) {
   texto.addEventListener('change',()=>{if(texto.checkValidity())dpSet(original.id,original.value);});
  });
  if(ov.dataset.fechasValidadas)return;ov.dataset.fechasValidadas='1';
- const validar=e=>{const mal=[...ov.querySelectorAll('.fac-date-entry input[type="text"]')].find(x=>!x.checkValidity());if(mal){e.preventDefault();e.stopImmediatePropagation();mal.reportValidity();mal.focus();}};
+ const validar=e=>{const mal=[...ov.querySelectorAll('.fac-date-entry input[type="text"]')].find(x=>!x.checkValidity());if(mal){e.preventDefault();e.stopImmediatePropagation();
+   // El globo del navegador no siempre se ve (en el iPad, casi nunca): se dice también con texto y se lleva la vista al campo.
+   const campo=mal.closest('.field')?.querySelector('label')?.textContent?.trim()||'la fecha';
+   const aviso=ov.querySelector('#revError, #ficError, [role="alert"]');
+   if(aviso)aviso.textContent=mal.value?`${campo}: escribe una fecha válida (dd/mm/aaaa).`:`Falta rellenar: ${campo.toLowerCase()} (dd/mm/aaaa).`;
+   mal.setAttribute('aria-invalid','true');let d=mal.closest('details');while(d){d.open=true;d=d.parentElement?.closest('details');}
+   mal.scrollIntoView({block:'center',behavior:'smooth'});mal.reportValidity();setTimeout(()=>mal.focus({preventScroll:true}),300);}};
  ov.addEventListener('submit',validar,true);
  ov.addEventListener('click',e=>{if(e.target.closest('#ficSave, #prAsignar, button[type="submit"]'))validar(e);},true);
 }
@@ -12599,10 +12605,34 @@ async function facRevisionRecepcion(id) {
       <option value="">Seleccionar establecimiento…</option>${f.locales.map(local=>`<option value="${esc(local)}" ${(f.resultado?.borrador?.local || f.localPropuesto?.local || d.local || f.local)===local?'selected':''}>${esc(nombreCortoLocal(local))}</option>`).join('')}</select></div>` : ''}${campos.map(([k,label])=>`<div class="field"><label for="rev-${k}">${label}</label><input id="rev-${k}" name="${k}" type="${['fecha','vencimiento'].includes(k)?'date':numericos.has(k)?'number':'text'}" ${numericos.has(k)?'step="any"':''} value="${esc(d[k]??'')}" ${['proveedor','fecha'].includes(k)?'required':''}><small class="mut">${k==='vencimiento' ? ' · Déjalo vacío si el original no indica una fecha; no la deduzcas de Efectivo o Contado.' : ''}${k==='nif_proveedor' && d._origenNif ? ' · ' + esc(d._origenNif) : ''}</small></div>`).join('')}<label><input id="revConfirmado" type="checkbox"> He comprobado el original y acepto los avisos que queden.</label><p id="revError" role="alert"></p><div class="toolbar"><button type="button" class="btn" id="revGuardarSalir">Dejar para más tarde</button><button class="btn primary" type="submit">Registrar</button></div></form></div>`);
     const form=ov.querySelector('#revForm');
     let registrar;
+    // La validación la hacemos nosotros y la DECIMOS. La del navegador fallaba en silencio: si
+    // el campo vacío está dentro de un apartado plegado (las líneas de producto) o lejos en el
+    // panel de la derecha, el iPad no enseña ningún globo y «Registrar» parecía no hacer nada.
+    form.noValidate=true;
     form.onsubmit=e=>{
       e.preventDefault();
-      return registrar?.(e);
+      const error=ov.querySelector('#revError');
+      const malos=[...form.elements].filter(x=>x.willValidate&&!x.checkValidity());
+      if(malos.length){
+        const nombre=x=>{
+          if(x.dataset.linea!=null){
+            // Cada línea es una tarjeta dentro de .rev-lineas; el campo va dentro de su <label>.
+            const tarjeta=x.closest('.rev-lineas > *');const n=tarjeta?[...tarjeta.parentElement.children].filter(c=>c.querySelector('[data-linea]')).indexOf(tarjeta)+1:0;
+            const col=(x.closest('label')?.firstChild?.textContent||x.closest('td,.field')?.querySelector('label')?.textContent||'producto').trim();
+            return `${col.toLowerCase()} de la línea ${n||'?'}`;}
+          return (x.getAttribute('aria-label')||x.closest('.field')?.querySelector('label')?.textContent||x.placeholder||x.name||'un dato').replace(/\s*\(.*?\)\s*/g,' ').trim().toLowerCase();
+        };
+        const lista=[...new Set(malos.map(nombre))];
+        if(error)error.textContent=`Falta rellenar: ${lista.slice(0,6).join(', ')}${lista.length>6?` y ${lista.length-6} más`:''}.`;
+        malos.forEach(x=>{let d=x.closest('details');while(d){d.open=true;d=d.parentElement?.closest('details');}x.setAttribute('aria-invalid','true');});
+        malos[0].scrollIntoView({block:'center',behavior:'smooth'});
+        setTimeout(()=>malos[0].focus({preventScroll:true}),300);
+        return;
+      }
+      if(!registrar){if(error)error.textContent='Todavía se está cargando el documento. Espera un segundo y vuelve a tocar «Registrar».';return;}
+      return registrar(e);
     };
+    form.addEventListener('input',e=>{if(e.target.getAttribute?.('aria-invalid')==='true'&&e.target.checkValidity())e.target.removeAttribute('aria-invalid');});
     const caja=ov.querySelector('#revOriginal');
     const originalCargado=(async()=>{
       try {

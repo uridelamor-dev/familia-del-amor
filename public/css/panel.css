@@ -2610,3 +2610,5 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .guia-capturas img{display:block;max-width:100%;height:auto;border:1px solid var(--border);border-radius:8px}
 .guia-capturas figcaption{color:var(--ink3);font-size:.875rem;margin-top:5px}
 .fac-review-footer [data-fic-secundarias]{flex-basis:100%}
+#revForm [aria-invalid=true]{border-color:var(--danger)!important;box-shadow:0 0 0 3px rgba(185,28,28,.15)}
+#revError:not(:empty){color:var(--danger);font-weight:600}
