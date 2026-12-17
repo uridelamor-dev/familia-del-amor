@@ -810,21 +810,100 @@ function banPintar(){
   ${total?`<p class="mut ban-filas-total">${datos.length} de ${total} movimientos · Entradas ${banEuro(entradas)} · Salidas ${banEuro(salidas)} · Diferencia ${banEuro(entradas-salidas)}</p>`:''}`;
  const filas=datos, claras=filas.filter(m=>m.propuesta_clara);
  document.getElementById('banCoincidenciasClaras').innerHTML=claras.length?`<div class="toolbar"><button class="btn" id="banConciliarClaras">Revisar ${claras.length} coincidencias claras</button></div>`:'';
- document.getElementById('banMovimientos').innerHTML=filas.length?`<div class="card ban-card ban-listado">
-  <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th><th>Acción</th></tr></thead><tbody>${filas.map(m=>{
-   const p=propuestas.get(Number(m.id)),estado=banEstado(m,p);
-   const aviso=m.aviso_factura;
-   const n=m.nomina_propuesta;
-   const notaNomina=n?.nombre?[n.nombre,n.local,n.diferencia?'Diferencia '+banEuro(n.diferencia):null].filter(Boolean).join(' · '):'';
-   const fechaVenta=m.fecha_venta_tpv?.slice(0,7)<m.fecha.slice(0,7)?`<small class="ban-secundario">Liquidado el ${esc(fechaCorta(m.fecha))}. Ventas del ${esc(fechaCorta(m.fecha_venta_tpv))}.</small>`:'';
-   return `<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto_visible||m.concepto)}${fechaVenta}${aviso||m.tipo_suministro?`<small class="ban-secundario">${esc((aviso?.tipo||m.tipo_suministro)==='Electricidad'?'Electricidad (luz)':aviso?.tipo||m.tipo_suministro)}${aviso?' · '+esc(m.factura_id?'Factura vinculada':aviso.estado==='reclamada'?'Factura reclamada':aviso.estado==='recibida'?'Factura recibida':'Factura por reclamar'):''}</small>`:''}</td><td class="ban-num">${banEuro(m.importe)}</td>
-    <td><span class="pill ${estado.clase}">${esc(estado.texto)}</span>${notaNomina?`<small class="mut ban-secundario">${esc(notaNomina)}</small>`:''}${p?`<small class="ban-secundario">Propuesta: ${p.ids.map(id=>'#'+Number(id)).join(' + ')} · ${banEuro(p.diferencia)} de diferencia</small>`:m.propuesta_clara?`<small class="mut ban-secundario">${esc(banFacturaTexto(m.propuesta_clara))}</small>`:''}${m.pareja?banParejaHtml(m.pareja):''}${m.entre_empresas?`<small class="ban-secundario">${esc(m.empresa)} ↔ ${esc(m.entre_empresas.pareja?.empresa||m.entre_empresas.destino)}</small>`:''}${m.regla_sombra?`<small class="mut ban-secundario">Regla por comprobar · ${esc(m.regla_sombra)}</small>`:''}${m.clasificacion_nota?`<small class="mut ban-secundario">${esc(m.clasificacion_nota)}</small>`:''}</td>
-    <td><button class="btn sm" data-ban="${esc(m.id)}">${estado.accion}</button>${BANCO.config.tiposFacturaPendiente&&banAdmiteAvisoFactura(m)?
-     ` <button class="btn sm" data-ban-aviso="${Number(m.id)}">${m.aviso_factura?'Editar aviso':'Factura pendiente'}</button>`:''}</td></tr>`;
-  }).join('')}</tbody></table></div></div>`:'<p class="mut">No hay movimientos con estos filtros.</p>';
+ document.getElementById('banMovimientos').innerHTML=filas.length?banListaAgrupada(filas,propuestas,claras):'<p class="mut">No hay movimientos con estos filtros.</p>';
+ document.querySelectorAll('[data-ban-claras-todas]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();banConciliarClaras(claras);});
  if(claras.length)document.getElementById('banConciliarClaras').onclick=()=>banConciliarClaras(claras);
  document.querySelectorAll('[data-ban-aviso]').forEach(b=>b.onclick=()=>banEditarAvisoFactura(BANCO.datos.find(m=>String(m.id)===b.dataset.banAviso)));
  document.querySelectorAll('[data-ban]').forEach(b=>b.onclick=()=>banRevisar(BANCO.datos.find(m=>String(m.id)===b.dataset.ban)));
+}
+// ── La lista de movimientos, por grupos de «qué hay que hacer» ──────────────────────────
+// Cada fila responde a «¿qué es este dinero?» con UN botón (el mismo banRevisar de siempre,
+// con un nombre que dice lo que pasa) y el resto de opciones en «···». Los avisos que se repiten
+// fila a fila (la regla, «faltan X € en facturas de…») salen una vez, en la cabecera del grupo.
+const BAN_GRUPOS=[
+ {k:'factura_ok',t:'Tienen su factura',sub:'Solo hay que confirmar',ic:'ok'},
+ {k:'nomina',t:'Nóminas',sub:'Ya sabemos de quién es cada una',ic:'info'},
+ {k:'traspaso',t:'Traspasos y movimientos entre empresas',sub:'Dinero que va de una cuenta del grupo a otra',ic:'info'},
+ {k:'que',t:'¿Qué es este dinero?',sub:'Transferencias e ingresos sin identificar',ic:'warn'},
+ {k:'falta',t:'Falta la factura',sub:'Pagos a proveedores sin su factura',ic:'mal'},
+ {k:'gasto',t:'Gastos sin factura',sub:'Comisiones, impuestos y recibos fijos',ic:''},
+ {k:'hecho',t:'Ya revisados',sub:'',ic:'ok'},
+];
+function banGrupoDe(m,p){
+ if(m.automatico_id||m.traspaso_con||m.factura_id||(m.revisado&&m.categoria!=='Pago a proveedor'))return 'hecho';
+ if(m.revision_nomina||m.nomina_propuesta)return 'nomina';
+ if(p||m.propuesta_clara||m.coincidencia_exacta)return 'factura_ok';
+ if(m.pareja||m.entre_empresas)return 'traspaso';
+ if(m.fijo)return 'gasto';
+ if(!m.revisado&&m.sugerencia&&m.sugerencia.categoria!=='Pago a proveedor')
+  return ['Sueldos y nóminas'].includes(m.sugerencia.categoria)?'nomina':['Comisiones y gastos bancarios','Impuestos y tributos AEAT','Seguridad Social','Tributos locales','Cuotas de autónomos','Seguros','Intereses y cuotas de préstamos o leasing'].includes(m.sugerencia.categoria)?'gasto':'que';
+ if(m.transferencia_pendiente||m.categoria==='Por clasificar'||m.sin_factura||Number(m.importe)>0)return 'que';
+ return 'falta';
+}
+// El verbo del botón: lo que va a pasar al tocarlo.
+function banVerbo(m,g){
+ if(g==='hecho')return 'Ver';
+ if(g==='factura_ok')return m.coincidencias>1?'Elegir factura':'Confirmar';
+ if(g==='nomina')return 'Confirmar';
+ if(g==='traspaso')return m.entre_empresas?'Elegir qué es':'Confirmar';
+ if(g==='gasto')return m.sugerencia?.categoria?'Confirmar':'Elegir qué es';
+ if(g==='que')return 'Elegir qué es';
+ return m.coincidencias>1?'Elegir factura':'Buscar factura';
+}
+// Una línea en palabras normales: qué creemos que es.
+function banQueEs(m,p,g){
+ const n=m.nomina_propuesta;
+ if(g==='hecho'){
+  if(m.traspaso_con)return 'Traspaso entre cuentas';
+  if(m.factura_id)return 'Con su factura';
+  if(m.automatico_id)return 'Hecho automáticamente';
+  return m.categoria||'Revisado';
+ }
+ if(n?.nombre)return [n.nombre,n.local,n.diferencia?'diferencia '+banEuro(n.diferencia):''].filter(Boolean).join(' · ');
+ if(m.revision_nomina)return m.revision_nomina;
+ if(m.propuesta_clara){const f=m.propuesta_clara;return ['Factura',f.proveedor,f.fecha&&fechaCorta(f.fecha)].filter(Boolean).join(' · ');}
+ if(p)return `${p.ids.length} facturas que suman el cargo${p.diferencia?' · '+banEuro(p.diferencia)+' de diferencia':''}`;
+ if(m.coincidencias>1)return `${m.coincidencias} facturas posibles con el mismo importe`;
+ if(m.coincidencia_exacta)return 'Hay una factura con el mismo importe';
+ if(m.entre_empresas)return 'Con '+(m.entre_empresas.pareja?.empresa||m.entre_empresas.destino||'otra empresa del grupo');
+ if(m.pareja)return `Con ${m.pareja.banco} ${m.pareja.ultimos4} · ${fechaCorta(m.pareja.fecha)}`;
+ if(m.fijo)return m.tipo_fijo==='fijo'?'Recibo que se repite cada mes (mismo importe)':'Recibo que se repite cada mes';
+ if(m.sugerencia?.categoria&&m.sugerencia.categoria!=='Pago a proveedor')return 'Parece: '+m.sugerencia.categoria;
+ if(Number(m.importe)>0)return 'Ingreso sin identificar';
+ if(m.categoria==='Por clasificar'||m.sin_factura)return 'Transferencia sin identificar';
+ if(m.transferencia_pendiente)return 'Transferencia sin identificar';
+ const a=m.aviso_factura;
+ if(a)return 'Factura '+(a.estado==='reclamada'?'ya reclamada':a.estado==='recibida'?'recibida':'por reclamar')+(a.proveedor?' · '+a.proveedor:'');
+ return m.sugerencia?.proveedor?'Pago a '+m.sugerencia.proveedor:'Pago a proveedor';
+}
+function banListaAgrupada(filas,propuestas,claras){
+ const por=new Map(BAN_GRUPOS.map(g=>[g.k,[]]));
+ for(const m of filas){const p=propuestas.get(Number(m.id));por.get(banGrupoDe(m,p)).push({m,p});}
+ const icono={ok:'✓',info:'i',warn:'?',mal:'!','':'·'};
+ return `<div class="ban-grupos">${BAN_GRUPOS.filter(g=>por.get(g.k).length).map(g=>{
+  const items=por.get(g.k);
+  const suma=items.reduce((a,{m})=>a+Number(m.importe),0);
+  // Notas que se repetían en cada fila: una vez, aquí arriba.
+  const claro=t=>/destinatario desconocido/i.test(t)?'Para saber a quién fue, mira el justificante de la transferencia en el banco.':t;
+  const notas=[...new Set(items.map(({m})=>m.clasificacion_nota).filter(Boolean).map(claro))].slice(0,3);
+  const masivo=g.k==='factura_ok'&&claras.length?`<button type="button" class="btn sm ban-g-todo" data-ban-claras-todas>Confirmar las seguras (${claras.length})</button>`:'';
+  const filasHtml=items.map(({m,p})=>{
+   const venta=m.fecha_venta_tpv?.slice(0,7)<m.fecha.slice(0,7)?` · ventas del ${fechaCorta(m.fecha_venta_tpv)}`:'';
+   const mas=[`<button type="button" data-ban="${esc(m.id)}">Abrir el detalle</button>`,
+    BANCO.config.tiposFacturaPendiente&&banAdmiteAvisoFactura(m)?`<button type="button" data-ban-aviso="${Number(m.id)}">${m.aviso_factura?'Cambiar el aviso de factura':'Avisar: falta su factura'}</button>`:''].join('');
+   return `<div class="ban-fila">
+    <span class="ban-f-fecha">${esc(fechaCorta(m.fecha).replace(/^[^,]+,\s*/,''))}</span>
+    <div class="ban-f-que"><b>${esc(m.concepto_visible||m.concepto)}</b><small>${esc(banQueEs(m,p,g.k)+venta)}</small></div>
+    <span class="ban-f-imp ${Number(m.importe)>0?'entra':''}">${banEuro(m.importe)}</span>
+    <button type="button" class="btn sm ban-f-acc ${g.k==='hecho'?'':'principal'}" data-ban="${esc(m.id)}">${banVerbo(m,g.k)}</button>
+    <details class="ban-f-mas"><summary aria-label="Más opciones">···</summary><div>${mas}</div></details>
+   </div>`;}).join('');
+  const abierto=g.k!=='hecho'||!por.get('falta').length&&!por.get('que').length;
+  return `<details class="card ban-grupo g-${g.ic||'neutro'}" ${abierto?'open':''}>
+   <summary><span class="ban-g-ic">${icono[g.ic]}</span><b>${esc(g.t)}</b><span class="ban-g-n">${items.length}</span><span class="ban-g-sub">${esc(g.sub)}${g.sub?' · ':''}${banEuro(suma)}</span>${masivo}</summary>
+   ${notas.length?`<div class="ban-g-notas">${notas.map(t=>`<span>${esc(t)}</span>`).join('')}</div>`:''}
+   <div class="ban-g-filas">${filasHtml}</div></details>`;
+ }).join('')}</div>`;
 }
 function banAdmiteAvisoFactura(m){
  return Number(m.importe)<0&&!m.factura_id&&!m.traspaso_con&&!m.pareja&&!m.entre_empresas&&!m.revision_nomina&&

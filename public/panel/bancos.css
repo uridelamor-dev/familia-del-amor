@@ -125,3 +125,41 @@ button.ban-l-hueco{border:0;cursor:pointer}
 .ban-l-sinalta>div{display:flex;flex-wrap:wrap;gap:8px}
 .ban-l-alta{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid #E9B3A8;background:#fff;color:#9A2E1C;font-weight:600;cursor:pointer}
 .ban-tarjeta.vacia{background:var(--surface2)}.ban-tarjeta.vacia .ban-t-num b{color:var(--ink3)}
+
+/* ── Movimientos de una cuenta, por grupos (mismo lenguaje que Horarios) ── */
+.ban-grupos{display:flex;flex-direction:column;gap:12px}
+.ban-grupo{padding:0;border-radius:16px;overflow:hidden}
+.ban-grupo>summary{list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:14px 16px;cursor:pointer}
+.ban-grupo>summary::-webkit-details-marker{display:none}
+.ban-grupo>summary b{font-size:16px}
+.ban-g-ic{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;background:var(--surface2);color:var(--ink2)}
+.g-ok .ban-g-ic{background:#DCEFE2;color:#1F5C33}.g-info .ban-g-ic{background:#E3ECF8;color:#1E4E8C}
+.g-warn .ban-g-ic{background:#FBEFD2;color:#8A5A00}.g-mal .ban-g-ic{background:#FBE4DF;color:#9A2E1C}
+.ban-g-n{font-size:13px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--surface2)}
+.ban-g-sub{font-size:13px;color:var(--ink3)}
+.ban-g-todo{margin-left:auto;min-height:40px;border-radius:12px}
+.ban-g-notas{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 10px}
+.ban-g-notas span{font-size:12.5px;padding:4px 10px;border-radius:999px;background:#FBEFD2;color:#6B4600}
+.ban-g-filas{border-top:1px solid var(--border)}
+.ban-fila{display:grid;grid-template-columns:58px minmax(0,1fr) 110px 132px 36px;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border)}
+.ban-fila:last-child{border-bottom:0}
+.ban-f-fecha{font-size:13px;color:var(--ink3);white-space:nowrap}
+.ban-f-que{min-width:0;display:flex;flex-direction:column}
+.ban-f-que b{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ban-f-que small{font-size:12.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ban-f-imp{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;font-size:14.5px}
+.ban-f-imp.entra{color:#1F5C33}
+.ban-f-acc{min-height:40px;border-radius:12px;width:100%}
+.ban-f-acc.principal{background:var(--brand);color:#fff;border-color:var(--brand)}
+.ban-f-mas{position:relative}
+.ban-f-mas>summary{list-style:none;cursor:pointer;width:36px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:10px;color:var(--ink3);font-weight:700}
+.ban-f-mas>summary::-webkit-details-marker{display:none}
+.ban-f-mas[open]>summary{background:var(--surface2)}
+.ban-f-mas>div{position:absolute;right:0;top:40px;z-index:5;min-width:230px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--sh-md);padding:6px;display:flex;flex-direction:column}
+.ban-f-mas>div button{text-align:left;padding:10px 12px;border-radius:8px;background:none;border:0;font-size:14px;cursor:pointer;min-height:40px}
+.ban-f-mas>div button:hover{background:var(--surface2)}
+@media (max-width:720px){
+ .ban-fila{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"que imp" "fecha imp" "acc mas";row-gap:6px}
+ .ban-f-que{grid-area:que}.ban-f-imp{grid-area:imp;align-self:start}.ban-f-fecha{grid-area:fecha}.ban-f-acc{grid-area:acc}.ban-f-mas{grid-area:mas}
+ .ban-g-todo{margin-left:0;width:100%}
+}
