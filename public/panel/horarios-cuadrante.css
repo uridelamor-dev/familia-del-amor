@@ -386,3 +386,14 @@
 .hv-d span{text-transform:none}
 @media (max-width:720px){ .hv-gente{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch} .hv-per{flex:none} .hv-barra{gap:8px} }
 .hv-d span{font-size:10px}
+/* Fuera esta semana (vacaciones, asuntos propios, baja…): se ve, pero apagado y marcado */
+.hc-vac{font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:#e6eefc;color:#2a4f9a;white-space:nowrap}
+.hc-vac.toda{background:#2a4f9a;color:#fff}
+.hc-per.fuera{opacity:.5;filter:saturate(.4);background-image:repeating-linear-gradient(135deg,transparent 0 7px,rgba(0,0,0,.05) 7px 14px)}
+.hc-fila.fuera .hc-persona,.hc-pm.fuera{opacity:.55}
+.hc-fila.fuera .hc-celda{background:repeating-linear-gradient(135deg,var(--surface2) 0 8px,var(--surface3) 8px 16px)}
+:root[data-theme="dark"] .hc-vac{background:#23365e;color:#c8d8ff}
+.hc-persona .hc-vac,.hc-pm-n .hc-vac{align-self:flex-start}
+.hc-ficha.choca{outline:2px solid var(--danger,#c0392b);outline-offset:-2px;background:#fde8e6!important;color:#9b2c20!important}
+.horchip.choca{outline:2px solid #c0392b;outline-offset:-2px;background:#fde8e6!important;color:#9b2c20!important}
+.hord-fuera{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}

@@ -6589,7 +6589,7 @@ function horListaDias() {
           .sort((a, b) => a.inicio_min - b.inicio_min);
         if (!gente.length) return "";
         return `<div class="hord-area"><span class="hord-et">${esc(area.nombre)}</span>
-          <span class="hord-gente">${gente.map((a) => `<button class="horchip ${a.worker_id == null ? "vacante" : ""}"${horTono(a.area_id)} data-act="hor-editar" data-id="${a.id}">${a.franja ? `<span class="hf">${esc(a.franja)}</span>` : ""}${esc(horNombre(a.worker_id))}${horProgreso(a.id)}</button>`).join("")}</span></div>`;
+          <span class="hord-gente">${gente.map((a) => `<button class="horchip ${a.worker_id == null ? "vacante" : ""} ${horAusenteDia(a.worker_id, dia) ? "choca" : ""}"${horTono(a.area_id)} data-act="hor-editar" data-id="${a.id}">${a.franja ? `<span class="hf">${esc(a.franja)}</span>` : ""}${horAusenteDia(a.worker_id, dia) ? "⚠ " : ""}${esc(horNombre(a.worker_id))}${horProgreso(a.id)}</button>`).join("")}</span></div>`;
       }).join("");
       if (!areas) return "";
       return `<div class="hord-tramo"><div class="hord-th">${esc(tramo.nombre)} <span class="mut">${esc(horFranja(tramo.inicio_min, tramo.fin_min))}</span></div>${areas}</div>`;
@@ -6597,6 +6597,7 @@ function horListaDias() {
     return `<li class="${dia === hoy ? "es-hoy" : ""}">
       <div class="hord-dia">${WD[i]} <b>${Number(dia.slice(-2))}</b></div>
       ${bloques || '<div class="mut" style="font-size:12.5px">Nadie asignado</div>'}
+      ${horFueraDia(dia)}
       ${horEditable() ? `<button class="btn sm" data-act="hor-nuevo" data-dia="${dia}" style="margin-top:8px">Añadir turno</button>` : ""}
     </li>`;
   }).join("");
@@ -6821,6 +6822,16 @@ async function horPdf() {
 // entrando por SQL, que es tanto como no tenerlas. Sin esto el generador no tiene con qué
 // trabajar y los avisos de conflicto se quedan a medias.
 const DOW = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+// Quién está fuera un día: sale del mismo calendario de ausencias que Vacaciones.
+function horAusenteDia(id, dia) {
+  if (id == null) return null;
+  return (HOR.ausencias || []).find((a) => String(a.worker_id) === String(id) && a.desde <= dia && a.hasta >= dia) || null;
+}
+function horFueraDia(dia) {
+  const fuera = (HOR.ausencias || []).filter((a) => a.desde <= dia && a.hasta >= dia);
+  if (!fuera.length) return "";
+  return `<div class="hord-fuera">${fuera.map((a) => `<span class="hc-vac">${esc(horNombre(a.worker_id))} · ${esc((HOR_TIPO_AUS[a.tipo] || "Ausente").toLowerCase())}</span>`).join("")}</div>`;
+}
 const HOR_TIPO_AUS = { vacaciones: "Vacaciones", baja: "Baja", permiso: "Permiso", asuntos_propios: "Asuntos propios" };
 // Los tres estados de disponibilidad, en el orden en que se van pulsando.
 const HOR_PREF = {

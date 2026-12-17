@@ -221,11 +221,34 @@
   function minutosDe(id) {
     return todos().filter((a) => String(a.worker_id) === String(id)).reduce((s, a) => s + (+a.fin_min - +a.inicio_min), 0);
   }
-  function contratoMin(id) {
+  function contratoBase(id) {
     const b = balance(id);
     const h = (b?.horas_contrato || []).map(Number).filter((x) => x > 0);
     return h.length ? Math.max(...h) * 60 : null;
   }
+  // Los días de vacaciones, asuntos propios, permiso o baja de esta semana. Salen del mismo
+  // calendario de ausencias que la pantalla de Vacaciones: aquí no se guarda nada aparte.
+  function ausSemana(id) {
+    const dias = (HOR.dias || []).filter((d) => ausente(id, d));
+    const tipos = [...new Set(dias.map((d) => ausente(id, d).tipo || "ausencia"))];
+    return { n: dias.length, tipo: tipos.length === 1 ? tipos[0] : "ausencia" };
+  }
+  const TIPO_CORTO = { vacaciones: "Vacaciones", asuntos_propios: "Asuntos propios", permiso: "Permiso", baja: "Baja", ausencia: "Ausente" };
+  // El objetivo de la semana descuenta los días fuera, a partes iguales de la semana (días
+  // naturales, como cuentan las vacaciones en los locales): una semana entera fuera = 0 h.
+  function contratoMin(id) {
+    const base = contratoBase(id);
+    if (base == null) return null;
+    const n = ausSemana(id).n, tot = (HOR.dias || []).length || 7;
+    return n ? Math.round(base * Math.max(0, tot - n) / tot / 15) * 15 : base;
+  }
+  function marcaAus(id) {
+    const a = ausSemana(id), tot = (HOR.dias || []).length || 7;
+    if (!a.n) return "";
+    const t = TIPO_CORTO[a.tipo] || "Ausente";
+    return `<span class="hc-vac ${a.n >= tot ? "toda" : ""}" title="${esc(t)}: ${a.n} ${a.n === 1 ? "día" : "días"} esta semana">${esc(a.n >= tot ? t : t.split(" ")[0].slice(0, 3) + ". " + a.n + " d")}</span>`;
+  }
+  const fueraSemana = (id) => ausSemana(id).n >= ((HOR.dias || []).length || 7);
 
   // ── La pantalla ──────────────────────────────────────────────────────────
   function pantalla() {
@@ -377,14 +400,14 @@
         const fichas = suyos.map((a) => {
           if (!esTurno(a)) return `<span class="hc-falta gris">${esc(cap(a.tipo))}</span>`;
           const zona = areaN(a.area_id);
-          return `<button type="button" class="hc-ficha"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} data-act="hor-editar" data-id="${a.id}"
+          return `<button type="button" class="hc-ficha ${aus ? "choca" : ""}"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} data-act="hor-editar" data-id="${a.id}"
             aria-label="${esc(nombreCompleto(w))} ${esc(diaCorto(dia))}: ${esc(horFranja(a.inicio_min, a.fin_min, a.fin_abierto))}${zona ? " en " + esc(zona) : ""}">${esc(segTxt([[+a.inicio_min, +a.fin_min]]))}${zona ? `<span class="hc-sub">${esc(zona)}</span>` : ""}</button>`;
         }).join("");
         const vacio = !suyos.length ? (aus ? `<span class="hc-falta gris">${esc(cap(aus.tipo || "no disponible"))}</span>` : `<span class="hc-libre">libre</span>`) : "";
         return `<div class="hc-celda ${aus ? "ausente" : ""}">${fichas}${vacio}</div>`;
       }).join("");
-      return `<div class="hc-fila"><div class="hc-puesto hc-persona"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} title="${esc(nombreCompleto(w))}">
-          <span class="hc-pn">${esc(w.id == null ? "Sin asignar" : nombre(w))}</span>
+      return `<div class="hc-fila ${w.id != null && fueraSemana(w.id) ? "fuera" : ""}"><div class="hc-puesto hc-persona"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} title="${esc(nombreCompleto(w))}">
+          <span class="hc-pn">${esc(w.id == null ? "Sin asignar" : nombre(w))}</span>${w.id == null ? "" : marcaAus(w.id)}
           ${w.id == null ? "" : `<span class="hc-pp hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span>`}</div>${celdas}</div>`;
     }).join("");
     return `<div class="hc-tabla">${cab}${filas || '<div class="hc-vacio">No hay nadie en la plantilla de este local.</div>'}</div>`;
@@ -406,7 +429,7 @@
           : `<span class="hc-falta gris">${esc(cap(aus.tipo || "no disponible"))}</span>`;
         return `<div class="hc-pm-d"><span>${esc(diaCorto(dia))} ${Number(dia.slice(-2))}</span><div>${que}</div></div>`;
       }).join("");
-      return `<div class="hc-pm"><div class="hc-pm-n" style="${colorPersona(w.id)}"><b>${esc(nombreCompleto(w))}</b>
+      return `<div class="hc-pm ${fueraSemana(w.id) ? "fuera" : ""}"><div class="hc-pm-n" style="${colorPersona(w.id)}"><b>${esc(nombreCompleto(w))}</b>${marcaAus(w.id)}
         <span class="hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span></div>${dias || '<p class="hc-libre">Sin turnos esta semana</p>'}</div>`;
     }).join("");
   }
@@ -544,7 +567,8 @@
       const i = P.prop.indexOf(P.prop.find((x) => x.worker_id === a.worker_id && x.dia === a.dia && x.area_id === a.area_id && +x.inicio_min === +a.inicio_min));
       return `<span class="hc-propc"><button type="button" class="hc-ficha prop"${tono} data-hc-prop="${i}" title="${esc(a.porque || "")}" aria-label="Fijar a ${esc(nom)}">${esc(aviso + nom)}${sub}</button><button type="button" class="hc-x" data-hc-prop="${i}" data-hc-quitar aria-label="Quitar la propuesta de ${esc(nom)}">×</button></span>`;
     }
-    return `<button type="button" class="hc-ficha ${completo ? "" : "parcial"} ${a.worker_id == null ? "vacante" : ""}"${tono} data-act="hor-editar" data-id="${a.id}" title="${esc(horFranja(a.inicio_min, a.fin_min, a.fin_abierto))}">${esc(aviso + nom)}${sub}</button>`;
+    const choca = a.worker_id != null ? ausente(a.worker_id, a.dia) : null;
+    return `<button type="button" class="hc-ficha ${completo ? "" : "parcial"} ${a.worker_id == null ? "vacante" : ""} ${choca ? "choca" : ""}"${tono} data-act="hor-editar" data-id="${a.id}" title="${esc(horFranja(a.inicio_min, a.fin_min, a.fin_abierto))}${choca ? " · ¡está de " + esc(String(choca.tipo || "ausencia").replace("_", " ")) + "! Quita este turno" : ""}">${esc((choca ? "⚠ " : aviso) + nom)}${sub}</button>`;
   }
 
   function fueraDeRejilla() {
@@ -576,15 +600,16 @@
       .map(([k, n, det]) => `<button type="button" class="hc-tipo ${P.tipo === k ? "on" : ""}" data-hc-tipo="${k}" aria-pressed="${P.tipo === k}"><b>${n}</b><span>${esc(det)}</span></button>`).join("");
     // Quien ya tiene puestas las horas de su contrato se ve apagado y va al final: así a la vista
     // solo quedan los que aún faltan. El orden de los demás no cambia.
-    const completo = (w) => { const obj = contratoMin(w.id); return obj != null && minutosDe(w.id) >= obj; };
+    const completo = (w) => { if (fueraSemana(w.id)) return true; const obj = contratoMin(w.id); return obj != null && minutosDe(w.id) >= obj; };
     const lista = (HOR.equipo || []).map((w, i) => ({ w, i, c: completo(w) })).sort((a, b) => (a.c - b.c) || (a.i - b.i));
     const gente = lista.map(({ w, c }) => {
       const min = minutosDe(w.id), obj = contratoMin(w.id);
       const est = obj == null ? "" : min > obj ? "pasa" : min === obj ? "justo" : "";
       const on = String(P.sel) === String(w.id);
-      return `<button type="button" class="hc-per ${on ? "on" : ""} ${c ? "completo" : ""}" data-hc-per="${w.id}" aria-pressed="${on}" style="${colorPersona(w.id)}"
-        title="${esc(nombreCompleto(w))}${c ? " · ya tiene sus horas" : ""}" aria-label="${esc(nombreCompleto(w))}: ${esc(horas(min))}${obj != null ? " de " + esc(horas(obj)) : ""}${c ? ", ya tiene sus horas" : ""}. Toca para elegir, mantén pulsado para ver su semana">
-        <span>${esc(nombre(w))}</span><span class="hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span></button>`;
+      const fuera = fueraSemana(w.id);
+      return `<button type="button" class="hc-per ${on ? "on" : ""} ${c ? "completo" : ""} ${fuera ? "fuera" : ""}" data-hc-per="${w.id}" aria-pressed="${on}" style="${colorPersona(w.id)}"
+        title="${esc(nombreCompleto(w))}${fueraSemana(w.id) ? " · fuera toda la semana" : c ? " · ya tiene sus horas" : ""}" aria-label="${esc(nombreCompleto(w))}: ${esc(horas(min))}${obj != null ? " de " + esc(horas(obj)) : ""}${c ? ", ya tiene sus horas" : ""}. Toca para elegir, mantén pulsado para ver su semana">
+        <span>${esc(nombre(w))}</span>${fuera ? marcaAus(w.id) : `${marcaAus(w.id)}<span class="hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span>`}</button>`;
     }).join("");
     return `<div class="hc-bf">
         <span class="hc-et">TIPO DE TURNO</span>${tipos}
