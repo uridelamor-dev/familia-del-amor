@@ -6114,7 +6114,9 @@ app.put("/api/users/:id/password", requireAuth(["direccion"]), async (req, res) 
   if (!password) return res.status(400).json({ ok: false, error: "Contraseña requerida" });
   try {
     const hash = await bcrypt.hash(password, 10);
-    await dbRun("UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE WHERE id = ?", [hash, req.params.id]);
+    // Contraseña nueva = intentos a cero: si la cuenta estaba frenada por fallos anteriores, la
+    // contraseña recién puesta tiene que funcionar ya, no dentro de 15 minutos.
+    await dbRun("UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?", [hash, req.params.id]);
     // `pass_temporal`: la contraseña la ha elegido otra persona y se la va a decir de viva voz,
     // así que la sabe más de uno. Hasta que su dueño la cambie, la cuenta no hace nada más.
     res.json({ ok: true, mensaje: "Contraseña puesta. Al entrar le pedirá cambiarla." });
