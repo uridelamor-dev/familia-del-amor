@@ -101,7 +101,7 @@ test('un cargo enlazado desde el cierre abre su cuenta una vez y permite cambiar
  await ctx.loadBancos();
  assert.match(rutas.at(-1),/cuenta=2&mes=2026-11/);
  assert.deepEqual(abiertos,[42]);
- assert.match(nodo('banMovimientos').innerHTML,/data-ban="42">Confirmar</);
+ assert.match(nodo('banMovimientos').innerHTML,/data-ban-ok="42">Confirmar</);
  await nodo('banEmpresa').onchange({target:{value:'A'}});
  assert.match(rutas.at(-1),/cuenta=1/);
  assert.deepEqual(abiertos,[42]);
