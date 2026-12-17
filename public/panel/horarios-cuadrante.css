@@ -323,3 +323,30 @@
 .haj-anadir small{font-size:11px;font-weight:500;color:var(--ink3)}
 @media (max-width:720px){ .haj-pasos{font-size:13px} .haj-editando{flex-wrap:wrap;row-gap:6px} }
 @media (max-width:720px){ .haj-carriles .haj-anadir{position:sticky;left:0;width:min(330px,calc(100vw - 60px));justify-self:start} }
+
+/* Por puesto / Por persona: el mismo interruptor de dos piezas que el resto de la cabecera. */
+.hc-vistas{display:inline-flex;border:1px solid var(--border2);border-radius:12px;overflow:hidden;background:var(--surface)}
+.hc-vistas button{min-height:44px;padding:0 14px;font-size:14px;font-weight:600;color:var(--ink2);background:none;border:0}
+.hc-vistas button+button{border-left:1px solid var(--border2)}
+.hc-vistas button.on{background:var(--hc-sel-b,#2F4A3C);color:#fff}
+/* Vista por persona: la fila lleva el color de la persona; la casilla, sus turnos de ese día. */
+.hc-personas .hc-fila{grid-template-columns:150px repeat(7,minmax(0,1fr))}
+.hc-esq{padding-left:14px;font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--ink3);text-transform:uppercase}
+.hc-persona{background:var(--pf,var(--surface2));color:var(--pt,var(--ink));padding-right:8px}
+.hc-persona .hc-pn{font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hc-persona .hc-h{align-self:flex-start}
+.hc-personas .hc-celda{flex-direction:column;align-content:stretch}
+.hc-personas .hc-ficha{display:flex;flex-direction:column;align-items:center;border-radius:12px;padding:5px 9px;font-size:13px}
+.hc-libre{font-size:12px;color:var(--ink3)}
+@media (max-width:1100px){ .hc-personas .hc-fila{grid-template-columns:112px repeat(7,minmax(0,1fr))} .hc-vistas button{padding:0 10px} }
+.hc-vistas button{text-transform:none}
+.hc-vistas button .hc-vl{}
+@media (max-width:1300px){ .hc-vistas .hc-vl{display:none} .hc-vistas button{text-transform:capitalize} }
+/* Por persona en el móvil: una tarjeta por persona. */
+.hc-pm{background:var(--hc-cel);border:1px solid var(--border);border-radius:16px;padding:10px;margin-bottom:10px}
+.hc-pm-n{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:12px;background:var(--pf,var(--surface2));color:var(--pt,var(--ink))}
+.hc-pm-d{display:grid;grid-template-columns:62px 1fr;gap:8px;align-items:center;padding:7px 4px;border-bottom:1px solid var(--border)}
+.hc-pm-d:last-child{border-bottom:0}
+.hc-pm-d>span{font-size:13px;font-weight:600;color:var(--ink2)}
+.hc-pm-d>div{display:flex;flex-wrap:wrap;gap:6px}
+.hc-pm .hc-ficha{font-size:13px;padding:6px 10px}

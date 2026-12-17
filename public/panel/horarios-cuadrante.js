@@ -44,7 +44,8 @@
 
   // ── Cuándo se pinta ──────────────────────────────────────────────────────
   const activo = () => !clasica && !window.HOR_AJUSTES?.abierto && typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
-    && HOR.periodo === "semana" && HOR.vista === "areas";
+    && HOR.periodo === "semana" && (HOR.vista === "areas" || HOR.vista === "personas");
+  const porPersona = () => HOR.vista === "personas";
   const editable = () => horEditable();
 
   const base = renderHorarios;
@@ -241,6 +242,9 @@
     const cab = `<div class="hc-cab">
       <h1 class="hc-tit">Horarios<span class="hc-tit-l"> · ${esc(localCorto())}</span></h1>
       <button type="button" class="hc-b hc-ajustes" data-act="hor-config">Ajustes</button>
+      <div class="hc-vistas" role="group" aria-label="Cómo ver la semana">
+        <button type="button" class="${porPersona() ? "" : "on"}" data-act="hor-vista" data-v="areas" aria-pressed="${!porPersona()}"><span class="hc-vl">Por </span>puesto</button>
+        <button type="button" class="${porPersona() ? "on" : ""}" data-act="hor-vista" data-v="personas" aria-pressed="${porPersona()}"><span class="hc-vl">Por </span>persona</button></div>
       <div class="hc-sem">
         <button type="button" class="hc-b hc-cuad" data-act="hor-prev" aria-label="Semana anterior">‹</button>
         <button type="button" class="hc-semtxt" data-act="hor-hoy" title="Ir a esta semana">${esc(etiqueta)}</button>
@@ -252,7 +256,7 @@
         ? `<div class="hc-coste"><span>Coste de la semana</span><b class="tnum">${esc(decH(minSemana))} h · ${esc(eur(minSemana / 60 * P.fac.coste_hora))}</b></div>`
         : `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`}
       <div class="hc-acc">
-      ${ed ? `<button type="button" class="hc-b hc-rellenar" data-hc="rellenar" ${P.ocupado ? "disabled" : ""}>${P.prop ? "Otra propuesta" : "Rellenar huecos"}</button>` : ""}
+      ${ed && !porPersona() ? `<button type="button" class="hc-b hc-rellenar" data-hc="rellenar" ${P.ocupado ? "disabled" : ""}>${P.prop ? "Otra propuesta" : "Rellenar huecos"}</button>` : ""}
       ${menuMas(ed)}
       ${ed ? `<button type="button" class="hc-b hc-pub" data-act="hor-publicar" ${nT ? "" : "disabled"}>Publicar</button>`
         : `<button type="button" class="hc-b hc-pub" data-act="hor-nueva-version">Cambiar horario</button>`}
@@ -260,6 +264,12 @@
 
     // Los avisos van en la cabecera, junto a la semana: entre el cuadrante y el equipo se comían
     // una fila entera de altura.
+    if (porPersona()) {
+      return `<div class="hc hc-personas">${cab}
+        <div class="hc-franja">${ed ? "Así queda la semana de cada uno. Toca un turno para cambiarlo; para poner turnos nuevos, vuelve a «Por puesto»." : "Así queda la semana de cada uno. Toca un turno para verlo."}</div>
+        ${rejillaPersonas()}
+        <div class="hc-movil">${listaPersonasMovil()}</div></div>`;
+    }
     return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${franjaEstado()}${rejilla()}
       ${fueraDeRejilla()}
       ${ed ? `<div class="hc-bandeja" id="hcBandeja">${bandeja()}</div>` : ""}
@@ -281,7 +291,6 @@
       it("Copiar otra semana", "Trae los turnos de una semana anterior", 'data-act="hor-copiar"'),
       it("Proponer la semana entera", "El generador hace un borrador desde cero", 'data-act="hor-generar"'),
       it("Imprimir o PDF", "Para colgar en el tablón", `data-act="hor-pdf" ${pdfOk ? "" : "disabled"}`),
-      it("Ver por persona", "Una fila por persona, con sus horas", 'data-act="hor-vista" data-v="personas"'),
       it("Ver un día o el mes", "Otras vistas del calendario", 'data-act="hor-periodo" data-periodo="mes"'),
       it("Vista clásica", "La pantalla de antes, con todo", 'data-hc="clasica"'),
       hayTurnos ? it("Vaciar la semana", "Quita todos los turnos", 'data-act="hor-vaciar"', "peligro") : "",
@@ -289,7 +298,6 @@
       it("Versiones", "Lo que se publicó y cuándo", 'data-act="hor-historico"'),
       it("Imprimir o PDF", "Para colgar en el tablón", `data-act="hor-pdf" ${pdfOk ? "" : "disabled"}`),
       HOR.semana?.estado !== "cerrado" ? it("Mandar al grupo", "El horario por WhatsApp", 'data-act="hor-wa"') : "",
-      it("Ver por persona", "Una fila por persona, con sus horas", 'data-act="hor-vista" data-v="personas"'),
       it("Vista clásica", "La pantalla de antes, con todo", 'data-hc="clasica"'),
     ];
     return `<details class="hor-menu hc-mas"><summary class="hc-b">Más ▾</summary><div class="hc-menu">${items.join("")}</div></details>`;
@@ -346,6 +354,60 @@
       o.refs.forEach((r) => out.push(`${cap(String(an).toLowerCase())} ${diaCorto(dia)} ${corto(r.ini)}–${corto(r.ini + r.dur, true)}`));
     }
     return out;
+  }
+
+  // ── Por persona: una fila por persona, con sus turnos de cada día y sus horas ─────────────
+  // Mismo estilo que el cuadrante por puesto (mismas casillas, mismos colores por persona).
+  function rejillaPersonas() {
+    const dias = HOR.dias || [], hoy = todayStr();
+    const areaN = (id) => cap(String((HOR.areas || []).find((x) => String(x.id) === String(id))?.nombre || "").toLowerCase());
+    const cab = `<div class="hc-fila hc-cabdias"><div class="hc-esq">Persona</div>${dias.map((dia, i) =>
+      `<div class="hc-dia ${dia === hoy ? "hoy" : ""}">${WD[i].toUpperCase()} ${Number(dia.slice(-2))}</div>`).join("")}</div>`;
+    const asig = HOR.asignaciones || [];
+    const gente = [...(HOR.equipo || [])];
+    if (asig.some((a) => a.worker_id == null && esTurno(a))) gente.push({ id: null, nombre: "Sin asignar" });
+    const filas = gente.map((w) => {
+      const min = w.id == null ? 0 : minutosDe(w.id), obj = w.id == null ? null : contratoMin(w.id);
+      const est = obj == null ? "" : min > obj ? "pasa" : min === obj ? "justo" : "";
+      const celdas = dias.map((dia) => {
+        const suyos = asig.filter((a) => String(a.worker_id ?? "") === String(w.id ?? "") && a.dia === dia)
+          .sort((a, b) => +a.inicio_min - +b.inicio_min);
+        const aus = w.id != null ? ausente(w.id, dia) : null;
+        const fichas = suyos.map((a) => {
+          if (!esTurno(a)) return `<span class="hc-falta gris">${esc(cap(a.tipo))}</span>`;
+          const zona = areaN(a.area_id);
+          return `<button type="button" class="hc-ficha"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} data-act="hor-editar" data-id="${a.id}"
+            aria-label="${esc(nombreCompleto(w))} ${esc(diaCorto(dia))}: ${esc(horFranja(a.inicio_min, a.fin_min, a.fin_abierto))}${zona ? " en " + esc(zona) : ""}">${esc(segTxt([[+a.inicio_min, +a.fin_min]]))}${zona ? `<span class="hc-sub">${esc(zona)}</span>` : ""}</button>`;
+        }).join("");
+        const vacio = !suyos.length ? (aus ? `<span class="hc-falta gris">${esc(cap(aus.tipo || "no disponible"))}</span>` : `<span class="hc-libre">libre</span>`) : "";
+        return `<div class="hc-celda ${aus ? "ausente" : ""}">${fichas}${vacio}</div>`;
+      }).join("");
+      return `<div class="hc-fila"><div class="hc-puesto hc-persona"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} title="${esc(nombreCompleto(w))}">
+          <span class="hc-pn">${esc(w.id == null ? "Sin asignar" : nombre(w))}</span>
+          ${w.id == null ? "" : `<span class="hc-pp hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span>`}</div>${celdas}</div>`;
+    }).join("");
+    return `<div class="hc-tabla">${cab}${filas || '<div class="hc-vacio">No hay nadie en la plantilla de este local.</div>'}</div>`;
+  }
+
+  // En el móvil la tabla no cabe: una tarjeta por persona con sus días de trabajo.
+  function listaPersonasMovil() {
+    const asig = HOR.asignaciones || [];
+    const areaN = (id) => cap(String((HOR.areas || []).find((x) => String(x.id) === String(id))?.nombre || "").toLowerCase());
+    return (HOR.equipo || []).map((w) => {
+      const min = minutosDe(w.id), obj = contratoMin(w.id);
+      const est = obj == null ? "" : min > obj ? "pasa" : min === obj ? "justo" : "";
+      const dias = (HOR.dias || []).map((dia) => {
+        const suyos = asig.filter((a) => String(a.worker_id) === String(w.id) && a.dia === dia && esTurno(a)).sort((a, b) => +a.inicio_min - +b.inicio_min);
+        const aus = ausente(w.id, dia);
+        if (!suyos.length && !aus) return "";
+        const que = suyos.length
+          ? suyos.map((a) => `<button type="button" class="hc-ficha" style="${colorPersona(w.id)}" data-act="hor-editar" data-id="${a.id}">${esc(segTxt([[+a.inicio_min, +a.fin_min]]))}${areaN(a.area_id) ? " · " + esc(areaN(a.area_id)) : ""}</button>`).join("")
+          : `<span class="hc-falta gris">${esc(cap(aus.tipo || "no disponible"))}</span>`;
+        return `<div class="hc-pm-d"><span>${esc(diaCorto(dia))} ${Number(dia.slice(-2))}</span><div>${que}</div></div>`;
+      }).join("");
+      return `<div class="hc-pm"><div class="hc-pm-n" style="${colorPersona(w.id)}"><b>${esc(nombreCompleto(w))}</b>
+        <span class="hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span></div>${dias || '<p class="hc-libre">Sin turnos esta semana</p>'}</div>`;
+    }).join("");
   }
 
   function rejilla() {
@@ -774,7 +836,7 @@
     const cargar = async function () {
       if (typeof horScope === "function") horScope();
       if (!HOR.lunes && typeof resLunes === "function") HOR.lunes = resLunes(todayStr());
-      if (clasica || HOR.periodo !== "semana" || HOR.vista !== "areas" || !HOR.local) return cargaBase.apply(this, arguments);
+      if (clasica || HOR.periodo !== "semana" || !["areas", "personas"].includes(HOR.vista) || !HOR.local) return cargaBase.apply(this, arguments);
       const view = document.getElementById("view");
       const local = HOR.local, lunes = HOR.lunes, carga = ++HOR.carga;
       if (typeof horLimpiaDrag === "function") horLimpiaDrag();
