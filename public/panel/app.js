@@ -8174,7 +8174,6 @@ function ficPintarRevisionDatos(cont, j) {
       ${dato(r.listas_para_validar || 0, "sin nada que decidir", "var(--brand)")}
       ${dato(r.requieren_revision || 0, "piden una decisión", (r.requieren_revision || r.caducadas) ? "var(--danger)" : null)}
       ${r.caducadas ? dato(r.caducadas, "validaciones caducadas", "var(--danger)") : ""}
-      ${dato(r.abiertas || 0, "todavía abiertas")}
       ${dato(r.validadas || 0, "ya validadas")}
       <div style="flex:1"></div>
       ${r.listas_para_validar && puedoValidar
@@ -8252,7 +8251,8 @@ function ficPintarRevisionDatos(cont, j) {
     ? `${cabecera}
        <div style="margin-top:14px;display:flex;flex-direction:column;gap:14px">
          ${seccionFija(["requiere_revision", "validacion_caducada"], "Necesitan una decisión")}
-         ${seccionPlegada(["abierta"], "Todavía abiertas")}
+         ${/* Los días que aún no han terminado (hoy y los que vienen) no se enseñan: no hay nada que
+              decidir hasta que acaban. Si al terminar falta algo, aparecen arriba en «Necesitan una decisión». */ ""}
          ${seccionPlegada(["lista_para_validar"], "Listas para validar")}
          ${seccionPlegada(["validada"], "Ya validadas")}
        </div>`
