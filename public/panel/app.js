@@ -4302,42 +4302,65 @@ function rrNomRevisar() {
 function rrNomRevPintar() {
   const caja = document.getElementById("rreRev"); if (!caja) return;
   const N = RRSEG.nom; if (!N) { caja.innerHTML = '<p class="mut">Cargando…</p>'; return; }
-  const ws = RRSEG.workers || [];
+  const hoy = todayStr();
+  const ws = (RRSEG.workers || []).filter((w) => !w.fecha_baja || String(w.fecha_baja) >= hoy);
+  const norm = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const loc = (l) => esc(String(l || "").replace(/^La Tapeta - /, ""));
-  const sinDni = ws.filter((w) => !w.dni).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), "es"));
-  const conDni = ws.filter((w) => w.dni).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), "es"));
-  const opts = (lista) => lista.map((w) => `<option value="${w.id}">${esc(w.nombre)}</option>`).join("");
-  const fila = (txt, sub, botones) => `<div class="rrv-fila"><div class="rrv-txt"><b>${txt}</b>${sub ? `<small>${sub}</small>` : ""}</div><div class="rrv-acc">${botones}</div></div>`;
+  const mismoLocal = (corto, largo) => !!corto && norm(largo).split(" - ").some((x) => x.trim() === norm(corto));
+  // Las opciones se ordenan poniendo primero las que empiezan por la misma letra.
+  const ordenar = (lista, nombre) => [...lista].sort((a, b) => (norm(b.nombre)[0] === norm(nombre)[0]) - (norm(a.nombre)[0] === norm(nombre)[0]) || String(a.nombre).localeCompare(String(b.nombre), "es"));
+  const chip = (attrs, txt, cls = "") => `<button class="rrv-chip ${cls}" ${attrs}>${txt}</button>`;
+  // Las 5 más probables a la vista; el resto detrás de «Otras (N)».
+  const conOtras = (lista) => lista.length <= 6 ? lista.join("")
+    : lista.slice(0, 5).join("") + `<button class="rrv-chip" data-rre-otras>Otras (${lista.length - 5})</button><span class="rrv-mas" hidden>${lista.slice(5).join("")}</span>`;
+  const fila = (titulo, sub, pregunta, chips) => `<div class="rrv-fila"><div class="rrv-txt"><b>${titulo}</b>${sub ? `<small>${sub}</small>` : ""}</div>
+      ${pregunta ? `<div class="rrv-preg">${pregunta}</div>` : ""}<div class="rrv-chips">${chips}</div></div>`;
   const bloque = (titulo, ayuda, filas) => filas ? `<section class="rrv-bloque"><h4>${titulo}</h4>${ayuda ? `<p>${ayuda}</p>` : ""}${filas}</section>` : "";
+  // La lista de Equipo no trae el DNI: se sabe por el enlace con las nóminas.
+  const tieneDni = (w) => { const t = rrNomDe(w.id); return !!(t && (t.estado === "enlazada" || t.dni)); };
 
-  const sinFicha = N.sinFicha.map((p) => fila(esc(nombrePanelNomina(p.nombre)), `Cobra nómina (DNI ${esc(p.nif)}, la última de ${esc(rreMes(p.ultimo).toLowerCase())}${p.local ? " · " + esc(p.local) : ""}) pero no tiene ficha.`,
-    `<button class="btn sm" data-rre-nom="ignorar" data-nif="${esc(p.nif)}" data-nombre="${esc(p.nombre)}">Ya no trabaja</button>
-     <details class="rrv-es"><summary class="btn sm">Es de nuestro equipo…</summary><div class="rrv-pop"><span>¿Quién es en el panel?</span>
-       <select data-rre-quien="${esc(p.nif)}"><option value="">Elige su ficha…</option>${opts(sinDni)}</select>
-       <button class="btn sm primary" data-rre-nom="es" data-nif="${esc(p.nif)}">Enlazar</button></div></details>`)).join("");
+  // 1. Personas de la nómina sin ficha: ¿quién es en el panel?
+  const sinFicha = N.sinFicha.map((p) => {
+    const nombre = nombrePanelNomina(p.nombre);
+    const opciones = ordenar(ws.filter((w) => !tieneDni(w) && mismoLocal(p.local, w.local)), nombre);
+    return fila(esc(nombre), `En la nómina de ${esc(rreMes(p.ultimo).toLowerCase())}${p.local ? " · " + esc(p.local) : ""} · no tiene ficha`,
+      opciones.length ? "¿Quién es en el panel?" : "",
+      conOtras(opciones.map((w) => chip(`data-rre-nom="es" data-id="${w.id}" data-nif="${esc(p.nif)}"`, esc(w.nombre))))
+      + chip(`data-rre-nom="ignorar" data-nif="${esc(p.nif)}" data-nombre="${esc(p.nombre)}"`, "Ya no trabaja", "fuera"));
+  }).join("");
+
+  // 2. Fichas sin DNI que no casan con ninguna nómina (apodos): ¿quién es en la nómina?
+  const apodos = ws.filter((w) => !tieneDni(w) && rrNomDe(w.id)?.estado === "sin_nomina").map((w) => {
+    const opciones = ordenar(ws.filter((x) => tieneDni(x) && x.local === w.local && x.id !== w.id), w.nombre);
+    return fila(esc(w.nombre), `${loc(w.local)} · su ficha no está enlazada a ninguna nómina`,
+      opciones.length ? "¿Quién es en la nómina?" : "",
+      conOtras(opciones.map((x) => chip(`data-rre-nom="juntar-con" data-a="${w.id}" data-b="${x.id}" data-na="${esc(w.nombre)}" data-nb="${esc(x.nombre)}"`, esc(x.nombre))))
+      + chip(`data-rre-nom="baja-hoy" data-id="${w.id}" data-nombre="${esc(w.nombre)}"`, "Ya no trabaja", "fuera"));
+  }).join("");
+
+  // 3. Parecidos por nombre: un toque para confirmar.
   const props = ws.map((w) => [w, rrNomDe(w.id)]).filter(([, t]) => t && ["sugerencia", "dudosa"].includes(t.estado))
-    .flatMap(([w, t]) => (t.estado === "sugerencia" ? [t.candidato] : t.candidatos).map((c) =>
-      fila(`${esc(w.nombre)} = ${esc(nombrePanelNomina(c.nombre))}?`, `${loc(w.local)} · DNI de la nómina ${esc(c.nif)}${t.dniDistinto ? " · <span class=\"rre-alerta\">su ficha tiene otro DNI</span>" : ""}`,
-        `<button class="btn sm primary" data-rre-nom="enlazar" data-id="${w.id}" data-nif="${esc(c.nif)}">Sí, es la misma</button>`))).join("");
-  const repes = (N.repetidas || []).map((p) => fila(`${esc(p.original.nombre)} y ${esc(p.duplicada.nombre)}`, `${loc(p.original.local)} · tiene dos fichas`,
-    `<button class="btn sm primary" data-rre-nom="juntar-uno" data-dup="${p.duplicada.id}">Juntar</button>`)).join("");
-  const yaNo = rrNomYaNoCobran().map(([w, t]) => fila(esc(w.nombre), `${loc(w.local)} · su última nómina es de ${esc(rreMes(t.ultimo).toLowerCase())}`,
-    `<button class="btn sm" data-rre-nom="baja-uno" data-id="${w.id}" data-fin="${esc(t.ultimo)}">Dar de baja</button>`)).join("");
+    .map(([w, t]) => fila(esc(w.nombre), `${loc(w.local)}${t.dniDistinto ? " · <span class=\"rre-alerta\">su ficha tiene otro DNI</span>" : ""}`, "¿Es esta su nómina?",
+      (t.estado === "sugerencia" ? [t.candidato] : t.candidatos).map((c) => chip(`data-rre-nom="enlazar" data-id="${w.id}" data-nif="${esc(c.nif)}"`, esc(nombrePanelNomina(c.nombre)))).join(""))).join("");
+
+  // 4. Dos fichas de la misma persona y 5. quien ya no cobra.
+  const repes = (N.repetidas || []).map((p) => fila(`${esc(p.original.nombre)} y ${esc(p.duplicada.nombre)}`, `${loc(p.original.local)} · tiene dos fichas`, "",
+    chip(`data-rre-nom="juntar-uno" data-dup="${p.duplicada.id}"`, "Juntar"))).join("");
+  const yaNo = rrNomYaNoCobran().map(([w, t]) => fila(esc(w.nombre), `${loc(w.local)} · última nómina: ${esc(rreMes(t.ultimo).toLowerCase())}`, "",
+    chip(`data-rre-nom="baja-uno" data-id="${w.id}" data-fin="${esc(t.ultimo)}"`, "Dar de baja", "fuera"))).join("");
+
   const hechos = [
-    ...(N.fusiones || []).filter((f) => !f.deshecho_en).map((f) => fila(`Juntadas: ${esc(f.antes || "—")} → ${esc(f.nombre || "—")}`, "", `<button class="btn sm" data-rre-nom="deshacer" data-id="${f.id}">Deshacer</button>`)),
-    ...(N.ignorados || []).map((g) => fila(`Ya no trabaja: ${esc(nombrePanelNomina(g.nombre) || g.nif)}`, "", `<button class="btn sm" data-rre-nom="designorar" data-nif="${esc(g.nif)}">Deshacer</button>`)),
+    ...(N.fusiones || []).filter((f) => !f.deshecho_en).map((f) => fila(`Juntadas: ${esc(f.antes || "—")} → ${esc(f.nombre || "—")}`, "", "", chip(`data-rre-nom="deshacer" data-id="${f.id}"`, "Deshacer"))),
+    ...(N.ignorados || []).map((g) => fila(`Ya no trabaja: ${esc(nombrePanelNomina(g.nombre) || g.nif)}`, "", "", chip(`data-rre-nom="designorar" data-nif="${esc(g.nif)}"`, "Deshacer"))),
   ].join("");
-  const pendiente = sinFicha || props || repes || yaNo;
-  caja.innerHTML = `${pendiente ? "" : '<p class="rrv-ok">✓ Todo en orden: cada nómina tiene su ficha.</p>'}
-    ${bloque("Cobran nómina pero no tienen ficha", "Si ya no trabaja, pulsa «Ya no trabaja» y no se le creará ficha. Si es alguien del equipo con otro nombre en el panel (un apodo), elige su ficha.", sinFicha)}
-    ${bloque("¿Es la misma persona?", "La ficha no tiene DNI y su nombre se parece al de una nómina.", props)}
-    ${bloque("Personas con dos fichas", "Se queda la ficha de siempre, con sus turnos y fichajes, y recibe el nombre completo y el DNI.", repes)}
-    ${bloque("Siguen en el panel pero ya no cobran", "Se les da de baja el último día de su último mes con nómina.", yaNo)}
-    <section class="rrv-bloque"><h4>Juntar dos fichas de la misma persona</h4><p>Por ejemplo, «Boris» (su apodo) y su ficha con el nombre de la nómina.</p>
-      <div class="rrv-junta"><select id="rreA"><option value="">Ficha del apodo…</option>${opts(sinDni)}</select>
-        <span>es</span><select id="rreB"><option value="">Ficha con DNI…</option>${opts(conDni)}</select>
-        <button class="btn sm primary" data-rre-nom="amano">Juntar</button></div></section>
-    ${hechos ? `<details class="rrv-hechos"><summary>Hecho antes (se puede deshacer)</summary>${hechos}</details>` : ""}`;
+  const pendiente = sinFicha || apodos || props || repes || yaNo;
+  caja.innerHTML = `${pendiente ? '<p class="rrv-intro">Toca la respuesta en cada persona. Todo se puede deshacer abajo.</p>' : '<p class="rrv-ok">✓ Todo en orden.</p>'}
+    ${bloque("En la nómina, pero sin ficha", "", sinFicha)}
+    ${bloque("Fichas sin nómina", "Suelen ser apodos. Toca su nombre de la nómina para juntarlas.", apodos)}
+    ${bloque("¿Es la misma persona?", "", props)}
+    ${bloque("Dos fichas de la misma persona", "", repes)}
+    ${bloque("Ya no cobran nómina", "", yaNo)}
+    ${hechos ? `<details class="rrv-hechos"><summary>Hecho antes · deshacer</summary>${hechos}</details>` : ""}`;
 }
 function nombrePanelNomina(n) {
   let t = String(n || "").replace(/\s+/g, " ").trim();
@@ -4351,6 +4374,10 @@ async function rrNomRevTras(promesa, ok) {
   await rrNomCargar();      // loadRRHH lo pide sin esperar: aquí hace falta ya para repintar
   rrNomRevPintar();
 }
+document.addEventListener("click", (e) => {
+  const o = e.target.closest?.("[data-rre-otras]"); if (!o) return;
+  const mas = o.nextElementSibling; if (mas) { mas.hidden = false; mas.style.display = "contents"; } o.remove();
+});
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-rre-nom]"); if (!b) return;
   const a = b.dataset.rreNom;
@@ -4361,10 +4388,15 @@ document.addEventListener("click", async (e) => {
     return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/ignorar", { nif: b.dataset.nif, nombre: b.dataset.nombre }), "Hecho");
   }
   if (a === "designorar") return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/ignorar/deshacer", { nif: b.dataset.nif }), "Deshecho");
-  if (a === "es") {
-    const id = document.querySelector(`[data-rre-quien="${b.dataset.nif}"]`)?.value;
-    if (!id) return toast("Elige primero su ficha.");
-    return rrNomEnlazar(id, b.dataset.nif);
+  if (a === "es") return rrNomEnlazar(b.dataset.id, b.dataset.nif);
+  if (a === "juntar-con") {
+    if (!await confirmModal(`«${b.dataset.na}» es «${b.dataset.nb}»: se juntan en una ficha, que conserva el nombre «${b.dataset.na}» y sus turnos, y recibe el DNI. Se puede deshacer.`, { ok: "Juntar" })) return;
+    return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/repetidas/juntar-a-mano", { original: b.dataset.a, duplicada: b.dataset.b }), "Juntadas");
+  }
+  if (a === "baja-hoy") {
+    const hoy = todayStr();
+    if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con fecha de hoy (${hoy.split("-").reverse().join("/")}). Si se fue antes, cámbialo luego en su ficha.`, { ok: "Dar de baja" })) return;
+    return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: hoy, motivo: "Ya no trabaja (revisión de nóminas)" }), "De baja");
   }
   if (a === "juntar-uno") {
     if (!await confirmModal("Se juntarán las dos fichas. Se puede deshacer.", { ok: "Juntar" })) return;

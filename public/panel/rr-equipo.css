@@ -168,3 +168,10 @@
 .rrv-ok{padding:14px;border-radius:12px;background:var(--success-soft);color:var(--success);font-weight:600;margin:0 0 16px}
 .rrv-hechos{margin-top:8px}
 .rrv-hechos>summary{cursor:pointer;font-size:13px;color:var(--ink3)}
+
+.rrv-intro{margin:0 0 14px;font-size:13.5px;color:var(--ink2)}
+.rrv-preg{flex-basis:100%;font-size:12.5px;font-weight:600;color:var(--ink2);margin-top:2px}
+.rrv-chips{display:flex;gap:6px;flex-wrap:wrap;flex-basis:100%}
+.rrv-chip{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--border2);background:var(--surface);color:var(--ink);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.rrv-chip:hover{background:var(--surface2)}
+.rrv-chip.fuera{color:var(--ink3);border-style:dashed}
