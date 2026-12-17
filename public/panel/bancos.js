@@ -344,6 +344,12 @@ async function banEstadoCuentas(){
    const meses=recientes.map(m=>{const x=celdas.get(c.id+'|'+m);return {m,x,rev:pendientes(x),tot:Number(x?.total||0)};});
    const rev=meses.reduce((a,b)=>a+b.rev,0), tot=meses.reduce((a,b)=>a+b.tot,0);
    const hecho=tot?Math.round((tot-rev)/tot*100):100;
+   // Sin ningún movimiento en los dos meses no es «todo revisado»: casi siempre es que falta el extracto.
+   if(!tot)return `<div class="ban-tarjeta vacia">
+    <div class="ban-t-cab"><b>${esc(c.banco)} •••• ${esc(c.ultimos4)}</b><small>${esc(c.empresa)}</small></div>
+    <div class="ban-t-num"><b class="tnum">—</b><span>sin movimientos estos dos meses</span></div>
+    <a class="ban-t-mes pend" href="#bancos/subir?${esc(new URLSearchParams({cuenta:c.id,mes:recientes[0]}))}"><span>¿Falta el extracto?</span><b>Subir extracto</b></a>
+   </div>`;
    return `<div class="ban-tarjeta ${rev?'':'ok'}">
     <div class="ban-t-cab"><b>${esc(c.banco)} •••• ${esc(c.ultimos4)}</b><small>${esc(c.empresa)}</small></div>
     <div class="ban-t-num"><b class="tnum">${rev}</b><span>${rev===1?'movimiento por revisar':'movimientos por revisar'}</span></div>

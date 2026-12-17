@@ -124,3 +124,4 @@ button.ban-l-hueco{border:0;cursor:pointer}
 .ban-l-sinalta b{color:#9A2E1C;font-size:14.5px}.ban-l-sinalta span{font-size:13px;color:var(--ink2)}
 .ban-l-sinalta>div{display:flex;flex-wrap:wrap;gap:8px}
 .ban-l-alta{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid #E9B3A8;background:#fff;color:#9A2E1C;font-weight:600;cursor:pointer}
+.ban-tarjeta.vacia{background:var(--surface2)}.ban-tarjeta.vacia .ban-t-num b{color:var(--ink3)}
