@@ -298,3 +298,7 @@
 .hc-avisos-cab:empty{display:none}
 .hc-avisos-cab{display:flex;align-items:center}
 .hc-avisos-cab:has(.hc-av){flex-basis:100%;order:9}
+
+/* Ya tiene las horas de su contrato: apagado y al final de la lista (sigue siendo tocable). */
+.hc-per.completo{opacity:.42;filter:saturate(.5)}
+.hc-per.completo:hover,.hc-per.completo.on{opacity:1;filter:none}

@@ -511,12 +511,16 @@
     const comp = tramosTurno().map((t) => `${corto(+t.inicio_min)}–${corto(+t.fin_min, true)}`).join(" / ");
     const tipos = [["turno", "Completo", comp], ["partido", "Partido", segTxt(P.partido)], ["refuerzo", "Refuerzo", segTxt([P.refuerzo])]]
       .map(([k, n, det]) => `<button type="button" class="hc-tipo ${P.tipo === k ? "on" : ""}" data-hc-tipo="${k}" aria-pressed="${P.tipo === k}"><b>${n}</b><span>${esc(det)}</span></button>`).join("");
-    const gente = (HOR.equipo || []).map((w) => {
+    // Quien ya tiene puestas las horas de su contrato se ve apagado y va al final: así a la vista
+    // solo quedan los que aún faltan. El orden de los demás no cambia.
+    const completo = (w) => { const obj = contratoMin(w.id); return obj != null && minutosDe(w.id) >= obj; };
+    const lista = (HOR.equipo || []).map((w, i) => ({ w, i, c: completo(w) })).sort((a, b) => (a.c - b.c) || (a.i - b.i));
+    const gente = lista.map(({ w, c }) => {
       const min = minutosDe(w.id), obj = contratoMin(w.id);
       const est = obj == null ? "" : min > obj ? "pasa" : min === obj ? "justo" : "";
       const on = String(P.sel) === String(w.id);
-      return `<button type="button" class="hc-per ${on ? "on" : ""}" data-hc-per="${w.id}" aria-pressed="${on}" style="${colorPersona(w.id)}"
-        title="${esc(nombreCompleto(w))}" aria-label="${esc(nombreCompleto(w))}: ${esc(horas(min))}${obj != null ? " de " + esc(horas(obj)) : ""}. Toca para elegir, mantén pulsado para ver su semana">
+      return `<button type="button" class="hc-per ${on ? "on" : ""} ${c ? "completo" : ""}" data-hc-per="${w.id}" aria-pressed="${on}" style="${colorPersona(w.id)}"
+        title="${esc(nombreCompleto(w))}${c ? " · ya tiene sus horas" : ""}" aria-label="${esc(nombreCompleto(w))}: ${esc(horas(min))}${obj != null ? " de " + esc(horas(obj)) : ""}${c ? ", ya tiene sus horas" : ""}. Toca para elegir, mantén pulsado para ver su semana">
         <span>${esc(nombre(w))}</span><span class="hc-h ${est}">${decH(min)}${obj != null ? "/" + decH(obj) : ""} h</span></button>`;
     }).join("");
     return `<div class="hc-bf">
