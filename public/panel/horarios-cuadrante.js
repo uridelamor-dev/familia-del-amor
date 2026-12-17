@@ -43,7 +43,7 @@
   try { P.money = localStorage.getItem("hor_facturacion") === "1"; } catch { /* sin almacenamiento */ }
 
   // ── Cuándo se pinta ──────────────────────────────────────────────────────
-  const activo = () => !clasica && !window.HOR_AJUSTES?.abierto && typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
+  const activo = () => !clasica && !window.HOR_AJUSTES?.abierto && !window.HOR_VAC?.abierto && typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
     && HOR.periodo === "semana" && (HOR.vista === "areas" || HOR.vista === "personas");
   const porPersona = () => HOR.vista === "personas";
   const editable = () => horEditable();
@@ -242,6 +242,7 @@
     const cab = `<div class="hc-cab">
       <h1 class="hc-tit">Horarios<span class="hc-tit-l"> · ${esc(localCorto())}</span></h1>
       <button type="button" class="hc-b hc-ajustes" data-act="hor-config">Ajustes</button>
+      <button type="button" class="hc-b hc-ajustes" data-act="hor-vacaciones">Vacaciones</button>
       <div class="hc-vistas" role="group" aria-label="Cómo ver la semana">
         <button type="button" class="${porPersona() ? "" : "on"}" data-act="hor-vista" data-v="areas" aria-pressed="${!porPersona()}"><span class="hc-vl">Por </span>puesto</button>
         <button type="button" class="${porPersona() ? "on" : ""}" data-act="hor-vista" data-v="personas" aria-pressed="${porPersona()}"><span class="hc-vl">Por </span>persona</button></div>
@@ -845,6 +846,7 @@
       const misma = !!view.querySelector(".hc") && P.vista === claveSem(local, lunes);
       const guardada = misma ? null : cacheSem.get(claveSem(local, lunes));
       if (window.HOR_AJUSTES?.abierto) window.HOR_AJUSTES.abierto = false;   // ir a una semana = salir de Ajustes
+      if (window.HOR_VAC?.abierto) window.HOR_VAC.abierto = false;           // … y de Vacaciones
       if (guardada && !cola.n) { HOR = { ...HOR, ...guardada, conflictos: null }; ponerHtml(view, renderHorarios()); ajustarAlto(); }
       else if (!guardada && !misma) view.innerHTML = typeof skeleton === "function" ? skeleton() : "";
       const ver = cola.ver;
@@ -853,7 +855,7 @@
         if (carga !== HOR.carga || local !== HOR.local || lunes !== HOR.lunes || CURRENT !== "horarios") return;
         // Si mientras llegaba la semana se abrió Ajustes, no se le pinta el cuadrante encima:
         // se guarda lo leído y ya está (era el «parece que se recarga» de Ajustes).
-        if (window.HOR_AJUSTES?.abierto) { HOR = { ...HOR, ...j }; return; }
+        if (window.HOR_AJUSTES?.abierto || window.HOR_VAC?.abierto) { HOR = { ...HOR, ...j }; return; }
         if (!cola.n && ver === cola.ver) {
           HOR = { ...HOR, ...j, conflictos: guardada ? HOR.conflictos : null };
           ponerHtml(view, renderHorarios()); ajustarAlto();

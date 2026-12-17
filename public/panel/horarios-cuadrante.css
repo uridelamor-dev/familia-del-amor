@@ -350,3 +350,37 @@
 .hc-pm-d>span{font-size:13px;font-weight:600;color:var(--ink2)}
 .hc-pm-d>div{display:flex;flex-wrap:wrap;gap:6px}
 .hc-pm .hc-ficha{font-size:13px;padding:6px 10px}
+
+/* ── Vacaciones en calendario ─────────────────────────────────────────────── */
+.hv .hc-cab{margin-bottom:10px}
+.hv-cargando{font-size:13px;color:var(--ink3)}
+.hv-barra{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:8px}
+.hv-gente{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 520px}
+.hv-per{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 14px 0 10px;border-radius:999px;border:1.5px solid var(--border2);background:var(--surface);font-size:14.5px;font-weight:600;color:var(--ink);cursor:pointer}
+.hv-per i{width:16px;height:16px;border-radius:5px;background:var(--c,#ddd);flex:none}
+.hv-per small{font-size:12px;color:var(--ink3);font-weight:600}
+.hv-per.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink) inset}
+.hv-per.goma i{background:repeating-linear-gradient(45deg,#ccc 0 3px,#fff 3px 6px)}
+.hv-tipos button{min-height:40px}
+.hv-aviso{margin:0 0 12px;padding:10px 14px;border-radius:12px;background:var(--surface);border:1px solid var(--border);font-size:14px;color:var(--ink2)}
+.hv-aviso.sel{border-left:6px solid var(--c);border-radius:0 12px 12px 0}
+.hv-aviso.mal{background:#FBE4DF;color:#9A2E1C;border-color:#F0B9AE}
+.hv-meses{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 20px}
+.hv-mes h3{margin:0 0 6px;font-size:17px;letter-spacing:.02em}.hv-mes h3 span{color:var(--ink3);font-weight:600}
+.hv-sem,.hv-dias{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.hv-sem span{font-size:11px;font-weight:700;color:var(--ink3);text-align:center;padding-bottom:2px}
+.hv-d{min-height:52px;border-radius:9px;background:var(--hc-cel,#fff);border:1px solid var(--border);padding:4px 5px;display:flex;flex-direction:column;gap:1px;overflow:hidden;user-select:none;-webkit-user-select:none}
+.hv-d.vacio{background:none;border:0}
+.hv-d.finde{background:var(--surface2)}
+.hv-d b{font-size:13px;font-weight:700;color:var(--ink)}
+.hv-d span{font-size:10.5px;font-weight:700;line-height:1.15;color:#1d1d1d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
+.hv-d span.pend{opacity:.6;font-style:italic}
+.hv-d.lleno{border-color:transparent}
+.hv-d.hoy{outline:2px solid var(--brand);outline-offset:1px}
+.hv-d.suyo{box-shadow:0 0 0 2px var(--ink) inset}
+.hv-d.tramo{box-shadow:0 0 0 3px var(--brand) inset;filter:brightness(.95)}
+.hv-meses.pintando .hv-d:not(.vacio){cursor:pointer;touch-action:none}
+@media (max-width:1100px){ .hv-meses{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:720px){ .hv-meses{grid-template-columns:1fr} .hv-d{min-height:46px} .hv-gente{flex-basis:100%} }
+.hv-barra{position:sticky;top:0;z-index:4;background:var(--bg);padding:8px 0}
+.hv-d span{text-transform:none}
