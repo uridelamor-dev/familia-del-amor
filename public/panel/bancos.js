@@ -827,6 +827,7 @@ function banPintar(){
  if(claras.length)document.getElementById('banConciliarClaras').onclick=()=>banConciliarClaras(claras);
  document.querySelectorAll('[data-ban-aviso]').forEach(b=>b.onclick=()=>banEditarAvisoFactura(BANCO.datos.find(m=>String(m.id)===b.dataset.banAviso)));
  document.querySelectorAll('[data-ban]').forEach(b=>b.onclick=()=>banRevisar(BANCO.datos.find(m=>String(m.id)===b.dataset.ban)));
+ banEngancharConfirmar();
 }
 // ── La lista de movimientos, por grupos de «qué hay que hacer» ──────────────────────────
 // Cada fila responde a «¿qué es este dinero?» con UN botón (el mismo banRevisar de siempre,
@@ -892,7 +893,11 @@ function banListaAgrupada(filas,propuestas,claras){
  const por=new Map(BAN_GRUPOS.map(g=>[g.k,[]]));
  for(const m of filas){const p=propuestas.get(Number(m.id));por.get(banGrupoDe(m,p)).push({m,p});}
  const icono={ok:'✓',info:'i',warn:'?',mal:'!','':'·'};
- return `<div class="ban-grupos">${BAN_GRUPOS.filter(g=>por.get(g.k).length).map(g=>{
+ BANCO.filaInfo=new Map(filas.map(m=>[String(m.id),{m,p:propuestas.get(Number(m.id))}]));
+ return `<div class="ban-seleccion" id="banSeleccion" hidden><b id="banSelN">0</b> seleccionados
+   <button type="button" class="btn sm" id="banSelNada">Quitar selección</button>
+   <button type="button" class="btn primary" id="banSelOk">Confirmar seleccionados</button><span id="banSelMsg" role="status"></span></div>
+  <div class="ban-grupos">${BAN_GRUPOS.filter(g=>por.get(g.k).length).map(g=>{
   const items=por.get(g.k);
   const suma=items.reduce((a,{m})=>a+Number(m.importe),0);
   // Notas que se repetían en cada fila: una vez, aquí arriba.
@@ -903,19 +908,73 @@ function banListaAgrupada(filas,propuestas,claras){
    const venta=m.fecha_venta_tpv?.slice(0,7)<m.fecha.slice(0,7)?` · ventas del ${fechaCorta(m.fecha_venta_tpv)}`:'';
    const mas=[`<button type="button" data-ban="${esc(m.id)}">Abrir el detalle</button>`,
     BANCO.config.tiposFacturaPendiente&&banAdmiteAvisoFactura(m)?`<button type="button" data-ban-aviso="${Number(m.id)}">${m.aviso_factura?'Cambiar el aviso de factura':'Avisar: falta su factura'}</button>`:''].join('');
+   const directo=banVerbo(m,g.k)==='Confirmar';
    return `<div class="ban-fila">
+    ${directo?`<input type="checkbox" class="ban-f-chk" data-ban-sel="${esc(m.id)}" aria-label="Seleccionar ${esc(m.concepto)}">`:'<span></span>'}
     <span class="ban-f-fecha">${esc(fechaCorta(m.fecha).replace(/^[^,]+,\s*/,''))}</span>
     <div class="ban-f-que"><b>${esc(m.concepto_visible||m.concepto)}</b><small>${esc(banQueEs(m,p,g.k)+venta)}</small></div>
     <span class="ban-f-imp ${Number(m.importe)>0?'entra':''}">${banEuro(m.importe)}</span>
-    <button type="button" class="btn sm ban-f-acc ${g.k==='hecho'?'':'principal'}" data-ban="${esc(m.id)}">${banVerbo(m,g.k)}</button>
+    <button type="button" class="btn sm ban-f-acc ${g.k==='hecho'?'':'principal'}" ${directo?`data-ban-ok="${esc(m.id)}"`:`data-ban="${esc(m.id)}"`}>${banVerbo(m,g.k)}</button>
     <details class="ban-f-mas"><summary aria-label="Más opciones">···</summary><div>${mas}</div></details>
    </div>`;}).join('');
   const abierto=g.k!=='hecho'||!por.get('falta').length&&!por.get('que').length;
   return `<details class="card ban-grupo g-${g.ic||'neutro'}" ${abierto?'open':''}>
-   <summary><span class="ban-g-ic">${icono[g.ic]}</span><b>${esc(g.t)}</b><span class="ban-g-n">${items.length}</span><span class="ban-g-sub">${esc(g.sub)}${g.sub?' · ':''}${banEuro(suma)}</span>${masivo}</summary>
+   <summary><span class="ban-g-ic">${icono[g.ic]}</span>${items.some(({m})=>banVerbo(m,g.k)==='Confirmar')?`<label class="ban-g-todas" title="Seleccionar todas"><input type="checkbox" data-ban-sel-grupo="${g.k}"> Todas</label>`:''}<b>${esc(g.t)}</b><span class="ban-g-n">${items.length}</span><span class="ban-g-sub">${esc(g.sub)}${g.sub?' · ':''}${banEuro(suma)}</span>${masivo}</summary>
    ${notas.length?`<div class="ban-g-notas">${notas.map(t=>`<span>${esc(t)}</span>`).join('')}</div>`:''}
-   <div class="ban-g-filas">${filasHtml}</div></details>`;
+   <div class="ban-g-filas" data-ban-grupo="${g.k}">${filasHtml}</div></details>`;
  }).join('')}</div>`;
+}
+// ── Confirmar de un toque ─────────────────────────────────────────────────────────────
+// «Confirmar» hace lo que ya proponía el sistema, sin abrir la ventana: las mismas llamadas que
+// el detalle (conciliar, clasificar, traspasos). Si el servidor pide algo más (un local, el
+// modelo de la AEAT…) o la propuesta ya no vale, se abre el detalle con el motivo.
+async function banConfirmarUno(m,p){
+ const s=m.sugerencia||{};
+ if(m.propuesta_clara)return apiSend('POST','/api/bancos/conciliar',{movimiento_id:Number(m.id),factura_ids:[Number(m.propuesta_clara.id)]});
+ if(p?.ids?.length)return apiSend('POST','/api/bancos/conciliar',{movimiento_id:Number(m.id),factura_ids:p.ids.map(Number)});
+ if(m.coincidencia_exacta&&Number(m.coincidencias)===1){
+  const r=await apiRaw('/api/bancos/buscar-facturas/'+m.id);
+  const exactas=(r.data||[]).filter(f=>Math.round(Number(f.total)*100)===-Number(m.importe));
+  if(exactas.length!==1)throw new Error('Hay que elegir la factura.');
+  return apiSend('POST','/api/bancos/conciliar',{movimiento_id:Number(m.id),factura_ids:[Number(exactas[0].id)]});
+ }
+ if(m.pareja&&!m.entre_empresas)return apiSend('POST','/api/bancos/traspasos',{id:m.id,opuesto:m.pareja.id});
+ const n=m.nomina_propuesta;
+ if(m.revision_nomina||n)return apiSend('POST','/api/bancos/clasificar',{id:m.id,categoria:'Sueldos y nóminas',local:s.local||n?.local,periodo:s.periodo||n?.periodo});
+ if(s.categoria&&s.categoria!=='Pago a proveedor')return apiSend('POST','/api/bancos/clasificar',{id:m.id,categoria:s.categoria,local:s.local,periodo:s.periodo,modelo:s.modelo});
+ throw new Error('Hay que revisarlo en el detalle.');
+}
+function banEngancharConfirmar(){
+ const caja=document.getElementById('banSeleccion');
+ const elegidos=()=>[...document.querySelectorAll('#view [data-ban-sel]:checked')].map(c=>c.dataset.banSel);
+ const repintar=()=>{if(!caja)return;const n=elegidos().length;caja.hidden=!n;document.getElementById('banSelN').textContent=n;};
+ document.querySelectorAll('#view [data-ban-ok]').forEach(b=>b.onclick=async()=>{
+  const info=BANCO.filaInfo?.get(b.dataset.banOk);if(!info)return;
+  b.disabled=true;const txt=b.textContent;b.textContent='…';
+  try{const r=await banConfirmarUno(info.m,info.p);toast(r?.advertencia||'Confirmado');await banCargar();}
+  catch(e){b.disabled=false;b.textContent=txt;toast(e.message);banRevisar(info.m);}
+ });
+ document.querySelectorAll('#view [data-ban-sel]').forEach(c=>c.onchange=repintar);
+ document.querySelectorAll('#view [data-ban-sel-grupo]').forEach(c=>{
+  c.closest('label').onclick=e=>e.stopPropagation();
+  c.onchange=()=>{document.querySelectorAll(`#view [data-ban-grupo="${c.dataset.banSelGrupo}"] [data-ban-sel]`).forEach(x=>x.checked=c.checked);repintar();};
+ });
+ if(!caja)return;
+ document.getElementById('banSelNada').onclick=()=>{document.querySelectorAll('#view [data-ban-sel],#view [data-ban-sel-grupo]').forEach(x=>x.checked=false);repintar();};
+ document.getElementById('banSelOk').onclick=async e=>{
+  const ids=elegidos();if(!ids.length)return;
+  const boton=e.currentTarget,msg=document.getElementById('banSelMsg');boton.disabled=true;
+  let ok=0;const mal=[];
+  for(const [i,id] of ids.entries()){
+   msg.textContent=`Confirmando ${i+1} de ${ids.length}…`;
+   const info=BANCO.filaInfo.get(id);
+   try{await banConfirmarUno(info.m,info.p);ok++;}catch(err){mal.push(`${info.m.concepto}: ${err.message}`);}
+  }
+  toast(`${ok} confirmados${mal.length?` · ${mal.length} hay que revisarlos a mano`:''}`);
+  await banCargar();
+  if(mal.length){const c2=document.getElementById('banSelMsg'),caja2=document.getElementById('banSeleccion');
+   if(caja2&&c2){caja2.hidden=false;document.getElementById('banSelN').textContent='0';c2.textContent='No se pudieron confirmar: '+mal.slice(0,4).join(' · ')+(mal.length>4?` y ${mal.length-4} más`:'');}}
+ };
 }
 function banAdmiteAvisoFactura(m){
  return Number(m.importe)<0&&!m.factura_id&&!m.traspaso_con&&!m.pareja&&!m.entre_empresas&&!m.revision_nomina&&

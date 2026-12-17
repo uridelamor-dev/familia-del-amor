@@ -167,3 +167,17 @@ button.ban-l-hueco{border:0;cursor:pointer}
 .ban-pestanas{display:flex!important;margin:0 0 14px;width:max-content;max-width:100%}
 .ban-pestanas button{min-width:150px;font-size:15px}
 @media (max-width:720px){ .ban-pestanas{width:100%}.ban-pestanas button{flex:1;min-width:0} }
+/* Selección para confirmar varias a la vez */
+.ban-fila{grid-template-columns:28px 58px minmax(0,1fr) 110px 132px 36px}
+.ban-f-chk{width:22px;height:22px;accent-color:var(--brand);cursor:pointer}
+.ban-g-todas{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink2);padding:4px 10px;border-radius:999px;background:var(--surface2);cursor:pointer}
+.ban-g-todas input{width:18px;height:18px;accent-color:var(--brand)}
+.ban-seleccion{position:sticky;top:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:14px;background:var(--surface);border:2px solid var(--brand);box-shadow:var(--sh-md);font-size:14.5px}
+.ban-seleccion[hidden]{display:none}
+.ban-seleccion .btn{min-height:42px;border-radius:12px}
+.ban-seleccion #banSelMsg{font-size:13px;color:var(--ink2);flex-basis:100%}
+.ban-seleccion #banSelMsg:empty{display:none}
+@media (max-width:720px){
+ .ban-fila{grid-template-columns:28px minmax(0,1fr) auto;grid-template-areas:"chk que imp" "chk fecha imp" "chk acc mas"}
+ .ban-f-chk,.ban-fila>span:first-child{grid-area:chk;align-self:center}
+}
