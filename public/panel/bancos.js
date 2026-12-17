@@ -81,7 +81,7 @@ async function loadBancos(){
   // Dos apartados: Revisiones (lo del día a día) y Extractos (qué hay subido, qué falta y subir).
   if(enlace)BANCO.pestana=enlace[1]==='subir'?'extractos':'revisiones';
   banPestana(BANCO.pestana||'revisiones');
-  view.querySelectorAll('[data-ban-pest]').forEach(b=>b.onclick=()=>banPestana(b.dataset.banPest));
+  document.querySelectorAll('#view [data-ban-pest]').forEach(b=>b.onclick=()=>banPestana(b.dataset.banPest));
   const estadoPanel=document.getElementById('banEstadoPanel');
   estadoPanel.ontoggle=()=>estadoPanel.open?banEstadoCuentas():undefined;
   document.getElementById('banResumen').onclick=e=>{
