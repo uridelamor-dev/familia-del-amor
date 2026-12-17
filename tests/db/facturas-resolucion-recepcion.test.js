@@ -31,7 +31,7 @@ test('P0: borrador, descarte y enlace de duplicado preservan originales e import
   const routes=new Map();
   const script=source.slice(source.indexOf('function localRevisionRecepcion('),
    source.indexOf('app.post("/api/facturas/recepciones/:id/espera"'));
-  vm.runInNewContext(script,{app:{get(){},put(){},post:(path,_auth,handler)=>routes.set(path.split('/').at(-1),handler)},
+  vm.runInNewContext(script,{responderErrorContable:(req,res,e,o={})=>res.status(o.status||e.status||500).json({ok:false,error:e.message}),app:{get(){},put(){},post:(path,_auth,handler)=>routes.set(path.split('/').at(-1),handler)},
    requireAuth:()=>null,localesAccesibles:()=>['Lloret','Girona'],dbGet:db.get,dbRun:db.run,datosRevision,guardarCorreccionRecepcion,verCorreccionRecepcion,puedeAccederLocal:(_req,local)=>local==='Lloret',puedeAccederRecepcion:(_req,local)=>local==='Lloret'});
   const post=async (path,id,body)=>{
    const res={code:200,status(n){this.code=n;return this;},json(payload){this.payload=payload;}};
@@ -106,7 +106,7 @@ test('Contabilidad conserva local e importes por separado y resuelve solo la lec
     [Buffer.from('original de prueba'),JSON.stringify({datos,segunda,avisos})]);
   let handler;
   const inicio=source.indexOf('app.post("/api/facturas/recepciones/:id/borrador"');
-  vm.runInNewContext(source.slice(inicio,source.indexOf('\n});',inicio)+4),{
+  vm.runInNewContext(source.slice(inicio,source.indexOf('\n});',inicio)+4),{responderErrorContable:(req,res,e,o={})=>res.status(o.status||e.status||500).json({ok:false,error:e.message}),
    app:{post:(_p,_a,h)=>handler=h},requireAuth:()=>null,dbGet:db.get,dbRun:db.run,dbAll:db.all,
    puedeAccederLocal:(_r,l)=>l==='Lloret',puedeAccederRecepcion:(_r,l)=>l==='Lloret',guardarCorreccionRecepcion,verCorreccionRecepcion,
    localRevisionRecepcion:r=>{if(r.body.local==='Ajeno')throw Error('Sin permiso');return r.body.local;},
@@ -213,7 +213,7 @@ test('la cola de revisión cuenta solo recepciones que requieren una acción', a
     let listar;
     const inicio = source.indexOf('app.get("/api/facturas/recepciones",');
     const fin = source.indexOf('app.post("/api/facturas/recepciones/:id/seguimiento"', inicio);
-    vm.runInNewContext(source.slice(inicio, fin), {
+    vm.runInNewContext(source.slice(inicio, fin), {responderErrorContable:(req,res,e,o={})=>res.status(o.status||e.status||500).json({ok:false,error:e.message}),
       app: { get: (_ruta, _auth, f) => { listar = f; } }, requireAuth: () => null,
       filtroRevision: () => ({ sql: '', params: [] }), localesScope: () => [],
       dbGet: db.get, dbAll: db.all, PAGINAS_ELEGIBLES_SQL,
@@ -310,7 +310,7 @@ test('DDI #5132: cada PDF separado conserva sus páginas y queda en cola de lect
   let handler;
   const inicio=source.indexOf("app.post('/api/facturas/recepciones/:id/separar-pdf'");
   const ruta=source.slice(inicio,source.indexOf("\n});",inicio)+4).replace("await import('pdf-lib')", "({PDFDocument:PDFTest})");
-  vm.runInNewContext(ruta,{
+  vm.runInNewContext(ruta,{responderErrorContable:(req,res,e,o={})=>res.status(o.status||e.status||500).json({ok:false,error:e.message}),
    app:{post:(_p,_a,h)=>handler=h},requireAuth:()=>null,dbGet:db.get,PDFTest:PDFDocument,Buffer,Array,crypto,
    puedeAccederRecepcion:(_r,l)=>l==='Blanes',transaccionPaginas:async fn=>{await db.raw('BEGIN');try{const r=await fn(db);await db.raw('COMMIT');return r;}catch(e){await db.raw('ROLLBACK');throw e;}},
   });
@@ -334,7 +334,7 @@ test('4795 y 4971 pasan por la ruta real de registro manual sin local de archivo
  let registrar;
  const decisiones=[];
  const ventas=TITULARES_LOCALES.B70799135.map(local=>({local,ventas:100}));
- vm.runInNewContext(source.slice(inicio,source.indexOf("\n});",inicio)+4),{
+ vm.runInNewContext(source.slice(inicio,source.indexOf("\n});",inicio)+4),{responderErrorContable:(req,res,e,o={})=>res.status(o.status||e.status||500).json({ok:false,error:e.message}),
   app:{post:(_p,_a,h)=>registrar=h},requireAuth:()=>null,
   dbGet:async sql=>sql.includes('SELECT estado')?{estado:'registrado',resultado:{}}:{local:null},dbAll:async()=>ventas,
   puedeAccederRecepcion:()=>true,puedeAccederLocal:()=>true,contabilidadGlobal:()=>true,localRevisionRecepcion:()=>undefined,

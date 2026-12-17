@@ -129,7 +129,7 @@ describe("cableado: lo dudoso no puede colarse en ningún total", () => {
   const facturas = readFileSync(new URL("../../facturas.js", import.meta.url), "utf8");
 
   test("la lista y los totales excluyen lo pendiente de decidir", () => {
-    assert.match(server, /const SIN_DUDAS = "COALESCE\(dup_estado,''\) <> 'duda'"/);
+    assert.match(server, /const SIN_DUDAS = "COALESCE\(dup_estado,''\) NOT IN \('duda','duplicado'\)"/);
     const i = server.indexOf("function facturasWhere(");
     assert.match(server.slice(i, i + 300), /const cond = \[SIN_DUDAS\]/);
   });

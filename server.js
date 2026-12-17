@@ -3471,7 +3471,11 @@ app.delete("/api/facturas/grupos/:id", requireAuth(["direccion", "contabilidad"]
 // Lo que está pendiente de decidir si es duplicado NO cuenta en ningún sitio: ni en la lista,
 // ni en los totales, ni en el gasto por categoría. Un total con un duplicado dentro es un
 // total falso. Se ve aparte, en su propia pantalla, con lo que suma.
-const SIN_DUDAS = "COALESCE(dup_estado,'') <> 'duda'";
+// Fuera de TODOS los totales: lo pendiente de decidir («duda») y lo ya decidido como repetido
+// («duplicado», p. ej. la foto que se aparta cuando llega el PDF de la misma factura). Antes
+// solo excluía «duda» y un repetido contaba dos veces en «por pagar» y en la previsión de
+// pagos, mientras el dashboard y el libro fiscal ya lo quitaban (auditoría, 18 dic 2026, G1).
+const SIN_DUDAS = "COALESCE(dup_estado,'') NOT IN ('duda','duplicado')";
 // Un albarán es la ENTREGA; lo que se paga es la factura que agrupa varios. Sumar los dos es
 // contar el mismo gasto dos veces: el albarán de 400 € y la factura de 1.240 € que lo incluye
 // darían 1.640 €. El gasto incluye también recibos y otros documentos con importe. Los albaranes
@@ -3611,6 +3615,14 @@ registrarMemoria(app,{auth:requireAuth(['direccion','contabilidad']),dbAll,dbGet
  global:req=>contabilidadGlobal(req.user),
  locales:()=>dbAll('SELECT local,empresa,local_contable FROM facturas_locales')});
 
+/** ¿Es «AAAA-MM-DD» y un día que existe? (el 2026-02-30 no). */
+function fechaIsoValida(v) {
+  const t = String(v || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return false;
+  const d = new Date(t + "T12:00:00Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t;
+}
+
 app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
     const soloPanel=req.body?.soloPanel===true;
@@ -3629,9 +3641,27 @@ app.patch("/api/facturas/:id", requireAuth(["direccion", "contabilidad"]), async
       req.body.local = canon;
     }
     if(req.body.periodo_facturado && !/^\d{4}-(0[1-9]|1[0-2])$/.test(req.body.periodo_facturado)) return res.status(400).json({error:"Periodo no válido"});
+    // La fecha es TEXTO en la base: una sola «17/12/2026» rompía las estadísticas de todo el grupo
+    // y dejaba esa factura fuera del libro fiscal y del cierre sin avisar (auditoría, G5).
+    if (req.body.fecha !== undefined && !fechaIsoValida(req.body.fecha))
+      return res.status(400).json({ ok: false, error: "La fecha de la factura tiene que ser un día real, como 2026-12-17. No se ha guardado nada." });
     if(!antes)return res.status(404).json({error:'Factura no encontrada'});
     if(!puedeAccederFactura(req,antes.local))return res.status(403).json({error:'Sin acceso a esta factura'});
     if(req.body.local&&!puedeAccederFactura(req,req.body.local))return res.status(403).json({error:'Sin acceso al local de destino'});
+    // Local y titular van juntos: pasar una compra de Lloret a Tordera sin cambiar la empresa la
+    // dejaba en el libro fiscal y en el banco de la sociedad equivocada (auditoría, G4).
+    {
+      const localNuevo = req.body.local || antes.local, empresaPedida = req.body.empresa !== undefined ? String(req.body.empresa || "").trim() : null;
+      const cambiaLocal = req.body.local && req.body.local !== antes.local, cambiaEmpresa = empresaPedida !== null && empresaPedida !== String(antes.empresa || "");
+      if (cambiaLocal || cambiaEmpresa) {
+        const titulares = (await dbAll(`SELECT DISTINCT empresa FROM facturas_locales WHERE (local = ? OR local_contable = ?) AND NULLIF(empresa,'') IS NOT NULL`, [localNuevo, localNuevo])).map((t) => t.empresa);
+        const empresaFinal = empresaPedida ?? String(antes.empresa || "");
+        if (titulares.length && !titulares.includes(empresaFinal)) {
+          if (empresaPedida === null && titulares.length === 1) req.body.empresa = titulares[0];
+          else return res.status(400).json({ ok: false, error: `${localNuevo} no se factura a nombre de «${empresaFinal || "sin titular"}». Elige el titular correcto (${titulares.join(" o ")}). No se ha guardado nada.` });
+        }
+      }
+    }
     if (req.body.nif !== undefined && String(req.body.nif || '') !== String(antes.nif || '')) {
       const nif=normNif(req.body.nif);
       if (!nifValido(nif) || esNifPropio(nif,await dbAll('SELECT cif FROM facturas_locales'))) {
@@ -5429,66 +5459,47 @@ app.get("/api/facturas/libro-fiscal",requireAuth(["direccion","contabilidad"]),a
   }catch(e){next(e);}
 });
 
+// «IVA soportado del trimestre» (antes «Modelo 303»). Sale del MISMO cálculo que el libro fiscal
+// para que las dos pantallas no puedan dar cifras distintas (auditoría de contabilidad, 18 dic
+// 2026, C1): antes sumaba también los repetidos, ignoraba el ámbito por local y metía en «0 %»
+// toda factura con varios tipos de IVA. Solo es la parte SOPORTADA (compras): el 303 de verdad
+// lleva además el IVA repercutido de las ventas, que esta pantalla no tiene.
 app.get("/api/facturas/modelo303", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  const { empresa, trimestre } = req.query;
+  const año = String(req.query["año"] || req.query.ano || new Date().getFullYear());
+  const rango = rangoTrimestre(año, trimestre);
+  if (!rango || typeof empresa !== "string" || !empresa.trim())
+    return res.status(400).json({ ok: false, error: "Elige el titular y el trimestre (1 a 4). No se ha calculado nada." });
   try {
-    const { empresa, año = new Date().getFullYear(), trimestre } = req.query;
-    if (!empresa || !trimestre) return res.json({ ok: false, error: "Faltan parámetros: empresa y trimestre" });
-    const q = parseInt(trimestre);
-    if (q < 1 || q > 4) return res.json({ ok: false, error: "Trimestre debe ser 1, 2, 3 o 4" });
-
-    const mesInicio = (q - 1) * 3 + 1;
-    const mesFin    = q * 3;
-    const fechaInicio = `${año}-${String(mesInicio).padStart(2, "0")}-01`;
-    const fechaFin    = `${año}-${String(mesFin).padStart(2, "0")}-31`;
-
-    const [porTipoIva, totales, otrosDocs, locales] = await Promise.all([
-      dbAll(
-        `SELECT
-           CAST(ROUND(COALESCE(porcentaje_iva, 0)) AS INTEGER) AS tipo_iva,
-           COUNT(*) AS num_docs,
-           ROUND(SUM(COALESCE(base_imponible, 0))::NUMERIC, 2) AS base_total,
-           ROUND(SUM(COALESCE(cuota_iva, 0))::NUMERIC, 2) AS cuota_total
-         FROM facturas
-         WHERE empresa = ? AND fecha BETWEEN ? AND ? AND LOWER(tipo) = 'factura'
-         GROUP BY CAST(ROUND(COALESCE(porcentaje_iva, 0)) AS INTEGER)
-         ORDER BY tipo_iva`,
-        [empresa, fechaInicio, fechaFin]
-      ),
-      dbGet(
-        `SELECT
-           COUNT(*) AS num_facturas,
-           ROUND(SUM(COALESCE(base_imponible, 0))::NUMERIC, 2) AS base_total,
-           ROUND(SUM(COALESCE(cuota_iva, 0))::NUMERIC, 2) AS cuota_total,
-           ROUND(SUM(COALESCE(total, 0))::NUMERIC, 2) AS importe_total
-         FROM facturas
-         WHERE empresa = ? AND fecha BETWEEN ? AND ? AND LOWER(tipo) = 'factura'`,
-        [empresa, fechaInicio, fechaFin]
-      ),
-      dbGet(
-        `SELECT COUNT(*) AS num_otros, ROUND(SUM(COALESCE(total, 0))::NUMERIC, 2) AS total_otros
-         FROM facturas
-         WHERE empresa = ? AND fecha BETWEEN ? AND ? AND LOWER(tipo) != 'factura'`,
-        [empresa, fechaInicio, fechaFin]
-      ),
-      dbAll(
-        `SELECT DISTINCT local FROM facturas
-         WHERE empresa = ? AND fecha BETWEEN ? AND ? ORDER BY local`,
-        [empresa, fechaInicio, fechaFin]
-      )
-    ]);
-
+    const locales = localesScope(req);
+    const docs = await dbAll(`SELECT f.id,f.local,f.tipo,f.fecha,f.empresa,f.proveedor,f.nif,f.numero_factura,f.dup_estado,
+       f.base_imponible,f.porcentaje_iva,f.cuota_iva,f.recargo_equivalencia,f.retencion,f.otros_cargos,
+       f.total,f.iva_desglose,f.drive_url,f.factura_mensual_id
+       FROM facturas f WHERE f.empresa=? AND f.fecha BETWEEN ? AND ? ${locales.length ? "AND f.local=ANY(?)" : ""}
+       AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado') AND NOT ${RESERVADA_CONCILIACION}
+       ORDER BY f.fecha,f.id`, [empresa, rango.desde, rango.hasta, ...(locales.length ? [locales] : [])]);
+    const visibles = docs.filter((d) => d.local ? puedeAccederLocal(req, d.local) : !locales.length);
+    const informe = prepararLibroFiscal(visibles);
+    const e2 = (c) => Math.round(Number(c || 0)) / 100;
+    const docsPorTipo = new Map();
+    for (const p of informe.partes) docsPorTipo.set(p.tipo, (docsPorTipo.get(p.tipo) || new Set()).add(p.id));
+    const otros = visibles.filter((d) => (d.tipo || "factura") !== "factura" && d.tipo !== "albaran");
+    const porCotejar = informe.avisos.filter((a) => /Desglose de IVA pendiente/.test(a.motivo)).length;
     res.json({
       ok: true,
       data: {
-        porTipoIva, totales, otrosDocs,
-        locales: locales.map(l => l.local),
-        empresa, año: parseInt(año), trimestre: q, fechaInicio, fechaFin
-      }
+        porTipoIva: informe.iva.map((x) => ({ tipo_iva: x.tipo, num_docs: (docsPorTipo.get(x.tipo) || new Set()).size, base_total: e2(x.base), cuota_total: e2(x.cuota) })),
+        totales: { num_facturas: informe.totales.facturas, base_total: e2(informe.totales.base_centimos), cuota_total: e2(informe.totales.iva_centimos), importe_total: e2(informe.totales.facturado_centimos) },
+        otrosDocs: { num_otros: otros.length, total_otros: e2(otros.reduce((s, d) => s + Math.round(Number(d.total || 0) * 100), 0)) },
+        // Facturas que suman en la base pero aún no tienen el IVA desglosado por tipos: hasta
+        // cotejarlas, la suma por tipos es MENOR que la cuota total, y se dice.
+        porCotejar,
+        nota: "Solo IVA soportado de facturas de compra (sin tickets ni IVA repercutido de ventas). Orientativo: lo presenta la asesoría.",
+        locales: [...new Set(visibles.map((d) => d.local).filter(Boolean))].sort(),
+        empresa, año: Number(año), trimestre: Number(trimestre), fechaInicio: rango.desde, fechaFin: rango.hasta,
+      },
     });
-  } catch (e) {
-    console.error("[Modelo 303]", e);
-    res.json({ ok: false, error: e.message });
-  }
+  } catch (e) { responderErrorContable(req, res, e); }
 });
 
 // OAuth routes
