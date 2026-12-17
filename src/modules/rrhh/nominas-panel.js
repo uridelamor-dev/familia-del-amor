@@ -105,7 +105,7 @@ export function resumenNominasVisible(analisis, permiso) {
   };
 }
 
-export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null, locales = null }) {
+export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null, locales = null, ignorados = null }) {
   // Tras guardar o aceptar nóminas: crear las fichas de quien aún no está en Equipo. Nunca
   // bloquea ni hace fallar la respuesta.
   const avisar = (actor) => { if (alCambiar) Promise.resolve().then(() => alCambiar(actor)).catch(() => {}); };
@@ -139,9 +139,11 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   if(trabajadores){
     app.get('/api/rrhh/nominas/enlaces',...protegido(true,async(req,res)=>{
       const fichas=await trabajadores(req);
-      const personas=await archivo.personas();
+      const fuera=ignorados?await ignorados():[];
+      const sinFuera=new Set(fuera.map(x=>x.nif));
+      const personas=(await archivo.personas()).filter(p=>!sinFuera.has(p.nif));
       const r=emparejarNominas(fichas,personas,{locales});
-      res.json({ok:true,data:{ultimoEmpresa:ultimoMesPorEmpresa(personas),trabajadores:r.trabajadores,sinFicha:r.sinFicha.map(({nif,nombre,ultimo,empresa,local})=>({nif,nombre,ultimo,empresa,local}))}});
+      res.json({ok:true,data:{ignorados:fuera,ultimoEmpresa:ultimoMesPorEmpresa(personas),trabajadores:r.trabajadores,sinFicha:r.sinFicha.map(({nif,nombre,ultimo,empresa,local})=>({nif,nombre,ultimo,empresa,local}))}});
     }));
     app.get('/api/rrhh/nominas/trabajador/:id',...protegido(true,async(req,res)=>{
       const fichas=await trabajadores(req);

@@ -147,3 +147,24 @@
 .rre-repe{cursor:pointer;justify-content:flex-start}
 .rre-repe input{width:18px;height:18px;flex:none}
 .rre-amano{display:flex;gap:8px;flex-wrap:wrap}.rre-amano select{flex:1 1 180px;min-height:44px;border-radius:10px;border:1px solid var(--border2);background:var(--surface);color:var(--ink);padding:0 10px;font:inherit}
+
+/* Revisar equipo y nóminas: una fila por cosa, con su botón */
+.rrv-bloque{margin:0 0 18px}
+.rrv-bloque h4{margin:0 0 2px;font-size:15px;font-weight:650}
+.rrv-bloque>p{margin:0 0 8px;font-size:13px;color:var(--ink3)}
+.rrv-fila{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.rrv-txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 220px}
+.rrv-txt b{font-size:14px;font-weight:600}
+.rrv-txt small{font-size:12.5px;color:var(--ink3)}
+.rrv-acc{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.rrv-acc .btn.sm{min-height:38px}
+.rrv-es{position:relative}
+.rrv-es>summary{list-style:none;cursor:pointer}
+.rrv-es>summary::-webkit-details-marker{display:none}
+.rrv-pop{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:13px}
+.rrv-pop select,.rrv-junta select{min-height:40px;border-radius:10px;border:1px solid var(--border2);background:var(--surface);color:var(--ink);padding:0 8px;font:inherit;max-width:100%}
+.rrv-junta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rrv-junta select{flex:1 1 160px}
+.rrv-ok{padding:14px;border-radius:12px;background:var(--success-soft);color:var(--success);font-weight:600;margin:0 0 16px}
+.rrv-hechos{margin-top:8px}
+.rrv-hechos>summary{cursor:pointer;font-size:13px;color:var(--ink3)}

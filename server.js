@@ -2252,6 +2252,10 @@ async function initDB() {
       original_antes JSONB NOT NULL, duplicada JSONB NOT NULL, hecho_en TEXT NOT NULL, hecho_por TEXT,
       deshecho_en TEXT
     )`);
+    // Personas de las nóminas que ya no trabajan: no se les crea ficha ni se proponen.
+    await client.query(`CREATE TABLE IF NOT EXISTS nominas_ignorados (
+      nif TEXT PRIMARY KEY, nombre TEXT, hecho_en TEXT NOT NULL, hecho_por TEXT
+    )`);
     await client.query(`CREATE TABLE IF NOT EXISTS nominas_recordatorios (
       periodo TEXT NOT NULL, envio TEXT NOT NULL, estado TEXT NOT NULL, texto TEXT,
       actualizado_en TEXT NOT NULL, PRIMARY KEY (periodo, envio)
@@ -11912,6 +11916,20 @@ app.put("/api/rrhh/nominas/recordatorio", requireAuth(["direccion"]), async (req
 });
 // fin recordatorio nóminas
 
+// «Ya no trabaja aquí»: una persona de las nóminas a la que no hay que crear ficha. Se puede
+// deshacer. No borra nada del archivo de nóminas.
+app.post("/api/rrhh/nominas/ignorar", requireAuth(["direccion"]), async (req, res) => {
+  const nif = String(req.body?.nif || "").toUpperCase().replace(/[\s.-]/g, "");
+  if (!/^[0-9XYZ]\d{7}[A-Z]$/.test(nif)) return res.status(400).json({ ok: false, error: "DNI no válido." });
+  await dbRun("INSERT INTO nominas_ignorados (nif, nombre, hecho_en, hecho_por) VALUES (?,?,?,?) ON CONFLICT (nif) DO NOTHING",
+    [nif, String(req.body?.nombre || "").slice(0, 120), isoConOffset(Date.now()), req.user.username || "direccion"]);
+  res.json({ ok: true });
+});
+app.post("/api/rrhh/nominas/ignorar/deshacer", requireAuth(["direccion"]), async (req, res) => {
+  await dbRun("DELETE FROM nominas_ignorados WHERE nif = ?", [String(req.body?.nif || "").toUpperCase()]);
+  res.json({ ok: true });
+});
+
 // ── Fichas repetidas por la creación desde nóminas ────────────────────────
 // «Ana» (la ficha de siempre, sin DNI) y «Ana Balbuena Gomez» (creada desde la nómina) en el mismo
 // local. Juntar = la ficha de siempre se queda con el DNI y el nombre completo, y la creada se
@@ -12098,6 +12116,7 @@ registrarAnalisisNominas(app, {
  // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
  trabajadores:async req=>(await dbAll("SELECT id,nombre,local,dni FROM users WHERE rol IN ('trabajador','encargado') ORDER BY nombre")).filter(w=>rrhhPuedeLocal(req,w.local)),
  alCambiar:actor=>crearFichasDesdeNominas(actor),
+ ignorados:async()=>(await dbAll("SELECT nif, nombre, hecho_en FROM nominas_ignorados ORDER BY hecho_en DESC",[]).catch(()=>[])),
  locales:INV_LOCALES,
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:0}}),
  usuarioActual:async id=>{
@@ -12327,7 +12346,8 @@ function crearFichasDesdeNominas(actor) {
 }
 async function crearFichasDesdeNominasYa(actor) {
   if (!archivoNominas) return { creadas: [] };
-  const personas = await archivoNominas.personas({ soloAceptados: true });
+  const fuera = new Set((await dbAll("SELECT nif FROM nominas_ignorados", []).catch(() => [])).map((r) => r.nif));
+  const personas = (await archivoNominas.personas({ soloAceptados: true })).filter((p) => !fuera.has(p.nif));
   if (!personas.length) return { creadas: [] };
   const fichas = await dbAll("SELECT id, nombre, dni, local FROM users", []);
   const { crear, omitidas } = planAltasDesdeNominas({ fichas, personas, locales: INV_LOCALES });
