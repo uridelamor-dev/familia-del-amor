@@ -163,3 +163,7 @@ button.ban-l-hueco{border:0;cursor:pointer}
  .ban-f-que{grid-area:que}.ban-f-imp{grid-area:imp;align-self:start}.ban-f-fecha{grid-area:fecha}.ban-f-acc{grid-area:acc}.ban-f-mas{grid-area:mas}
  .ban-g-todo{margin-left:0;width:100%}
 }
+[data-ban-en][hidden]{display:none!important}
+.ban-pestanas{display:flex!important;margin:0 0 14px;width:max-content;max-width:100%}
+.ban-pestanas button{min-width:150px;font-size:15px}
+@media (max-width:720px){ .ban-pestanas{width:100%}.ban-pestanas button{flex:1;min-width:0} }

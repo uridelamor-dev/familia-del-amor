@@ -58,9 +58,12 @@ async function loadBancos(){
   view.innerHTML=`<div class="ph ban-cabecera"><div><div class="eyebrow">Contabilidad</div><h1>Bancos</h1></div>
    <button class="btn primary" id="banSubir">Subir extracto</button></div>
    <div class="ban-kpis" id="banKpis" aria-live="polite"></div>
-   <section class="card ban-card ban-linea" id="banLinea" aria-label="Qué extractos tenemos">Cargando extractos…</section>
-   <details id="banEstadoPanel" class="card ban-card ban-desplegable" open><summary>Movimientos por revisar</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo" role="status">Cargando estado de las cuentas…</div></details>
-   <section class="card ban-card ban-panel-control" aria-label="Cuenta y movimientos" ${BANCO.empresa?'':'hidden'}>
+   <div class="ban-pestanas hc-vistas" role="tablist" aria-label="Apartado de Bancos">
+    <button type="button" role="tab" data-ban-pest="revisiones">Revisiones</button>
+    <button type="button" role="tab" data-ban-pest="extractos">Extractos</button></div>
+   <section class="card ban-card ban-linea" id="banLinea" data-ban-en="extractos" aria-label="Qué extractos tenemos">Cargando extractos…</section>
+   <details id="banEstadoPanel" data-ban-en="revisiones" class="card ban-card ban-desplegable" open><summary>Movimientos por revisar</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo" role="status">Cargando estado de las cuentas…</div></details>
+   <section class="card ban-card ban-panel-control" data-ban-en="revisiones" aria-label="Cuenta y movimientos" ${BANCO.empresa?'':'hidden'}>
     <div class="ban-filtros-principales"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}${c.otrasEmpresas?.length?`<optgroup label="Otras empresas">${c.otrasEmpresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</optgroup>`:''}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Elige una cuenta en la tabla</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label></div>
     <div id="banResumen" role="status"></div><div id="banCobertura"></div><div id="banClasificacionesConocidas"></div><div id="banConciliacionesExactas"></div>
     <div class="ban-accesos">
@@ -73,8 +76,12 @@ async function loadBancos(){
 
     </div>
    </section>
-   <div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div><details class="card ban-card"><summary>Importaciones y ayuda</summary><div class="toolbar"><button class="btn sm" id="banCuentaNueva">Añadir cuenta</button><button class="btn sm" id="banReglasPrincipal">Reglas</button><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>
+   <div data-ban-en="revisiones"><div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div></div><details class="card ban-card" data-ban-en="extractos" open><summary>Subidas, cuentas y reglas</summary><div class="toolbar"><button class="btn sm" id="banCuentaNueva">Añadir cuenta</button><button class="btn sm" id="banReglasPrincipal">Reglas</button><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>
 `;
+  // Dos apartados: Revisiones (lo del día a día) y Extractos (qué hay subido, qué falta y subir).
+  if(enlace)BANCO.pestana=enlace[1]==='subir'?'extractos':'revisiones';
+  banPestana(BANCO.pestana||'revisiones');
+  view.querySelectorAll('[data-ban-pest]').forEach(b=>b.onclick=()=>banPestana(b.dataset.banPest));
   const estadoPanel=document.getElementById('banEstadoPanel');
   estadoPanel.ontoggle=()=>estadoPanel.open?banEstadoCuentas():undefined;
   document.getElementById('banResumen').onclick=e=>{
@@ -228,6 +235,11 @@ function banMesesRecientes(hoy=new Date().toLocaleDateString("sv-SE",{timeZone:"
  const [ano,mes]=hoy.split('-').map(Number);
  return [new Date(Date.UTC(ano,mes-2,1)).toISOString().slice(0,7),hoy.slice(0,7)];
 }
+function banPestana(k){
+ BANCO.pestana=k;
+ document.querySelectorAll('#view [data-ban-pest]').forEach(b=>{const on=b.dataset.banPest===k;b.classList.toggle('on',on);b.setAttribute('aria-selected',on);});
+ document.querySelectorAll('#view [data-ban-en]').forEach(el=>{el.hidden=el.dataset.banEn!==k||(el.classList.contains('ban-panel-control')&&!BANCO.empresa);});
+}
 // ── Las tres cifras de arriba: qué hay que hacer hoy ─────────────────────────────────────
 function banPintarKpis(){
  const caja=document.getElementById('banKpis');if(!caja)return;
@@ -237,9 +249,9 @@ function banPintarKpis(){
   tile(r?.reciente,'por revisar',r?'este mes y el anterior':'contando…',r?.reciente?'mal':'bien','#bancos')+
   tile(e?.huecos,e?.huecos===1?'extracto por subir':'extractos por subir',e?.sinAlta?`y ${e.sinAlta} ${e.sinAlta===1?'cuenta':'cuentas'} sin dar de alta`:'hasta el mes pasado',(e?.huecos||e?.sinAlta)?'mal':'bien','#bancos')+
   tile(r?.antiguo,'de meses antiguos','sin prisa','', '#bancos');
- caja.querySelectorAll('a')[0].onclick=e2=>{e2.preventDefault();document.getElementById('banEstadoPanel')?.scrollIntoView({behavior:'smooth'});};
- caja.querySelectorAll('a')[1].onclick=e2=>{e2.preventDefault();document.getElementById('banLinea')?.scrollIntoView({behavior:'smooth'});};
- caja.querySelectorAll('a')[2].onclick=e2=>{e2.preventDefault();const d=document.querySelector('[data-ban-antiguos]');if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}};
+ caja.querySelectorAll('a')[0].onclick=e2=>{e2.preventDefault();banPestana('revisiones');document.getElementById('banEstadoPanel')?.scrollIntoView({behavior:'smooth'});};
+ caja.querySelectorAll('a')[1].onclick=e2=>{e2.preventDefault();banPestana('extractos');document.getElementById('banLinea')?.scrollIntoView({behavior:'smooth'});};
+ caja.querySelectorAll('a')[2].onclick=e2=>{e2.preventDefault();banPestana('revisiones');const d=document.querySelector('[data-ban-antiguos]');if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}};
 }
 
 // ── Línea temporal de extractos ─────────────────────────────────────────────────────────
