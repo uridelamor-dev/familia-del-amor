@@ -79,10 +79,10 @@ export async function pdfPedido(pedido, proveedor, pieza) {
   escribir(proveedor+" · "+pedido.local);
   escribir("Entrega deseada: "+(pedido.entrega_deseada||"-"));
   for (const l of pieza.partidas) {
-    escribir(l.nombre+" · "+l.cantidad_final+" "+(l.unidad||"")+" · "+eur(l.estimado_centimos));
+    escribir(l.nombre+" · "+l.cantidad_final+" "+(l.unidad||"")+(pieza.oculto?"":" · "+eur(l.estimado_centimos)));
     if (l.observacion) escribir(l.observacion,10);
   }
-  escribir("Total neto estimado: "+eur(pieza.total),13);
+  if (!pieza.oculto) escribir("Total neto estimado: "+eur(pieza.total),13);
   if (pedido.observaciones) escribir(pedido.observaciones);
   return Buffer.from(await pdf.save());
 }

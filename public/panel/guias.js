@@ -63,7 +63,7 @@ const contexto = {
   'facturas/pagos':'contabilidad/compras-pagos','facturas/conciliar':'contabilidad/compras-conciliaciones',
   'facturas/seguimiento':'contabilidad/compras-seguimiento','facturas/fiscal':'contabilidad/compras-fiscal',
   bancos:'contabilidad/bancos',proveedores:'contabilidad/proveedores',productos:'contabilidad/productos',
-  inventarios:'contabilidad/inventarios',analitica:'contabilidad/analitica',subirfactura:'contabilidad/subir-factura',
+  inventarios:'contabilidad/inventarios',analitica:'contabilidad/analitica',subirfactura:'contabilidad/subir-factura','contabilidad-hoy':'contabilidad/que-hago-hoy',
   clientes:'marketing/clientes-filtros',campanas:'marketing/campanas-crear','campanas/envios':'marketing/campanas-programar',
   'campanas/auto':'marketing/automatizaciones','campanas/formularios':'marketing/formularios',
   promos:'marketing/cupones','promos/captacion':'marketing/captacion-crear','promos/fidelizacion':'marketing/promociones-caja',

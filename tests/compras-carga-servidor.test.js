@@ -14,7 +14,7 @@ function preparar(){
  dbAll:(_s,p)=>{started.push('lista');assert.deepEqual(Array.from(p),['Blanes']);return rows.promise;},dbGet:(_s,p)=>{started.push('totales');assert.equal(p.at(-1),'Blanes');return totals.promise;},
  cargarDistintivos:async r=>{started.push('distintivos');await audits.promise;r[0].auditoria_completa={vigente:false};},
  instanteMadrid:()=>({fecha:'2026-11-17'}),hoyISO:()=> '2026-11-17',hoyMas:()=> '2026-11-24',DOCUMENTO_CON_PAGO_PREVISTO:"COALESCE(tipo,'factura') IN ('factura','ticket')",SIN_ALBARANES:"tipo<>'albaran'",ALBARAN_VINCULADO_SQL,estadoPago:()=>({estado:'pendiente'}),
- revisarFacturas:r=>{filtered=true;return r;}});
+ revisarFacturas:r=>{filtered=true;return r;},responderErrorContable:(_q,r)=>r.status(500).json({ok:false,error:'fallo interno'})});
  vm.runInContext(handler,ctx);
  const request=()=>run({query:{local:'Girona'}},{status:s=>{status=s;return {json:r=>response=r};},json:r=>response=r});
  return {request,rows,totals,audits,started,get response(){return response;},get status(){return status;},get scope(){return scope;},get filtered(){return filtered;}};

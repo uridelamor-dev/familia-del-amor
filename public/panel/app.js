@@ -2799,7 +2799,7 @@ function renderInvPedido(j) {
   const estadoEnvio = {simulado:"Envío simulado",en_curso:"Procesando envío",enviado:"Enviado al proveedor",por_verificar:"Comprueba si se entregó antes de reenviar"}[ped.expedicion?.estado];
   return `${head}<section class="card"><label>Entrega deseada <input type="date" id="invPedEntrega" value="${esc(ped.entrega_deseada||"")}" ${editable?"":"disabled"}></label>
     <p>${esc(j.pieza?.reparto ? "Reparto · "+j.pieza.reparto : "")}</p>
-    <p><b>Total neto estimado ${j.pieza?.total==null?"por determinar":eur2(j.pieza.total/100)}</b>${estadoEnvio?" · "+esc(estadoEnvio):j.modoPrueba?" · Modo prueba":""}</p>
+    <p>${j.pieza?.oculto?"":`<b>Total neto estimado ${j.pieza?.total==null?"por determinar":eur2(j.pieza.total/100)}</b>`}${estadoEnvio?(j.pieza?.oculto?"":" · ")+esc(estadoEnvio):j.modoPrueba?(j.pieza?.oculto?"":" · ")+"Modo prueba":""}</p>
     ${editable&&previo.length?`<div id="invPedidoBloqueos"><ul>${previo.map(m=>`<li>${esc(m)}</li>`).join("")}</ul><p class="mut">Completa los datos y guarda el borrador para volver a comprobarlo.</p></div>`:""}
     <button class="btn sm" data-act="inv-pdf-pedido" data-id="${ped.id}">Descargar PDF</button>
     ${ped.estado==="APPROVED"?`<button class="btn sm" data-act="inv-recibir-pedido" data-id="${ped.id}">Comprobar albarán</button>`:""}
@@ -15296,7 +15296,7 @@ async function loadProductos() {
     }
 
     if (q === "nombre") {
-      const nuevo = prompt("¿Cómo se llama de verdad?", nombre);
+      const nuevo = await promptModal("¿Cómo se llama de verdad?", { valor: nombre });
       if (!nuevo || !nuevo.trim() || nuevo.trim() === nombre) return;
       try {
         const r = await apiSend("PUT", `/api/facturas/productos/${id}`, { nombre: nuevo.trim() });
@@ -15685,7 +15685,7 @@ async function comprasHistorial(clave, nombre, configurarUnidad = false) {
   // con el nombre bueno y se le engancha la clave. Las dos vías ya existían en el servidor.
   ov.querySelector("#chRen").addEventListener("click", async () => {
     const actual = j.nombre || nombre || "";
-    const nuevo = prompt("¿Cómo debería llamarse?", actual);
+    const nuevo = await promptModal("¿Cómo debería llamarse?", { valor: actual });
     if (!nuevo || !nuevo.trim() || nuevo.trim() === actual) return;
     const esDelDiccionario = String(clave || "").startsWith("p:");
     try {
@@ -16126,13 +16126,17 @@ async function facRefresh({mantenerRevision=false} = {}) {
   }
 }
 function fac303Csv() {
-  const d = FAC303.data; if (!d) { toast("Calcula primero el 303"); return; }
-  const rows = [["Concepto", "Base", "Cuota", "Docs"]];
-  (d.porTipoIva || []).forEach((t) => rows.push([`IVA ${t.tipo_iva}%`, t.base_total, t.cuota_total, t.num_docs]));
-  if (d.totales) rows.push(["Total facturas", d.totales.base_total, d.totales.cuota_total, d.totales.num_facturas]);
-  if (d.otrosDocs) rows.push(["Otros documentos", "", d.otrosDocs.total_otros, d.otrosDocs.num_otros]);
-  const csv = rows.map((r) => r.map((v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `modelo303_${FAC303.empresa || ""}_T${FAC303.trimestre || ""}.csv`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  const d = FAC303.data; if (!d) { toast("Primero pulsa Calcular para ver el IVA soportado del trimestre."); return; }
+  // Para Excel en español: punto y coma, coma decimal y BOM (si no, abre todo en una columna).
+  const n = (v) => v === "" || v == null ? "" : Number(v).toFixed(2).replace(".", ",");
+  const rows = [["Concepto", "Base", "Cuota", "Documentos"]];
+  (d.porTipoIva || []).forEach((t) => rows.push([`IVA ${t.tipo_iva}%`, n(t.base_total), n(t.cuota_total), t.num_docs]));
+  if (d.totales) rows.push(["Total facturas", n(d.totales.base_total), n(d.totales.cuota_total), d.totales.num_facturas]);
+  if (d.otrosDocs) rows.push(["Otros documentos (sin IVA desglosado)", "", n(d.otrosDocs.total_otros), d.otrosDocs.num_otros]);
+  rows.push([]); rows.push(["Solo IVA soportado de facturas de compra. Orientativo: el modelo 303 lo presenta la asesoría."]);
+  const csv = "\ufeff" + rows.map((r) => r.map((v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+  const ano = d["año"] || FAC303.ano || "";
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `iva-soportado_${(FAC303.empresa || "").replace(/[^\w.-]+/g, "-")}_${ano}-T${FAC303.trimestre || ""}.csv`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 }
 async function facColocarRaiz() {
   if (!(await confirmModal("¿Colocar la carpeta de facturas en «Mi unidad»? No se mueve ni se copia ningún archivo: la carpeta cambia de sitio con todo lo que tiene dentro, y los enlaces guardados siguen funcionando.", { ok: "Colocarla" }))) return;
@@ -22625,18 +22629,18 @@ async function loadContabilidadHoy() {
       sec.innerHTML=`<summary><b>Fallos internos de Contabilidad</b> <span class="mut">· ${inc.length?`${num(inc.length)} en los últimos 7 días`:'ninguno en los últimos 7 días'}</span></summary>
         <p class="mut">Cuando alguien te pase una referencia (E-XXXXX), búscala aquí: dice dónde y por qué falló.</p>
         <div class="toolbar"><input class="inp" id="incRef" placeholder="E-XXXXX" maxlength="7" style="max-width:140px;text-transform:uppercase"><button class="btn" id="incBuscar">Buscar</button></div>
-        <div id="incLista">${inc.map(i=>`<div class="row"><div class="grow"><b>${esc(i.ref)}</b> · ${esc(fechaDia(String(i.creado_en).slice(0,10)))} ${esc(String(i.creado_en).slice(11,16))} · ${esc(i.usuario||'—')}<div class="t2">${esc(i.metodo||'')} ${esc(i.ruta||'')}</div><div class="t2">${esc(i.mensaje||'')}</div></div></div>`).join('')}</div>`;
+        <div id="incLista">${inc.map(i=>`<div class="row"><div class="grow"><b>${esc(i.ref)}</b> · ${esc(new Date(i.creado_en).toLocaleString('es-ES',{timeZone:'Europe/Madrid',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))} · ${esc(i.usuario||'—')}<div class="t2">${esc(i.metodo||'')} ${esc(i.ruta||'')}</div><div class="t2">${esc(i.mensaje||'')}</div></div></div>`).join('')}</div>`;
       caja.appendChild(sec);
       sec.querySelector('#incBuscar').onclick=async()=>{
         const ref=sec.querySelector('#incRef').value.trim().toUpperCase();if(!ref)return;
         try{const r=await api('/api/facturas/incidencias?ref='+encodeURIComponent(ref));
-          sec.querySelector('#incLista').innerHTML=r.length?r.map(i=>`<div class="row"><div class="grow"><b>${esc(i.ref)}</b> · ${esc(String(i.creado_en).slice(0,16).replace('T',' '))} · ${esc(i.usuario||'—')} (${esc(i.rol||'')})<div class="t2">${esc(i.metodo||'')} ${esc(i.ruta||'')} · ${esc(i.codigo||'')}</div><div class="t2">${esc(i.mensaje||'')}</div><pre style="white-space:pre-wrap;font-size:11px;margin:6px 0 0">${esc(i.pila||'')}</pre></div></div>`).join(''):'<p class="mut">No hay ninguna incidencia con esa referencia.</p>';
+          sec.querySelector('#incLista').innerHTML=r.length?r.map(i=>`<div class="row"><div class="grow"><b>${esc(i.ref)}</b> · ${esc(new Date(i.creado_en).toLocaleString('es-ES',{timeZone:'Europe/Madrid'}))} · ${esc(i.usuario||'—')} (${esc(i.rol||'')})<div class="t2">${esc(i.metodo||'')} ${esc(i.ruta||'')} · ${esc(i.codigo||'')}</div><div class="t2">${esc(i.mensaje||'')}</div><pre style="white-space:pre-wrap;font-size:11px;margin:6px 0 0">${esc(i.pila||'')}</pre></div></div>`).join(''):'<p class="mut">No hay ninguna incidencia con esa referencia.</p>';
         }catch(e){toast(e.message);}
       };
     }
   }
   // Un fallo de consulta sale como tarea (con su explicación): nunca se convierte en «Todo al día».
-  caja.querySelector('[role="status"]').innerHTML=filas.length?`<p class="mut" style="margin:0 0 10px">Lo que queda pendiente en Compras, Bancos, Proveedores y Productos. Cada botón lleva justo a donde se resuelve.</p>`+filas.map(f=>`<div class="row"><a class="btn ${f.error?'':'primary'}" href="${esc(f.href)}">${esc(f.texto)}</a>${f.detalle?`<span class="mut">${esc(f.detalle)}</span>`:''}${f.error?'<span class="mut">Vuelve a entrar en un momento; si sigue, abre el apartado directamente.</span>':''}</div>`).join(''):'<p><b>Todo al día.</b> No queda nada pendiente en Compras, Bancos, Proveedores ni Productos.</p>';
+  caja.querySelector('[role="status"]').innerHTML=filas.length?`<p class="mut" style="margin:0 0 10px">Lo que queda pendiente en Compras, Bancos, Proveedores y Productos. Cada botón lleva justo a donde se resuelve.</p>`+filas.map(f=>`<div class="row hoy-fila"><a class="btn ${f.error?'':'primary'}" href="${esc(f.href)}">${esc(f.texto)}</a>${f.detalle?`<span class="mut">${esc(f.detalle)}</span>`:''}${f.error?'<span class="mut">Vuelve a entrar en un momento; si sigue, abre el apartado directamente.</span>':''}</div>`).join(''):'<p><b>Todo al día.</b> No queda nada pendiente en Compras, Bancos, Proveedores ni Productos.</p>';
 }
 const VIEWS = { "contabilidad-hoy":loadContabilidadHoy, guias: loadGuias, nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
 /**

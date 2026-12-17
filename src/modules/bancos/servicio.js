@@ -137,7 +137,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(req.user.rol!=='direccion'&&!puedeAccederBancos(req.user))return res.status(403).json({ok:false,error:'Bancos requiere acceso contable global. Pide a Dirección que revise tus permisos.'});
   return next();
  });
- const wrap=fn=>async(req,res)=>{try{res.json({ok:true,...await fn(req)});}catch(e){if(e.code==='40001'||e.code==='23505')return res.status(409).json({ok:false,error:'Los datos cambiaron. Actualiza y vuelve a comprobar las coincidencias.'});if(e.code==='P3001')return res.status(409).json({ok:false,error:e.message});console.error('[Bancos]',e.message);res.status(e.status||500).json({ok:false,error:e.status?e.message:'No se pudo completar la operación. No repitas sin actualizar el panel.'});}};
+ const wrap=fn=>async(req,res,next)=>{try{res.json({ok:true,...await fn(req)});}catch(e){if(e.code==='40001'||e.code==='23505')return res.status(409).json({ok:false,error:'Los datos cambiaron. No se ha guardado nada.',accion:'Actualiza y vuelve a comprobar las coincidencias.'});if(e.code==='P3001')return res.status(409).json({ok:false,error:e.message});if(e.status&&e.status<500)return res.status(e.status).json({ok:false,error:e.message});console.error('[Bancos]',e.message);next(e);}}; // 5xx → manejador estándar (referencia E-XXXXX)
  const ruta='/api/bancos';
  const titularesGrupo=async db=>(await db.query('SELECT empresa FROM banco_cuentas UNION SELECT empresa FROM facturas_locales WHERE empresa IS NOT NULL')).rows.map(r=>r.empresa);
  const hayEmpresaEventos=async()=>{

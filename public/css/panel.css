@@ -2740,3 +2740,7 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .hor-varias-fila{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border,#e6dfd3);border-radius:10px;cursor:pointer;min-height:44px;background:var(--surface,#fff)}
 .hor-varias-fila:has(input:checked){border-color:var(--brand,#2F4A3C);background:var(--brand-soft,#eef4ef)}
 .hor-varias-fila input{width:18px;height:18px;accent-color:var(--brand,#2F4A3C)}
+
+/* Qué hago hoy: en móvil el texto largo del botón (titular, banco) baja de línea en vez de cortarse. */
+.hoy-fila{flex-wrap:wrap;gap:6px 10px}
+.hoy-fila .btn{white-space:normal;max-width:100%;text-align:left;height:auto;line-height:1.3;padding-top:8px;padding-bottom:8px}

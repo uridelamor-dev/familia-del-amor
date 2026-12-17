@@ -1,3 +1,4 @@
+import { responderOSeguir } from '../errores/errores.js';
 import {createHash} from 'node:crypto';
 import {normalizarTexto, normalizarNif} from './asignacion.js';
 import {esNifPropio,nifValido,normNif} from './emisor.js';
@@ -31,7 +32,7 @@ export function aplicarReglaLocal(datos,empresa,reglas,locales){
 
 export function registrarMemoria(app,{auth,dbAll,dbGet,dbRun,global,locales}){
  const acceso=(req,res)=>{if(!global(req)){res.status(403).json({error:'Las reglas compartidas requieren acceso a todos los locales.'});return false;}return true;};
- app.get('/api/facturas/memoria',auth,async(req,res)=>{
+ app.get('/api/facturas/memoria',auth,async(req,res,next)=>{
   if(!acceso(req,res))return;
   try{
    const [local,proveedores,categorias,productos,catalogoProductos]=await Promise.all([
@@ -42,7 +43,7 @@ export function registrarMemoria(app,{auth,dbAll,dbGet,dbRun,global,locales}){
    res.json({ok:true,local,proveedores,categorias,productos,catalogoProductos,locales:await locales()});
   }catch{res.status(500).json({error:'No se pudieron cargar las reglas.'});}
  });
- app.put('/api/facturas/memoria/proveedor',auth,async(req,res)=>{
+ app.put('/api/facturas/memoria/proveedor',auth,async(req,res,next)=>{
   if(!acceso(req,res))return;
   try{
    const {clave,proveedor,revision}=req.body;
@@ -62,9 +63,9 @@ export function registrarMemoria(app,{auth,dbAll,dbGet,dbRun,global,locales}){
    const updated=await dbRun("UPDATE facturas_proveedor_alias SET proveedor=?,nif=?,autor=?,creado_en=? WHERE clave=? AND proveedor=? AND COALESCE(nif,'')=? AND autor IS NOT DISTINCT FROM ? AND creado_en IS NOT DISTINCT FROM ? RETURNING clave",[proveedor,nif||null,req.user.nombre||req.user.username,new Date().toISOString(),clave,anterior.proveedor,anterior.nif||'',anterior.autor,anterior.creado_en]);
    if(!updated)return res.status(409).json({error:'La regla cambió. Actualiza la lista.'});
    res.json({ok:true});
-  }catch(e){res.status(400).json({error:e.message});}
+  }catch(e){responderOSeguir(e,res,next);}
  });
- app.put('/api/facturas/memoria/local',auth,async(req,res)=>{
+ app.put('/api/facturas/memoria/local',auth,async(req,res,next)=>{
   if(!acceso(req,res))return;
   try{
    const {clave,revision}=req.body;
@@ -77,6 +78,6 @@ export function registrarMemoria(app,{auth,dbAll,dbGet,dbRun,global,locales}){
    const updated=await dbRun('UPDATE config SET value=? WHERE key=? AND value=? RETURNING key',[JSON.stringify(nueva),clave,revision]);
    if(!updated)return res.status(409).json({error:'La regla cambió. Actualiza la lista.'});
    res.json({ok:true});
-  }catch(e){res.status(400).json({error:e.message});}
+  }catch(e){responderOSeguir(e,res,next);}
  });
 }

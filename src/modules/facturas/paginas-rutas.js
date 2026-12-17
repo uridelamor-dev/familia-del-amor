@@ -1,17 +1,19 @@
+import { responderOSeguir } from '../errores/errores.js';
 import { paginaPendiente, proponerPaginas } from './paginas.js';
 export function rutasPaginas(app,{auth,db,puedeAccederLocal,transaccion,conBloqueo,paginas}){
  const cargar=async(req,id)=>{
+  if(!/^[1-9][0-9]{0,15}$/.test(String(id)))throw Object.assign(new Error('Esa propuesta no existe.'),{status:404});
   const p=await db.get('SELECT * FROM facturas_paginas WHERE id=?',[id]);
   if(!p)throw new Error('Propuesta no encontrada');
   const documentos=await db.all('SELECT id,local,nombre,estado,mime,resultado FROM facturas_recepciones WHERE id=ANY(?::bigint[]) ORDER BY id',[[p.primera,p.segunda]]);
   if(documentos.length!==2||documentos.some(f=>!puedeAccederLocal(req,f.local)))throw new Error('Sin acceso a estos documentos');
   return {...p,documentos};
  };
- app.get('/api/facturas/paginas/:id',auth,async(req,res)=>{
+ app.get('/api/facturas/paginas/:id',auth,async(req,res,next)=>{
   try{const p=await cargar(req,req.params.id);res.setHeader('Cache-Control','no-store');res.json({ok:true,data:{id:p.id,estado:p.estado,motivo:p.pruebas?.motivo,documentos:p.documentos,completada:!!p.pruebas?.completada, accionable:p.estado==='revision' && p.documentos.every(paginaPendiente) && !!p.documentos[0].local && p.documentos[0].local===p.documentos[1].local}});}
-  catch(e){res.status(400).json({ok:false,error:e.message});}
+  catch(e){responderOSeguir(e,res,next);}
  });
- app.post('/api/facturas/paginas',auth,async(req,res)=>{
+ app.post('/api/facturas/paginas',auth,async(req,res,next)=>{
   try{
    const ids=[...new Set((Array.isArray(req.body.ids)?req.body.ids:[]).map(Number))].sort((a,b)=>a-b);
    if(ids.length!==2||ids.some(x=>!Number.isSafeInteger(x)||x<=0))throw new Error('Selecciona dos documentos');
@@ -23,7 +25,7 @@ export function rutasPaginas(app,{auth,db,puedeAccederLocal,transaccion,conBloqu
     if(p.estado!=='revision')throw new Error('Ya se tomó una decisión para esta pareja.');
     return {ok:true,id:p.id};
    });res.json(r);
-  }catch(e){res.status(400).json({ok:false,error:e.message});}
+  }catch(e){responderOSeguir(e,res,next);}
  });
  app.post('/api/facturas/paginas/:id/:accion',auth,async(req,res)=>{
   try{

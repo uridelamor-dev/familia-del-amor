@@ -71,6 +71,12 @@ export function traducirPostgres(err) {
  * `ref` solo en los fallos inesperados (500), que son los que hay que poder rastrear.
  */
 export function respuestaDeError(err, { ref = referencia() } = {}) {
+  // Errores del propio Express al leer la petición (JSON mal formado, cuerpo demasiado grande):
+  // son del cliente, no fallos internos, y su texto viene en inglés.
+  if (err && err.type === "entity.parse.failed")
+    return { status: 400, cuerpo: { ok: false, error: "Los datos enviados no se han podido leer. No se ha guardado nada.", accion: "Recarga la pantalla y vuelve a intentarlo." } };
+  if (err && err.type === "entity.too.large")
+    return { status: 413, cuerpo: { ok: false, error: "Los datos enviados son demasiado grandes. No se ha guardado nada.", accion: "Envía menos cosas de una vez." } };
   const pg = traducirPostgres(err);
   if (pg) return { status: pg.status, cuerpo: { ok: false, error: pg.error, ...(pg.accion ? { accion: pg.accion } : {}), codigo: err.code } };
   const publico = mensajePublico(err);
@@ -174,3 +180,17 @@ CREATE TABLE IF NOT EXISTS incidencias_tecnicas (
 );
 CREATE INDEX IF NOT EXISTS incidencias_tecnicas_ref ON incidencias_tecnicas(ref);
 CREATE INDEX IF NOT EXISTS incidencias_tecnicas_creado ON incidencias_tecnicas(creado_en DESC);`;
+
+/**
+ * Para los `catch` de rutas que ya existían y contestaban `e.message`: si el mensaje está escrito
+ * para personas (ver `mensajePublico`) y no es un 5xx, lo contesta con su estado (o `status`); si
+ * no, lo pasa a `next` para que el manejador estándar lo traduzca o le ponga referencia E-XXXXX.
+ */
+export function responderOSeguir(e, res, next, status = 400) {
+  const m = mensajePublico(e);
+  const st = Number(e?.status) || status;
+  if (m && st < 500 && !(e?.code && /^[0-9A-Z]{5}$/.test(String(e.code)))) {
+    return res.status(st).json({ ok: false, error: m, ...(e.accion ? { accion: e.accion } : {}) });
+  }
+  return next(e);
+}

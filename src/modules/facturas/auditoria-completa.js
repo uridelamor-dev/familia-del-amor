@@ -1,3 +1,4 @@
+import { responderOSeguir } from '../errores/errores.js';
 import {leerCargosBase} from './cargos-base.js';
 import {recordarProveedorRevision} from './aprendizaje-revision.js';
 import {createHash} from 'node:crypto';
@@ -87,11 +88,11 @@ export function registrarAuditoriaCompleta(app,{auth,pool,puedeAccederLocal}) {
   const lineas=(await client.query('SELECT * FROM factura_lineas WHERE factura_id=$1 ORDER BY id',[f.id])).rows;
   return {f,lineas,huella:huellaAuditoria(f,lineas)};
  }
- app.get('/api/facturas/:id/auditoria-completa',auth,async(req,res)=>{
+ app.get('/api/facturas/:id/auditoria-completa',auth,async(req,res,next)=>{
   try{const {f,lineas,huella}=await leer(pool,req);res.json({ok:true,data:{huella,proveedor:f.proveedor,numero:f.numero_factura,permite_resumen:f.tipo==='factura'&&lineas.length===0&&leerCargosBase(f.cargos_base).length===0}});}
-  catch(e){res.status(e.status||500).json({ok:false,error:e.message});}
+  catch(e){responderOSeguir(e,res,next);}
  });
- app.post('/api/facturas/:id/auditoria-completa',auth,async(req,res)=>{
+ app.post('/api/facturas/:id/auditoria-completa',auth,async(req,res,next)=>{
   const client=await pool.connect();
   try{
    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
@@ -101,7 +102,7 @@ export function registrarAuditoriaCompleta(app,{auth,pool,puedeAccederLocal}) {
    await client.query(`INSERT INTO facturas_auditoria_completa(factura_id,huella,autor,comprobaciones,archivo_nombre,archivo_ruta) VALUES($1,$2,$3,$4,$5,$6)`,[f.id,huella,String(req.user.username||req.user.nombre||req.user.id),JSON.stringify(req.body.comprobaciones),req.body.archivo_nombre.trim(),req.body.archivo_ruta.trim()]);
    await recordarProveedorRevision((sql,p)=>client.query(sql,p),f,String(req.user.username||req.user.nombre||req.user.id));
    await client.query('COMMIT');res.json({ok:true});
-  }catch(e){await client.query('ROLLBACK');res.status(e.status||500).json({ok:false,error:e.message});}
+  }catch(e){await client.query('ROLLBACK');responderOSeguir(e,res,next);}
   finally{client.release();}
  });
 }

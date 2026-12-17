@@ -3,13 +3,13 @@ import {validarReceta,calcularReceta} from './coste.js';
 
 // Dependencias explícitas: consultas, autenticación y ámbito conservan las reglas del panel.
 export function registrarEscandallos(app, {auth,scope,dbAll,dbGet,pool,albaranContado,hoy}) {
-  const wrap = fn => async(req,res) => {
+  const wrap = fn => async(req,res,next) => {
     try {
       const ambito=scope(req);
       if(!ambito) return res.status(403).json({ok:false,error:'Elige un establecimiento al que tengas acceso.'});
       res.setHeader('Cache-Control','private, no-store');
       await fn(req,res,ambito);
-    } catch(e) { console.error('[escandallos]',e.code||'error'); res.status(500).json({ok:false,error:'No se pudo completar la operación del escandallo.'}); }
+    } catch(e) { console.error('[escandallos]',e.code||'error'); if(e.status&&e.status<500) return res.status(e.status).json({ok:false,error:e.message}); next(e); }
   };
   async function fuentes(ambito,{claves=null,q=''}={}) {
     if(claves && !claves.length) return [];

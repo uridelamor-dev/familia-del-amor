@@ -15,7 +15,7 @@ function acceso(roles,path,payload={rol:'contabilidad'}){
 const routes=[...server.matchAll(/app\.(get|post|put|patch|delete)\(['"](\/api\/facturas[^'"]*)['"],\s*requireAuth\((\[[^\]]*\])/g)].map(m=>({method:m[1],path:m[2],roles:vm.runInNewContext(m[3])}));
 // Reservadas a Dirección A PROPÓSITO: deciden cómo y cuándo se paga (reglas de pago por local,
 // pago de Dirección) o reescriben históricos de precios. Contabilidad las ve aplicadas, no las fija.
-const SOLO_DIRECCION=new Set(['post /api/facturas/reset-test','patch /api/facturas/:id/pago-direccion','get /api/facturas/reglas-local','put /api/facturas/reglas-local',
+const SOLO_DIRECCION=new Set(['post /api/facturas/reset-test','get /api/facturas/incidencias','patch /api/facturas/:id/pago-direccion','get /api/facturas/reglas-local','put /api/facturas/reglas-local',
  'get /api/facturas/umbral-producto','put /api/facturas/umbral-producto','put /api/facturas/proveedor-pago-local',
  'get /api/facturas/referencias-historicas','post /api/facturas/referencias-historicas']);
 test('Contabilidad supera el middleware real en todas las acciones de facturas',()=>{
