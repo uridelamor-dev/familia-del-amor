@@ -9,7 +9,7 @@ import {claveProveedor} from '../../src/modules/facturas/categorias.js';
 import {FICHA_COMERCIAL_SCHEMA} from '../../src/modules/facturas/ficha-comercial.js';
 import {DRIVE_SYNC_SCHEMA} from '../../src/modules/facturas/drive-sync.js';
 const setup=async()=>{const db=await conEsquema();const q=(sql,p=[])=>{const ordered=[];sql=sql.replace(/\$(\d+)/g,(_,n)=>{ordered.push(p[Number(n)-1]);return '?';});return db.raw(sql,ordered);};
- await q(`CREATE TABLE facturas(id SERIAL PRIMARY KEY,proveedor TEXT,nif TEXT,total NUMERIC,sheet_synced INT DEFAULT 1,local TEXT,empresa TEXT,fecha TEXT,numero_factura TEXT,drive_url TEXT);
+ await q(`CREATE TABLE facturas(id SERIAL PRIMARY KEY,proveedor TEXT,nif TEXT,total NUMERIC,sheet_synced INT DEFAULT 1,local TEXT,empresa TEXT,fecha TEXT,numero_factura TEXT,drive_url TEXT,tipo TEXT);
  CREATE TABLE facturas_pendientes(id SERIAL PRIMARY KEY,proveedor TEXT,nif TEXT,total NUMERIC);
  CREATE TABLE config(key TEXT PRIMARY KEY,value TEXT);
  CREATE TABLE facturas_proveedor_cats(prov_clave TEXT,proveedor TEXT,categoria TEXT,subcategoria TEXT,creado_en TEXT,PRIMARY KEY(prov_clave,categoria,subcategoria));
@@ -17,6 +17,10 @@ const setup=async()=>{const db=await conEsquema();const q=(sql,p=[])=>{const ord
  CREATE TABLE facturas_proveedor_pago(prov_clave TEXT PRIMARY KEY,proveedor TEXT,modo TEXT,dias INT,dia_pago INT,meses_despues INT,domiciliado INT,actualizado_por TEXT,actualizado_en TEXT);
  CREATE TABLE facturas_proveedor_alias(clave TEXT PRIMARY KEY,nif TEXT,proveedor TEXT,autor TEXT,creado_en TEXT);
  CREATE TABLE inv_proveedores(id SERIAL PRIMARY KEY,factura_proveedor TEXT);
+ CREATE TABLE inv_productos(id SERIAL PRIMARY KEY,proveedor_id INT);
+ CREATE TABLE facturas_locales(local TEXT,empresa TEXT,cif TEXT,local_contable TEXT);
+ CREATE TABLE inv_sesiones(id SERIAL PRIMARY KEY,proveedor_id INT);
+ CREATE TABLE inv_pedidos(id SERIAL PRIMARY KEY,proveedor_id INT);
  `+FICHA_COMERCIAL_SCHEMA+';'+DRIVE_SYNC_SCHEMA);
 return {db,q};};
 test('Unión múltiple conserva documentos, elecciones y proveedores ajenos',async t=>{
@@ -45,10 +49,28 @@ test('Unión múltiple conserva documentos, elecciones y proveedores ajenos',asy
  await assert.rejects(()=>prepararUnionGrupo(q,['Ajeno','Ajeno']),/equivalentes/);
  }finally{await db.fin();}
 });
+test('Duplicados: no se aparta una factura conciliada con el banco ni con albaranes enlazados',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());const {db,q}=await setup();
+ try{
+  await q('ALTER TABLE facturas ADD COLUMN IF NOT EXISTS dup_de INT,ADD COLUMN IF NOT EXISTS dup_estado TEXT,ADD COLUMN IF NOT EXISTS dup_resuelto_por TEXT,ADD COLUMN IF NOT EXISTS dup_resuelto_en TEXT,ADD COLUMN IF NOT EXISTS conciliado_con TEXT');
+  await q('CREATE TABLE IF NOT EXISTS banco_conciliaciones(factura_id INT PRIMARY KEY, movimiento_id INT)');
+  const a=(await q("INSERT INTO facturas(proveedor,total,local) VALUES('A',100,'Lloret') RETURNING id")).rows[0].id;
+  const b=(await q("INSERT INTO facturas(proveedor,total,local,dup_estado,dup_de) VALUES('A',100,'Lloret','duda',$1) RETURNING id",[a])).rows[0].id;
+  await q('INSERT INTO banco_conciliaciones VALUES($1,7)',[a]);
+  await q('BEGIN');
+  await assert.rejects(()=>resolverDuplicado(q,{id:b,accion:'conservar_nueva',autor:'test',locales:['Lloret']}),/conciliada con un cargo del banco/);
+  await q('ROLLBACK');
+  // Conservar la anterior (la conciliada) sí se puede.
+  await q('BEGIN');await resolverDuplicado(q,{id:b,accion:'duplicada',autor:'test',locales:['Lloret']});await q('COMMIT');
+ }finally{await db.fin();}
+});
+
 test('Duplicados: elegir anterior, nueva o ambas sin perder originales; scope y doble clic',async t=>{
  if(!await disponible())return t.skip(motivoSalto());const {db,q}=await setup();
  try{
  await q('ALTER TABLE facturas ADD dup_de INT,ADD dup_estado TEXT,ADD dup_resuelto_por TEXT,ADD dup_resuelto_en TEXT');
+ await q('ALTER TABLE facturas ADD COLUMN IF NOT EXISTS conciliado_con TEXT');
+ await q('CREATE TABLE IF NOT EXISTS banco_conciliaciones(factura_id INT PRIMARY KEY, movimiento_id INT)');
  for(const accion of ['duplicada','conservar_nueva','distinta']){
   const a=(await q("INSERT INTO facturas(proveedor,total,local,drive_url) VALUES('A',100,'Lloret','original.pdf') RETURNING id")).rows[0].id;
   const b=(await q("INSERT INTO facturas(proveedor,total,local,drive_url,dup_estado,dup_de) VALUES('A',101,'Lloret','nueva.pdf','duda',$1) RETURNING id",[a])).rows[0].id;
@@ -110,21 +132,18 @@ test('Rutas de avisos ejecutan SQL real y filtran empresa/local actuales',async 
  }finally{await db.fin();}
 });
 
-test('Unir exige escoger CIF y lo recuerda sin reescribir documentos originales',async t=>{
+test('Unir proveedores con CIF distintos se rechaza: elegir un CIF no puede tapar a otra empresa',async t=>{
+ // Regla vigente (sustituye a «elegir el CIF al unir»): si los documentos traen CIF distintos,
+ // primero se corrige el emisor en los originales. Unir no reescribe la identidad fiscal.
  if(!await disponible())return t.skip(motivoSalto());const {db,q}=await setup();
  try{
  const nombres=['Primero','Segundo'];
  await q("INSERT INTO facturas(proveedor,nif,total) VALUES('Primero','B12345678',10),('Segundo','B87654321',20)");
- await q("INSERT INTO facturas_proveedor_alias(clave,nif,proveedor) VALUES('otra lectura','B12345678','Primero')");
  const p=await prepararUnionGrupo(q,nombres);
- assert.ok(p.faltan.includes('nif'));assert.equal(p.campos[1].id,'nif');
- for(const nif of [undefined,'B99999999']){
-  await q('BEGIN');await assert.rejects(()=>ejecutarUnionGrupo(q,{nombres,revision:p.revision,elecciones:{nombre:'Segundo',nif}},'Silvia'),/Elige/);await q('ROLLBACK');
- }
- await q('BEGIN');await ejecutarUnionGrupo(q,{nombres,revision:p.revision,elecciones:{nombre:'Segundo',nif:'B87654321'}},'Silvia');await q('COMMIT');
- const alias=(await q('SELECT * FROM facturas_proveedor_alias')).rows;
- assert.ok(alias.every(a=>a.proveedor==='Segundo'&&a.nif==='B87654321'));
- assert.deepEqual((await q('SELECT nif FROM facturas ORDER BY id')).rows.map(r=>r.nif),['B12345678','B87654321']);
+ await q('BEGIN');
+ await assert.rejects(()=>ejecutarUnionGrupo(q,{nombres,revision:p.revision,elecciones:{nombre:'Segundo',nif:'B87654321'}},'Silvia'),/CIF diferentes/);
+ await q('ROLLBACK');
+ assert.deepEqual((await q('SELECT nif FROM facturas ORDER BY id')).rows.map(r=>r.nif),['B12345678','B87654321'],'los originales no se tocan');
  }finally{await db.fin();}
 });
 
