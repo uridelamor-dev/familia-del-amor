@@ -243,6 +243,7 @@
         <button type="button" class="hc-b hc-cuad" data-act="hor-next" aria-label="Semana siguiente">›</button>
         ${est}
       </div>
+      <div id="horAvisos" class="hc-avisos-cab">${avisosHtml(HOR.conflictos)}</div>
       ${P.fac?.coste_hora > 0
         ? `<div class="hc-coste"><span>Coste de la semana</span><b class="tnum">${esc(decH(minSemana))} h · ${esc(eur(minSemana / 60 * P.fac.coste_hora))}</b></div>`
         : `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`}
@@ -253,8 +254,9 @@
         : `<button type="button" class="hc-b hc-pub" data-act="hor-nueva-version">Cambiar horario</button>`}
     </div></div>`;
 
+    // Los avisos van en la cabecera, junto a la semana: entre el cuadrante y el equipo se comían
+    // una fila entera de altura.
     return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${franjaEstado()}${rejilla()}
-      <div id="horAvisos">${avisosHtml(HOR.conflictos)}</div>
       ${fueraDeRejilla()}
       ${ed ? `<div class="hc-bandeja" id="hcBandeja">${bandeja()}</div>` : ""}
       <div class="hc-movil">${typeof horListaDias === "function" ? horListaDias() : ""}</div></div>`;

@@ -10,7 +10,7 @@ describe("enlace de la ficha con las nóminas", () => {
   test("con el mismo DNI queda enlazada, aunque el nombre esté escrito distinto", () => {
     const r = emparejarNominas([{ id: 1, nombre: "Ana", dni: "12345678z" }],
       [{ nif: "12345678Z", nombre: "GARCIA LOPEZ, ANA" }]);
-    assert.deepEqual(r.trabajadores[0], { id: 1, estado: "enlazada", nif: "12345678Z" });
+    assert.deepEqual(r.trabajadores[0], { id: 1, estado: "enlazada", nif: "12345678Z" }); // sin meses en la persona de prueba
     assert.equal(r.sinFicha.length, 0);
   });
 

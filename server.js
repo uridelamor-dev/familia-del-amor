@@ -11915,41 +11915,71 @@ app.get("/api/rrhh/nominas/repetidas", requireAuth(["direccion"]), async (req, r
       fusiones: await dbAll("SELECT id, original_id, duplicada_id, original_antes->>'nombre' AS antes, duplicada->'user'->>'nombre' AS nombre, hecho_en, deshecho_en FROM nominas_fusiones ORDER BY id DESC LIMIT 100") });
   } catch (e) { console.error("[nominas] repetidas:", e.message); res.status(500).json({ ok: false, error: "No se pudo revisar." }); }
 });
+// Lo que la ficha repetida puede llevarse a la de siempre (turnos, puestos, contrato, ausencias…).
+// Si tiene algo de otra tabla (fichajes, documentos, nóminas firmadas…), no se junta: se avisa.
+const FUSION_MOVIBLES = ["hor_asignaciones", "hor_worker_areas", "hor_contratos", "hor_disponibilidad", "hor_ausencias", "hor_plantilla_lineas"];
+async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
+  const antes = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [originalId])).rows[0];
+  const user = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [duplicadaId])).rows[0];
+  if (!antes || !user || antes.id === user.id) return { error: "no existe" };
+  const dniA = String(antes.dni || "").toUpperCase().replace(/[\s.-]/g, ""), dniD = String(user.dni || "").toUpperCase().replace(/[\s.-]/g, "");
+  if (dniA && dniD && dniA !== dniD) return { error: "las dos fichas tienen DNI distinto" };
+  const usadas = (await referenciasDe(q, duplicadaId)).filter((t) => !FUSION_MOVIBLES.includes(t));
+  if (usadas.length) return { error: "la repetida ya tiene datos en " + usadas.join(", ") };
+  const movidos = {};
+  for (const t of FUSION_MOVIBLES) {
+    const r = await q(`UPDATE "${t}" SET worker_id = ? WHERE worker_id = ? RETURNING id`, [originalId, duplicadaId]).catch((e) => { throw new Error(`${t}: ${e.message}`); });
+    if (r.rowCount) movidos[t] = r.rows.map((x) => x.id);
+  }
+  const periodos = (await q("SELECT * FROM rrhh_periodos WHERE worker_id = ?", [duplicadaId])).rows;
+  const datos = (await q("SELECT * FROM rrhh_datos_alta WHERE worker_id = ?", [duplicadaId])).rows;
+  // El nombre: si la de siempre es el nombre de pila de la otra («Ana» / «Ana Balbuena Gomez»),
+  // se queda el completo. Si es un apodo («Boris»), se respeta el apodo.
+  const pilaDe = (n) => String(n || "").trim().split(/\s+/)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const nombre = pilaDe(antes.nombre) === pilaDe(user.nombre) ? user.nombre : antes.nombre;
+  await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
+    [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni }), JSON.stringify({ user, periodos, datos, movidos }), isoConOffset(Date.now()), hechoPor]);
+  await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicadaId]);
+  await q("DELETE FROM rrhh_periodos WHERE worker_id = ?", [duplicadaId]);
+  await q("DELETE FROM announcement_reads WHERE user_id = ?", [duplicadaId]).catch(() => {});
+  await q("DELETE FROM users WHERE id = ?", [duplicadaId]);
+  await q("UPDATE users SET dni = ?, nombre = ? WHERE id = ?", [dniD || antes.dni || null, nombre, originalId]);
+  return { ok: true, nombre, antes, movidos };
+}
+async function juntarYAuditar(req, originalId, duplicadaId) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const q = (sql, p = []) => client.query(toPositional(sql), p);
+    const r = await juntarFichas(q, originalId, duplicadaId, req.user.username || String(req.user.id));
+    if (r.error) { await client.query("ROLLBACK"); return r; }
+    await client.query("COMMIT");
+    await ficAuditar("usuario", originalId, "juntar_ficha", req.user.username || "direccion",
+      { local: r.antes.local, workerId: originalId, detalle: { duplicada: duplicadaId, nombre_antes: r.antes.nombre, nombre: r.nombre, movidos: r.movidos } }).catch(() => {});
+    return r;
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); return { error: "error: " + e.message }; }
+  finally { client.release(); }
+}
 app.post("/api/rrhh/nominas/repetidas/juntar", requireAuth(["direccion"]), async (req, res) => {
   const pedidos = new Set((Array.isArray(req.body?.duplicadas) ? req.body.duplicadas : []).map(String));
   const pares = (await nominasRepetidas()).filter((p) => pedidos.has(String(p.duplicada.id)) && rrhhPuedeLocal(req, p.original.local));
   const hechos = [], saltados = [];
   for (const { original, duplicada } of pares) {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const q = (sql, p = []) => client.query(toPositional(sql), p);
-      const usadas = await referenciasDe(q, duplicada.id);
-      if (usadas.length) { await client.query("ROLLBACK"); saltados.push({ nombre: duplicada.nombre, motivo: "ya tiene datos en " + usadas.join(", ") }); continue; }
-      const antes = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [original.id])).rows[0];
-      const user = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [duplicada.id])).rows[0];
-      if (!antes || !user || antes.dni) { await client.query("ROLLBACK"); saltados.push({ nombre: duplicada.nombre, motivo: "ha cambiado mientras tanto" }); continue; }
-      const periodos = (await q("SELECT * FROM rrhh_periodos WHERE worker_id = ?", [duplicada.id])).rows;
-      const datos = (await q("SELECT * FROM rrhh_datos_alta WHERE worker_id = ?", [duplicada.id])).rows;
-      await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
-        [original.id, duplicada.id, JSON.stringify({ nombre: antes.nombre, dni: antes.dni }), JSON.stringify({ user, periodos, datos }),
-         isoConOffset(Date.now()), req.user.username || String(req.user.id)]);
-      await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicada.id]);
-      await q("DELETE FROM rrhh_periodos WHERE worker_id = ?", [duplicada.id]);
-      await q("DELETE FROM announcement_reads WHERE user_id = ?", [duplicada.id]).catch(() => {});
-      await q("DELETE FROM users WHERE id = ?", [duplicada.id]);
-      await q("UPDATE users SET dni = ?, nombre = ? WHERE id = ?", [user.dni, user.nombre, original.id]);
-      await client.query("COMMIT");
-      hechos.push({ id: original.id, nombre: user.nombre });
-      await ficAuditar("usuario", original.id, "juntar_ficha", req.user.username || "direccion",
-        { local: original.local, workerId: original.id, detalle: { duplicada: duplicada.id, nombre_antes: antes.nombre, nombre: user.nombre } }).catch(() => {});
-    } catch (e) {
-      await client.query("ROLLBACK").catch(() => {});
-      saltados.push({ nombre: duplicada.nombre, motivo: "error: " + e.message });
-    } finally { client.release(); }
+    const r = await juntarYAuditar(req, original.id, duplicada.id);
+    if (r.error) saltados.push({ nombre: duplicada.nombre, motivo: r.error }); else hechos.push({ id: original.id, nombre: r.nombre });
   }
   if (hechos.length) invalidarInternos();
   res.json({ ok: true, hechos, saltados });
+});
+// A mano: dos fichas que son la misma persona aunque el nombre no lo diga (un apodo, por ejemplo).
+app.post("/api/rrhh/nominas/repetidas/juntar-a-mano", requireAuth(["direccion"]), async (req, res) => {
+  const o = await dbGet("SELECT id, local FROM users WHERE id = ?", [Number(req.body?.original) || 0]);
+  const d = await dbGet("SELECT id, local FROM users WHERE id = ?", [Number(req.body?.duplicada) || 0]);
+  if (!o || !d || o.id === d.id || !rrhhPuedeLocal(req, o.local) || !rrhhPuedeLocal(req, d.local)) return res.status(400).json({ ok: false, error: "Elige dos fichas distintas." });
+  const r = await juntarYAuditar(req, o.id, d.id);
+  if (r.error) return res.status(400).json({ ok: false, error: "No se han juntado: " + r.error + "." });
+  invalidarInternos();
+  res.json({ ok: true, nombre: r.nombre });
 });
 app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]), async (req, res) => {
   const client = await pool.connect();
@@ -11959,10 +11989,14 @@ app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]),
     const f = (await q("SELECT * FROM nominas_fusiones WHERE id = ? AND deshecho_en IS NULL FOR UPDATE", [req.params.id])).rows[0];
     if (!f) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "No existe o ya se deshizo." }); }
     const ins = async (tabla, fila) => { const k = Object.keys(fila); await q(`INSERT INTO ${tabla} (${k.map((c) => `"${c}"`).join(",")}) VALUES (${k.map(() => "?").join(",")})`, k.map((c) => fila[c])); };
+    await q("UPDATE users SET nombre = ?, dni = ? WHERE id = ?", [f.original_antes.nombre, f.original_antes.dni, f.original_id]);
     await ins("users", f.duplicada.user);
     for (const p of f.duplicada.periodos || []) await ins("rrhh_periodos", p);
     for (const d of f.duplicada.datos || []) await ins("rrhh_datos_alta", d);
-    await q("UPDATE users SET nombre = ?, dni = ? WHERE id = ?", [f.original_antes.nombre, f.original_antes.dni, f.original_id]);
+
+    for (const [t, ids] of Object.entries(f.duplicada.movidos || {})) {
+      if (FUSION_MOVIBLES.includes(t)) await q(`UPDATE "${t}" SET worker_id = ? WHERE id = ANY(?)`, [f.duplicada_id, ids]);
+    }
     await q("UPDATE nominas_fusiones SET deshecho_en = ? WHERE id = ?", [isoConOffset(Date.now()), f.id]);
     await client.query("COMMIT");
     invalidarInternos();

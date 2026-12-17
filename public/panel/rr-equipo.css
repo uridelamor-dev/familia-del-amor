@@ -146,3 +146,4 @@
 .rre .rr-ficha-panel>*,.rre .rr-ficha-pestanas>*{min-width:0}
 .rre-repe{cursor:pointer;justify-content:flex-start}
 .rre-repe input{width:18px;height:18px;flex:none}
+.rre-amano{display:flex;gap:8px;flex-wrap:wrap}.rre-amano select{flex:1 1 180px;min-height:44px;border-radius:10px;border:1px solid var(--border2);background:var(--surface);color:var(--ink);padding:0 10px;font:inherit}

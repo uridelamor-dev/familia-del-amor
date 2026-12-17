@@ -57,7 +57,7 @@ export function emparejarNominas(trabajadores = [], personas = [], { locales = n
   const enlazados = new Set();
   const salida = trabajadores.map((w) => {
     const dni = normalizarDni(w.dni);
-    if (dni && porNif.has(dni)) { enlazados.add(dni); return { id: w.id, estado: "enlazada", nif: dni }; }
+    if (dni && porNif.has(dni)) { enlazados.add(dni); const p = porNif.get(dni); return { id: w.id, estado: "enlazada", nif: dni, ...(p.ultimo ? { ultimo: p.ultimo, empresa: p.empresa } : {}) }; }
     return { id: w.id, dni: dni || null, pendiente: true };
   });
   // Las sugerencias solo miran recibos que no estén ya enlazados por DNI con otra ficha.
@@ -183,4 +183,11 @@ export function fichasRepetidas(fichas = []) {
     pares.push({ original: vs[0], duplicada: n });
   }
   return pares;
+}
+
+// El último mes con nóminas de cada empresa: quien no cobra ese mes, ya no está.
+export function ultimoMesPorEmpresa(personas = []) {
+  const m = {};
+  for (const p of personas) if (p.empresa && String(p.ultimo) > String(m[p.empresa] || "")) m[p.empresa] = p.ultimo;
+  return m;
 }
