@@ -4177,6 +4177,20 @@ function rreColor(id) {
   return `--pf:hsl(${h} 70% 91%);--pt:hsl(${h} 55% 27%)`;
 }
 function rreIniciales(t) { return String(t || "?").trim().split(/\s+/).map((x) => x[0]).slice(0, 2).join("").toUpperCase(); }
+// Recordatorio mensual a Nerea de los documentos que faltan: estado y el mensaje que se le mandaría.
+async function nominasRecordatorioPintar() {
+  const caja = document.getElementById("nominasRecordatorio"); if (!caja) return;
+  let d; try { d = (await apiRaw("/api/rrhh/nominas/recordatorio")).data; } catch { return; }
+  const ESTADO = { enviado: "enviado", nada_falta: "no hacía falta: estaba todo", revisar: "no se pudo enviar", enviando: "enviándose" };
+  const u = d.historial[0];
+  const ultimo = u ? `Último: ${ESTADO[u.estado] || u.estado}, ${esc(String(u.actualizado_en).slice(8, 10) + "/" + String(u.actualizado_en).slice(5, 7))} (${esc(fechaMesLargo(u.periodo).toLowerCase())}).` : "Aún no se ha enviado ninguno.";
+  const n = d.vistaPrevia.faltas.reduce((s, f) => s + f.falta.length, 0);
+  caja.innerHTML = `<section class="card nominas-bloque"><div class="ch"><h2>Recordatorio a Nerea</h2></div>
+    <p class="mut">Por WhatsApp el día 1 y, si sigue faltando algo, el día 5, a las 10:00. Si no falta nada, no se le escribe. ${ultimo}</p>
+    ${n ? `<details><summary>Si fuera hoy, le pediría ${n} ${n === 1 ? "documento" : "documentos"} de ${esc(fechaMesLargo(d.vistaPrevia.periodo).toLowerCase())} · ver el mensaje</summary>
+      <pre style="white-space:pre-wrap;font:inherit;font-size:13px;margin:10px 0 0;padding:12px;border-radius:10px;background:var(--surface2)">${esc(d.vistaPrevia.texto)}</pre></details>`
+      : `<p class="mut">De ${esc(fechaMesLargo(d.vistaPrevia.periodo).toLowerCase())} no falta nada.</p>`}</section>`;
+}
 // ── Nóminas en la ficha ─────────────────────────────────────────────────────
 // La ficha y las nóminas se enlazan por el DNI: el que tiene la ficha y el que trae el recibo de
 // la gestoría. Si a la ficha le falta y hay un recibo con su nombre completo, se PROPONE; el enlace
@@ -21690,7 +21704,8 @@ function loadNominas() {
     const bloqueTodos=aceptables.length>1?`<section class="card nominas-bloque nominas-todos"><div class="ch"><h2>${aceptables.length} PDF esperan que confirmes su mes</h2><div class="acts">
         <button class="btn sm primary" type="button" data-aceptar-todos>Aceptar todos</button></div></div>
       <p class="mut">${mesesAcept.length?`De ${esc(fechaMesLargo(mesesAcept[0]).toLowerCase())} a ${esc(fechaMesLargo(mesesAcept.at(-1)).toLowerCase())}. `:""}Son meses antiguos o el primer PDF de un mes. Al aceptarlos cuentan en los totales y en la ficha de cada trabajador, y se crean las fichas de quien aún no esté en Equipo.</p></section>`:"";
-    resultado.innerHTML=`${bloqueTodos}
+    if(direccion)setTimeout(()=>nominasRecordatorioPintar(),0);
+    resultado.innerHTML=`${bloqueTodos}<div id="nominasRecordatorio"></div>
       <div class="nominas-estados">${todas.filter(e=>!otrasEmpresas.includes(e)||e===empresa).map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
       <div class="nominas-cifras">${[
         ["Coste empresa",euros(m.coste),""],

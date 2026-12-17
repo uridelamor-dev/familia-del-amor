@@ -206,6 +206,7 @@ import { construyeTimeline, antiguedad as rrhhAntiguedad, documentosPorCaducar, 
 import { primerUsuarioLibre } from "./src/modules/rrhh/usuario.js";
 import { planAltasDesdeNominas } from "./src/modules/rrhh/nominas-enlace.js";
 import { pdfsDeEml } from "./src/modules/facturas/eml.js";
+import { documentosQueFaltan, textoRecordatorio, envioQueToca, mesAnterior as mesAnteriorNominas } from "./src/modules/rrhh/nominas-recordatorio.js";
 import { PROMPT_CLASIFICAR, TIPOS_NOMINA, interpretarClasificacion } from "./src/modules/rrhh/nominas-ia.js";
 import { tocaRefrescar, sirveGuardado, edadEnPalabras, claveRango, CLAVE_VIVO,
          CADA_MIN as AG_CACHE_MIN } from "./src/modules/agora/cache.js";
@@ -2231,6 +2232,11 @@ async function initDB() {
     }
     await client.query(`CREATE TABLE IF NOT EXISTS rrhh_cumple_avisos (
       dia TEXT PRIMARY KEY, estado TEXT NOT NULL, actualizado_en TEXT NOT NULL
+    )`);
+    // Recordatorio mensual a Nerea de los documentos de nóminas que faltan (uno por mes y envío).
+    await client.query(`CREATE TABLE IF NOT EXISTS nominas_recordatorios (
+      periodo TEXT NOT NULL, envio TEXT NOT NULL, estado TEXT NOT NULL, texto TEXT,
+      actualizado_en TEXT NOT NULL, PRIMARY KEY (periodo, envio)
     )`);
 
     await client.query(`
@@ -11815,6 +11821,47 @@ async function rrhhCumpleSiToca() {
     terminar: (dia, estado) => dbRun('UPDATE rrhh_cumple_avisos SET estado = ?, actualizado_en = ? WHERE dia = ?', [estado, isoConOffset(Date.now()), dia]),
   });
 }
+
+// Recordatorio mensual a Nerea de los documentos de nóminas que faltan (ver nominas-recordatorio.js).
+// Días 1 y 5 desde las 10:00 (Madrid), por WhatsApp al mismo número que el aviso de cumpleaños.
+// Se reserva en la base ANTES de enviar: un reinicio a medias nunca repite el mensaje.
+async function nominasFaltasDe(periodo) {
+  const { resultados } = await archivoNominas.listar(null);
+  return documentosQueFaltan(resultados, periodo);
+}
+async function nominasRecordatorioSiToca() {
+  if (!archivoNominas || !isReady()) return "inactivo";
+  const ahora = instanteMadrid(Date.now());
+  const envio = envioQueToca(ahora);
+  if (!envio) return "no_toca";
+  const periodo = mesAnteriorNominas(ahora.fecha);
+  if (await dbGet("SELECT 1 FROM nominas_recordatorios WHERE periodo = ? AND envio = ?", [periodo, envio])) return "hecho";
+  const faltas = await nominasFaltasDe(periodo);
+  const marca = isoConOffset(Date.now());
+  if (!faltas.length) {
+    await dbRun("INSERT INTO nominas_recordatorios(periodo, envio, estado, actualizado_en) VALUES (?, ?, 'nada_falta', ?) ON CONFLICT DO NOTHING", [periodo, envio, marca]);
+    return "nada_falta";
+  }
+  const texto = textoRecordatorio(faltas, periodo, { segundo: envio !== "dia1" });
+  const reservado = await dbGet("INSERT INTO nominas_recordatorios(periodo, envio, estado, texto, actualizado_en) VALUES (?, ?, 'enviando', ?, ?) ON CONFLICT DO NOTHING RETURNING periodo", [periodo, envio, texto, marca]);
+  if (!reservado) return "hecho";
+  let estado = "enviado";
+  try { await sendMensajeLibre((await rrhhCumpleConfig()).telefono, texto, { interno: true }); }
+  catch (e) { estado = "revisar"; console.error("[nominas] recordatorio a Nerea:", e.message); }
+  await dbRun("UPDATE nominas_recordatorios SET estado = ?, actualizado_en = ? WHERE periodo = ? AND envio = ?", [estado, isoConOffset(Date.now()), periodo, envio]);
+  return estado;
+}
+app.get("/api/rrhh/nominas/recordatorio", requireAuth(["direccion"]), async (req, res) => {
+  try {
+    const periodo = mesAnteriorNominas(hoyISO());
+    const faltas = archivoNominas ? await nominasFaltasDe(periodo) : [];
+    res.json({ ok: true, data: {
+      historial: await dbAll("SELECT periodo, envio, estado, actualizado_en FROM nominas_recordatorios ORDER BY actualizado_en DESC LIMIT 6"),
+      vistaPrevia: { periodo, faltas, texto: faltas.length ? textoRecordatorio(faltas, periodo) : null },
+    } });
+  } catch { res.status(500).json({ ok: false, error: "No se pudo preparar el recordatorio." }); }
+});
+// fin recordatorio nóminas
 
 // ── RRHH: Seguimiento de trabajadores ─────────────────────────────────────
 // Acceso: dirección y rol `rrhh` ven TODOS los locales; `encargado` solo el suyo (validado aquí,
@@ -28402,6 +28449,7 @@ const server = app.listen(PORT, async () => {
   await cargarTarjetaActiva();
 
   setInterval(() => { rrhhCumpleSiToca().catch(() => console.error('[rrhh] No se pudo procesar el aviso de cumpleaños')); }, 60 * 1000);
+  setInterval(() => { nominasRecordatorioSiToca().catch((e) => console.error('[nominas] recordatorio:', e.message)); }, 60 * 1000);
 
   // La cola de captación. Cada 30 s porque a alguien se le prometió en pantalla que le
   // llegaría: media hora de retraso ya es una promesa rota. La pasada no hace nada si WhatsApp
