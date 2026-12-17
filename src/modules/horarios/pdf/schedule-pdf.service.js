@@ -5,16 +5,12 @@
 // que producir el mismo documento dentro de dos años, aunque para entonces se haya
 // renombrado un área o dado de baja a alguien.
 
-import { crearDoc, nuevaPagina, texto, textoRotado, linea, rect, serializar, anchoTexto, A4_APAISADO, A3_APAISADO } from "./pdf-doc.js";
-import { calcularLayout } from "./layout-semana.js";
+import { crearDoc, nuevaPagina, texto, linea, rect, rectRedondo, serializar, anchoTexto, A4_APAISADO, A3_APAISADO } from "./pdf-doc.js";
+import { calcularLayout, MARGEN, ALTO_BANDA } from "./layout-semana.js";
 
 const DIAS_NOMBRE = ["LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO", "DOMINGO"];
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
-const ddmm = (iso) => {
-  const p = String(iso || "").split("-");
-  return p.length === 3 ? `${p[2]}/${p[1]}` : String(iso || "");
-};
 const fechaLegible = (iso) => {
   const p = String(iso || "").split("-");
   return p.length === 3 ? `${Number(p[2])} ${MESES[Number(p[1]) - 1]} ${p[0]}` : String(iso || "");
@@ -43,48 +39,77 @@ export function construirPdfSemana(datos, { ahora, pagina = A4_APAISADO, permiti
     autor: "Familia del Amor",
   });
 
+  const VERDE = [0.184, 0.29, 0.235], CREMA = [0.96, 0.94, 0.89];
+  const W = layout.pagina.ancho, H = layout.pagina.alto;
   layout.paginas.forEach((pl, i) => {
     const pg = nuevaPagina(doc);
 
-    // Cabecera: quién, qué semana y en qué estado. Sin adornos: lo importante es el cuadro.
-    texto(doc, pg, 46, 30, "FAMILIA DEL AMOR", { tam: 8.5, fuente: "negrita", color: [0.45, 0.45, 0.45] });
-    texto(doc, pg, 46, 47, datos.local || "", { tam: 15, fuente: "negrita" });
-    const der = layout.pagina.ancho - 22;
-    const rango = `${fechaLegible(datos.dias?.[0])} – ${fechaLegible(datos.dias?.[6])}`;
-    texto(doc, pg, der - anchoAprox(rango, 10.5), 30, rango, { tam: 10.5, color: [0.3, 0.3, 0.3] });
+    // ── Banda de marca: quién, qué semana y en qué estado ──────────────────────────────
+    rect(doc, pg, 0, 0, W, ALTO_BANDA, { relleno: VERDE });
+    texto(doc, pg, MARGEN.izq, 19, "FAMILIA DEL AMOR  ·  HORARIO SEMANAL", { tam: 7.5, fuente: "negrita", color: [0.7, 0.8, 0.74] });
+    texto(doc, pg, MARGEN.izq, 41, nombreLocal(datos.local), { tam: 18, fuente: "negrita", color: [1, 1, 1] });
+    const der = W - MARGEN.der;
+    const rango = rangoLegible(datos.dias?.[0], datos.dias?.[6]);
+    texto(doc, pg, der - anchoAprox(rango, 12.5, "negrita"), 24, rango, { tam: 12.5, fuente: "negrita", color: [1, 1, 1] });
     // Que se vea de lejos si esto es un borrador: colgar un borrador en la cocina y que la
     // gente lo dé por bueno es el error más caro de todo el módulo.
     const sello = publicado ? `PUBLICADO · v${datos.version ?? 1}` : "BORRADOR — NO PUBLICADO";
-    texto(doc, pg, der - anchoAprox(sello, 9, "negrita"), 47, sello,
-      { tam: 9, fuente: "negrita", color: publicado ? [0.16, 0.42, 0.31] : [0.76, 0.27, 0.22] });
+    const ws = anchoAprox(sello, 7.5, "negrita") + 14;
+    rectRedondo(doc, pg, der - ws, 31, ws, 15, 7.5, { relleno: publicado ? [0.83, 0.92, 0.86] : [0.98, 0.84, 0.8] });
+    texto(doc, pg, der - ws + 7, 41.3, sello, { tam: 7.5, fuente: "negrita", color: publicado ? VERDE : [0.7, 0.2, 0.15] });
     if (layout.paginas.length > 1) {
-      texto(doc, pg, der - anchoAprox(`Hoja ${i + 1} de ${layout.paginas.length}`, 8), 60,
-        `Hoja ${i + 1} de ${layout.paginas.length}`, { tam: 8, color: [0.5, 0.5, 0.5] });
+      const hoja = `Hoja ${i + 1} de ${layout.paginas.length}`;
+      texto(doc, pg, der - ws - 10 - anchoAprox(hoja, 8), 41.3, hoja, { tam: 8, color: [0.8, 0.86, 0.82] });
     }
 
-    // Lateral vertical con la semana, como en el cuadrante de siempre.
-    textoRotado(doc, pg, pl.lateral.x, pl.lateral.y,
-      `SEMANA  ${ddmm(datos.dias?.[0])}  ${ddmm(datos.dias?.[6])}`,
-      { tam: 9, fuente: "negrita", color: [0.45, 0.45, 0.45] });
-
-    for (const r of pl.reglas) {
-      if (r.tipo === "rect") rect(doc, pg, r.x, r.y, r.w, r.h, { relleno: r.relleno });
-      else linea(doc, pg, r.x1, r.y1, r.x2, r.y2, { grosor: r.grosor || 0.5, color: [0.82, 0.80, 0.76] });
+    // ── Rejilla ────────────────────────────────────────────────────────────────────────
+    for (const f of pl.fondos) {
+      if (f.redondo) rectRedondo(doc, pg, f.x, f.y, f.w, f.h, f.redondo, { relleno: f.relleno });
+      else rect(doc, pg, f.x, f.y, f.w, f.h, { relleno: f.relleno });
     }
+    for (const r of pl.reglas) linea(doc, pg, r.x1, r.y1, r.x2, r.y2, { grosor: r.grosor || 0.5, color: r.color || [0.82, 0.80, 0.76] });
+    // Las bandas de MAÑANA / TARDE van encima de las líneas de los días: son un titular.
+    for (const b of pl.bandas) rectRedondo(doc, pg, b.x, b.y, b.w, b.h, b.redondo, { relleno: b.relleno });
+    for (const p of pl.pastillas) rectRedondo(doc, pg, p.x, p.y, p.w, p.h, p.r, { relleno: p.relleno });
     for (const t of pl.textos) {
       const x = t.centrado ? t.x - anchoAprox(t.txt, t.tam, t.fuente) / 2 : t.x;
       texto(doc, pg, x, t.y, t.txt, { tam: t.tam, fuente: t.fuente, color: t.color });
     }
 
-    // Pie discreto con cuándo se generó: sirve para saber si alguien mira una copia vieja.
-    const pie = `Generado ${String(ahora || "").slice(0, 16).replace("T", " ")}`;
-    texto(doc, pg, 46, layout.pagina.alto - 12, pie, { tam: 7, color: [0.6, 0.6, 0.6] });
+    // ── Pie: leyenda de colores, dónde verlo y cuándo se generó ────────────────────────
+    const yPie = H - 10;
+    let x = MARGEN.izq;
+    for (const a of layout.leyenda) {
+      const n = a.nombre.toUpperCase(), w = anchoAprox(n, 6.5, "negrita") + 12;
+      if (x + w > W * 0.55) break;
+      rectRedondo(doc, pg, x, yPie - 7.5, w, 10.5, 5, { relleno: a.fondo });
+      texto(doc, pg, x + 6, yPie, n, { tam: 6.5, fuente: "negrita", color: a.tinta });
+      x += w + 5;
+    }
+    const pie = `Tu horario también está en familiadelamor.org  ·  Generado ${fechaHora(ahora)}`;
+    texto(doc, pg, der - anchoAprox(pie, 7), yPie, pie, { tam: 7, color: [0.55, 0.55, 0.52] });
   });
 
   return { buffer: serializar(doc), layout, perdidos: doc.perdidos };
 }
 
 const anchoAprox = (txt, tam, fuente) => anchoTexto(txt, tam, fuente);
+const MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+// «Del 14 al 20 de diciembre de 2026» (o «Del 28 de diciembre al 3 de enero de 2027»).
+function rangoLegible(a, b) {
+  const pa = String(a || "").split("-"), pb = String(b || "").split("-");
+  if (pa.length !== 3 || pb.length !== 3) return `${fechaLegible(a)} – ${fechaLegible(b)}`;
+  const da = Number(pa[2]), db = Number(pb[2]), ma = MESES_LARGOS[Number(pa[1]) - 1], mb = MESES_LARGOS[Number(pb[1]) - 1];
+  if (pa[0] !== pb[0]) return `Del ${da} de ${ma} de ${pa[0]} al ${db} de ${mb} de ${pb[0]}`;
+  if (pa[1] !== pb[1]) return `Del ${da} de ${ma} al ${db} de ${mb} de ${pb[0]}`;
+  return `Del ${da} al ${db} de ${mb} de ${pb[0]}`;
+}
+// «La Tapeta - Lloret» se lee mejor como «La Tapeta · Lloret».
+const nombreLocal = (l) => String(l || "").replace(/\s+-\s+/g, "  ·  ");
+const fechaHora = (iso) => {
+  const s = String(iso || "");
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? `${fechaLegible(s.slice(0, 10))} ${s.slice(11, 16)}` : s.slice(0, 16);
+};
 
 // Nombre de fichero útil y saneado.
 export function nombreFichero({ local, lunes, domingo, version, estado }) {

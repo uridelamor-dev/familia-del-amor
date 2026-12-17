@@ -72,6 +72,7 @@ import { crearEnvioAccesos } from './src/modules/rrhh/acceso-bienvenida.js';
 import { CONFIRMACION_SCHEMA, registrarConfirmaciones } from './src/modules/rrhh/confirmacion-alta.js';
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
 import { evaluarArranque } from "./src/modules/rrhh/puesta-en-marcha.js";
+import { nombresCortos } from "./src/modules/horarios/pdf/nombres.js";
 import {crearPlanificacionPersonal,leerPersonal} from './src/modules/informes/planificacion-personal.js';
 import {crearDecisionesHistorico,cabeceraHistorica} from './src/modules/facturas/repaso-decision.js';
 import { REPASO_HISTORICO_SCHEMA, crearRepasoHistorico } from './src/modules/facturas/repaso-historico.js';
@@ -13445,7 +13446,8 @@ async function horPdfDeSemana(s) {
             WHERE u.local = ANY(?) AND a.estado = 'aprobada' AND a.desde <= ? AND a.hasta >= ?`, [personasDe(s.local), dias[6], dias[0]]).catch(() => []),
     ]);
   }
-  const cuadrante = construirCuadrante({ lunes: s.lunes, tramos, areas, asignaciones, trabajadores: equipo, ausencias });
+  // Nombre de pila, como en la pantalla. El snapshot guarda el completo; aquí solo cambia cómo se escribe.
+  const cuadrante = construirCuadrante({ lunes: s.lunes, tramos, areas, asignaciones, trabajadores: nombresCortos(equipo), ausencias });
   const { buffer, layout, perdidos } = construirPdfSemana(
     { local: s.local, lunes: s.lunes, dias, bloques: cuadrante.bloques, estado: s.estado, version: s.version },
     { ahora: isoConOffset(Date.now()) }

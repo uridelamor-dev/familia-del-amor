@@ -138,3 +138,24 @@ function fechaPdf(ahora) {
   const off = !m[7] || m[7] === "Z" ? "Z" : `${m[7].slice(0, 3)}'${m[7].slice(4, 6)}'`;
   return `D:${m[1]}${m[2]}${m[3]}${m[4]}${m[5]}${m[6]}${off}`;
 }
+
+// Rectángulo con las esquinas redondeadas (curvas de Bézier). Es lo que da a cada turno su
+// «pastilla»: se lee como una etiqueta y no como una celda de hoja de cálculo.
+export function rectRedondo(doc, pg, x, y, w, h, r, { relleno = null, borde = null, grosor = 0.5 } = {}) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  const k = 0.5523 * r;
+  const X = (v) => n2(v), Y = (v) => n2(flip(doc, v));
+  let op = "";
+  if (relleno) op += `${n2(relleno[0])} ${n2(relleno[1])} ${n2(relleno[2])} rg `;
+  if (borde) op += `${n2(borde[0])} ${n2(borde[1])} ${n2(borde[2])} RG ${n2(grosor)} w `;
+  op += `${X(x + r)} ${Y(y)} m ${X(x + w - r)} ${Y(y)} l ` +
+    `${X(x + w - r + k)} ${Y(y)} ${X(x + w)} ${Y(y + r - k)} ${X(x + w)} ${Y(y + r)} c ` +
+    `${X(x + w)} ${Y(y + h - r)} l ` +
+    `${X(x + w)} ${Y(y + h - r + k)} ${X(x + w - r + k)} ${Y(y + h)} ${X(x + w - r)} ${Y(y + h)} c ` +
+    `${X(x + r)} ${Y(y + h)} l ` +
+    `${X(x + r - k)} ${Y(y + h)} ${X(x)} ${Y(y + h - r + k)} ${X(x)} ${Y(y + h - r)} c ` +
+    `${X(x)} ${Y(y + r)} l ` +
+    `${X(x)} ${Y(y + r - k)} ${X(x + r - k)} ${Y(y)} ${X(x + r)} ${Y(y)} c h `;
+  op += relleno && borde ? "B" : relleno ? "f" : "S";
+  pg.ops.push(op);
+}
