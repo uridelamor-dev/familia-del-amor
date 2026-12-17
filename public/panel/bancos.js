@@ -124,7 +124,7 @@ async function banCargar(){
  if(document.getElementById('banEstadoPanel').open)banEstadoCuentas();
  document.getElementById('banCobertura').innerHTML='';
  document.getElementById('banCategoriasResumen').innerHTML='';
- if(!BANCO.cuenta){document.getElementById('banMovimientos').innerHTML='<div class="card ban-card">Pulsa «Revisar» junto a una cuenta para abrir sus movimientos.</div>';return;}
+ if(!BANCO.cuenta){document.getElementById('banMovimientos').innerHTML=(BANCO.config?.cuentas||[]).length?'<div class="card ban-card">Pulsa «Revisar» junto a una cuenta para abrir sus movimientos.</div>':'';return;}
  if(!BANCO.mes)return;
  const lectura=++BANCO.lectura,version=BANCO.version,cuenta=BANCO.cuenta,mes=BANCO.mes;
  const mismaVista=BANCO.vistaCargada===cuenta+'|'+mes;
@@ -246,8 +246,12 @@ function banPintarKpis(){
  const e=BANCO.resumenExtractos, r=BANCO.resumenRevision;
  const tile=(n,t,sub,tono,destino)=>`<a class="ban-kpi ${tono}" href="${destino}"><b class="tnum">${n==null?'…':n}</b><span>${esc(t)}</span><small>${esc(sub)}</small></a>`;
  caja.innerHTML=
-  tile(r?.reciente,'por revisar',r?'este mes y el anterior':'contando…',r?.reciente?'mal':'bien','#bancos')+
-  tile(e?.huecos,e?.huecos===1?'extracto por subir':'extractos por subir',e?.sinAlta?`y ${e.sinAlta} ${e.sinAlta===1?'cuenta':'cuentas'} sin dar de alta`:'hasta el mes pasado',(e?.huecos||e?.sinAlta)?'mal':'bien','#bancos')+
+  tile(r?.error?'—':r?.reciente,'por revisar',r?.error?'no se ha podido contar':r?'este mes y el anterior':'contando…',r?.reciente?'mal':'bien','#bancos')+
+  // Si no falta ningún extracto pero hay cuentas sin dar de alta, la cifra grande es la de cuentas:
+  // un «0» en rojo no se entiende.
+  (e&&!e.huecos&&e.sinAlta
+   ?tile(e.sinAlta,e.sinAlta===1?'cuenta sin dar de alta':'cuentas sin dar de alta','se dan de alta al subir su primer extracto','mal','#bancos')
+   :tile(e?.huecos,e?.huecos===1?'extracto por subir':'extractos por subir',e?.sinAlta?`y ${e.sinAlta} ${e.sinAlta===1?'cuenta':'cuentas'} sin dar de alta`:'hasta el mes pasado',(e?.huecos||e?.sinAlta)?'mal':'bien','#bancos'))+
   tile(r?.antiguo,'de meses antiguos','sin prisa','', '#bancos');
  caja.querySelectorAll('a')[0].onclick=e2=>{e2.preventDefault();banPestana('revisiones');document.getElementById('banEstadoPanel')?.scrollIntoView({behavior:'smooth'});};
  caja.querySelectorAll('a')[1].onclick=e2=>{e2.preventDefault();banPestana('extractos');document.getElementById('banLinea')?.scrollIntoView({behavior:'smooth'});};
@@ -307,7 +311,7 @@ async function banLineaTemporal(){
   BANCO.resumenExtractos={huecos:faltanTotal,sinAlta:nSin};
   banPintarKpis();
   caja.innerHTML=`<div class="ban-l-cab"><h2>Extractos</h2>
-    <span class="pill ${faltanTotal?'bad':'ok'}">${faltanTotal?faltanTotal+(faltanTotal===1?' extracto por subir':' extractos por subir'):'Todo al día'}</span>${nSin?`<span class="pill warn">${nSin} ${nSin===1?'cuenta':'cuentas'} sin dar de alta</span>`:''}
+    <span class="pill ${faltanTotal?'bad':nSin?'warn':'ok'}">${faltanTotal?faltanTotal+(faltanTotal===1?' extracto por subir':' extractos por subir'):nSin?'Extractos al día':'Todo al día'}</span>${nSin?`<span class="pill warn">${nSin} ${nSin===1?'cuenta':'cuentas'} sin dar de alta</span>`:''}
     <span class="ban-l-ley"><i class="ok"></i>Tenemos <i class="falta"></i>Falta <i class="curso"></i>Mes en curso <i class="antes"></i>Antes del historial</span></div>
    <div class="ban-l-marcas"><span></span><div>${marcas}</div></div>
    ${filas||'<p class="mut">No hay cuentas registradas.</p>'}${sinAlta}`;
@@ -321,7 +325,12 @@ async function banEstadoCuentas(){
  const cuentas=(BANCO.config.cuentas||[]).filter(x=>!(BANCO.config.otrasEmpresas||[]).includes(x.empresa)||BANCO.empresa===x.empresa);
  const sinCuenta=(BANCO.config.empresas||[]).filter(e=>!BANCO.config.cuentas.some(c=>c.empresa===e));
  const titulares=sinCuenta.map(titular=>`<div class="row"><span class="grow">${esc(titular)} · Sin cuenta</span><a class="btn sm" href="#bancos/subir?${esc(new URLSearchParams({titular}))}">Subir extracto</a></div>`).join('');
- if(!cuentas.length) { caja.innerHTML=titulares||'<p>No hay cuentas registradas.</p>';return; }
+ // Sin cuentas no hay nada que contar: el indicador de arriba no puede quedarse en «contando…».
+ if(!cuentas.length) {
+  BANCO.resumenRevision={reciente:0,antiguo:0};banPintarKpis();
+  caja.innerHTML=titulares||'<p>Aún no hay ninguna cuenta del banco dada de alta. Empieza en la pestaña <b>Extractos</b>: sube el primer extracto y la cuenta se da de alta sola.</p>';
+  return;
+ }
  const mesSeleccionado=BANCO.mes;
  const recientes=banMesesRecientes();
  const ultimoAno=Number(recientes[1].slice(0,4));
@@ -379,7 +388,13 @@ async function banEstadoCuentas(){
     ${tabla(antiguos,false)}
    </details></section>`;
   caja.querySelectorAll('[data-ban-ano]').forEach(b=>b.onclick=()=>{BANCO.anoEstado=anos[pos+Number(b.dataset.banAno)];banEstadoCuentas();});
- }catch(e){if(caja.isConnected&&revision===BANCO.estadoLectura)caja.textContent=e.message;}
+ }catch(e){
+  if(caja.isConnected&&revision===BANCO.estadoLectura){
+   caja.textContent='No se ha podido cargar el estado de las cuentas: '+e.message;
+   // Que el indicador diga que no se sabe, en vez de quedarse cargando para siempre.
+   if(!BANCO.resumenRevision){BANCO.resumenRevision={reciente:null,antiguo:null,error:true};banPintarKpis();}
+  }
+ }
 }
 function banPintarTpvDiario(caja,filas){
  if(!filas.length){caja.innerHTML='';return;}
@@ -1149,7 +1164,7 @@ function banImportarGuiado(desdeEnlace=false){
    }else resumen(r);
   }catch(err){fallo(err);}finally{if(e.target.isConnected)e.target.disabled=false;}};
  }
- function resumen(r){box.innerHTML=`<p class="mut">6 de 6 · Confirmar</p><h3>${esc(empresa)}</h3><p>${esc(cuenta.nombre)} · ${esc(cuenta.banco)} · •••• ${esc(cuenta.ultimos4)}</p><p><b>${r.nuevos} nuevos</b> · ${r.duplicados} coincidencias ya importadas · ${r.total} filas leídas</p><p>Entradas nuevas: <b>${banEuro(r.entradas)}</b><br>Salidas nuevas: <b>${banEuro(r.salidas)}</b></p>${r.repetidos?`<p role="status">Hay ${r.repetidos} filas idénticas dentro del archivo. Se conservan como operaciones distintas. Comprueba que el banco no las haya repetido.</p>`:''}<p class="mut">Las coincidencias se omiten por sus datos, no por el nombre del archivo. En extractos solapados con movimientos idénticos, comprueba las operaciones y el saldo.</p><div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Importación</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(m.fecha)}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td><td>${m.yaImportado?"Ya importado":"Nuevo"}</td></tr>`).join('')}</tbody></table></div><p class="mut">Muestra de las primeras diez filas. Las facturas solo cambiarán a pagadas al confirmar una conciliación.</p><p role="alert"></p><div class="toolbar"><button class="btn" id="banVolver">Revisar columnas</button><button class="btn primary" id="banConfirmar">Confirmar importación</button></div>`;
+ function resumen(r){box.innerHTML=`<p class="mut">6 de 6 · Confirmar</p><h3>${esc(empresa)}</h3><p>${esc(cuenta.nombre)} · ${esc(cuenta.banco)} · •••• ${esc(cuenta.ultimos4)}</p><p><b>${r.nuevos} nuevos</b> · ${r.duplicados} coincidencias ya importadas · ${r.total} filas leídas</p><p>Entradas nuevas: <b>${banEuro(r.entradas)}</b><br>Salidas nuevas: <b>${banEuro(r.salidas)}</b></p>${r.repetidos?`<p role="status">Hay ${r.repetidos} filas idénticas dentro del archivo. Se conservan como operaciones distintas. Comprueba que el banco no las haya repetido.</p>`:''}<p class="mut">Las coincidencias se omiten por sus datos, no por el nombre del archivo. En extractos solapados con movimientos idénticos, comprueba las operaciones y el saldo.</p><div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Importación</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(fechaCorta(m.fecha)||m.fecha)}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td><td>${m.yaImportado?"Ya importado":"Nuevo"}</td></tr>`).join('')}</tbody></table></div><p class="mut">Muestra de las primeras diez filas. Las facturas solo cambiarán a pagadas al confirmar una conciliación.</p><p role="alert"></p><div class="toolbar"><button class="btn" id="banVolver">Revisar columnas</button><button class="btn primary" id="banConfirmar">Confirmar importación</button></div>`;
   const periodo=`<p>Periodo del extracto: ${esc(fechaLarga(r.desde))} – ${esc(fechaLarga(r.hasta))}</p>`;
   const aviso=banAvisoSolapamiento(r);
   const rango=r.primeraFecha?`<p>Movimientos leídos: ${esc(fechaLarga(r.primeraFecha))} – ${esc(fechaLarga(r.ultimaFecha))}</p>`:'';

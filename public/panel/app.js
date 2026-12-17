@@ -2533,7 +2533,7 @@ function renderInvProveedores(list) {
       : '<span class="pill">Último conteo cerrado</span>';
     return `<div class="card" style="padding:16px"><div style="display:flex;justify-content:space-between;align-items:start;gap:8px"><div><div style="font-weight:600;font-size:16px">${esc(p.nombre)}</div><div class="mut" style="font-size:13px;margin-top:3px">${num(p.n_productos)} producto(s) · último: ${esc(ultimo)}</div><div style="margin-top:8px">${estado}</div></div></div><div style="display:flex;gap:8px;margin-top:14px"><button class="btn primary" data-act="inv-contar" data-id="${p.id}" data-nombre="${esc(p.nombre)}" style="flex:1">Contar</button><button class="btn" data-act="inv-config" data-id="${p.id}" data-nombre="${esc(p.nombre)}">Configurar</button></div></div>`;
   }).join("")}</div>` : `<div class="card"><div class="mut" style="padding:8px">No hay proveedores en este local. Crea el primero con «+ Proveedor».</div></div>`;
-  return `${invHeader("Proveedores", `Elige un proveedor para inventariar · <b>${esc(nombreCortoLocal(INV.local))}</b>`, back)}${toolbar}${cards}`;
+  return `${invHeader("Inventarios", `Elige el proveedor que vas a contar · <b>${esc(nombreCortoLocal(INV.local))}</b>`, back)}${toolbar}${cards}`;
 }
 /**
  * Los inventarios ya cerrados. El endpoint existía desde el principio y el panel no lo llamaba
@@ -2839,7 +2839,7 @@ async function invRecibirPedido(id) {
     const url="/api/inventario/pedido/"+id+"/entrega";
     const j=await apiRaw(url);
     if (!j.data.length) return toast("Todavía no hay un albarán de ese proveedor y local para vincular.");
-    const ov=modal("Comprobar entrega",`<label>Albarán <select data-ped-alb>${j.data.map(a=>`<option value="${a.id}">${esc(a.numero_factura||"#"+a.id)} · ${esc(a.fecha)}</option>`).join("")}</select></label>
+    const ov=modal("Comprobar entrega",`<label>Albarán <select data-ped-alb>${j.data.map(a=>`<option value="${a.id}">${esc(a.numero_factura||"#"+a.id)} · ${esc(fechaDia(a.fecha))}</option>`).join("")}</select></label>
       <button class="btn sm" data-ped-comparar>Comparar</button><div data-ped-res></div>
       <label>Incidencias o sustituciones <textarea data-ped-nota maxlength="800"></textarea></label>
       <button class="btn primary" data-ped-cerrar disabled>Confirmar recepción</button><p data-ped-error role="alert"></p>`);
@@ -13841,16 +13841,10 @@ async function loadSeguimientoCompras() {
     const nip = f=>`<div class="row"><div class="grow">${esc(f.proveedor)} · ${num(f.cantidad)} documentos</div>${f.documentos.map(id=>`<button class="linkbtn" data-act="fac-compra-seguimiento" data-id="${id}">#${id}</button>`).join("")}
       ${(f.recepciones||[]).map(id=>`<button class="linkbtn" data-act="fac-recepcion-revision" data-id="${id}">Recepción #${id}</button>`).join("")}</div>`;
     const repercusiones = j.repercusiones.flatMap(r=>(r.partes||[]).map(p=>({...p,compra_id:r.compra_id,proveedor:r.proveedor,numero:r.numero_factura})));
-    const paraDireccion=USER.rol==='direccion'?`<section class="card"><h3>Decisiones de Dirección · revisión del 2 de diciembre</h3>
-      <div class="row"><div class="grow"><b>SERHS · compra #108</b><p>El total impreso de 158,34 € está tachado. Al lado figura 166,70 € manuscrito y «Pagado». Recomendación: acredita el ajuste de 8,36 € antes de cambiar el registro.</p></div>
-      <button class="btn sm" data-act="fac-compra-seguimiento" data-id="108">Ver compra y original</button></div>
-      <div class="row"><div class="grow"><b>TPV Solutions · recepción #4069</b><p>El original indica Mateu Del Amor Salinas y Camí Ral, 6, Tordera. Coincide con la dirección de La Tapa Ibérica, pero el detalle de la suscripción no nombra el local. Verifica qué terminales cubre.</p></div>
-      <button class="btn sm" data-act="fac-recepcion-original" data-id="4069">Ver original</button></div>
-      <div class="row"><div class="grow"><b>TPV Solutions · recepción #4070</b><p>El original indica Del Amor Uriel SLU y la dirección fiscal de Tordera. No identifica Blanes, Lloret ni Girona. Recomendación: comprueba los terminales y el reparto.</p></div>
-      <button class="btn sm" data-act="fac-recepcion-original" data-id="4070">Ver original</button></div>
-      <div class="row"><div class="grow"><b>Comercial Blanenca Prolac · borrador #4002</b><p>NIF B17576356, La Tapa Ibérica, base 354,13 €, IVA 35,41 € y total 389,54 €. Cita los albaranes 805262, 805637, 805945 y 806243. Queda revisar las líneas y decidir los vínculos.</p></div>
-      <button class="btn sm" data-act="fac-recepcion-original" data-id="4002">Ver original</button></div>
-      </section>`:'';
+    // Las «Decisiones de Dirección del 2 de diciembre» estaban escritas a mano aquí, con ids fijos
+    // (#108, #4069, #4070, #4002). Se han pasado a docs/contabilidad/decisiones-2026-12-02.md: una
+    // pantalla no puede llevar texto que caduca ni apuntar a documentos que en otra base no existen.
+    const paraDireccion='';
     caja.innerHTML = `<div id="banAutomaticosSeguimiento"></div>${puedeVer("bancos")?'<section class="card" id="banFacturasReclamar"><p class="mut">Consultando avisos de facturas…</p></section>':""}${paraDireccion}<section class="card"><h3>Gastos recurrentes</h3><button class="btn sm" data-nuevo-recurrente>+ Añadir plantilla</button>
       ${recurrentesHtml(j.recurrentes)}</section>
       <section class="card"><h3>Incidencias de entrega</h3><p class="mut">Registra la incidencia desde el albarán o la foto recibida.</p>
@@ -13891,11 +13885,10 @@ async function loadLibroFiscal() {
     if(!vigente())return;
     caja.innerHTML=`<section class="card"><h3>Libro de facturas recibidas</h3><p class="mut">Preparación para cotejo contable. Las cuotas pendientes de identificar aparecen aparte.</p>
       <form id="fiscalForm"><div class="toolbar">
-        <label>Titular <select name="empresa" required>${empresas.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join("")}</select></label>
+        <label>Titular <select name="empresa" required>${empresas.length?empresas.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join(""):'<option value="">No hay titulares configurados</option>'}</select></label>
         <label>Año <input name="ano" type="number" min="2000" max="2099" required value="${anoActual}"></label>
         <label>Trimestre <select name="trimestre">${[1,2,3,4].map(t=>`<option value="${t}" ${t===tActual?"selected":""}>T${t}</option>`).join("")}</select></label>
         <button class="btn primary">Consultar</button><button class="btn" type="button" data-fiscal-xlsx>Descargar Excel</button>
-        <button class="btn" type="button" disabled>Enviar a la gestoría</button>
       </div></form><div data-fiscal-contenido></div><p role="alert"></p></section>`;
     const form=caja.querySelector("form"), error=caja.querySelector('[role="alert"]'), contenido=caja.querySelector("[data-fiscal-contenido]");
     const url="/api/facturas/libro-fiscal";
@@ -14964,7 +14957,7 @@ async function escListado(local = localActualFE(), archivadas = false) {
 }
 function escDetalle(local,r) {
   const c=r.calculo;
-  const ov=modal(r.nombre,`<p>${num(r.raciones)} raciones por elaboración · PVP ${eur2(r.pvp)} por ración (IVA ${num(r.iva)} %)</p><div class="rows">${c.ingredientes.map(i=>`<div class="row"><div class="grow"><b>${esc(i.nombre)}</b><div class="t2">${num(i.cantidad)} ${esc(i.unidad_uso)} · merma ${num(i.merma)} %<br>${esc(i.proveedor)} · ${i.precio_compra==null?'Sin precio válido':`${eur2(i.precio_compra)}/${esc(i.unidad_compra)} · ${esc(i.fecha_precio)} · documento #${i.factura_id}`}</div></div><b>${i.coste==null?'Pendiente':eur2(i.coste)}</b></div>`).join('')}</div><p><b>${c.faltan?'Coste incompleto: revisa los ingredientes sin precio.':`Coste por ración: ${eur2(c.coste_racion)} · margen de ingredientes: ${c.margen==null?'sin PVP':eur2(c.margen)}`}</b></p><p class="mut">Las cantidades corresponden al producto aprovechable. La merma aumenta la cantidad de compra necesaria. Los formatos se mantienen según la conversión que hayas confirmado en la receta.</p><div class="toolbar"><button class="btn primary" id="escEdit">Editar receta</button><button class="btn" id="escHist">Versiones</button><button class="btn" id="escEstado">${r.activo?'Archivar':'Recuperar'}</button><button class="btn" id="escVolver">Volver</button></div>`);
+  const ov=modal(r.nombre,`<p>${num(r.raciones)} raciones por elaboración · PVP ${eur2(r.pvp)} por ración (IVA ${num(r.iva)} %)</p><div class="rows">${c.ingredientes.map(i=>`<div class="row"><div class="grow"><b>${esc(i.nombre)}</b><div class="t2">${num(i.cantidad)} ${esc(i.unidad_uso)} · merma ${num(i.merma)} %<br>${esc(i.proveedor)} · ${i.precio_compra==null?'Sin precio válido':`${eur2(i.precio_compra)}/${esc(i.unidad_compra)} · ${esc(fechaDia(i.fecha_precio))} · documento #${i.factura_id}`}</div></div><b>${i.coste==null?'Pendiente':eur2(i.coste)}</b></div>`).join('')}</div><p><b>${c.faltan?'Coste incompleto: revisa los ingredientes sin precio.':`Coste por ración: ${eur2(c.coste_racion)} · margen de ingredientes: ${c.margen==null?'sin PVP':eur2(c.margen)}`}</b></p><p class="mut">Las cantidades corresponden al producto aprovechable. La merma aumenta la cantidad de compra necesaria. Los formatos se mantienen según la conversión que hayas confirmado en la receta.</p><div class="toolbar"><button class="btn primary" id="escEdit">Editar receta</button><button class="btn" id="escHist">Versiones</button><button class="btn" id="escEstado">${r.activo?'Archivar':'Recuperar'}</button><button class="btn" id="escVolver">Volver</button></div>`);
   ov.querySelector('#escEdit').onclick=()=>{ov.remove();escEditar(local,r);};
   ov.querySelector('#escVolver').onclick=()=>{ov.remove();escListado(local,!r.activo);};
   ov.querySelector('#escHist').onclick=async()=>{try{const j=await apiRaw(`/api/escandallos/${r.id}/versiones?local=${encodeURIComponent(local)}`);modal('Versiones · '+r.nombre,j.data.map(v=>`<div class="row"><div class="grow"><b>v${v.version} · ${esc(v.datos.nombre)}</b><div class="t2">${esc(v.autor)} · ${esc(String(v.creado_en).slice(0,16).replace('T',' '))}<br>${num(v.datos.raciones)} raciones · PVP ${eur2(v.datos.pvp)} · ${v.datos.ingredientes.length} ingredientes · ${v.datos.activo?'activa':'archivada'}</div></div></div>`).join(''));}catch(e){toast(e.message);}};
@@ -16446,9 +16439,9 @@ async function configurarLocal(local) {
 async function facLocAdd() { const local = facVal("flLocal"), empresa = facVal("flEmp"); if (!local || !empresa) { toast("Local y empresa obligatorios"); return; } try { await apiSend("POST", "/api/facturas/locales", { local, empresa, cif: facVal("flCif"), local_contable: facVal("flCont") }); toast("Guardado ✅"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
 async function facLocDel(local) { if (!(await confirmModal(`¿Quitar la empresa de ${local}?`, { ok: "Eliminar", danger: true }))) return; try { await apiSend("DELETE", "/api/facturas/locales/" + encodeURIComponent(local)); toast("Eliminado"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
 async function facMailAdd() { const email = facVal("frEmail"), local = facVal("frLocal"); if (!email || !local) { toast("Email y local obligatorios"); return; } try { await apiSend("POST", "/api/facturas/email-reglas", { email, local }); toast("Regla añadida ✅"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
-async function facMailDel(id) { try { await apiSend("DELETE", "/api/facturas/email-reglas/" + encodeURIComponent(id)); toast("Eliminada"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
+async function facMailDel(id) { if (!(await confirmModal("¿Quitar esta regla de correo? Las facturas que lleguen por esa dirección dejarán de asignarse solas a su local; las ya registradas no cambian. Queda registrado quién la quitó.", { ok: "Quitar regla", danger: true }))) return; try { await apiSend("DELETE", "/api/facturas/email-reglas/" + encodeURIComponent(id)); toast("Eliminada"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
 async function facGrpAdd() { const local = facVal("fgLocal"), group_jid = facVal("fgGroup"); if (!local || !group_jid) { toast("Local y grupo obligatorios"); return; } try { await apiSend("POST", "/api/facturas/grupos", { local, group_jid }); toast("Grupo vinculado ✅"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
-async function facGrpDel(id) { try { await apiSend("DELETE", "/api/facturas/grupos/" + encodeURIComponent(id)); toast("Eliminado"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
+async function facGrpDel(id) { if (!(await confirmModal("¿Desvincular este grupo de WhatsApp? Las fotos de facturas que se manden a ese grupo dejarán de entrar en Compras; lo ya registrado no cambia. Queda registrado quién lo hizo.", { ok: "Desvincular grupo", danger: true }))) return; try { await apiSend("DELETE", "/api/facturas/grupos/" + encodeURIComponent(id)); toast("Eliminado"); loadFacturas(); } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); } }
 async function fac303() {
   // El año se elige: en enero se prepara el 4.º trimestre del año ANTERIOR, y antes se calculaba
   // siempre con el año en curso, o sea, un trimestre vacío.
@@ -19596,7 +19589,7 @@ function fmtCelda(v, tipo) {
 }
 function renderAnaliticaTabla(data) {
   if (!data) return "";
-  if (data.sinCredenciales) return `<div class="card"><div class="mut" style="font-size:13px">Configura <b>usuario y contraseña</b> del local en <b>Ágora (TPV)</b> para poder consultar informes.</div></div>`;
+  if (data.sinCredenciales) return `<div class="card"><p style="margin:0 0 8px">Este local aún no está conectado a su caja (Ágora), así que no hay ventas que enseñar.</p><p class="mut" style="margin:0 0 12px;font-size:13px">Lo conecta Dirección poniendo el usuario y la contraseña del TPV del local en Sistema → Ágora (TPV). Mientras tanto, Actualizar y Exportar no traerán datos.</p>${USER.rol === "direccion" ? '<a class="btn" href="#agora">Ir a Ágora (TPV)</a>' : ""}</div>`;
   const cols = data.columnas || [], filasTodas = data.filas || [];
   if (!cols.length || !filasTodas.length) return `<div class="card"><div class="mut" style="font-size:13px">Sin movimientos en este rango${data.local ? "" : " (prueba a elegir un local abierto)"}.</div></div>`;
   // El buscador mira TODAS las columnas de texto: buscando «croquetas» sale el producto, y
@@ -22586,10 +22579,13 @@ async function loadContabilidadHoy() {
   });
   const bancos=puedeVer('bancos')?Promise.all([
     apiRaw('/api/bancos'),
-    Promise.all([...new Set(banMesesRecientes().map(m=>m.slice(0,4)))].map(a=>apiRaw('/api/bancos/estado?mes='+a+'-01')))
+    Promise.all([...new Set(banMesesRecientes().map(m=>m.slice(0,4)))].map(a=>apiRaw('/api/bancos/estado?mes='+a+'-01'))),
+    // Las cuentas que faltan por dar de alta salen de la MISMA fuente que en Bancos (cobertura):
+    // antes aquí decía «Todo al día» mientras Bancos avisaba de diez cuentas sin alta.
+    apiRaw('/api/bancos/cobertura').catch(()=>({sinAlta:[]}))
   ]):null;
   consultar('bancos',async()=>{
-    const [ajustes,bloques]=await bancos;
+    const [ajustes,bloques,cobertura]=await bancos;
     const meses=banMesesRecientes();
     const cuentas=new Map(ajustes.cuentas.map(c=>[String(c.id),c]));
     const nombre=c=>c.banco+' •••• '+c.ultimos4+' · '+c.empresa;
@@ -22600,7 +22596,9 @@ async function loadContabilidadHoy() {
       texto:`Revisar ${x.total-x.resueltos} ${x.total-x.resueltos===1?'movimiento':'movimientos'} del banco`,detalle:nombre(cuentas.get(String(x.cuenta_id)))+' · '+fechaMesLargo(x.mes),href:enlace(x,'cuenta')
     })),...filas.filter(x=>x.sin_extracto>0).map(x=>({
       texto:'Subir extracto de '+nombre(cuentas.get(String(x.cuenta_id))),detalle:fechaMesLargo(x.mes),href:enlace(x,'subir')
-    })),...ajustes.empresas.filter(titular=>!ajustes.cuentas.some(c=>c.empresa===titular)).map(titular=>({
+    })),...(cobertura.sinAlta||[]).map(c=>({
+      texto:`Dar de alta la cuenta de ${c.banco} · ${c.titular}`,detalle:'Se da de alta sola al subir su primer extracto',href:'#bancos/subir?'+new URLSearchParams({titular:c.titular})
+    })),...ajustes.empresas.filter(titular=>!ajustes.cuentas.some(c=>c.empresa===titular)&&!(cobertura.sinAlta||[]).some(c=>c.titular===titular)).map(titular=>({
       texto:'Subir extracto de '+titular,detalle:'Añade la cuenta al subir su primer extracto',href:'#bancos/subir?'+new URLSearchParams({titular})
     }))];
   });
@@ -22619,7 +22617,8 @@ async function loadContabilidadHoy() {
   });
   const filas=(await Promise.all(tareas)).flat();
   if(!caja.isConnected)return;
-  caja.querySelector('[role="status"]').innerHTML=filas.length?filas.map(f=>`<div class="row"><a class="btn ${f.error?'':'primary'}" href="${esc(f.href)}">${esc(f.texto)}</a>${f.detalle?`<span class="mut">${esc(f.detalle)}</span>`:''}</div>`).join(''):'<p>Todo al día</p>';
+  // Un fallo de consulta sale como tarea (con su explicación): nunca se convierte en «Todo al día».
+  caja.querySelector('[role="status"]').innerHTML=filas.length?`<p class="mut" style="margin:0 0 10px">Lo que queda pendiente en Compras, Bancos, Proveedores y Productos. Cada botón lleva justo a donde se resuelve.</p>`+filas.map(f=>`<div class="row"><a class="btn ${f.error?'':'primary'}" href="${esc(f.href)}">${esc(f.texto)}</a>${f.detalle?`<span class="mut">${esc(f.detalle)}</span>`:''}${f.error?'<span class="mut">Vuelve a entrar en un momento; si sigue, abre el apartado directamente.</span>':''}</div>`).join(''):'<p><b>Todo al día.</b> No queda nada pendiente en Compras, Bancos, Proveedores ni Productos.</p>';
 }
 const VIEWS = { "contabilidad-hoy":loadContabilidadHoy, guias: loadGuias, nominas: loadNominas, contratacion: loadRRContratacion, bancos: loadBancos, conversaciones: loadConversaciones, tienda: loadTienda, subirfactura: loadSubirFactura, dashboard: loadDashboard, reservas: loadReservas, comunicados: loadComunicados, mantenimiento: loadMant, inventarios: loadInventario, clientes: loadClientes, reviews: loadReviews, campanas: loadCampanas, promos: loadPromos, rrhh: loadRREquipo, horarios: loadHorarios, fichajes: loadFichajes, facturas: loadFacturas, proveedores: loadProveedores, productos: loadProductos, analitica: loadAnalitica, sara: loadSara, agora: loadAgora, fidelizacion: loadFidelizacion, whatsapp: loadWhatsApp, usuarios: loadUsuarios, web: loadWeb };
 /**
