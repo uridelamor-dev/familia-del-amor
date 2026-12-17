@@ -13646,10 +13646,8 @@ app.put("/api/horarios/capacidades/:workerId", requireAuth(HORARIOS_ROLES), asyn
     // entra aunque se mande a mano, y un área desactivada no se puede volver a asignar.
     // «Su establecimiento» es su CENTRO, no la barra de su ficha: quien está dado de alta en la
     // Cooperativa trabaja con los puestos de La Tapeta - Blanes, y comparar con `users.local` tal
-    // cual rechazaba sus puestos sin decir nada en Ajustes. También vale el local desde el que se
-    // edita (el de la pantalla), si quien edita puede verlo.
-    const localesOk = [...new Set([w.local, localCentro(String(w.local || ""), ambitoDeRuta(req.path)),
-      req.body?.local ? horLocal(req, req.body.local) : null].filter(Boolean))];
+    // cual rechazaba sus puestos sin decir nada en Ajustes. Otro local (Lloret) sigue fuera.
+    const localesOk = [...new Set([w.local, localCentro(String(w.local || ""), ambitoDeRuta(req.path))].filter(Boolean))];
     const pedidas = [...new Set((Array.isArray(req.body?.areas) ? req.body.areas : []).map((x) => Number(x)).filter(Boolean))];
     const validas = pedidas.length
       ? (await dbAll(`SELECT id FROM hor_areas WHERE local = ANY(?) AND activo AND id = ANY(?)`, [localesOk, pedidas])).map((a) => Number(a.id))

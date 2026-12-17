@@ -128,7 +128,7 @@ describe("nada se borra ni se reescribe", () => {
     assert.ok(!/DELETE FROM hor_worker_areas WHERE worker_id = \? *`/.test(server), "hay un borrado sin acotar");
     // Al guardar solo se reemplazan las áreas ACTIVAS de su local: las desactivadas se quedan.
     assert.match(bloque('app.put("/api/horarios/capacidades/:workerId"', "// Contrato. Cambiar de 20 a 30 horas"),
-      /DELETE FROM hor_worker_areas WHERE worker_id = \? AND area_id IN \(SELECT id FROM hor_areas WHERE local = \? AND activo\)/);
+      /DELETE FROM hor_worker_areas WHERE worker_id = \? AND area_id IN \(SELECT id FROM hor_areas WHERE local = ANY\(\?\) AND activo\)/);
   });
   test("y una publicación antigua sigue diciendo lo que se publicó", () => {
     assert.ok(!/UPDATE hor_publicaciones|DELETE FROM hor_publicaciones/.test(server));
@@ -142,7 +142,10 @@ describe("permisos y aislamiento", () => {
   });
   test("y solo con áreas de SU establecimiento, activas", () => {
     // Mandar un area_id de Lloret a un trabajador de Blanes se rechaza en el servidor.
-    assert.match(b(), /FROM hor_areas WHERE local = \? AND activo AND id = ANY\(\?\)/);
+    assert.match(b(), /FROM hor_areas WHERE local = ANY\(\?\) AND activo AND id = ANY\(\?\)/);
+    // Su centro (Blanes + Cooperativa), no cualquier local que se mande.
+    assert.match(b(), /const localesOk = \[\.\.\.new Set\(\[w\.local, localCentro\(/);
+    assert.match(b(), /const localesOk = \[\.\.\.new Set\(\[w\.local, localCentro\([^\n]*\]\.filter\(Boolean\)\)\];/);
     assert.match(b(), /no es de \$\{w\.local\} o está desactivada/);
   });
   test("el área principal tiene que ser una de las marcadas", () => {
