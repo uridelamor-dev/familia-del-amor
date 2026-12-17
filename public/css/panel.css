@@ -2716,3 +2716,22 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .arr-acc{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .arr-acc:empty{display:none}
 @media (max-width:560px){.arr-loc{min-width:0;flex-basis:100%;justify-content:space-between}.arr-chips{flex-basis:100%}}
+/* Revisión: descargar y validar juntos, a la derecha de los números */
+.fic-acciones{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+@media (max-width:700px){.fic-datos .fic-acciones{grid-column:1/-1}.fic-acciones .btn{flex:1 1 auto;min-height:44px}}
+/* Contratación → Nueva vacante: una sola rejilla, campos alineados */
+.vac-form{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px 14px;align-items:end}
+.vac-form .field{margin:0;min-width:0}
+.vac-form .field input,.vac-form .field select,.vac-form .field textarea{width:100%;box-sizing:border-box}
+.vac-form .vac-desc,.vac-form .vac-acc{grid-column:1/-1}
+.vac-form .vac-acc{display:flex;justify-content:flex-end}
+@media (max-width:640px){.vac-form{grid-template-columns:1fr}.vac-form .vac-acc .btn{width:100%;min-height:44px}}
+/* Ficha de la persona: pestañas segmentadas como el resto del panel, en una sola fila */
+.rr-ficha-tabs{display:flex;flex-wrap:nowrap;gap:0;padding:0;border:1px solid var(--border2,#ddd5c8);border-radius:12px;overflow-x:auto;background:var(--surface,#fff);scrollbar-width:none;margin:4px 0 2px}
+.rr-ficha-tabs::-webkit-scrollbar{display:none}
+.rr-ficha-tabs button{flex:1 0 auto;justify-content:center;border:0;border-bottom:0;border-radius:0;padding:0 14px;min-height:42px;color:var(--ink2,#555);font-weight:600;font-size:13px;white-space:nowrap}
+.rr-ficha-tabs button+button{border-left:1px solid var(--border2,#ddd5c8)}
+.rr-ficha-tabs button[aria-selected=true]{background:var(--hc-sel-b,#2F4A3C);color:#fff;border-bottom-color:transparent}
+.rr-ficha-tabs button[aria-selected=true] .rr-tab-aviso{background:#fff;color:var(--hc-sel-b,#2F4A3C)}
+.rr-ficha-tabs button:focus-visible{outline:2px solid var(--brand);outline-offset:-3px;border-radius:0}
+@media(max-width:540px){.rr-ficha-tabs button{font-size:12.5px;padding:0 12px}}

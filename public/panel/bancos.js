@@ -515,10 +515,10 @@ function banBloques(error,cierre){
    const sinDatos={nominas:'Falta identificar la nómina, su periodo o el titular del reparto.',
     efectivo:'Falta el local del ingreso. Puedes elegirlo o guardarlo en una regla de concepto.',
     fijos:'Falta una regla de concepto que confirme la categoría y los datos requeridos.'};
-   const confirmable=conocidos?Boolean(planGrupo?.total):id==='alta'&&BANCO.alta.some(p=>Number(p.diferencia)===0);
+   const confirmable=conocidos?Boolean(planGrupo?.total):id==='entre-empresas'||id==='alta'&&BANCO.alta.some(p=>Number(p.diferencia)===0);
    const explicacion=conocidos?(planGrupo?.error?'No se pudo consultar la vista previa.':!planGrupo?'Comprobando los datos del grupo…':
      planGrupo.total?planGrupo.total+' de '+filas.length+' movimientos listos para confirmar.':sinDatos[id]):
-     id==='entre-empresas'?'El motivo del movimiento se comprueba por separado.':id==='alta'?'El proveedor y el importe coinciden. Comprueba las propuestas antes de confirmar.'
+     id==='entre-empresas'?'Transferencias entre sociedades del grupo. Si son por facturas entre vosotros, márcalas como correctas.':id==='alta'?'El proveedor y el importe coinciden. Comprueba las propuestas antes de confirmar.'
      :id==='traspasos'?'Son parejas del mismo titular. Revisa las dos cuentas antes de cerrar el grupo.'
      :id.endsWith('-tpv')?'Son abonos o comisiones de tarjeta. Revisa el establecimiento antes de guardar.'
      :'Abre el grupo para comprobar los movimientos uno a uno.';
@@ -558,12 +558,27 @@ function banBloques(error,cierre){
  };
 
 }
+// Movimientos entre sociedades del grupo. Hay facturas entre ellas que no están en el panel, así
+// que no se buscan: se dan por buenos con una nota que lo dice, y dejan de salir como pendientes.
+const BAN_NOTA_GRUPO='Entre empresas del grupo: corresponde a facturas entre las sociedades que no están en el panel.';
+async function banEmpresasCorrectas(filas){
+ let hechos=0;const fallos=[];
+ for(const m of filas){
+  try{await apiSend('POST','/api/bancos/clasificar',{id:m.id,categoria:'Otros',nota:BAN_NOTA_GRUPO});hechos++;}
+  catch(e){fallos.push('#'+m.id+': '+e.message);}
+ }
+ toast(hechos+(hechos===1?' movimiento marcado como correcto':' movimientos marcados como correctos')+(fallos.length?' · '+fallos.length+' no se pudieron':''));
+ if(fallos.length)console.warn(fallos);
+ await banCargar();
+}
 function banVistaEmpresas(filas){
- const ov=modal('Vista previa · Entre empresas del grupo',`<p>Hay ${filas.length} movimientos cuyo motivo requiere revisión.</p>
-  <div class="rows">${filas.map((m,i)=>`<div class="row"><span class="grow">${esc(m.concepto)} · ${banEuro(m.importe)}<br>
-   ${esc(m.empresa)} → ${esc(m.entre_empresas.pareja?.empresa||m.entre_empresas.destino||'Empresa por identificar')}</span>
-   <button class="btn sm" data-revisar="${i}">Revisar motivo</button></div>`).join('')}</div>`);
- for(const b of ov.querySelectorAll('[data-revisar]'))b.onclick=()=>banRevisar(filas[Number(b.dataset.revisar)]);
+ const ov=modal('Entre empresas del grupo',`<p>${filas.length} ${filas.length===1?'movimiento':'movimientos'} entre sociedades del grupo. Si corresponden a facturas entre vosotros, márcalos como correctos.</p>
+  <div class="rows">${filas.map((m,i)=>`<div class="row"><span class="grow">${esc(fechaCorta(m.fecha))} · ${esc(m.concepto)} · <b>${banEuro(m.importe)}</b><br>
+   <small class="mut">${esc(m.empresa)} → ${esc(m.entre_empresas.pareja?.empresa||m.entre_empresas.destino||'Empresa por identificar')}</small></span>
+   <button class="btn sm" data-ban-grupo-ok="${i}">Correcto</button></div>`).join('')}</div>
+  <div class="toolbar" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-close>Cerrar</button><button class="btn primary" data-ban-grupo-todos>Marcar todos como correctos</button></div>`);
+ for(const b of ov.querySelectorAll('[data-ban-grupo-ok]'))b.onclick=async()=>{b.disabled=true;await banEmpresasCorrectas([filas[Number(b.dataset.banGrupoOk)]]);b.closest('.row')?.remove();};
+ ov.querySelector('[data-ban-grupo-todos]').onclick=async e=>{e.target.disabled=true;await banEmpresasCorrectas(filas);ov.remove();};
 }
 async function banVistaGrupoConocido(grupo){
  const cuenta=BANCO.cuenta,mes=BANCO.mes;
@@ -1300,9 +1315,12 @@ async function banRevisar(m,{clasificarNomina=false}={}){
  if(!m)return;
  if(m.entre_empresas){
   const p=m.entre_empresas;
-  return modal('Entre empresas del grupo',`<p>${esc(m.empresa)} · ${banEuro(m.importe)}</p>
+  const ov=modal('Entre empresas del grupo',`<p>${esc(m.empresa)} · ${banEuro(m.importe)}</p>
    <p>${esc(p.pareja?.empresa||p.destino)}${p.pareja?' · '+banEuro(p.pareja.importe):''}</p>${p.pareja?banParejaHtml(p.pareja):'<p>Sin contrapartida localizada en los extractos.</p>'}
-   <p>Subtipo pendiente de identificar. Comprueba si es ${esc(p.subtipos.join(', ').toLowerCase())}.</p>`);
+   <p class="mut">Si corresponde a facturas entre las sociedades del grupo, márcalo como correcto.</p>
+   <div class="toolbar" style="justify-content:flex-end"><button class="btn" data-close>Cerrar</button><button class="btn primary" data-ban-grupo-uno>Correcto</button></div>`);
+  ov.querySelector('[data-ban-grupo-uno]').onclick=async e=>{e.target.disabled=true;await banEmpresasCorrectas([m]);ov.remove();};
+  return ov;
  }
  if(m.pareja&&!m.traspaso_con)return banConfirmarParejas([m]);
  if(!clasificarNomina&&m.revision_nomina&&!m.factura_id&&!m.traspaso_con&&!m.automatico_id){

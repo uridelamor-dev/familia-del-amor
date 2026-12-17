@@ -5436,7 +5436,7 @@ function renderRRVac(rows) {
   const locSel = localActualFE() || USER.local || "";
   const locOpts = visiblesFE(null, LOCALES).map((l) => `<option value="${esc(l)}" ${l === locSel ? "selected" : ""}>${esc(nombreCortoLocal(l))}</option>`).join("");
   const tipoOpts = RR_VAC_TIPOS.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
-  const form = `<div class="card"><div class="ch"><h3>Nueva vacante</h3></div><div class="toolbar"><div class="field"><label>Título</label><input id="vacTitulo" placeholder="Camarero/a…"></div><div class="field"><label>Local</label><select id="vacLocal">${locOpts}</select></div><div class="field"><label>Tipo</label><select id="vacTipo">${tipoOpts}</select></div></div><div class="field" style="width:100%"><label>Descripción</label><textarea id="vacDesc" rows="2" placeholder="Requisitos, horario…"></textarea></div><button class="btn primary" data-act="rr-vac-add">Publicar vacante</button></div>`;
+  const form = `<div class="card"><div class="ch"><h3>Nueva vacante</h3></div><div class="vac-form"><div class="field"><label for="vacTitulo">Título</label><input id="vacTitulo" placeholder="Camarero/a…"></div><div class="field"><label for="vacLocal">Local</label><select id="vacLocal">${locOpts}</select></div><div class="field"><label for="vacTipo">Tipo</label><select id="vacTipo">${tipoOpts}</select></div><div class="field vac-desc"><label for="vacDesc">Descripción</label><textarea id="vacDesc" rows="3" placeholder="Requisitos, horario…"></textarea></div><div class="vac-acc"><button class="btn primary" data-act="rr-vac-add">Publicar vacante</button></div></div></div>`;
   const table = rows.length ? `<div class="card p0"><div class="tw"><table class="tbl"><thead><tr><th>Título</th><th>Local</th><th>Tipo</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map((v) => `<tr><td>${esc(v.titulo || "")}</td><td>${esc(v.local || "")}</td><td class="mut">${esc(v.tipo || "")}</td><td><span class="pill ${v.activo ? "ok" : "bad"}">${v.activo ? "Abierta" : "Cerrada"}</span></td><td class="r"><button class="linkbtn" style="color:var(--brand)" data-act="rr-vac-toggle" data-id="${v.id}" data-activo="${v.activo ? 1 : 0}">${v.activo ? "Cerrar" : "Reabrir"}</button></td></tr>`).join("")}</tbody></table></div></div>` : `<div class="card"><div class="mut" style="padding:8px">Sin vacantes creadas.</div></div>`;
   return form + table;
 }
@@ -8196,7 +8196,6 @@ function ficPintarRevisionDatos(cont, j) {
   const dato = (n, txt, col) => `<div style="min-width:0"><div class="big tnum" style="font-size:26px${col ? ";color:" + col : ""}">${num(n)}</div><div class="mut" style="font-size:12px">${txt}</div></div>`;
   const cabecera = `<div class="card">
     ${barra}
-    <button class="btn sm" id="ficComparativo">Descargar comparativo${q ? ' filtrado' : ''} (Excel/CSV)</button>
     ${q ? `<p class="mut" style="margin:0 0 12px;font-size:12.5px">Filtrando por «<b>${esc(FIC.q)}</b>» · ${num(visibles.length)} de ${num((j.data || []).length)} ${((j.data || []).length === 1) ? "jornada" : "jornadas"}. Todo lo de abajo, botón incluido, es solo de estas.</p>` : ""}
     <div class="fic-datos">
       ${dato(r.listas_para_validar || 0, "sin nada que decidir", "var(--brand)")}
@@ -8204,11 +8203,12 @@ function ficPintarRevisionDatos(cont, j) {
       ${r.caducadas ? dato(r.caducadas, "validaciones caducadas", "var(--danger)") : ""}
       ${dato(r.validadas || 0, "ya validadas")}
       <div style="flex:1"></div>
+      <span class="fic-acciones"><button class="btn" id="ficComparativo" title="Cuadrante frente a reloj, persona por persona, en una hoja que abre Excel">Descargar comparativo${q ? " filtrado" : ""}</button>
       ${r.listas_para_validar && puedoValidar
         // El botón DICE CUÁNTAS y dice que son las que no tienen incidencias. «Validar todo»
         // daría a entender que también se están aprobando las que sí las tienen.
         ? `<button class="btn primary" id="ficLote">Validar ${num(r.listas_para_validar)} ${r.listas_para_validar === 1 ? "jornada correcta" : "jornadas correctas"}</button>`
-        : ""}
+        : ""}</span>
     </div>
     ${!puedoValidar ? `<p class="fic-nota" style="margin-top:14px">Aquí se ve lo que no cuadra entre el cuadrante y el reloj, y se pueden <b>corregir los fichajes</b> que falten. <b>Validar las horas</b> —decidir cuáles cuentan para el saldo y la nómina— es cosa de dirección y RR. HH.</p>` : ""}
     ${r.bloqueadas_por_cierre ? `<p class="fic-nota" style="margin-top:14px"><b>${num(r.bloqueadas_por_cierre)}</b> ${r.bloqueadas_por_cierre === 1 ? "jornada está limpia pero su periodo ya está cerrado" : "jornadas están limpias pero su periodo ya está cerrado"}. Para incorporarlas hay que reabrirlo.</p>` : ""}

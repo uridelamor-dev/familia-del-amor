@@ -57,9 +57,10 @@
 .rre-nom{margin:0 0 2px;font-size:20px;font-weight:700;letter-spacing:-.01em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .rre-nom .pill{font-size:11px;font-weight:600;padding:2px 8px}
 .rre .rr-ficha-pestanas{display:flex;flex-direction:column;gap:12px}
-.rre .rr-ficha-tabs{gap:0 22px;padding:0 2px}
-.rre .rr-ficha-tabs button{font-size:14px;font-weight:500;border-bottom-width:2px}
-.rre .rr-ficha-tabs button[aria-selected=true]{font-weight:600;color:var(--ink);border-bottom-color:var(--ink)}
+/* Pestañas segmentadas, como Horarios, Fichajes y Bancos (reglas base en panel.css) */
+.rre .rr-ficha-tabs{gap:0;padding:0}
+.rre .rr-ficha-tabs button{font-size:13.5px;font-weight:600}
+.rre .rr-ficha-tabs button[aria-selected=true]{color:#fff;background:var(--hc-sel-b,#2F4A3C)}
 .rre .rr-ficha-panel{gap:12px}
 .rre #rrFicha .btn{box-shadow:none}
 .rre-cargando{display:flex;flex-direction:column;gap:10px;padding:4px 0;min-height:70vh}
@@ -72,8 +73,8 @@
   .rre-cab h1{font-size:21px}
   .rre-cab .rre-n{display:none}
   .rre-hero{padding:14px}
-  .rre .rr-ficha-tabs{gap:0 16px;overflow-x:auto;flex-wrap:nowrap}
-  .rre .rr-ficha-tabs button{white-space:nowrap}
+  .rre .rr-ficha-tabs{overflow-x:auto;flex-wrap:nowrap}
+  .rre .rr-ficha-tabs button{white-space:nowrap;font-size:13px}
 }
 @media(max-width:480px){.rre-mas .rr-mas-menu{position:fixed;left:12px;right:12px;top:auto}}
 
