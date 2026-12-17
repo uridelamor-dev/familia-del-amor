@@ -384,3 +384,5 @@
 @media (max-width:720px){ .hv-meses{grid-template-columns:1fr} .hv-d{min-height:46px} .hv-gente{flex-basis:100%} }
 .hv-barra{position:sticky;top:0;z-index:4;background:var(--bg);padding:8px 0}
 .hv-d span{text-transform:none}
+@media (max-width:720px){ .hv-gente{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch} .hv-per{flex:none} .hv-barra{gap:8px} }
+.hv-d span{font-size:10px}
