@@ -50,7 +50,7 @@ export function mensajePublico(err) {
 /** Traduce los errores de PostgreSQL más comunes a algo que se entiende. null si no es uno de ellos. */
 export function traducirPostgres(err) {
   switch (err && err.code) {
-    case "22P02": case "22007": case "22008":
+    case "22P02": case "22003": case "22007": case "22008":
       return { status: 400, error: "Algún dato no tiene el formato esperado (un número, una fecha o un identificador). No se ha guardado nada.", accion: "Revisa los datos y vuelve a intentarlo." };
     case "23505":
       return { status: 409, error: "Ya existe un registro igual, así que no se ha creado otro. No se ha guardado nada.", accion: "Busca el que ya existe antes de volver a crearlo." };

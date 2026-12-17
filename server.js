@@ -5459,6 +5459,18 @@ app.get("/api/facturas/libro-fiscal",requireAuth(["direccion","contabilidad"]),a
   }catch(e){next(e);}
 });
 
+// Registro técnico de incidencias (estándar de errores). Solo Dirección: lleva rutas, usuarios y
+// el detalle técnico que a propósito NO se enseña en el mensaje de error.
+app.get("/api/facturas/incidencias", requireAuth(["direccion"]), async (req, res) => {
+  const ref = String(req.query.ref || "").trim().toUpperCase();
+  if (ref && !/^E-[A-Z0-9]{5}$/.test(ref)) return res.status(400).json({ ok: false, error: "La referencia tiene la forma E-XXXXX (una E, un guion y cinco letras o números)." });
+  const filas = await dbAll(ref
+    ? `SELECT ref, metodo, ruta, usuario, rol, codigo, mensaje, pila, creado_en FROM incidencias_tecnicas WHERE ref = ? ORDER BY creado_en DESC LIMIT 5`
+    : `SELECT ref, metodo, ruta, usuario, rol, codigo, mensaje, NULL AS pila, creado_en FROM incidencias_tecnicas WHERE creado_en > now() - interval '7 days' ORDER BY creado_en DESC LIMIT 50`,
+    ref ? [ref] : []);
+  res.json({ ok: true, data: filas });
+});
+
 // «IVA soportado del trimestre» (antes «Modelo 303»). Sale del MISMO cálculo que el libro fiscal
 // para que las dos pantallas no puedan dar cifras distintas (auditoría de contabilidad, 18 dic
 // 2026, C1): antes sumaba también los repetidos, ignoraba el ámbito por local y metía en «0 %»

@@ -22617,6 +22617,24 @@ async function loadContabilidadHoy() {
   });
   const filas=(await Promise.all(tareas)).flat();
   if(!caja.isConnected)return;
+  // Dirección: los fallos internos de la última semana, para buscar la referencia que le pasen.
+  if(USER.rol==='direccion'){
+    const inc=await apiOptional('/api/facturas/incidencias');
+    if(inc){
+      const sec=document.createElement('details');sec.className='card';sec.style.marginTop='12px';
+      sec.innerHTML=`<summary><b>Fallos internos de Contabilidad</b> <span class="mut">· ${inc.length?`${num(inc.length)} en los últimos 7 días`:'ninguno en los últimos 7 días'}</span></summary>
+        <p class="mut">Cuando alguien te pase una referencia (E-XXXXX), búscala aquí: dice dónde y por qué falló.</p>
+        <div class="toolbar"><input class="inp" id="incRef" placeholder="E-XXXXX" maxlength="7" style="max-width:140px;text-transform:uppercase"><button class="btn" id="incBuscar">Buscar</button></div>
+        <div id="incLista">${inc.map(i=>`<div class="row"><div class="grow"><b>${esc(i.ref)}</b> · ${esc(fechaDia(String(i.creado_en).slice(0,10)))} ${esc(String(i.creado_en).slice(11,16))} · ${esc(i.usuario||'—')}<div class="t2">${esc(i.metodo||'')} ${esc(i.ruta||'')}</div><div class="t2">${esc(i.mensaje||'')}</div></div></div>`).join('')}</div>`;
+      caja.appendChild(sec);
+      sec.querySelector('#incBuscar').onclick=async()=>{
+        const ref=sec.querySelector('#incRef').value.trim().toUpperCase();if(!ref)return;
+        try{const r=await api('/api/facturas/incidencias?ref='+encodeURIComponent(ref));
+          sec.querySelector('#incLista').innerHTML=r.length?r.map(i=>`<div class="row"><div class="grow"><b>${esc(i.ref)}</b> · ${esc(String(i.creado_en).slice(0,16).replace('T',' '))} · ${esc(i.usuario||'—')} (${esc(i.rol||'')})<div class="t2">${esc(i.metodo||'')} ${esc(i.ruta||'')} · ${esc(i.codigo||'')}</div><div class="t2">${esc(i.mensaje||'')}</div><pre style="white-space:pre-wrap;font-size:11px;margin:6px 0 0">${esc(i.pila||'')}</pre></div></div>`).join(''):'<p class="mut">No hay ninguna incidencia con esa referencia.</p>';
+        }catch(e){toast(e.message);}
+      };
+    }
+  }
   // Un fallo de consulta sale como tarea (con su explicación): nunca se convierte en «Todo al día».
   caja.querySelector('[role="status"]').innerHTML=filas.length?`<p class="mut" style="margin:0 0 10px">Lo que queda pendiente en Compras, Bancos, Proveedores y Productos. Cada botón lleva justo a donde se resuelve.</p>`+filas.map(f=>`<div class="row"><a class="btn ${f.error?'':'primary'}" href="${esc(f.href)}">${esc(f.texto)}</a>${f.detalle?`<span class="mut">${esc(f.detalle)}</span>`:''}${f.error?'<span class="mut">Vuelve a entrar en un momento; si sigue, abre el apartado directamente.</span>':''}</div>`).join(''):'<p><b>Todo al día.</b> No queda nada pendiente en Compras, Bancos, Proveedores ni Productos.</p>';
 }
