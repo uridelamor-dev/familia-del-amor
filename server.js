@@ -12272,6 +12272,9 @@ app.get("/api/rrhh/trabajadores", requireAuth(RRHH_ROLES), async (req, res) => {
         bajas: filtrarPorEstado(conEstado, "bajas", hoy).length,
         total: conEstado.length,
       },
+      // Para que el panel cuente por establecimiento lo mismo que enseña: el filtro de local
+      // se aplica en el navegador y las cuentas de arriba son de todo el alcance.
+      estados: conEstado.map((w) => ({ local: w.local, baja: ["baja", "desactivado"].includes(w.estado?.clave) })),
     });
   } catch (e) {
     res.status(500).json({ ok: false });

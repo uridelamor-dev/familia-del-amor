@@ -217,7 +217,8 @@ describe("«Necesita atención» y la navegación", () => {
 
 describe("el listado de Equipo dice algo", () => {
   test("la segunda línea ya no repite el rol", () => {
-    assert.match(app, /const sub = \[w\.puesto,/);
+    assert.match(app, /const sub = \[[^\n]*w\.puesto/);
+    assert.doesNotMatch(app, /esc\(subTxt \|\| w\.rol/);
     assert.match(app, /se va el|empieza el|hasta el/);
   });
   test("y el estado solo se pinta cuando NO es el normal", () => {

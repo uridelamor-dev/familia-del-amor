@@ -14,6 +14,9 @@ function addDaysStr(s, n) { const d = new Date(s + "T00:00:00.000Z"); d.setUTCDa
 // Si no llega una fecha se devuelve cadena vacía, NO el valor tal cual: con `return iso`
 // una fecha ausente acababa pintando literalmente «undefined» en la cabecera del panel.
 const esFechaISO = (v) => /^\d{4}-\d{2}-\d{2}/.test(String(v || ""));
+// «16 dic 2026». Para que ninguna pantalla de RR. HH. enseñe una fecha en crudo (2026-12-16).
+function fechaDia(iso) { if (!esFechaISO(iso)) return iso ? String(iso) : ""; try { return new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" }).format(new Date(String(iso).slice(0, 10) + "T12:00:00")).replace(".", ""); } catch { return String(iso).slice(0, 10); } }
+function mesNombre(periodo) { const m = /^(\d{4})-(\d{2})$/.exec(String(periodo || "")); if (!m) return String(periodo || ""); return cap(new Intl.DateTimeFormat("es-ES", { month: "long", year: "numeric" }).format(new Date(+m[1], +m[2] - 1, 15))); }
 function fechaLarga(iso) { if (!esFechaISO(iso)) return ""; try { return cap(new Intl.DateTimeFormat("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(String(iso).slice(0, 10) + "T12:00:00"))); } catch { return ""; } }
 function fechaCorta(iso) { if (!esFechaISO(iso)) return ""; try { return new Intl.DateTimeFormat("es-ES", { weekday: "short", day: "numeric", month: "short" }).format(new Date(String(iso).slice(0, 10) + "T12:00:00")); } catch { return ""; } }
 // Sin el día de la semana. En el móvil, «dom,» son 34 px que le hacen falta al importe.
@@ -4475,7 +4478,8 @@ function renderRRSegSidebar() {
       // La segunda línea dice lo que se viene a mirar: su puesto y, si aplica, cuándo entra o se va.
       const est = w.estado || {};
       const area = colorDePersona(w.areas);
-      const sub = [w.puesto,
+      // «trabajador» en el puesto es el rol que se coló al dar de alta, no un puesto: no se enseña.
+      const sub = [/^(trabajador|encargado)$/i.test(String(w.puesto || "").trim()) ? null : w.puesto,
                    est.clave === "baja_futura" ? "se va el " + String(w.fecha_baja || "").slice(5)
                            : est.clave === "pendiente" ? "empieza el " + String(w.fecha_alta || "").slice(5)
                            : est.clave === "baja" ? "hasta el " + String(w.fecha_baja || "").slice(0, 10)
@@ -4485,7 +4489,7 @@ function renderRRSegSidebar() {
       const PILL = { baja_futura: "warn", pendiente: "warn", baja: "bad", desactivado: "bad" };
       const tag = est.clave && est.clave !== "activo" ? `<span class="rre-est ${PILL[est.clave] || ""}">${esc(est.etiqueta)}</span>` : "";
       const nombre = w.nombre || w.username || "—";
-      return `<button class="rre-fila${on ? " on" : ""}" data-act="rr-worker" data-id="${w.id}" data-q="${esc(String(nombre + " " + subTxt).toLowerCase())}" style="${rreColor(w.id)}"><span class="rre-av">${esc(rreIniciales(nombre))}</span><span class="rre-txt"><b>${esc(nombre)}</b><small>${esc(subTxt || w.rol || "")}</small></span>${tag}${["sugerencia", "dudosa"].includes(rrNomDe(w.id)?.estado) ? '<span class="rre-nomp" title="Tiene una nómina por enlazar"></span>' : ""}${done ? '<span class="rre-ok" title="Check-in del mes hecho">✓</span>' : ""}</button>`;
+      return `<button class="rre-fila${on ? " on" : ""}" data-act="rr-worker" data-id="${w.id}" data-q="${esc(String(nombre + " " + subTxt).toLowerCase())}" style="${rreColor(w.id)}"><span class="rre-av">${esc(rreIniciales(nombre))}</span><span class="rre-txt"><b>${esc(nombre)}</b><small>${esc(subTxt || (w.rol === "encargado" ? "Encargado" : "Sin área asignada"))}</small></span>${tag}${["sugerencia", "dudosa"].includes(rrNomDe(w.id)?.estado) ? '<span class="rre-nomp" title="Tiene una nómina por enlazar"></span>' : ""}${done ? '<span class="rre-ok" title="Check-in del mes hecho">✓</span>' : ""}</button>`;
     }).join("");
     return `<div class="rre-grupo">${varios ? `<div class="rre-gcab"><span>${esc(loc)}</span><span title="Check-ins del mes">${hechos}/${ws.length}</span></div>` : ""}${items}</div>`;
   }).join("");
@@ -4813,7 +4817,7 @@ function rrDatosPendientes() {
 }
 function rrAreasEnDatos(){
  const a=RRSEG.lab?.areas;if(!a)return '';
- return `<div class="rr-datos-areas"><span class="t2">Áreas</span><span>${esc(!a.configurado?'Sin configurar':a.data.length?a.data.map(x=>x.nombre+(x.activo?'':' (desactivada)')).join(' · '):'Ninguna asignada')}</span><button class="linkbtn" data-act="rr-areas">Cambiar</button></div>`;
+ return `<div class="rr-datos-areas"><span class="t2">Áreas</span><span>${esc(!a.configurado?'Sin configurar':a.data.length?a.data.map(x=>cap(String(x.nombre||'').toLowerCase())+(x.activo?'':' (desactivada)')).join(' · '):'Ninguna asignada')}</span><button class="linkbtn" data-act="rr-areas">Cambiar</button></div>`;
 }
 function renderRRFicha() {
   const w = RRSEG.sel;
@@ -4836,7 +4840,7 @@ function renderRRFicha() {
   const ini = (t.nombre || t.username || "?").split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
   const foto = t.foto_url ? `<img src="${esc(t.foto_url)}" alt="" class="rre-foto">` : `<span class="rre-av rre-av-g" style="${rreColor(w.id)}">${esc(ini)}</span>`;
   const dato = (lab, val) => val ? `<div><div class="t2">${lab}</div><div class="t1">${esc(val)}</div></div>` : "";
-  const datos = `<div class="card"><div class="ch"><h3>Datos</h3><button class="btn sm" data-act="rr-editar-datos" data-id="${w.id}">Editar</button></div><div class="grid g3" style="gap:12px">${dato("Teléfono", t.telefono)}${dato("Email", t.email)}${dato("Categoría", t.puesto)}${dato("Alta", (t.fecha_alta || "").slice(0, 10))}${dato("Nacimiento", (t.fecha_nac || "").slice(0, 10))}${esDir ? dato("DNI/NIE", t.dni) + dato("Dirección", t.direccion) + dato("Código postal", t.codigo_postal) + dato("Población", t.poblacion) + dato("País", t.pais) + dato("IBAN", t.iban) + dato("Jornada", t.tipo_jornada) + dato("Tipo de contrato", t.tipo_contrato?.replaceAll("_", " ")) + dato("Camiseta", t.talla_camiseta) + dato("Sudadera", t.talla_sudadera) + dato("Talla anterior (sin prenda)", t.talla_ropa) : ""}${baja && t.fecha_baja ? dato("Baja", (t.fecha_baja || "").slice(0, 10)) : ""}</div>${rrAreasEnDatos()}${rrDatosPendientes()}</div>`;
+  const datos = `<div class="card"><div class="ch"><h3>Datos</h3><button class="btn sm" data-act="rr-editar-datos" data-id="${w.id}">Editar</button></div><div class="grid g3" style="gap:12px">${dato("Teléfono", t.telefono)}${dato("Email", t.email)}${dato("Categoría", t.puesto)}${dato("Alta", fechaDia((t.fecha_alta || "").slice(0, 10)))}${dato("Nacimiento", fechaDia((t.fecha_nac || "").slice(0, 10)))}${esDir ? dato("DNI/NIE", t.dni) + dato("Dirección", t.direccion) + dato("Código postal", t.codigo_postal) + dato("Población", t.poblacion) + dato("País", t.pais) + dato("IBAN", t.iban) + dato("Jornada", t.tipo_jornada) + dato("Tipo de contrato", t.tipo_contrato?.replaceAll("_", " ")) + dato("Camiseta", t.talla_camiseta) + dato("Sudadera", t.talla_sudadera) + dato("Talla anterior (sin prenda)", t.talla_ropa) : ""}${baja && t.fecha_baja ? dato("Baja", fechaDia((t.fecha_baja || "").slice(0, 10))) : ""}</div>${rrAreasEnDatos()}${rrDatosPendientes()}</div>`;
   // Cabecera: quién es y, de un vistazo, lo que se viene a mirar. Cada cifra lleva a su sitio.
   const lab = RRSEG.lab, cv = lab?.contrato?.vigente || null;
   const fCorta = (d) => { const x = String(d || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(x)) return "";
@@ -4918,7 +4922,7 @@ async function rrPintarAtencion(cont) {
 
   if (!cont.isConnected || local !== (localActualFE() || USER.local || "")) return;
   if (!j.total) { cont.innerHTML = ""; return; }
-  cont.innerHTML = `<details class="rr-pendientes"><summary aria-label="${num(j.total)} asuntos pendientes" title="Ver ${num(j.total)} asuntos pendientes">${num(j.total)}</summary><div class="card at-caja">
+  cont.innerHTML = `<details class="rr-pendientes"><summary class="rre-nombar rr-at-bar" aria-label="${num(j.total)} asuntos pendientes"><span class="rre-nombar-t">Necesita tu atención</span><span class="rr-at-n ${j.bloqueos ? "bad" : ""}">${num(j.total)}</span><span class="mut">${esc(j.grupos.map((g) => g.titulo).slice(0, 3).join(" · "))}</span><span class="grow"></span><span class="btn sm">Ver</span></summary><div class="card at-caja">
     <div class="ch"><h3>Necesita tu atención</h3>
       <span class="pill ${j.bloqueos ? "bad" : "warn"}">${num(j.total)}</span></div>
     ${j.grupos.map((g) => `<div class="at-grupo">
@@ -4978,9 +4982,9 @@ function renderRRLaboral() {
     <div><div class="t2">Estado</div><div class="t1">${esc(f.estado.etiqueta)}</div>
       ${f.estado.detalle ? `<div class="mut" style="font-size:11.5px">${esc(f.estado.detalle)}</div>` : ""}</div>
     <div><div class="t2">Antigüedad</div><div class="t1">${esc(f.antiguedad?.texto || "—")}</div>
-      <div class="mut" style="font-size:11.5px">desde el ${esc((f.trabajador.fecha_alta || "—").slice(0, 10))}</div></div>
+      <div class="mut" style="font-size:11.5px">desde el ${esc(fechaDia((f.trabajador.fecha_alta || "").slice(0, 10)) || "—")}</div></div>
     <div><div class="t2">Contrato</div><div class="t1">${c ? esc(c.horas_semana + " h/semana") : porHoras ? "Por horas" : "<span class=\"mut\">Horas pendientes</span>"}</div>
-      ${c ? `<div class="mut" style="font-size:11.5px">desde el ${esc(c.desde)}${c.hasta ? ` hasta el ${esc(c.hasta)}` : ""}</div>`
+      ${c ? `<div class="mut" style="font-size:11.5px">desde el ${esc(fechaDia(c.desde))}${c.hasta ? ` hasta el ${esc(fechaDia(c.hasta))}` : ""}</div>`
           : `<div class="mut" style="font-size:11.5px">${porHoras ? "Sin objetivo semanal fijo" : "Configura las horas semanales"}</div>`}</div>
     <div><div class="t2">Bolsa de horas</div><div class="t1">${esc(ficSigno(f.bolsa.saldo))}</div>
       ${f.bolsa.puedeVerLibro ? `<button class="linkbtn" data-act="rr-libro" data-id="${f.trabajador.id}" style="color:var(--brand);font-size:11.5px">Ver el libro</button>` : ""}</div>
@@ -5012,9 +5016,9 @@ function renderRRLaboral() {
 
   const horas = `<div class="lab-g">
     <div><div class="t2">Esta semana, planificadas</div><div class="t1">${esc(h(f.horas.semana.planificadas))}</div>
-      <div class="mut" style="font-size:11.5px">${f.horas.semana.turnos} turno(s) · semana del ${esc(f.horas.semana.lunes)}</div></div>
+      <div class="mut" style="font-size:11.5px">${f.horas.semana.turnos} ${f.horas.semana.turnos === 1 ? "turno" : "turnos"} · semana del ${esc(fechaDia(f.horas.semana.lunes))}</div></div>
     <div><div class="t2">Validadas este periodo</div><div class="t1">${esc(h(f.horas.periodo.validadas))}</div>
-      <div class="mut" style="font-size:11.5px">${f.horas.periodo.dias} día(s) · ${esc(f.horas.periodo.etiqueta)}</div></div>
+      <div class="mut" style="font-size:11.5px">${f.horas.periodo.dias} ${f.horas.periodo.dias === 1 ? "día" : "días"} · ${esc(mesNombre(f.horas.periodo.etiqueta))}</div></div>
     <div><div class="t2">Franquicia de la bolsa</div><div class="t1">±${f.bolsa.tolerancia} min</div>
       <div class="mut" style="font-size:11.5px">por jornada, sobre el cuadrante</div></div>
   </div>
@@ -5087,7 +5091,7 @@ function renderRRPin() {
     ? `<span class="mut">Todavía no puede fichar: no tiene PIN.</span>`
     : p.pin_temporal
       ? `<span class="pill">PIN provisional</span> <span class="mut">Aún no lo ha cambiado.</span>`
-      : `<span class="pill ok">PIN activo</span>${p.pin_actualizado_en ? ` <span class="mut">desde el ${esc(String(p.pin_actualizado_en).slice(0, 10))}</span>` : ""}`;
+      : `<span class="pill ok">PIN activo</span>${p.pin_actualizado_en ? ` <span class="mut">desde el ${esc(fechaDia(String(p.pin_actualizado_en).slice(0, 10)))}</span>` : ""}`;
   const t = (f && f.trabajador) || {};
   return `<div class="card"><div class="ch"><h3>Acceso</h3>
       <div style="display:flex;gap:8px">
@@ -5097,7 +5101,7 @@ function renderRRPin() {
     <div class="grid g3" style="gap:12px">
       <div><div class="t2">Contraseña del panel</div><div class="t1">${t.pass_temporal
         ? '<span class="pill warn">sin estrenar</span> <span class="mut">entra con su usuario</span>'
-        : t.pass_cambiada_en ? `<span class="pill ok">propia</span> <span class="mut">desde el ${esc(String(t.pass_cambiada_en).slice(0, 10))}</span>`
+        : t.pass_cambiada_en ? `<span class="pill ok">propia</span> <span class="mut">desde el ${esc(fechaDia(String(t.pass_cambiada_en).slice(0, 10)))}</span>`
         : '<span class="pill ok">propia</span>'}</div></div>
       <div><div class="t2">PIN de fichaje</div><div class="t1">${estado}
         ${bloqueado ? '<span class="pill bad">bloqueado</span>' : ""}</div></div>
@@ -5429,7 +5433,8 @@ function renderRRSeg() {
 // ── Vacantes ──
 function renderRRVac(rows) {
   rows = rows || [];
-  const locOpts = visiblesFE(null, LOCALES).map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("");
+  const locSel = localActualFE() || USER.local || "";
+  const locOpts = visiblesFE(null, LOCALES).map((l) => `<option value="${esc(l)}" ${l === locSel ? "selected" : ""}>${esc(nombreCortoLocal(l))}</option>`).join("");
   const tipoOpts = RR_VAC_TIPOS.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
   const form = `<div class="card"><div class="ch"><h3>Nueva vacante</h3></div><div class="toolbar"><div class="field"><label>Título</label><input id="vacTitulo" placeholder="Camarero/a…"></div><div class="field"><label>Local</label><select id="vacLocal">${locOpts}</select></div><div class="field"><label>Tipo</label><select id="vacTipo">${tipoOpts}</select></div></div><div class="field" style="width:100%"><label>Descripción</label><textarea id="vacDesc" rows="2" placeholder="Requisitos, horario…"></textarea></div><button class="btn primary" data-act="rr-vac-add">Publicar vacante</button></div>`;
   const table = rows.length ? `<div class="card p0"><div class="tw"><table class="tbl"><thead><tr><th>Título</th><th>Local</th><th>Tipo</th><th>Estado</th><th></th></tr></thead><tbody>${rows.map((v) => `<tr><td>${esc(v.titulo || "")}</td><td>${esc(v.local || "")}</td><td class="mut">${esc(v.tipo || "")}</td><td><span class="pill ${v.activo ? "ok" : "bad"}">${v.activo ? "Abierta" : "Cerrada"}</span></td><td class="r"><button class="linkbtn" style="color:var(--brand)" data-act="rr-vac-toggle" data-id="${v.id}" data-activo="${v.activo ? 1 : 0}">${v.activo ? "Cerrar" : "Reabrir"}</button></td></tr>`).join("")}</tbody></table></div></div>` : `<div class="card"><div class="mut" style="padding:8px">Sin vacantes creadas.</div></div>`;
@@ -5441,7 +5446,7 @@ function renderRRContratacion(cands, vacs) {
   const nuevas = (cands || []).filter((c) => (c.estado || "nuevo") === "nuevo").length;
   const sub = [["candidaturas", `Candidaturas${nuevas ? ` · ${nuevas} sin revisar` : ""}`],
                ["vacantes", `Vacantes${abiertas ? ` · ${abiertas} abierta${abiertas === 1 ? "" : "s"}` : ""}`]];
-  const barra = `<div class="toolbar" style="margin-bottom:12px">${sub.map(([id, lab]) =>
+  const barra = `<div class="toolbar" id="rrContrTabs" style="margin-bottom:12px">${sub.map(([id, lab]) =>
     `<button class="btn ${RRCONTR === id ? "primary" : ""}" data-act="rr-contr-tab" data-tab="${id}">${lab}</button>`).join("")}</div>`;
   const cuerpo = RRCONTR === "vacantes" ? renderRRVac(vacs) : renderRRCand(cands);
   return rrPh(RRCONTR === "vacantes" ? "Puestos abiertos del grupo" : "Quién quiere entrar en el equipo")
@@ -5477,6 +5482,13 @@ async function loadRRHH() {
       const [llamadas, preguntas, resumen] = await Promise.all([apiOptional("/api/rrhh/llamadas/" + RRSEG.mes), apiOptional("/api/rrhh/preguntas/" + RRSEG.mes), apiRaw("/api/rrhh/resumen?mes=" + RRSEG.mes).catch(() => null)]);
       const workers = (wj && wj.data) || [];
       RRSEG.cuentas = (wj && wj.cuentas) || null;
+      // Con un local puesto, las cuentas tienen que ser las de ese local (decía «En plantilla 48»
+      // con 12 personas en la lista).
+      if (RRSEG.cuentas && Array.isArray(wj && wj.estados) && localActualFE()) {
+        const delLocal = personasDelAmbito(wj.estados);
+        const bajas = delLocal.filter((x) => x.baja).length;
+        RRSEG.cuentas = { activos: delLocal.length - bajas, bajas, total: delLocal.length };
+      }
       // Filtrado por el establecimiento de la barra: el servidor devuelve todos a dirección, y
       // con Blanes puesto se estaban viendo los sesenta del grupo. Se filtra aquí y no en cada
       // pantalla para que la barra lateral, la ficha y el seguimiento cuenten lo mismo.
@@ -6029,7 +6041,7 @@ async function rrRecontratar(f) {
 // mes pasado con las horas de hoy sacaría desviaciones que nunca existieron.
 async function rrCambiarContrato(id, nombre, actual) {
   const ov = modal(`Cambiar contrato · ${nombre}`, `
-    <p style="margin:0 0 14px">${actual ? `Ahora tiene <b>${esc(actual.horas_semana)} h/semana</b> desde el ${esc(actual.desde)}.` : "Todavía no tiene contrato."}</p>
+    <p style="margin:0 0 14px">${actual ? `Ahora tiene <b>${esc(actual.horas_semana)} h/semana</b> desde el ${esc(fechaDia(actual.desde))}.` : "Todavía no tiene contrato."}</p>
     <div class="bl-form">
       <label>Horas por semana<input class="inp" id="ctrHoras" type="number" min="1" max="60" step="0.5" value="${actual ? esc(actual.horas_semana) : 40}"></label>
       <label>Desde<input class="inp" id="ctrDesde" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
@@ -8671,7 +8683,7 @@ async function ficPintarBolsa() {
   const puedeCerrar = USER.rol === "direccion" || USER.rol === "rrhh";
   cont.innerHTML = `
     <div class="card">
-      <div class="ch"><h3>Periodo ${esc(j.periodo.etiqueta)} · del ${esc(j.periodo.desde)} al ${esc(j.periodo.hasta)}</h3>
+      <div class="ch"><h3>${esc(mesNombre(j.periodo.etiqueta))} <span class="mut" style="font-weight:500">· del ${esc(fechaDia(j.periodo.desde))} al ${esc(fechaDia(j.periodo.hasta))}</span></h3>
         <div style="display:flex;gap:8px;align-items:center">
           <button class="btn sm" id="ficExport" data-dia="${esc(j.periodo.hasta)}">Descargar registro</button>
           ${j.cerrado ? '<span class="fic-tag">periodo cerrado</span>'
@@ -21976,7 +21988,7 @@ function loadRREquipo() { RRTAB="seguimiento"; return loadRRHH(); }
 function loadNominas() {
   const root = document.getElementById("view");
   const direccion=USER.nominas==="direccion";
-  root.innerHTML = `<div class="ph nominas-cabecera"><h1>Nóminas <span>Mes</span></h1>
+  root.innerHTML = `<div class="ph nominas-cabecera"><h1>Nóminas</h1>
     <div class="acts"><label>Mes <select id="nominas-mes" aria-label="Mes"></select></label>
     <label>Empresa <select id="nominas-empresa" aria-label="Empresa"></select></label>
     <button id="nominas-subir" class="btn primary" type="button">Subir documentos</button></div></div>
