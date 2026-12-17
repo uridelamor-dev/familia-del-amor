@@ -71,3 +71,10 @@ describe("estándar de errores del panel", () => {
     assert.equal(app.get("x-prueba"), 1);
   });
 });
+
+test("el aviso de entrada al panel no exige el módulo de Analítica (lo manda a todo usuario)", async () => {
+  const { moduloDeRuta, moduloPermitido } = await import("../../src/modules/usuarios/permisos.js");
+  assert.equal(moduloDeRuta("/api/ventas/sync-ping"), null);
+  assert.equal(moduloPermitido(["fichajes"], moduloDeRuta("/api/ventas/sync-ping")), true);
+  assert.equal(moduloPermitido(["fichajes"], moduloDeRuta("/api/ventas")), false);
+});

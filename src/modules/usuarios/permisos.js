@@ -146,6 +146,9 @@ export const MODULO_POR_RUTA = [
   // y Proveedores leen de las mismas tablas de compras, así que comparten el prefijo.
   ["/api/facturas/subir", ["subirfactura", "facturas"]],
   ["/api/facturas", ["facturas", "productos"]],
+  // El aviso de «alguien ha entrado» lo manda el panel a TODO usuario al abrirlo (ver server.js):
+  // va sin módulo (null = no se comprueba) y ANTES que `/api/ventas`, que gana por orden.
+  ["/api/ventas/sync-ping", null],
   ["/api/ventas", "analitica"],
   ["/api/bancos", "bancos"],
   ["/api/conversaciones", "conversaciones"],
