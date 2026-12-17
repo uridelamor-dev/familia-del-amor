@@ -4378,6 +4378,7 @@ function rrNomRevPintar() {
     ${bloque("Ya no cobran nómina", "", yaNo)}
     ${hechos ? `<details class="rrv-hechos"><summary>Hecho antes · deshacer</summary>${hechos}</details>` : ""}`;
 }
+function rrAyer() { const d = new Date(todayStr() + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); }
 function nombrePanelNomina(n) {
   let t = String(n || "").replace(/\s+/g, " ").trim();
   const c = t.indexOf(","); if (c > 0) t = (t.slice(c + 1) + " " + t.slice(0, c)).trim();
@@ -4410,16 +4411,19 @@ document.addEventListener("click", async (e) => {
     return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/repetidas/juntar-a-mano", { original: b.dataset.a, duplicada: b.dataset.b }), "Juntadas");
   }
   if (a === "baja-hoy") {
-    const hoy = todayStr();
-    if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con fecha de hoy (${hoy.split("-").reverse().join("/")}). Si se fue antes, cámbialo luego en su ficha.`, { ok: "Dar de baja" })) return;
-    return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: hoy, motivo: "Ya no trabaja (revisión de nóminas)" }), "De baja");
+    // Último día = AYER: con la fecha de hoy seguiría «en plantilla» hasta mañana (hoy aún cuenta
+    // como día trabajado) y parecía que la baja no se había hecho.
+    const ayer = rrAyer();
+    if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con último día ${ayer.split("-").reverse().join("/")} (ayer). Si se fue antes, cámbialo luego en su ficha.`, { ok: "Dar de baja" })) return;
+    return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: ayer, motivo: "Ya no trabaja (revisión de nóminas)" }), "De baja");
   }
   if (a === "ocultar") return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/repetidas/ocultar/" + b.dataset.id, {}), "");
   if (a === "baja-fusion") {
     // Fecha: el último día de su último mes con nómina, si lo hay; si no, hoy.
     const t = rrNomDe(b.dataset.id);
-    const fin = t?.ultimo ? (() => { const [y, m] = t.ultimo.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); })() : todayStr();
-    if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con fecha ${fin.split("-").reverse().join("/")}${t?.ultimo ? " (fin de su último mes con nómina)" : " (hoy)"} y sale de esta lista. Se puede cambiar luego en su ficha.`, { ok: "Dar de baja" })) return;
+    const finMes = t?.ultimo ? (() => { const [y, m] = t.ultimo.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); })() : null;
+    const fin = finMes && finMes < todayStr() ? finMes : rrAyer();
+    if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con último día ${fin.split("-").reverse().join("/")}${fin === finMes ? " (fin de su último mes con nómina)" : " (ayer)"} y sale de esta lista. Se puede cambiar luego en su ficha.`, { ok: "Dar de baja" })) return;
     return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: fin, motivo: "Ya no trabaja (revisión de nóminas)" })
       .then(() => apiSend("POST", "/api/rrhh/nominas/repetidas/ocultar/" + b.dataset.fusion, {})), "De baja");
   }
