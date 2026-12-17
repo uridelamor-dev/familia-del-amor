@@ -70,6 +70,30 @@ Revisiones independientes del 18 dic: seguridad y permisos (S), datos y cálculo
 | D-G4 | PATCH permitía local y titular que no encajan | Corregido |
 | D-G5 | PATCH aceptaba cualquier texto como fecha | Corregido |
 
+### Auditoría final independiente (18 dic, dos agentes nuevos) y seguimiento
+
+| ID | Hallazgo | Estado |
+|---|---|---|
+| F-A1 | El encargado veía precios de compra en el detalle del pedido, su PDF y los albaranes | Corregido + test |
+| F-A2 | El encargado podía borrar un proveedor/producto de inventario y con él (en cascada) recuentos y pedidos, sin rastro | Corregido: con historial se bloquea («desactívalo»), sin historial deja copia |
+| F-A3 | Texto de PostgreSQL en 500 sin referencia (`auditoria-completa`, `paginas`, listado, stats, empresas, releer, repaso…) | Corregido: estándar en todas; Bancos y Escandallos pasan sus 5xx al manejador (referencia E-) |
+| F-A4 | Fecha del dashboard en UTC | Corregido (`hoyISO()` de Madrid) |
+| F-M1 | Configuración de entrada (locales, grupos, carpetas, reglas de correo) cambiable por quien solo lleva un local | Corregido: solo Dirección o Contabilidad de todo el grupo |
+| F-M2 | Copias de borrado fuera de la transacción o con el fallo ignorado | Corregido: compra dentro de la transacción (con líneas y cascada); producto, alias y línea: copia antes de borrar |
+| F-M3 | `PATCH` aceptaba `total: 1e308` | Corregido: importes < 1.000 M y % de IVA 0–100 |
+| F-M4 | La subida cargaba hasta ~620 MB en memoria antes de comprobar el tope | Corregido: tope por cabecera antes de multer; errores de multer en español |
+| F-M5 | CSV «modelo303» con coma y punto decimal (Excel en español lo abre mal) | Corregido: «iva-soportado_…», punto y coma, coma decimal, BOM |
+| F-M6 | Qué hago hoy cortaba botones a 390 px; sin capítulo de ayuda | Corregido |
+| F-B | JSON roto en inglés, `prompt()` nativo, mensaje mal redactado, año 1999, ayuda desfasada | Corregido |
+| F-P1 | Tres definiciones de «por pagar» (Compras excluye domiciliadas; el dashboard las incluye; la previsión las marca como vencidas) | **Pendiente**: toca la lógica de pagos (D1). Propuesta: una sola consulta `porPagar()` usada por las tres pantallas, con las domiciliadas aparte |
+| F-P2 | Compra sin `empresa`: cuenta en Compras y no en el libro fiscal, sin aviso | **Pendiente**: añadir aviso «sin titular» en Fiscal; el `UPDATE` de arranque que lo rellena no deja auditoría |
+| F-P3 | Ids y fechas fijas en código (#3147/#3025, `cotejoSlu2026`, corte 2026-11-01, «683 documentos» en el panel) | Documentado en `MAPA_TECNICO.md`; #3147/#3025 no se tocan por instrucción |
+| F-P4 | Ventana «Tus facturas, ordenadas por empresa y año» aparece en cada carga | Pendiente (UX) |
+| F-P5 | Fechas imposibles en filtros (`desde=2026-13-45`) se ignoran sin avisar; algunos 4xx sin `accion` | Pendiente (bajo) |
+
+Tests tras el seguimiento: `npm test` 37 fallos frente a 51 de la línea base, **ninguno nuevo**;
+tests de base contables tocados en verde. Capturas a 1440 y 390 sin errores ni desbordes.
+
 ## Decisiones pendientes de Uriel
 
 1. **Pago de facturas de un mes cerrado.** Hoy está bloqueado a propósito. Opción propuesta: congelar el pago con el mes en que se paga, no con el de la factura.
@@ -84,5 +108,8 @@ Revisiones independientes del 18 dic: seguridad y permisos (S), datos y cálculo
 - 18 dic 00:20 — Triaje: los 18 tests del ámbito que fallaban eran tests desfasados; ya en verde.
 - 18 dic 00:45 — Ciclo 1 (f92f213): estándar de errores, allowlist, borrar compra, empezar de cero.
 - 18 dic 01:05 — Ciclo 2 (321255c): ámbito por local, dashboard, inventario, auditorías, subida.
+- 18 dic 02:40 — Ciclo 4: centro de ayuda ampliado, visor de fallos internos, `docs/estandares/`,
+  `docs/AUDITORIA_GLOBAL_PENDIENTE.md`, ADR 0007, `MAPA_TECNICO.md`.
+- 18 dic 03:30 — Auditoría final independiente (2 agentes) y corrección de sus hallazgos (1b4a413).
 - 18 dic 01:25 — Ciclo 3 (8c82fe5): duplicados fuera de totales, IVA soportado, PATCH fecha y titular.
   Se probó cambiar el trigger de cierre y se deshizo: el bloqueo del pago era una decisión.
