@@ -215,10 +215,11 @@ describe("la pantalla", () => {
     assert.match(app, /const seccionPlegada = \(estados, titulo\)/);
     // El orden de la pantalla es la prioridad.
     const i1 = app.indexOf('seccionFija(["requiere_revision"');
-    const i2 = app.indexOf('seccionPlegada(["abierta"]');
     const i3 = app.indexOf('seccionPlegada(["lista_para_validar"]');
     const i4 = app.indexOf('seccionPlegada(["validada"]');
-    assert.ok(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4, "el orden de la pantalla no es el de la prioridad");
+    assert.ok(i1 > 0 && i1 < i3 && i3 < i4, "el orden de la pantalla no es el de la prioridad");
+    // Los días sin terminar no se enseñan: no hay nada que decidir hasta que acaban.
+    assert.equal(app.indexOf('seccionPlegada(["abierta"]'), -1);
   });
   test("la comparación plan vs realidad se ve sin abrir la jornada", () => {
     assert.match(app, /Cuadrante <b>\$\{esc\(ficTramos\(f\.plan\)\)\}<\/b> · Fichado <b>\$\{esc\(ficTramos\(f\.fichado\)\)\}<\/b>/);
