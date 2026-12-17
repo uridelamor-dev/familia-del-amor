@@ -6173,6 +6173,7 @@ function openEditarUsuario(id) {
 async function userPass(id, nombre) {
   const ov = modal(`Contraseña de ${nombre}`, `
     <p class="mut" style="margin:0 0 16px;line-height:1.6">La contraseña actual no se puede ver: solo se guarda cifrada de una forma que no se puede deshacer, ni siquiera desde aquí. Lo que sí se puede es <b>poner una nueva</b>.</p>
+    <div id="pwProv" class="mut" style="margin:0 0 14px">Mirando si tiene una provisional…</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
       <button class="btn" id="pwGen">Generar una y enseñármela</button>
     </div>
@@ -6180,6 +6181,22 @@ async function userPass(id, nombre) {
     <div class="field"><label>…o escribe tú una</label><input id="pwNew" type="text" placeholder="Déjalo vacío si has generado una" autocomplete="off"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button class="btn" data-close>Cerrar</button><button class="btn primary" data-ok>Guardar la escrita</button></div>`);
 
+  // La provisional que le puso dirección, si aún no la ha cambiado: se puede ver con el ojo.
+  (async () => {
+    const caja = ov.querySelector("#pwProv"); if (!caja) return;
+    try {
+      const r = await apiRaw("/api/users/" + encodeURIComponent(id) + "/password-provisional");
+      if (!r.password) { caja.textContent = r.motivo || ""; return; }
+      caja.innerHTML = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>Contraseña provisional (aún no la ha cambiado):</span>
+        <b id="pwProvVal" style="font-family:ui-monospace,monospace;background:var(--surface2);padding:4px 10px;border-radius:6px;font-size:15px;color:var(--ink)">••••••••</b>
+        <button class="btn sm" type="button" id="pwProvVer" aria-pressed="false">👁 Ver</button></div>`;
+      caja.querySelector("#pwProvVer").addEventListener("click", (e) => {
+        const b = e.currentTarget, ver = b.getAttribute("aria-pressed") !== "true";
+        caja.querySelector("#pwProvVal").textContent = ver ? r.password : "••••••••";
+        b.setAttribute("aria-pressed", String(ver)); b.textContent = ver ? "Esconder" : "👁 Ver";
+      });
+    } catch { caja.textContent = ""; }
+  })();
   ov.querySelector("#pwGen").addEventListener("click", async () => {
     try {
       const r = await apiSend("POST", "/api/users/" + encodeURIComponent(id) + "/reset-password", {});

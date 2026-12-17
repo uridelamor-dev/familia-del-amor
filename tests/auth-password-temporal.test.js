@@ -104,6 +104,20 @@ describe("avisa, pero deja trabajar", () => {
     assert.match(server, /UPDATE users SET password_hash = \?, password_enc = NULL, pass_temporal = TRUE/);
   });
 
+  // Dic 2026: decisión de Uriel. Se puede VER la provisional que pone dirección, cifrada con
+  // DATA_ENC_KEY, solo mientras su dueño no la cambie. La que cada uno elige sigue sin poder
+  // leerse: al cambiarla se borra la provisional en el mismo UPDATE.
+  test("la provisional se borra en cuanto su dueño pone la suya", () => {
+    const i2 = server.indexOf('app.put("/api/mi-password"');
+    assert.match(server.slice(i2, i2 + 1800), /password_prov_enc = NULL, pass_temporal = FALSE/);
+  });
+  test("ver la provisional es solo de dirección y queda anotado", () => {
+    const i3 = server.indexOf('app.get("/api/users/:id/password-provisional"');
+    const b = server.slice(i3, i3 + 1200);
+    assert.match(b, /requireAuth\(\["direccion"\]\)/);
+    assert.match(b, /if \(!u\.pass_temporal\)/);
+    assert.match(b, /ver_password_provisional/);
+  });
   test("y ya no queda ni un solo sitio que guarde la contraseña de forma recuperable", () => {
     assert.ok(!/password_enc\s*=\s*\?/.test(server), "algún UPDATE vuelve a escribir password_enc");
     assert.ok(!/encUserPass|decUserPass/.test(server), "ha vuelto el cifrado reversible de contraseñas");

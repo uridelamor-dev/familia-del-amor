@@ -746,6 +746,15 @@ function leerSecreto(guardado, dominio, donde) {
   return r.valor;
 }
 
+// Contraseña provisional visible para dirección (Uriel, dic 2026). Solo la que pone dirección
+// y solo mientras su dueño no la cambie: al poner la suya (`/api/mi-password`) se borra. Las
+// contraseñas que cada uno elige NO se guardan nunca de forma que se puedan leer.
+const DOMINIO_PASS_PROV = "password-provisional-v1";
+async function guardarPassProvisional(id, plano) {
+  const enc = LLAVERO.puedeCifrar ? secCifrar(String(plano), LLAVERO, DOMINIO_PASS_PROV) : null;
+  await dbRun("UPDATE users SET password_prov_enc = ? WHERE id = ?", [enc, id]).catch(() => {});
+}
+
 /** Lo que se enseña en el panel: si la clave está, cuál es (por su kid) y qué no se ha podido leer. */
 function cifradoEstado() {
   return {
@@ -1594,7 +1603,9 @@ async function initDB() {
     try { await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS locales_extra TEXT`); }
     catch (e) { console.error("[DB] alter users locales_extra:", e.message); }
     for (const col of ["telefono TEXT", "email TEXT", "dni TEXT", "puesto TEXT", "fecha_nac TEXT", "fecha_alta TEXT", "fecha_baja TEXT", "foto_url TEXT", "agora_username TEXT", "activo INTEGER DEFAULT 1",
-      "pass_temporal BOOLEAN DEFAULT FALSE", "pass_cambiada_en TEXT", "login_intentos INTEGER DEFAULT 0", "login_bloqueado_hasta TEXT"]) {
+      "pass_temporal BOOLEAN DEFAULT FALSE", "pass_cambiada_en TEXT", "login_intentos INTEGER DEFAULT 0", "login_bloqueado_hasta TEXT",
+      // La contraseña PROVISIONAL que pone dirección, cifrada, solo hasta que su dueño la cambia.
+      "password_prov_enc TEXT"]) {
       try { await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`); } catch (e) { console.error("[DB] alter users " + col + ":", e.message); }
     }
     // Enlace 1:1 con el operador de Ágora (ignora NULL): un UserName no puede colgar de dos perfiles.
@@ -5954,7 +5965,7 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
     // que alguien elige en privado, para él solo, quedaba guardada en una forma que dirección
     // podía leer desde el panel.
     await dbRun(
-      "UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = FALSE, pass_cambiada_en = ? WHERE id = ?",
+      "UPDATE users SET password_hash = ?, password_enc = NULL, password_prov_enc = NULL, pass_temporal = FALSE, pass_cambiada_en = ? WHERE id = ?",
       [await bcrypt.hash(nueva, 10), isoConOffset(Date.now()), u.id]);
 
     // Token nuevo sin la marca: si no, seguiría bloqueado hasta volver a entrar.
@@ -6062,6 +6073,7 @@ app.post("/api/users", requireAuth(["direccion"]), async (req, res) => {
         await dbRun(`UPDATE users SET modulos = ?, locales_extra = ? WHERE id = ?`,
           [mods ? JSON.stringify(mods) : null, extra ? JSON.stringify(extra) : null, r.id]);
       }
+      if (r.id) await guardarPassProvisional(r.id, password);
       return res.json({ ok: true, id: r.id, mensaje: rrhhMensajeAlta(r) });
     } catch (e) {
       console.error("[users] alta laboral:", e.message);
@@ -6083,6 +6095,7 @@ app.post("/api/users", requireAuth(["direccion"]), async (req, res) => {
       [username, hash, rol, nombre || "", local || "", mods ? JSON.stringify(mods) : null,
        (() => { const x = sanearLocalesExtra(local, req.body.locales_extra, INV_LOCALES); return x ? JSON.stringify(x) : null; })(), creado_en]
     );
+    if (row?.id) await guardarPassProvisional(row.id, password);
     invalidarInternos();
     res.json({ ok: true, id: row.id });
   } catch (err) {
@@ -6117,6 +6130,7 @@ app.put("/api/users/:id/password", requireAuth(["direccion"]), async (req, res) 
     // Contraseña nueva = intentos a cero: si la cuenta estaba frenada por fallos anteriores, la
     // contraseña recién puesta tiene que funcionar ya, no dentro de 15 minutos.
     await dbRun("UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?", [hash, req.params.id]);
+    await guardarPassProvisional(req.params.id, password);
     // `pass_temporal`: la contraseña la ha elegido otra persona y se la va a decir de viva voz,
     // así que la sabe más de uno. Hasta que su dueño la cambie, la cuenta no hace nada más.
     res.json({ ok: true, mensaje: "Contraseña puesta. Al entrar le pedirá cambiarla." });
@@ -6131,6 +6145,17 @@ app.get("/api/users/:id/password", requireAuth(["direccion"]), (req, res) => {
   res.status(410).json({ ok: false, error: "Las contraseñas ya no se pueden consultar. Restablécela y se genera una nueva." });
 });
 
+// Ver la provisional (solo dirección, y queda anotado quién la miró).
+app.get("/api/users/:id/password-provisional", requireAuth(["direccion"]), async (req, res) => {
+  const u = await dbGet("SELECT id, username, local, pass_temporal, password_prov_enc FROM users WHERE id = ?", [Number(req.params.id) || 0]);
+  if (!u) return res.status(404).json({ ok: false, error: "Usuario no encontrado" });
+  if (!u.pass_temporal) return res.json({ ok: true, password: null, motivo: "Ya ha puesto su propia contraseña: esa no se puede ver. Si la ha olvidado, ponle otra provisional." });
+  const plano = u.password_prov_enc ? leerSecreto(u.password_prov_enc, DOMINIO_PASS_PROV, "password-provisional") : null;
+  if (!plano) return res.json({ ok: true, password: null, motivo: "Esta provisional se puso antes de que se pudieran ver. Ponle otra y desde entonces la verás aquí." });
+  await ficAuditar("usuario", u.id, "ver_password_provisional", req.user.username, { local: u.local, workerId: u.id }).catch(() => {});
+  res.json({ ok: true, password: plano });
+});
+
 // Restablecer: genera una temporal, la enseña UNA vez y obliga a cambiarla al entrar.
 app.post("/api/users/:id/reset-password", requireAuth(["direccion"]), async (req, res) => {
   try {
@@ -6139,6 +6164,7 @@ app.post("/api/users/:id/reset-password", requireAuth(["direccion"]), async (req
     const nueva = passwordTemporal();
     await dbRun("UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?",
       [await bcrypt.hash(nueva, 10), u.id]);
+    await guardarPassProvisional(u.id, nueva);
     await ficAuditar("usuario", u.id, "reset_password", req.user.username, { local: u.local, workerId: u.id }).catch(() => {});
     res.json({ ok: true, password: nueva, mensaje: `${u.nombre || u.username} entra con esta contraseña. Al entrar le pedirá cambiarla.` });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo restablecer" }); }
@@ -12446,6 +12472,7 @@ app.post("/api/rrhh/trabajador/:id/reset-password", requireAuth(RRHH_ROLES), asy
     // ella. Dejarla ahí sería cerrar la puerta y olvidarse la llave puesta.
     await dbRun("UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?",
       [await bcrypt.hash(inicial, 10), w.id]);
+    await guardarPassProvisional(w.id, inicial);
     await ficAuditar("usuario", w.id, "reset_password", req.user.username, { local: w.local, workerId: w.id });
     res.json({ ok: true, mensaje: `${w.nombre} vuelve a entrar con «${inicial}» y tendrá que cambiarla.` });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo restablecer" }); }
