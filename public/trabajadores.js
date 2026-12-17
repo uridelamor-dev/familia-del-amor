@@ -140,7 +140,7 @@ async function loadCuadrante() {
     if (rango) rango.textContent = `${fechaCorta(data.dias[0])} – ${fechaCorta(data.dias[6])}`;
     const sub = document.getElementById("cuadranteSub");
     if (sub) sub.textContent = data.publicado
-      ? `${data.local} · publicado el ${(data.publicadoEn || "").slice(0, 10)}`
+      ? `${data.local} · publicado el ${fechaLargaCorta((data.publicadoEn || "").slice(0, 10))}`
       : data.local;
 
     if (!data.publicado) {
@@ -165,6 +165,13 @@ async function loadCuadrante() {
         <span class="sem-detalle">${detalle}</span></li>`;
     }).join("")}</ul>`;
   } catch { /* si falla, la página sigue sirviendo para lo demás */ }
+}
+
+// «17 dic 2026»: la fecha de publicación se lee, no se descifra.
+function fechaLargaCorta(iso) {
+  const [y, m, d] = String(iso || "").split("-");
+  const MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  return d ? `${Number(d)} ${MES[Number(m) - 1]} ${y}` : "";
 }
 
 function fechaCorta(iso) {
