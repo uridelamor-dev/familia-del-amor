@@ -862,7 +862,7 @@ function banQueEs(m,p,g){
  if(n?.nombre)return [n.nombre,n.local,n.diferencia?'diferencia '+banEuro(n.diferencia):''].filter(Boolean).join(' · ');
  if(m.revision_nomina)return m.revision_nomina;
  if(m.propuesta_clara){const f=m.propuesta_clara;return ['Factura',f.proveedor,f.fecha&&fechaCorta(f.fecha)].filter(Boolean).join(' · ');}
- if(p)return `${p.ids.length} facturas que suman el cargo${p.diferencia?' · '+banEuro(p.diferencia)+' de diferencia':''}`;
+ if(p)return `${p.ids.length===1?'Una factura que cuadra con el cargo':p.ids.length+' facturas que suman el cargo'}${p.diferencia?' · '+banEuro(p.diferencia)+' de diferencia':''}`;
  if(m.coincidencias>1)return `${m.coincidencias} facturas posibles con el mismo importe`;
  if(m.coincidencia_exacta)return 'Hay una factura con el mismo importe';
  if(m.entre_empresas)return 'Con '+(m.entre_empresas.pareja?.empresa||m.entre_empresas.destino||'otra empresa del grupo');
