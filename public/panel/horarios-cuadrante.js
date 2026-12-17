@@ -774,12 +774,16 @@
       // hasta que llega la respuesta: lo guardado en memoria podría ser de antes del cambio.
       const misma = !!view.querySelector(".hc") && P.vista === claveSem(local, lunes);
       const guardada = misma ? null : cacheSem.get(claveSem(local, lunes));
+      if (window.HOR_AJUSTES?.abierto) window.HOR_AJUSTES.abierto = false;   // ir a una semana = salir de Ajustes
       if (guardada && !cola.n) { HOR = { ...HOR, ...guardada, conflictos: null }; ponerHtml(view, renderHorarios()); ajustarAlto(); }
       else if (!guardada && !misma) view.innerHTML = typeof skeleton === "function" ? skeleton() : "";
       const ver = cola.ver;
       try {
         const j = await leerSemana(local, lunes);
         if (carga !== HOR.carga || local !== HOR.local || lunes !== HOR.lunes || CURRENT !== "horarios") return;
+        // Si mientras llegaba la semana se abrió Ajustes, no se le pinta el cuadrante encima:
+        // se guarda lo leído y ya está (era el «parece que se recarga» de Ajustes).
+        if (window.HOR_AJUSTES?.abierto) { HOR = { ...HOR, ...j }; return; }
         if (!cola.n && ver === cola.ver) {
           HOR = { ...HOR, ...j, conflictos: guardada ? HOR.conflictos : null };
           ponerHtml(view, renderHorarios()); ajustarAlto();

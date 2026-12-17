@@ -123,6 +123,11 @@
     // Tras crear un puesto o un turno hace falta su id nuevo (las necesidades cuelgan de él).
     const pl = await apiRaw(`/api/horarios/plantilla?local=${encodeURIComponent(A.local)}`);
     A.datos = { ...A.datos, areas: pl.areas, tramos: pl.tramos };
+    // Si se está escribiendo (el nombre de un puesto o un turno), no se repinta: cambiaría el
+    // cuadro de texto por otro igual y parecería que la pantalla se recarga. Los ids nuevos ya
+    // están guardados en A.datos; se verán en el próximo pintado.
+    const foco = document.activeElement;
+    if (foco && foco.closest?.("#view .haj") && /^(INPUT|TEXTAREA|SELECT)$/.test(foco.tagName)) return;
     pintar();
   }
 
