@@ -124,6 +124,10 @@
     if (P.extraLocal === HOR.local || P.cargando) return;
     P.cargando = true;
     const local = HOR.local;
+    // Cada local empieza con los mismos turnos: partido 12–16 + 20–00 y refuerzo 13–16. Lo que se
+    // arrastró en otro local no se arrastra a este.
+    P.refuerzo = [13 * 60, 16 * 60];
+    P.partido = [[12 * 60, 16 * 60], [20 * 60, 24 * 60]];
     try {
       const [caps, pl] = await Promise.all([
         apiRaw(`/api/horarios/capacidades?local=${encodeURIComponent(local)}`).catch(() => null),
