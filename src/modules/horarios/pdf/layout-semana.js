@@ -111,7 +111,19 @@ function personasPorDia(bloques, nDias) {
 
 export function calcularLayout(datos, { pagina = A4_APAISADO, forzarEscala = null } = {}) {
   // Solo las áreas con alguien en la semana, y solo los bloques que conservan alguna.
+  // En la fila de quien libra el puesto no aporta nada: se junta todo en una sola fila, con
+  // los que libran primero y las vacaciones detrás.
+  const juntarDescanso = (b) => {
+    if (!esDescanso(b)) return b;
+    const n = Math.max(0, ...b.areas.map((a) => a.dias.length));
+    const dias = Array.from({ length: n }, (_, i) => {
+      const todos = b.areas.flatMap((a) => a.dias[i] || []);
+      return [...todos.filter((p) => !p.franja), ...todos.filter((p) => p.franja)];
+    });
+    return { ...b, areas: [{ area: { id: null, nombre: "" }, dias }] };
+  };
   const bloques = (datos.bloques || [])
+    .map(juntarDescanso)
     .map((b) => ({ ...b, areas: b.areas.filter((a) => a.dias.some((d) => d.length)) }))
     .filter((b) => b.areas.length);
   const anchoUtil = pagina.ancho - MARGEN.izq - MARGEN.der;
@@ -163,7 +175,7 @@ export function calcularLayout(datos, { pagina = A4_APAISADO, forzarEscala = nul
       const nombreTramo = (bloque.tramo && bloque.tramo.nombre) || "";
       const wNombre = anchoTexto(nombreTramo.toUpperCase(), 8.5, "negrita");
       textos.push({ x: MARGEN.izq + 8, y: y + 12.5, txt: nombreTramo.toUpperCase(), tam: 8.5, fuente: "negrita", color: descanso ? [0.4, 0.4, 0.4] : [0.16, 0.29, 0.23] });
-      const horas = descanso ? "quien libra o está de vacaciones" : horarioTramo(bloque.tramo);
+      const horas = descanso ? "quien no trabaja ese día" : horarioTramo(bloque.tramo);
       if (horas) textos.push({ x: MARGEN.izq + 8 + wNombre + 8, y: y + 12.5, txt: horas, tam: 7.5, color: [0.45, 0.45, 0.43] });
       y += ALTO_TRAMO;
 
@@ -177,7 +189,7 @@ export function calcularLayout(datos, { pagina = A4_APAISADO, forzarEscala = nul
         }
         textos.push({
           x: MARGEN.izq + 11, y: y + esc.padding + tam * 0.95,
-          txt: recortar(nombreArea === "—" ? "Sin turno" : nombreArea.toUpperCase(), ANCHO_ETIQUETA - 14, 7.5, "negrita"),
+          txt: recortar(nombreArea === "—" ? "" : nombreArea.toUpperCase(), ANCHO_ETIQUETA - 14, 7.5, "negrita"),
           tam: 7.5, fuente: "negrita", color: descanso ? DESCANSO.tinta : col.tinta,
         });
 
