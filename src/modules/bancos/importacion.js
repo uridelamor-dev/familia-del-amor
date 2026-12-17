@@ -86,10 +86,12 @@ export function normalizarExtracto(texto,mapa) {
  return {movimientos,errores,repetidos:[...ocurrencias.values()].filter(n=>n>1).reduce((a,b)=>a+b,0)};
 }
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+// Igual que PAGO_SIN_JUSTIFICAR en servicio.js: pagada «de oficio» no es pagada con prueba.
+export const pagoSinJustificar = f => !Number(f.pagado) || f.pago_origen==='migracion_historico' || Number(f.pago_automatico)===1;
 const duplicadoPendiente = f => f.dup_de && !['distinta','informativa'].includes(f.dup_estado);
 export function propuestas(m, facturas, {incluirPagadas=false}={}) {
  if(Number(m.importe)>=0)return [];
- return facturas.filter(f=>f.empresa===m.empresa&&f.tipo!=='albaran'&&!['duda','duplicado'].includes(f.dup_estado)&&!f.reservada&&!duplicadoPendiente(f)&&f.pago_origen!=='banco'&&f.pago_medio!=='efectivo'&&(incluirPagadas||!Number(f.pagado))&&fechaCercaDelCargo(m,f)&&
+ return facturas.filter(f=>f.empresa===m.empresa&&f.tipo!=='albaran'&&!['duda','duplicado'].includes(f.dup_estado)&&!f.reservada&&!duplicadoPendiente(f)&&f.pago_origen!=='banco'&&f.pago_medio!=='efectivo'&&(incluirPagadas||pagoSinJustificar(f))&&fechaCercaDelCargo(m,f)&&
   (f.tipo!=='ticket'||Math.abs(Date.parse(m.fecha)-Date.parse(f.fecha))<=3*86400000)&&Math.round(Number(f.total)*100)===-Number(m.importe))
  .map(f=>{const texto=norm(m.concepto),numero=norm(f.numero_factura);
  const referencia=numero.length>=4&&texto.includes(numero),proveedor=proveedorEnConcepto(m,f);
@@ -105,7 +107,7 @@ export function grupoElegido(m, facturas, {incluirPagadas=false}={}) {
  return proveedores.size===1 && !proveedores.has('') && facturas.every(f=>
   f.empresa===m.empresa && f.tipo==='factura' && Number(f.total)>0 &&
   !['duda','duplicado'].includes(f.dup_estado) && !f.reservada && !duplicadoPendiente(f) &&
-  f.pago_origen!=='banco' && f.pago_medio!=='efectivo' && (incluirPagadas||!Number(f.pagado)) && fechaCercaDelCargo(m,f)
+  f.pago_origen!=='banco' && f.pago_medio!=='efectivo' && (incluirPagadas||pagoSinJustificar(f)) && fechaCercaDelCargo(m,f)
  ) && Math.abs(diferenciaGrupo(facturas,-Number(m.importe)))<=1;
 }
 

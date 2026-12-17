@@ -16,6 +16,7 @@ import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 
 import {FACTURAS_PENDIENTES_SCHEMA,tiposFacturaPendiente,tipoFacturaPendiente} from './facturas-pendientes.js';
 import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto,INICIO_HISTORIAL} from './cobertura.js';
+import {extractosQueFaltan,cuentasSinAlta,mensajeExtractos,mesAnterior,CUENTAS_ESPERADAS} from './recordatorio.js';
 export const BANCOS_SCHEMA=`
 CREATE TABLE IF NOT EXISTS banco_cuentas(id SERIAL PRIMARY KEY,nombre TEXT NOT NULL,empresa TEXT NOT NULL,banco TEXT NOT NULL,ultimos4 TEXT NOT NULL,moneda TEXT NOT NULL DEFAULT 'EUR',mapa JSONB,creado_por TEXT,creado_en TIMESTAMPTZ DEFAULT now(),UNIQUE(empresa,banco,ultimos4));
 CREATE TABLE IF NOT EXISTS banco_importaciones(id UUID PRIMARY KEY,cuenta_id INTEGER NOT NULL REFERENCES banco_cuentas(id),mes TEXT NOT NULL,archivo TEXT NOT NULL,contenido TEXT NOT NULL,hash TEXT NOT NULL,mapa JSONB NOT NULL,estado TEXT NOT NULL DEFAULT 'borrador',nuevos INTEGER DEFAULT 0,duplicados INTEGER DEFAULT 0,completo BOOLEAN NOT NULL DEFAULT false,autor TEXT,creado_en TIMESTAMPTZ DEFAULT now(),confirmado_en TIMESTAMPTZ);
@@ -77,15 +78,20 @@ const REFERENCIA = movimiento => `(
         regexp_replace(upper(f.numero_factura),'[^A-Z0-9]','','g')
     OR upper(${movimiento}.concepto) ~ ('(^|[^A-Z0-9])' ||
       regexp_replace(upper(f.numero_factura),'[^A-Z0-9]','','g') || '([^A-Z0-9]|$)')))`;
+// Una factura «pagada» sin prueba sigue esperando su cargo: la mayoría se marcó pagada al
+// migrar el histórico, o por una regla automática, y con `pagado=0` como condición el banco no
+// encontraba NINGUNA (dic 2026: 145 cargos con su factura exacta y cero propuestas). Lo que ya
+// tiene justificante del banco (`pago_origen='banco'`) o se pagó en efectivo sigue fuera.
+const PAGO_SIN_JUSTIFICAR = (f) => `(COALESCE(${f}.pagado,0)=0 OR ${f}.pago_origen='migracion_historico' OR COALESCE(${f}.pago_automatico,0)=1)`;
 const CANDIDATAS_EXACTAS = `SELECT f.id,f.proveedor,f.numero_factura,f.fecha,f.total,f.tipo,f.pagado,${REFERENCIA('m')} AS ref_exacta
   FROM facturas f WHERE ${titularesValidos('c.empresa')} AND f.total>0 AND f.total=-m.importe::numeric/100
-    AND COALESCE(f.tipo,'')<>'albaran' AND COALESCE(f.pagado,0)=0 AND ${FACTURA_CONCILIABLE}
+    AND COALESCE(f.tipo,'')<>'albaran' AND ${PAGO_SIN_JUSTIFICAR('f')} AND ${FACTURA_CONCILIABLE}
     AND ${VENTANA_FACTURA('m.fecha')} AND ${NO_DESCARTADA('m.id')}
     AND (f.tipo IS DISTINCT FROM 'ticket' OR f.fecha BETWEEN (m.fecha-3)::text AND (m.fecha+3)::text)
   ORDER BY f.id LIMIT 2`;
 const PROPUESTA_CLARA = `SELECT jsonb_build_object('id',f.id,'proveedor',f.proveedor,'numero',f.numero_factura,'tipo',f.tipo,'fecha',f.fecha) AS propuesta
   FROM candidatos f
-  WHERE f.tipo='factura' AND COALESCE(f.pagado,0)=0 AND f.ref_exacta AND f.fecha<=m.fecha::text
+  WHERE f.tipo='factura' AND f.ref_exacta AND f.fecha<=m.fecha::text
     AND (SELECT count(*) FROM candidatos)=1
     AND NOT EXISTS (
       SELECT 1 FROM banco_movimientos otro JOIN banco_cuentas cuenta_otra ON cuenta_otra.id=otro.cuenta_id
@@ -189,7 +195,8 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
    const cubiertos=tramos.filter(t=>t.cubierto);
    return {cuenta_id,desde,hasta:cubiertos.at(-1)?.hasta||null,tramos};
   });
-  return {data,hoy,inicioHistorial:INICIO_HISTORIAL};
+  const cuentasRows=(await pool.query('SELECT id,empresa,banco FROM banco_cuentas')).rows;
+  return {data,hoy,inicioHistorial:INICIO_HISTORIAL,sinAlta:cuentasSinAlta(cuentasRows),esperadas:CUENTAS_ESPERADAS.length};
  }));
  app.post(ruta+'/cuentas',permiso,wrap(async req=>{
   const {nombre,empresa,banco,ultimos4}=req.body||{};
@@ -504,7 +511,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(!filas.length)return [];
   const [facturas,descartes,gruposDescartados]=await Promise.all([
    db.query(`SELECT f.* FROM facturas f WHERE ${titularesValidos('$1')} AND f.total>0
-    AND COALESCE(f.tipo,'')<>'albaran' AND COALESCE(f.pagado,0)=0 AND ${FACTURA_CONCILIABLE}
+    AND COALESCE(f.tipo,'')<>'albaran' AND ${PAGO_SIN_JUSTIFICAR('f')} AND ${FACTURA_CONCILIABLE}
     AND (f.fecha>=($2::date-90)::text OR f.vencimiento>=($2::date-90)::text)
     AND f.fecha<=($2::date+interval '2 months')::date::text`,[filas[0].empresa,mes+'-01']),
    db.query('SELECT movimiento_id,factura_id FROM banco_propuestas_descartadas WHERE movimiento_id=ANY($1::bigint[])',
@@ -896,7 +903,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   const f=(await pool.query(`SELECT f.*, ${RESERVADA} AS reservada FROM facturas f WHERE ${titularesValidos('$1')}
     AND total>0 AND total<=($2::numeric+1)/100 AND COALESCE(tipo,'')<>'albaran'
     AND (total=$2::numeric/100 OR fecha>=($3::date-60)::text OR vencimiento BETWEEN ($3::date-7)::text AND $3::text)
-    AND COALESCE(f.pagado,0)=0 AND ${FACTURA_CONCILIABLE} AND ${VENTANA_FACTURA('$3')} AND ${NO_DESCARTADA('$4')}
+    AND ${PAGO_SIN_JUSTIFICAR('f')} AND ${FACTURA_CONCILIABLE} AND ${VENTANA_FACTURA('$3')} AND ${NO_DESCARTADA('$4')}
     ORDER BY (f.total=$2::numeric/100) DESC,fecha DESC LIMIT 1000`,[m.empresa,-Number(m.importe),m.fecha,m.id])).rows;
   const plantillas=(await pool.query(`SELECT proveedor,nif,dia,cuenta,centimos FROM facturas_recurrentes
     WHERE empresa=$1 AND desde<=left($2,7) AND (hasta IS NULL OR hasta>left($2,7)) AND centimos=$3
@@ -930,7 +937,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
     AND ($2::text='' OR strpos(${consulta},$2)>0)
     AND ($3::numeric IS NULL OR f.total=$3::numeric/100)
     AND ($4::text IS NULL OR f.fecha >= $4) AND ($5::text IS NULL OR f.fecha <= $5)
-    AND ($7::boolean OR COALESCE(f.pagado,0)=0) AND ${VENTANA_FACTURA('$8')} AND ${NO_DESCARTADA('$9')}
+    AND ($7::boolean OR ${PAGO_SIN_JUSTIFICAR('f')}) AND ${VENTANA_FACTURA('$8')} AND ${NO_DESCARTADA('$9')}
     ORDER BY (f.total=$6::numeric/100) DESC, f.fecha DESC NULLS LAST, f.id DESC LIMIT 31`,
     [m.empresa,texto,dinero,desde||null,hasta||null,-Number(m.importe),req.query?.incluirPagadas==='1',m.fecha,m.id]);
   return {data:rows.slice(0,30),mas:rows.length>30};
@@ -1011,7 +1018,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
    ms.some(m=>m.fecha.slice(0,7)!==periodo||m.revisado||!sePuedeBuscarFactura(m,reglas)))
    throw error('Los cargos deben estar pendientes, ser del mismo titular y pertenecer al mes seleccionado.',409);
   const fs=(await c.query(`SELECT f.* FROM facturas f WHERE f.id=ANY($1::int[]) AND f.empresa=$2
-   AND COALESCE(f.pagado,0)=0 AND f.tipo='factura' AND f.total>0 AND ${FACTURA_CONCILIABLE}
+   AND ${PAGO_SIN_JUSTIFICAR('f')} AND f.tipo='factura' AND f.total>0 AND ${FACTURA_CONCILIABLE}
    ORDER BY f.id FOR UPDATE OF f`,[facIds,ms[0].empresa])).rows;
   const nif=f=>String(f.nif||'').trim().toUpperCase().replace(/^ES(?=[A-Z0-9]{9}$)/,'');
   const proveedor=f=>nif(f)||normalizarBusqueda(f.proveedor||'');
@@ -1386,19 +1393,28 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
  return {actualizarRepartosProvisionales};
 }
 export function crearRecordatorioBancos({pool,enviar,listo}) {
+ // Día 1 a partir de las 10:00: se pide lo que falte HASTA el fin del mes anterior, cuenta por
+ // cuenta (y las cuentas que ni siquiera están dadas de alta). Día 5: se repite SOLO si sigue
+ // faltando algo. Si el servidor estaba apagado, se manda al volver ese mismo mes. Una vez por
+ // mes y vuelta: la clave del registro es «AAAA-MM» (día 1) o «AAAA-MM#5» (repetición).
  return async (ahora=new Date())=>{
   const {fecha,hora}=instanteMadrid(ahora);if(hora<'10:00:00'||hora>='21:00:00'||!listo())return;
-  const mes=fecha.slice(0,7);
+  const mes=fecha.slice(0,7), dia=Number(fecha.slice(8,10));
   const cfg=(await pool.query('SELECT primer_mes FROM banco_config WHERE id=1')).rows[0];if(!cfg||mes<cfg.primer_mes)return;
-  const prev=new Date(mes+'-01T12:00:00Z');prev.setUTCMonth(prev.getUTCMonth()-1);const anterior=prev.toISOString().slice(0,7);
-  // Se recupera al reconectar aunque el servidor estuviera apagado el día 1.
-  const r=await pool.query("INSERT INTO banco_recordatorios(mes,estado) VALUES($1,'enviando') ON CONFLICT DO NOTHING RETURNING mes",[mes]);if(!r.rows.length)return;
-  const nombre=prev.toLocaleDateString('es-ES',{month:'long',year:'numeric',timeZone:'Europe/Madrid'});
-  const base="https://familiadelamor.org/panel/#bancos/subir?mes="+anterior;
-  try{
-   const cuentas=(await pool.query("SELECT id,nombre,empresa FROM banco_cuentas ORDER BY empresa,nombre")).rows;
-   const enlaces=cuentas.length ? cuentas.map(c=>c.empresa+" · "+c.nombre+"\n"+base+"&cuenta="+c.id).join("\n\n") : base;
-   await enviar('645619572',`Hola, Silvia 👋\n\nYa puedes subir los movimientos bancarios de *${nombre}*.\n\n1. Descarga el extracto completo del mes en Excel o CSV, por cada cuenta y titular fiscal.\n2. Entra en *Contabilidad → Bancos* y elige el titular fiscal y su cuenta.\n3. Sube el archivo, indica las fechas desde y hasta, revisa la vista previa y confirma.\n\nEl panel detectará coincidencias ya importadas. Revisa las propuestas antes de marcar facturas como pagadas.\n\n${enlaces}\n\nSi ya lo has subido, no hace falta repetirlo.`);await pool.query("UPDATE banco_recordatorios SET estado='enviado' WHERE mes=$1",[mes]);}
-  catch(e){await pool.query("UPDATE banco_recordatorios SET estado='revisar' WHERE mes=$1",[mes]);throw e;}
+  const anterior=mesAnterior(fecha);
+  const vueltas=[[mes,false]];if(dia>=5)vueltas.push([mes+'#5',true]);
+  for(const [clave,repeticion] of vueltas){
+   const ya=(await pool.query('SELECT 1 FROM banco_recordatorios WHERE mes=$1',[clave])).rows.length;if(ya)continue;
+   const cuentas=(await pool.query("SELECT id,nombre,empresa,banco,ultimos4 FROM banco_cuentas ORDER BY empresa,banco")).rows;
+   const periodos=(await pool.query("SELECT cuenta_id,periodo_inicio::text AS desde,periodo_fin::text AS hasta FROM banco_importaciones WHERE estado='confirmada' AND periodo_inicio IS NOT NULL AND periodo_fin IS NOT NULL")).rows;
+   const faltan=extractosQueFaltan({cuentas,periodos,hoy:fecha});
+   const sinAlta=cuentasSinAlta(cuentas);
+   const texto=mensajeExtractos({faltan,sinAlta,mes:anterior,base:"https://familiadelamor.org/panel/#bancos/subir?mes="+anterior,repeticion});
+   const r=await pool.query("INSERT INTO banco_recordatorios(mes,estado) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING mes",[clave,texto?'enviando':'nada']);
+   if(!r.rows.length||!texto)continue;
+   try{await enviar('645619572',texto);await pool.query("UPDATE banco_recordatorios SET estado='enviado' WHERE mes=$1",[clave]);}
+   catch(e){await pool.query("UPDATE banco_recordatorios SET estado='revisar' WHERE mes=$1",[clave]);throw e;}
+   return;   // un mensaje por pasada: el siguiente, en la próxima vuelta del reloj
+  }
  };
 }

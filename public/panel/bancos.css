@@ -94,3 +94,33 @@
   .ban-l-txt{grid-column:1}
   .ban-l-ley{margin-left:0;flex-wrap:wrap}
 }
+.ban-l-pista i.curso,.ban-l-ley i.curso{background:repeating-linear-gradient(90deg,#F2D79B 0 6px,#F8E8C4 6px 10px)}
+.ban-l-curso{color:#8A5A00;font-weight:600}
+.ban-l-sinalta .ban-l-cta b{color:#9A2E1C}
+.ban-l-vacia{display:flex;align-items:center;padding-left:12px;border:2px dashed #E9B3A8;background:#FFF6F3;font-size:12.5px;color:#9A2E1C;font-weight:600}
+button.ban-l-hueco{border:0;cursor:pointer}
+
+/* ── Cifras de arriba ── */
+.ban-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:4px 0 14px}
+.ban-kpi{display:flex;flex-direction:column;gap:2px;padding:14px 18px;border-radius:16px;background:var(--surface);border:1px solid var(--border);text-decoration:none;color:var(--ink);min-height:96px}
+.ban-kpi b{font-size:30px;line-height:1.1;font-weight:700}
+.ban-kpi span{font-size:14.5px;font-weight:600}
+.ban-kpi small{font-size:12.5px;color:var(--ink3)}
+.ban-kpi.mal b{color:#B3261E}.ban-kpi.bien b{color:#1F5C33}
+/* ── Una tarjeta por cuenta ── */
+.ban-tarjetas{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin:10px 0 14px}
+.ban-tarjeta{border:1px solid var(--border);border-radius:16px;padding:14px;background:var(--surface);display:flex;flex-direction:column;gap:8px}
+.ban-tarjeta.ok{background:#F3F8F4}
+.ban-t-cab{display:flex;flex-direction:column;line-height:1.25}.ban-t-cab b{font-size:15px}.ban-t-cab small{font-size:12px;color:var(--ink3)}
+.ban-t-num{display:flex;align-items:baseline;gap:8px}.ban-t-num b{font-size:26px}.ban-t-num span{font-size:13px;color:var(--ink2)}
+.ban-tarjeta:not(.ok) .ban-t-num b{color:#B3261E}.ban-tarjeta.ok .ban-t-num b{color:#1F5C33}
+.ban-t-barra{height:8px;border-radius:99px;background:var(--surface2);overflow:hidden}.ban-t-barra i{display:block;height:100%;background:#7FB38E;border-radius:99px}
+.ban-t-meses{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ban-t-mes{display:flex;flex-direction:column;gap:1px;padding:8px 10px;min-height:48px;border-radius:12px;background:var(--surface2);text-decoration:none;color:var(--ink2);font-size:12.5px}
+.ban-t-mes b{font-size:13px;color:var(--ink)}
+.ban-t-mes.pend{background:#FBE9E5}.ban-t-mes.pend b{color:#9A2E1C}
+@media (max-width:720px){ .ban-kpis{grid-template-columns:1fr 1fr}.ban-kpis .ban-kpi:last-child{grid-column:1/-1} .ban-kpi b{font-size:24px} }
+.ban-l-sinalta{display:flex!important;flex-direction:column;gap:6px;margin-top:10px;padding:12px 14px;border:2px dashed #E9B3A8;border-radius:14px;background:#FFF6F3}
+.ban-l-sinalta b{color:#9A2E1C;font-size:14.5px}.ban-l-sinalta span{font-size:13px;color:var(--ink2)}
+.ban-l-sinalta>div{display:flex;flex-wrap:wrap;gap:8px}
+.ban-l-alta{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid #E9B3A8;background:#fff;color:#9A2E1C;font-weight:600;cursor:pointer}
