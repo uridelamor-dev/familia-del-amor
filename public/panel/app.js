@@ -2416,6 +2416,7 @@ async function loadInventario() {
 let INV_MES = "";
 function resumenValorRecuento(j) {
   if (!j.final) return '<p class="mut">Sin recuento final guardado.</p>';
+  if (j.oculto === "valoracion") return '<p class="mut">Recuento guardado. La valoración en euros la ve Contabilidad.</p>';
   let sinPrecio="";
   if (j.sinValorar) {
     const articulo=j.sinValorar===1?"artículo":"artículos";
@@ -2448,7 +2449,7 @@ async function loadInvMensual() {
       <form id="invMesForm">${j.lineas.map(l=>{
         const encabezado=l.zona===zona?"":`<h3>${esc(l.zona)}</h3>`;zona=l.zona;
         return encabezado+`<div class="row"><div class="grow"><b>${esc(l.nombre)}</b> · ${esc(l.unidad||"")}
-          <div class="t2" data-inv-ventas="${l.id}">Inicial ${l.apertura??"—"} · Compras ${l.cantidadComprada??"—"} · Consumo ${l.consumo??"—"} · Valor ${l.valor==null?"—":eur2(l.valor/100)}</div></div>
+          <div class="t2" data-inv-ventas="${l.id}">Inicial ${l.apertura??"—"} · Compras ${l.cantidadComprada??"—"} · Consumo ${l.consumo??"—"} ${j.oculto === "valoracion" ? "" : `· Valor ${l.valor==null?"—":eur2(l.valor/100)}`}</div></div>
           <label>Contado <input name="${l.id}" type="number" min="0" step="any" value="${l.cierre??""}" required></label></div>`;
       }).join("")||"<p>Añade productos al catálogo de este establecimiento.</p>"}
       ${j.lineas.length?'<button class="btn primary">Guardar recuento completo</button>':""}</form></section>`;

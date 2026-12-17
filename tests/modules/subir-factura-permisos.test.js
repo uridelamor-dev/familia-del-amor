@@ -47,14 +47,14 @@ describe("el servidor no le abre más de una puerta", () => {
     // suyo cuando le piden uno ajeno. Lo que sí se respeta es cuál de los suyos: quien lleva
     // dos elige arriba, y antes se le guardaba todo en el principal.
     const i = server.indexOf('app.post("/api/facturas/subir"');
-    const bloque = server.slice(i, i + 1600);
+    const bloque = server.slice(i, i + 2600);
     assert.match(bloque, /const fijado = localScope\(req, [\s\S]{0,120}req\.body[\s\S]{0,20}local/);
     assert.match(bloque, /const local = fijado \|\| /, "el local del cuerpo solo vale si no hay fijado");
   });
 
   test("y sin local asignado no se le deja subir a ciegas", () => {
     const i = server.indexOf('app.post("/api/facturas/subir"');
-    assert.match(server.slice(i, i + 1200), /rol === "encargado" && !fijado/);
+    assert.match(server.slice(i, i + 2200), /rol === "encargado" && !fijado/);
   });
 });
 

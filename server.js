@@ -73,6 +73,7 @@ import { CONFIRMACION_SCHEMA, registrarConfirmaciones } from './src/modules/rrhh
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
 import { evaluarArranque } from "./src/modules/rrhh/puesta-en-marcha.js";
 import { capturarAsync, manejadorErrores, responderError, INCIDENCIAS_SCHEMA } from "./src/modules/errores/errores.js";
+import { tipoReal, validarSubida } from "./src/modules/facturas/archivo-subido.js";
 import { nombresCortos } from "./src/modules/horarios/pdf/nombres.js";
 import {crearPlanificacionPersonal,leerPersonal} from './src/modules/informes/planificacion-personal.js';
 import {crearDecisionesHistorico,cabeceraHistorica} from './src/modules/facturas/repaso-decision.js';
@@ -716,6 +717,31 @@ const app = express();
 // de registrar ninguna ruta, porque solo envuelve las que se registran después.
 const PREFIJOS_CONTABILIDAD = ["/api/facturas", "/api/bancos", "/api/inventario", "/api/ventas", "/api/escandallos"];
 capturarAsync(app, PREFIJOS_CONTABILIDAD);
+// La configuración que decide a quién se le asigna cada factura que entra (titular y CIF de cada
+// local, grupos de WhatsApp, carpetas de Drive, reglas de correo) cambiaba sin dejar rastro.
+// Son tablas pequeñas: se guarda cómo estaban antes y cómo quedan después de cada cambio.
+// (Auditoría de contabilidad, 18 dic 2026, M2.)
+// Los originales se sirven en línea: que el navegador no «adivine» otro tipo (un HTML colado).
+app.use("/api/facturas", (req, res, next) => { res.setHeader("X-Content-Type-Options", "nosniff"); next(); });
+const CONFIG_CONTABLE_AUDITADA = [
+  ["/api/facturas/locales", "facturas_locales"], ["/api/facturas/grupos", "facturas_grupos"],
+  ["/api/facturas/drive-carpetas", "facturas_drive_carpetas"], ["/api/facturas/email-reglas", "facturas_email_reglas"],
+];
+app.use(async (req, res, next) => {
+  if (req.method === "GET") return next();
+  const hit = CONFIG_CONTABLE_AUDITADA.find(([pre]) => req.path === pre || req.path.startsWith(pre + "/") || req.path === pre + "-fiscal");
+  if (!hit) return next();
+  const tabla = hit[1];
+  let antes = null;
+  try { antes = await dbAll(`SELECT * FROM ${tabla}`); } catch { /* sin foto previa */ }
+  res.on("finish", () => {
+    if (res.statusCode >= 400 || !req.user) return;
+    dbAll(`SELECT * FROM ${tabla}`).then((despues) =>
+      ficAuditar("config_contabilidad", 0, `${req.method} ${req.path}`.slice(0, 120), req.user.username || req.user.nombre,
+        { detalle: { tabla, antes, despues } })).catch(() => {});
+  });
+  next();
+});
 const PORT = process.env.PORT || 5000;
 // JWT endurecido (Iteración 1A): en producción exige un secreto FUERTE o el proceso NO arranca
 // (refuse-to-boot); en desarrollo usa un secreto fijo estable. Nunca queda un fallback inseguro.
@@ -3761,8 +3787,11 @@ app.post("/api/facturas/:id/fecha", requireAuth(["direccion", "contabilidad"]), 
   try {
     const fecha = String(req.body?.fecha || "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return res.status(400).json({ ok: false, error: "La fecha tiene que ser AAAA-MM-DD." });
-    const f = await dbGet("SELECT * FROM facturas WHERE id = ?", [req.params.id]);
+    const f = await dbGet(`SELECT f.*, ${RESERVADA_CONCILIACION} AS reservada FROM facturas f WHERE f.id = ?`, [req.params.id]);
     if (!f) return res.status(404).json({ ok: false, error: "Esa factura no existe." });
+    // Las mismas guardas que el PATCH: el local de quien corrige y las reservadas no se tocan.
+    if (!puedeAccederFactura(req, f.local)) return res.status(403).json({ ok: false, error: "Esta factura es de un local al que no tienes acceso. No se ha cambiado nada." });
+    if (f.reservada || [3147, 3025].includes(Number(f.id))) return res.status(409).json({ ok: false, error: "Esta factura está reservada para una conciliación pendiente y no se puede cambiar ahora." });
     if (f.fecha === fecha) return res.json({ ok: true, sinCambios: true, mensaje: "Ya tenía esa fecha." });
 
     // 1. El dato. Y con él, el vencimiento — salvo que se leyera del papel, porque entonces es
@@ -3905,7 +3934,15 @@ app.post("/api/facturas/export.csv", requireAuth(["direccion", "contabilidad"]),
 // una factura al local equivocado descuadra dos locales a la vez y nadie se entera.
 app.post("/api/facturas/subir", requireAuth(["direccion", "contabilidad", "encargado"]), uploadFacturaMem.fields([{ name: "files", maxCount: 30 }, { name: "file", maxCount: 1 }]), async (req, res) => {
   const archivos = [...((req.files && req.files.files) || []), ...((req.files && req.files.file) || [])];
-  if (!archivos.length) return res.status(400).json({ ok: false, error: "Falta el archivo" });
+  if (!archivos.length) return res.status(400).json({ ok: false, error: "No ha llegado ningún archivo. Elige la foto o el PDF y vuelve a intentarlo." });
+  const tanda = validarSubida(archivos);
+  if (!tanda.ok) return res.status(tanda.status).json({ ok: false, error: tanda.error });
+  // El tipo lo deciden los bytes, no el nombre: lo que no es PDF ni imagen no entra.
+  for (const f of archivos) {
+    const real = tipoReal(f.buffer);
+    if (!real) return res.status(400).json({ ok: false, error: `«${f.originalname}» no es un PDF ni una foto (aunque el nombre lo parezca). No se ha guardado nada.` });
+    f.mimetype = real;
+  }
   // Encargado → siempre uno de los SUYOS, venga lo que venga: `localPermitido` no deja pasar
   // un local ajeno. Lo que sí se respeta es CUÁL de los suyos, que llega en el cuerpo (aquí
   // no hay query): quien lleva dos establecimientos elige arriba y la pantalla le promete
@@ -4003,7 +4040,7 @@ app.patch("/api/facturas/:id/pago", requireAuth(["direccion", "contabilidad"]), 
   const id=Number(req.params.id);
   if(!Number.isSafeInteger(id) || id<=0) return res.status(400).json({ok:false,error:"Compra no válida"});
   try {
-    const row=await dbGet(`SELECT id,local,pagado,pago_origen,xmin::text AS version
+    const row=await dbGet(`SELECT id,local,pagado,pago_origen,fecha_pago,pago_medio,pago_justificante,pago_registrado_por,xmin::text AS version
       FROM facturas WHERE id=? AND NOT EXISTS (
         SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025) AND
         (r.resultado->>'facturaId'=facturas.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=facturas.file_hash)))`,[id]);
@@ -4024,6 +4061,10 @@ app.patch("/api/facturas/:id/pago", requireAuth(["direccion", "contabilidad"]), 
       WHERE id=? AND xmin::text=? RETURNING pagado,fecha_pago`,
       [Number(pagado),detalle?.fecha??null,detalle?.medio??null,detalle?.justificante??null,quien,id,row.version]);
     if(!guardada) return res.status(409).json({ok:false,error:"El pago cambió. Abre la ficha de nuevo."});
+    // Lo de antes queda escrito: desmarcar un pago borraba fecha, medio y justificante sin rastro.
+    await ficAuditar("facturas",id,pagado?"pago_marcado":"pago_desmarcado",quien,{local:row.local,detalle:{
+      antes:{pagado:row.pagado,fecha_pago:row.fecha_pago,pago_medio:row.pago_medio,pago_justificante:row.pago_justificante,pago_origen:row.pago_origen,por:row.pago_registrado_por},
+      despues:{pagado:Number(pagado),fecha_pago:detalle?.fecha??null,pago_medio:detalle?.medio??null,pago_justificante:detalle?.justificante??null}}}).catch(()=>{});
     res.json({ok:true,...guardada});
   } catch(e) {
     console.error('[facturas] pago individual:',e.message);
@@ -4104,7 +4145,7 @@ app.post("/api/facturas/pago-lote", requireAuth(["direccion", "contabilidad"]), 
       catch(e){ return responderErrorContable(req, res, e, { status: 400 }); }
     }
     // Solo las que pueda tocar: un encargado no marca las de otro establecimiento.
-    const suyas = await dbAll(`SELECT id, local FROM facturas WHERE id = ANY(?)
+    const suyas = await dbAll(`SELECT id, local, pagado, fecha_pago, pago_medio, pago_justificante, pago_registrado_por FROM facturas WHERE id = ANY(?)
       AND COALESCE(pago_origen,'')<>'banco' AND NOT EXISTS (
         SELECT FROM facturas_recepciones r WHERE r.id IN(3147,3025) AND
         (r.resultado->>'facturaId'=facturas.id::text OR (NULLIF(r.hash,'') IS NOT NULL AND r.hash=facturas.file_hash)))`, [ids]);
@@ -4114,6 +4155,12 @@ app.post("/api/facturas/pago-lote", requireAuth(["direccion", "contabilidad"]), 
       pago_justificante=?,pago_registrado_por=?,pago_revision=NULL
       WHERE id=ANY(?) AND COALESCE(pago_origen,'')<>'banco' AND pagado IS DISTINCT FROM ?`,
       [pagado,detalle?.fecha??null,detalle?.medio??null,detalle?.justificante??null,req.user.username||req.user.nombre,permitidas,pagado]);
+    const quienLote = req.user.username || req.user.nombre;
+    for (const f of suyas.filter((x) => permitidas.includes(x.id) && Number(x.pagado || 0) !== pagado)) {
+      await ficAuditar("facturas", f.id, pagado ? "pago_marcado" : "pago_desmarcado", quienLote, { local: f.local, detalle: { lote: true,
+        antes: { pagado: f.pagado, fecha_pago: f.fecha_pago, pago_medio: f.pago_medio, pago_justificante: f.pago_justificante, por: f.pago_registrado_por },
+        despues: { pagado, fecha_pago: detalle?.fecha ?? null, pago_medio: detalle?.medio ?? null } } }).catch(() => {});
+    }
     res.json({ ok: true, tocadas: permitidas.length, pagado });
   } catch (e) {
     console.error("[facturas] pago en lote:", e.message);
@@ -4922,6 +4969,9 @@ app.post('/api/facturas/revision/deshacer',requireAuth(['direccion','contabilida
 // Vista previa del archivo pendiente SIN salir del panel: hacemos de proxy del fichero de
 // Drive (el navegador no puede mandar el token de Google). Se sirve desde nuestro dominio.
 app.get("/api/facturas/pendientes/:id/archivo", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
+  // Un documento SIN local solo lo ve quien ve la bandeja de pendientes, que es quien no tiene
+  // el ámbito acotado a unos locales (igual que el listado de /api/facturas/pendientes).
+  if (localesScope(req).length) return res.status(403).json({ ok: false, error: "Los documentos sin local los revisa quien lleva la contabilidad de todo el grupo." });
   try {
     const p = await dbGet("SELECT drive_file_id FROM facturas_pendientes WHERE id = ?", [req.params.id]);
     if (!p || !p.drive_file_id) return res.status(404).json({ ok: false, error: "No encontrado" });
@@ -5097,7 +5147,11 @@ app.post("/api/facturas/pendientes/:id/asignar", requireAuth(["direccion", "cont
     if (!suyos.length) return res.status(400).json({ ok: false, error: "Esa empresa no tiene locales configurados en Compras → Configuración." });
     local = suyos[0].local;
   }
-  if (!local) return res.status(400).json({ ok: false, error: "Falta local" });
+  if (!local) return res.status(400).json({ ok: false, error: "Elige a qué local va este documento. No se ha registrado nada." });
+  if (localesScope(req).length) return res.status(403).json({ ok: false, error: "Los documentos sin local los asigna quien lleva la contabilidad de todo el grupo." });
+  const canonAsignar = canonizarLocal(local);
+  if (!canonAsignar) return res.status(400).json({ ok: false, error: `«${local}» no es ningún establecimiento. No se ha registrado nada.` });
+  local = canonAsignar;
   const pendienteBD = await dbGet("SELECT * FROM facturas_pendientes WHERE id = ? AND descartado_en IS NULL", [req.params.id]);
   if (!pendienteBD) return res.status(404).json({ ok: false, error: "No encontrado" });
   // Si el usuario corrigió datos en el modal, se aplican antes de asignar (van a BD y Sheet).
@@ -7400,7 +7454,9 @@ app.delete("/api/facturas/productos/:id", requireAuth(["direccion", "contabilida
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ ok: false, error: "Falta el producto" });
     const n = await dbGet(`SELECT count(*)::int AS n FROM producto_alias WHERE producto_id = ?`, [id]);
+    const copia = await dbGet(`SELECT * FROM productos_canonicos WHERE id = ?`, [id]);
     await dbRun(`DELETE FROM productos_canonicos WHERE id = ?`, [id]);
+    if (copia) await ficAuditar("productos", id, "borrar", req.user.username || req.user.nombre, { detalle: { copia, alias: n?.n || 0 } }).catch(() => {});
     res.json({ ok: true, vueltas: n?.n || 0,
       mensaje: `Borrado. ${n?.n || 0} forma(s) de escribirlo vuelven a la cola.` });
   } catch (e) {
@@ -7456,7 +7512,10 @@ app.post("/api/facturas/productos/devolver", requireAuth(["direccion", "contabil
 // vaciado de tabla — si no, nadie se atreve a decidir.
 app.delete("/api/facturas/diccionario/:clave", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
   try {
-    await dbRun(`DELETE FROM producto_alias WHERE clave = ?`, [String(req.params.clave || "")]);
+    const clave = String(req.params.clave || "");
+    const copia = await dbGet(`SELECT * FROM producto_alias WHERE clave = ?`, [clave]);
+    await dbRun(`DELETE FROM producto_alias WHERE clave = ?`, [clave]);
+    if (copia) await ficAuditar("productos", copia.producto_id ?? 0, "quitar_alias", req.user.username || req.user.nombre, { detalle: { copia } }).catch(() => {});
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ ok: false, error: "No se pudo deshacer" });
@@ -10787,6 +10846,17 @@ app.get("/api/kpi", requireAuth(["direccion", "contabilidad"]), async (req, res)
 });
 
 // Dashboard ejecutivo — agregado de datos reales (foto del día + "necesita tu atención").
+// Dos listas del dashboard se calculan para TODOS los locales (gasto del mes por local y ventas
+// de 30 días por local). Quien tiene el ámbito acotado solo recibe las filas de los suyos: antes
+// un encargado veía las compras y las ventas de todo el grupo (auditoría de contabilidad, G2).
+function acotarDashboard(data, locales) {
+  if (!data || !locales || !locales.length) return data;
+  const suyos = new Set(locales.flatMap((l) => [l, ...barrasDelCentro(l, "ventas"), ...barrasDelCentro(l, "compras")]));
+  if (data.dinero && Array.isArray(data.dinero.gastoLocal)) data.dinero.gastoLocal = data.dinero.gastoLocal.filter((g) => suyos.has(g.local));
+  if (data.ventas && Array.isArray(data.ventas.porLocal)) data.ventas.porLocal = data.ventas.porLocal.filter((v) => suyos.has(v.local));
+  return data;
+}
+
 app.get("/api/dashboard", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res, next) => {
   try {
     // Ámbito por local: un usuario con local asignado (y rol ≠ dirección) solo ve SU local.
@@ -10802,10 +10872,10 @@ app.get("/api/dashboard", requireAuth(["direccion", "encargado", "contabilidad"]
       // Ver src/modules/dashboard/fusion.js.
       const partes = [];
       for (const l of locales) partes.push(await getDashboard({ get: dbGet, all: dbAll }, { whatsappConnected: isReady(), local: l }));
-      return res.json({ ok: true, data: fusionarDashboards(partes, { locales, whatsappConnected: isReady() }) });
+      return res.json({ ok: true, data: acotarDashboard(fusionarDashboards(partes, { locales, whatsappConnected: isReady() }), locales) });
     }
     const data = await getDashboard({ get: dbGet, all: dbAll }, { whatsappConnected: isReady(), local: locales[0] || null });
-    res.json({ ok: true, data });
+    res.json({ ok: true, data: acotarDashboard(data, locales) });
   } catch (e) { next(e); }
 });
 
@@ -10897,7 +10967,17 @@ app.get("/api/ventas", requireAuth(["direccion", "contabilidad"]), async (req, r
     // Las ventas las escribe el TPV de cada barra con su propio nombre, así que pedir Blanes
     // es pedir las dos: `ventas_diarias` no se migra —así se conserva el desglose de cuánto
     // vende cada una— y se suman al leer.
-    if (req.query.local) { cond.push("local = ANY(?)"); params.push(barrasDelCentro(String(req.query.local), "ventas")); }
+    // Quien tiene el ámbito acotado a unos locales solo recibe los suyos, pida lo que pida.
+    const permitidos = localesScope(req);
+    if (req.query.local) {
+      const pedido = String(req.query.local);
+      if (permitidos.length && !permitidos.some((l) => barrasDelCentro(l, "ventas").includes(pedido) || l === pedido)) {
+        return res.status(403).json({ ok: false, error: "No tienes acceso a las ventas de ese local.", data: [] });
+      }
+      cond.push("local = ANY(?)"); params.push(barrasDelCentro(pedido, "ventas"));
+    } else if (permitidos.length) {
+      cond.push("local = ANY(?)"); params.push(permitidos.flatMap((l) => barrasDelCentro(l, "ventas")));
+    }
     if (req.query.from) { cond.push("dia >= ?"); params.push(String(req.query.from)); }
     if (req.query.to) { cond.push("dia <= ?"); params.push(String(req.query.to)); }
     const where = cond.length ? "WHERE " + cond.join(" AND ") : "";
@@ -23212,6 +23292,14 @@ app.get("/api/inventario/mensual/ventas",requireAuth(INV_ROLES),async(req,res,ne
     res.json({ok:true,estado:comparables.length?"listo":"sin_id_comparable",comparables});
   } catch(e){next(e);}
 });
+// El encargado cuenta lo que hay, pero «a cuánto nos lo cobran» es dato de compras: no se le
+// manda el precio ni la valoración (auditoría de contabilidad, M4).
+function sinPreciosParaEncargado(req, r) {
+  if (!r || req.user?.rol !== "encargado") return r;
+  return { ...r, valor: null, sinValorar: undefined, oculto: "valoracion",
+    lineas: (r.lineas || []).map(({ precio, valor, ...l }) => l) };
+}
+
 app.get("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
   const {local,mes} = req.query;
   if (!local || !puedeAccederLocal(req,local) || !mesInventarioValido(mes))
@@ -23232,7 +23320,7 @@ app.get("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
     ]);
     const ini = recuentos.find(r=>r.mes===anterior), fin = recuentos.find(r=>r.mes===mes);
     res.json({ok:true,fecha_programada:fechaCargo(mes,regla?.dia||31),dia:regla?.dia||31,
-      aviso_whatsapp:regla?.aviso_whatsapp===true,inicial:!!ini,final:!!fin,...resumenInventario({productos,inicial:ini?.lineas,final:fin?.lineas,compras,mes})});
+      aviso_whatsapp:regla?.aviso_whatsapp===true,inicial:!!ini,final:!!fin,...sinPreciosParaEncargado(req,resumenInventario({productos,inicial:ini?.lineas,final:fin?.lineas,compras,mes}))});
   } catch(e) { next(e); }
 });
 app.put("/api/inventario/mensual",requireAuth(INV_ROLES),async(req,res,next)=>{
