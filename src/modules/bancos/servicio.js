@@ -15,7 +15,7 @@ import {periodoPago} from '../facturas/pago-empresa.js';
 import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 
 import {FACTURAS_PENDIENTES_SCHEMA,tiposFacturaPendiente,tipoFacturaPendiente} from './facturas-pendientes.js';
-import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto} from './cobertura.js';
+import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto,INICIO_HISTORIAL} from './cobertura.js';
 export const BANCOS_SCHEMA=`
 CREATE TABLE IF NOT EXISTS banco_cuentas(id SERIAL PRIMARY KEY,nombre TEXT NOT NULL,empresa TEXT NOT NULL,banco TEXT NOT NULL,ultimos4 TEXT NOT NULL,moneda TEXT NOT NULL DEFAULT 'EUR',mapa JSONB,creado_por TEXT,creado_en TIMESTAMPTZ DEFAULT now(),UNIQUE(empresa,banco,ultimos4));
 CREATE TABLE IF NOT EXISTS banco_importaciones(id UUID PRIMARY KEY,cuenta_id INTEGER NOT NULL REFERENCES banco_cuentas(id),mes TEXT NOT NULL,archivo TEXT NOT NULL,contenido TEXT NOT NULL,hash TEXT NOT NULL,mapa JSONB NOT NULL,estado TEXT NOT NULL DEFAULT 'borrador',nuevos INTEGER DEFAULT 0,duplicados INTEGER DEFAULT 0,completo BOOLEAN NOT NULL DEFAULT false,autor TEXT,creado_en TIMESTAMPTZ DEFAULT now(),confirmado_en TIMESTAMPTZ);
@@ -171,6 +171,25 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
     existentes.set(clave,fila);
   }
   return {data:[...existentes.values()]};
+ }));
+ // Línea temporal de extractos: por cuenta, desde el primer extracto hasta hoy, qué tramos
+ // tenemos y cuáles faltan. Solo lee. Los huecos anteriores al inicio del historial se marcan
+ // aparte para no confundirlos con lo que de verdad hay que subir.
+ app.get(ruta+'/cobertura',permiso,wrap(async()=>{
+  const hoy=instanteMadrid(new Date()).fecha;
+  const filas=(await pool.query(`SELECT c.id AS cuenta_id,i.periodo_inicio::text AS desde,i.periodo_fin::text AS hasta
+    FROM banco_cuentas c LEFT JOIN banco_importaciones i ON i.cuenta_id=c.id AND i.estado='confirmada'
+      AND i.periodo_inicio IS NOT NULL AND i.periodo_fin IS NOT NULL ORDER BY c.id,i.periodo_inicio`)).rows;
+  const porCuenta=new Map();
+  for(const f of filas){ if(!porCuenta.has(f.cuenta_id))porCuenta.set(f.cuenta_id,[]); if(f.desde&&f.hasta)porCuenta.get(f.cuenta_id).push({desde:f.desde,hasta:f.hasta}); }
+  const data=[...porCuenta].map(([cuenta_id,ps])=>{
+   if(!ps.length)return {cuenta_id,desde:null,hasta:null,tramos:[]};
+   const desde=ps.map(p=>p.desde).sort()[0];
+   const tramos=coberturaExtractos(ps,desde,hoy,{desdeHistorial:desde}).map(t=>({...t,obligatorio:t.cubierto||t.hasta>=INICIO_HISTORIAL}));
+   const cubiertos=tramos.filter(t=>t.cubierto);
+   return {cuenta_id,desde,hasta:cubiertos.at(-1)?.hasta||null,tramos};
+  });
+  return {data,hoy,inicioHistorial:INICIO_HISTORIAL};
  }));
  app.post(ruta+'/cuentas',permiso,wrap(async req=>{
   const {nombre,empresa,banco,ultimos4}=req.body||{};

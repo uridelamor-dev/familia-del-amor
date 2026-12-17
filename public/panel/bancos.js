@@ -57,8 +57,8 @@ async function loadBancos(){
   BANCO.datos=[];BANCO.alta=[];BANCO.grupo='';
   view.innerHTML=`<div class="ph ban-cabecera"><div><div class="eyebrow">Contabilidad</div><h1>Bancos</h1></div>
    <button class="btn primary" id="banSubir">Subir extracto</button></div>
-   <p class="mut">Pulsa «Revisar» en la cuenta y el mes que quieras comprobar.</p>
-   <details id="banEstadoPanel" class="card ban-card ban-desplegable" open><summary>Estado de todas las cuentas</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo" role="status">Cargando estado de las cuentas…</div></details>
+   <section class="card ban-card ban-linea" id="banLinea" aria-label="Qué extractos tenemos">Cargando extractos…</section>
+   <details id="banEstadoPanel" class="card ban-card ban-desplegable" open><summary>Movimientos por revisar</summary><div id="banEstadoCuentas" class="ban-desplegable-cuerpo" role="status">Cargando estado de las cuentas…</div></details>
    <section class="card ban-card ban-panel-control" aria-label="Cuenta y movimientos" ${BANCO.empresa?'':'hidden'}>
     <div class="ban-filtros-principales"><label>Empresa o titular fiscal<select id="banEmpresa"><option value="">Elige el titular fiscal</option>${c.empresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}${c.otrasEmpresas?.length?`<optgroup label="Otras empresas">${c.otrasEmpresas.map(e=>`<option value="${esc(e)}" ${e===BANCO.empresa?'selected':''}>${esc(e)}</option>`).join('')}</optgroup>`:''}</select></label><label>Cuenta<select id="banCuenta" ${!cuentasVisibles.length?'disabled':''}>${!cuentasVisibles.length?'<option>Elige una cuenta en la tabla</option>':''}${cuentasVisibles.map(x=>`<option value="${x.id}" ${String(x.id)===String(BANCO.cuenta)?'selected':''}>${esc(x.nombre)} · ${esc(x.empresa)} · •••• ${esc(x.ultimos4)}</option>`).join('')}</select></label>${banPeriodo('banFiltro',BANCO.mes)}<label>Buscar movimientos<input id="banBuscarMovimientos" type="search" maxlength="120" placeholder="Factor Energía, luz, referencia…" value="${esc(BANCO.busqueda)}"></label></div>
     <div id="banResumen" role="status"></div><div id="banCobertura"></div><div id="banClasificacionesConocidas"></div><div id="banConciliacionesExactas"></div>
@@ -112,6 +112,7 @@ async function loadBancos(){
  }catch(e){if(CURRENT==='bancos')view.innerHTML=`<p role="alert">${esc(e.message)}</p>`;}
 }
 async function banCargar(){
+ banLineaTemporal();
  if(document.getElementById('banEstadoPanel').open)banEstadoCuentas();
  document.getElementById('banCobertura').innerHTML='';
  document.getElementById('banCategoriasResumen').innerHTML='';
@@ -226,6 +227,54 @@ function banMesesRecientes(hoy=new Date().toLocaleDateString("sv-SE",{timeZone:"
  const [ano,mes]=hoy.split('-').map(Number);
  return [new Date(Date.UTC(ano,mes-2,1)).toISOString().slice(0,7),hoy.slice(0,7)];
 }
+// ── Línea temporal de extractos ─────────────────────────────────────────────────────────
+// Una fila por cuenta: verde lo que tenemos, rojo lo que falta (y hay que subir) y gris rayado
+// lo que falta de antes del inicio del historial (no hace falta subirlo). Solo enseña.
+async function banLineaTemporal(){
+ const caja=document.getElementById('banLinea');
+ if(!caja)return;
+ try{
+  const r=await apiRaw('/api/bancos/cobertura');
+  if(!caja.isConnected)return;
+  const cuentas=(BANCO.config.cuentas||[]).filter(x=>!(BANCO.config.otrasEmpresas||[]).includes(x.empresa)||BANCO.empresa===x.empresa);
+  const porId=new Map((r.data||[]).map(x=>[String(x.cuenta_id),x]));
+  const hoy=r.hoy;
+  const inicios=(r.data||[]).map(x=>x.desde).filter(Boolean).sort();
+  // Empieza el mes del primer extracto (o 12 meses atrás si aún no hay ninguno) y acaba hoy.
+  const atras=new Date(hoy+'T12:00:00Z');atras.setUTCMonth(atras.getUTCMonth()-11);
+  const ini=((inicios[0]||atras.toISOString().slice(0,10)).slice(0,7))+'-01';
+  const dia=f=>Date.parse(f+'T00:00:00Z')/86400000;
+  const total=Math.max(1,dia(hoy)-dia(ini)+1);
+  const pos=f=>Math.max(0,Math.min(100,(dia(f)-dia(ini))/total*100));
+  const ancho=(a,b)=>Math.max(.6,(dia(b)-dia(a)+1)/total*100);
+  const f=x=>{const d=new Date(x+'T12:00:00Z');return d.toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).replace('.','');};
+  // Marcas de mes: todas si caben, si no una de cada tres.
+  const meses=[];for(let d=new Date(ini+'T12:00:00Z');d.toISOString().slice(0,10)<=hoy;d.setUTCMonth(d.getUTCMonth()+1))meses.push(d.toISOString().slice(0,7));
+  const paso=meses.length>15?3:1;
+  const marcas=meses.map((m,i)=>i%paso?'':`<span style="left:${pos(m+'-01')}%">${esc(new Date(m+'-15T12:00:00Z').toLocaleDateString('es-ES',{month:'short',timeZone:'UTC'}).replace('.',''))}${m.endsWith('-01')||i===0?` <b>${m.slice(2,4)}</b>`:''}</span>`).join('');
+  let faltanTotal=0;
+  const filas=cuentas.map(c=>{
+   const x=porId.get(String(c.id));
+   const tramos=x?.tramos||[];
+   const faltan=tramos.filter(t=>!t.cubierto&&t.obligatorio);
+   faltanTotal+=faltan.length+(x?.desde?0:1);
+   const barras=tramos.map(t=>`<i class="${t.cubierto?'ok':t.obligatorio?'falta':'antes'}" style="left:${pos(t.desde)}%;width:${ancho(t.desde,t.hasta)}%" title="${esc((t.cubierto?'Tenemos':'Falta')+': '+f(t.desde)+' – '+f(t.hasta))}"></i>`).join('');
+   const resumen=!x?.desde?'<span class="ban-l-falta">Sin extractos todavía</span>'
+    :`<span>Tenemos del <b>${esc(f(x.desde))}</b> al <b>${esc(f(x.hasta))}</b></span>`;
+   const huecos=faltan.map(t=>`<a class="ban-l-hueco" href="#bancos/subir?${esc(new URLSearchParams({cuenta:c.id,mes:t.desde.slice(0,7)}))}">Falta ${esc(f(t.desde))} – ${esc(f(t.hasta))} · Subir</a>`).join('');
+   return `<div class="ban-l-fila">
+     <div class="ban-l-cta"><b>${esc(c.banco)} •••• ${esc(c.ultimos4)}</b><small>${esc(c.empresa)}</small></div>
+     <div class="ban-l-pista">${barras}<span class="ban-l-hoy" style="left:100%"></span></div>
+     <div class="ban-l-txt">${resumen}${huecos||(x?.desde?' <span class="ban-l-ok">· al día</span>':'')}</div></div>`;
+  }).join('');
+  caja.innerHTML=`<div class="ban-l-cab"><h2>Extractos</h2>
+    <span class="pill ${faltanTotal?'bad':'ok'}">${faltanTotal?faltanTotal+(faltanTotal===1?' hueco por subir':' huecos por subir'):'Todo al día'}</span>
+    <span class="ban-l-ley"><i class="ok"></i>Tenemos <i class="falta"></i>Falta <i class="antes"></i>Antes del historial</span></div>
+   <div class="ban-l-marcas"><span></span><div>${marcas}</div></div>
+   ${filas||'<p class="mut">No hay cuentas registradas.</p>'}`;
+ }catch(e){if(caja.isConnected)caja.textContent='No se pudo leer qué extractos hay: '+e.message;}
+}
+
 async function banEstadoCuentas(){
  const caja=document.getElementById('banEstadoCuentas');
  if(!caja||!BANCO.mes)return;

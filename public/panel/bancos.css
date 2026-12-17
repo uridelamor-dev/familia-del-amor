@@ -66,3 +66,31 @@
 .ban-seleccion li button{margin-left:8px}
 .ban-conciliar [aria-pressed=true]{border-color:var(--accent,var(--ink));font-weight:600}
 #banClasificacionDetalle #banNinguna{margin-bottom:12px}
+
+/* ── Línea temporal de extractos (estilo Horarios) ─────────────────────────── */
+.ban-linea{padding:18px 20px;border-radius:16px}
+.ban-l-cab{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px}
+.ban-l-cab h2{margin:0;font-size:19px}
+.ban-l-ley{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink3)}
+.ban-l-ley i{display:inline-block;width:16px;height:10px;border-radius:3px;margin-left:8px}
+.ban-l-marcas,.ban-l-fila{display:grid;grid-template-columns:190px minmax(0,1fr);column-gap:14px;align-items:center}
+.ban-l-marcas>div{position:relative;height:20px;font-size:11.5px;color:var(--ink3)}
+.ban-l-marcas>div span{position:absolute;top:0;transform:translateX(-2px);white-space:nowrap;padding-left:3px;border-left:1px solid var(--border2)}
+.ban-l-fila{padding:10px 0;border-top:1px solid var(--border)}
+.ban-l-cta{display:flex;flex-direction:column;line-height:1.25}
+.ban-l-cta b{font-size:14.5px}.ban-l-cta small{font-size:12px;color:var(--ink3)}
+.ban-l-pista{position:relative;height:26px;border-radius:8px;background:var(--surface2);overflow:hidden}
+.ban-l-pista i{position:absolute;top:0;bottom:0;border-radius:4px}
+.ban-l-pista i.ok,.ban-l-ley i.ok{background:#9FC9AC}
+.ban-l-pista i.falta,.ban-l-ley i.falta{background:#E08A7A}
+.ban-l-pista i.antes,.ban-l-ley i.antes{background:repeating-linear-gradient(45deg,#E4DFD4 0 4px,#F2EEE6 4px 8px)}
+.ban-l-txt{grid-column:2;margin-top:6px;font-size:13.5px;color:var(--ink2);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.ban-l-hueco{display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border-radius:999px;background:#FBE4DF;color:#9A2E1C;font-weight:600;text-decoration:none}
+.ban-l-ok{color:#1F5C33;font-weight:600}
+.ban-l-falta{color:#9A2E1C;font-weight:600}
+@media (max-width:720px){
+  .ban-l-marcas,.ban-l-fila{grid-template-columns:1fr}
+  .ban-l-marcas>span{display:none}
+  .ban-l-txt{grid-column:1}
+  .ban-l-ley{margin-left:0;flex-wrap:wrap}
+}
