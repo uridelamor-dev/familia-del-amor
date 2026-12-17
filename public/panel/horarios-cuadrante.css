@@ -302,3 +302,14 @@
 /* Ya tiene las horas de su contrato: apagado y al final de la lista (sigue siendo tocable). */
 .hc-per.completo{opacity:.42;filter:saturate(.5)}
 .hc-per.completo:hover,.hc-per.completo.on{opacity:1;filter:none}
+
+/* Ajustes · Equipo: en pantalla ancha el nombre completo en una línea; en estrecha, solo el nombre. */
+.haj-equipo{grid-template-columns:minmax(150px,max-content) minmax(0,1fr) 200px}
+.haj-pers .haj-nl{white-space:nowrap}
+.haj-pers .haj-nc{display:none}
+@media (max-width:1100px){
+  .haj-equipo{grid-template-columns:120px minmax(0,1fr) 170px}
+  .haj-pers .haj-nl{display:none}
+  .haj-pers .haj-nc{display:inline}
+}
+@media (max-width:720px){ .haj-equipo{grid-template-columns:1fr} }

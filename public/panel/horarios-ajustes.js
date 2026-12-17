@@ -311,7 +311,11 @@
            <span class="haj-num ${nueva != null && nueva !== actual ? "cambia" : ""}">${h == null ? "—" : h + " h"}</span>
            <button type="button" class="haj-paso" data-haj="horas" data-w="${w.id}" data-d="1" aria-label="Una hora más de contrato para ${esc(w.nombre || w.username)}">+</button>`
         : `<span class="haj-num">${h == null ? "—" : h + " h"}</span>`;
-      return `<span class="haj-pers">${esc(w.nombre || w.username)}${suyas ? "" : '<small>sin configurar: puede todo</small>'}</span>
+      const futuro = (A.datos.contratos || []).filter((x) => String(x.worker_id) === String(w.id) && x.desde > A.desde && !x.hasta)
+        .sort((a, b) => String(a.desde).localeCompare(String(b.desde)))[0];
+      const completo = String(w.nombre || w.username || "").trim();
+      const pila = completo.split(/\s+/)[0] || completo;
+      return `<span class="haj-pers" title="${esc(completo)}"><span class="haj-nl">${esc(completo)}</span><span class="haj-nc">${esc(pila)}</span>${suyas ? "" : '<small>sin configurar: puede todo</small>'}${futuro ? `<small>${esc(Number(futuro.horas_semana) + " h desde el " + String(futuro.desde).split("-").reverse().join("/"))}</small>` : ""}</span>
         <div class="haj-fila">${botones}</div><div class="haj-horas-c">${horas}</div>`;
     }).join("");
     const cambios = Object.entries(A.contrato).filter(([id, hh]) => hh !== vigente(id));
@@ -345,23 +349,46 @@
   async function guardarSkill(w) {
     const c = (A.caps?.data || []).find((x) => String(x.id) === String(w));
     if (!c) return;
-    guardarLuego("cap" + w, () => apiSend("PUT", `/api/horarios/capacidades/${encodeURIComponent(w)}`, { areas: (c.areas || []).map(Number) }), 500);
+    guardarLuego("cap" + w, async () => {
+      try {
+        await apiSend("PUT", `/api/horarios/capacidades/${encodeURIComponent(w)}`, { areas: (c.areas || []).map(Number), local: A.local });
+      } catch (e) {
+        // Si el servidor no lo acepta, que la pantalla vuelva a enseñar lo que hay de verdad
+        // guardado en vez de un botón encendido que no se ha guardado.
+        A.caps = await apiRaw(`/api/horarios/capacidades?local=${encodeURIComponent(A.local)}`).catch(() => A.caps);
+        pintar();
+        throw e;
+      }
+    }, 500);
   }
 
   async function guardarContratos() {
     const cambios = Object.entries(A.contrato);
     A.estado = "guardando"; pintarEstado();
     try {
+      // Uno a uno y sin parar al primer fallo: si a una persona no se le puede guardar, las
+      // demás sí se guardan y su cambio se queda en pantalla con el motivo.
+      const fallos = [];
       for (const [id, horas] of cambios) {
         const prev = (A.datos.contratos || []).find((x) => String(x.worker_id) === String(id) && !x.hasta);
-        await apiSend("POST", "/api/horarios/contrato", { worker_id: Number(id), horas_semana: horas, desde: A.desde,
-          dias_semana: prev?.dias_semana || null });
+        try {
+          await apiSend("POST", "/api/horarios/contrato", { worker_id: Number(id), horas_semana: horas, desde: A.desde,
+            dias_semana: prev?.dias_semana || null });
+          delete A.contrato[id];
+        } catch (e) {
+          const w = (A.datos.equipo || []).find((x) => String(x.id) === String(id));
+          fallos.push(`${w?.nombre || id}: ${e.message}`);
+        }
       }
-      A.contrato = {};
+      if (fallos.length) throw new Error(fallos.join(" · "));
       const pl = await apiRaw(`/api/horarios/plantilla?local=${encodeURIComponent(A.local)}`);
       A.datos = { ...A.datos, contratos: pl.contratos };
       A.estado = "guardado"; A.error = "";
-    } catch (e) { A.estado = "error"; A.error = e.message; }
+    } catch (e) {
+      A.estado = "error"; A.error = e.message;
+      const pl = await apiRaw(`/api/horarios/plantilla?local=${encodeURIComponent(A.local)}`).catch(() => null);
+      if (pl) A.datos = { ...A.datos, contratos: pl.contratos };
+    }
     pintar();
   }
 

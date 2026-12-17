@@ -13644,9 +13644,15 @@ app.put("/api/horarios/capacidades/:workerId", requireAuth(HORARIOS_ROLES), asyn
 
     // Las áreas tienen que ser de SU establecimiento y estar activas. Un id de otro local no
     // entra aunque se mande a mano, y un área desactivada no se puede volver a asignar.
+    // «Su establecimiento» es su CENTRO, no la barra de su ficha: quien está dado de alta en la
+    // Cooperativa trabaja con los puestos de La Tapeta - Blanes, y comparar con `users.local` tal
+    // cual rechazaba sus puestos sin decir nada en Ajustes. También vale el local desde el que se
+    // edita (el de la pantalla), si quien edita puede verlo.
+    const localesOk = [...new Set([w.local, localCentro(String(w.local || ""), ambitoDeRuta(req.path)),
+      req.body?.local ? horLocal(req, req.body.local) : null].filter(Boolean))];
     const pedidas = [...new Set((Array.isArray(req.body?.areas) ? req.body.areas : []).map((x) => Number(x)).filter(Boolean))];
     const validas = pedidas.length
-      ? (await dbAll(`SELECT id FROM hor_areas WHERE local = ? AND activo AND id = ANY(?)`, [w.local, pedidas])).map((a) => Number(a.id))
+      ? (await dbAll(`SELECT id FROM hor_areas WHERE local = ANY(?) AND activo AND id = ANY(?)`, [localesOk, pedidas])).map((a) => Number(a.id))
       : [];
     const rechazadas = pedidas.filter((x) => !validas.includes(x));
     if (rechazadas.length) {
@@ -13663,8 +13669,8 @@ app.put("/api/horarios/capacidades/:workerId", requireAuth(HORARIOS_ROLES), asyn
     const q = (sql, p = []) => client.query(toPositional(sql), p);
     // Se reemplaza el juego entero. Las áreas DESACTIVADAS que tuviera se conservan: quitar un
     // área del local no puede borrar el histórico de quién la sabía hacer.
-    await q(`DELETE FROM hor_worker_areas WHERE worker_id = ? AND area_id IN (SELECT id FROM hor_areas WHERE local = ? AND activo)`,
-      [w.id, w.local]);
+    await q(`DELETE FROM hor_worker_areas WHERE worker_id = ? AND area_id IN (SELECT id FROM hor_areas WHERE local = ANY(?) AND activo)`,
+      [w.id, localesOk]);
     for (const a of validas) {
       await q(`INSERT INTO hor_worker_areas (worker_id, area_id, principal, creado_en, creado_por)
                VALUES (?,?,?,?,?) ON CONFLICT (worker_id, area_id) DO UPDATE SET principal = EXCLUDED.principal`,
