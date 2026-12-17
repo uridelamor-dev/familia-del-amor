@@ -4236,7 +4236,9 @@ function rrNomBarra() {
   const mios = [...N.porId.values()].filter((t) => ids.has(String(t.id)));
   const enl = mios.filter((t) => t.estado === "enlazada").length;
   const prop = mios.filter((t) => ["sugerencia", "dudosa"].includes(t.estado)).length;
-  const sin = N.sinFicha.length;
+  const locs = [...new Set((RRSEG.workers || []).map((w) => w.local).filter(Boolean))];
+  const nrm = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const sin = N.sinFicha.filter((p) => !p.local || locs.some((l) => nrm(l).split(" - ").some((x) => x.trim() === nrm(p.local)))).length;
   const repe = (N.repetidas || []).filter((p) => ids.has(String(p.original.id)) || ids.has(String(p.duplicada.id))).length;
   const yaNo = rrNomYaNoCobran().length;
   return `<div class="rre-nombar"><span class="rre-nombar-t">Nóminas</span>
@@ -4307,6 +4309,13 @@ function rrNomRevPintar() {
   const norm = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const loc = (l) => esc(String(l || "").replace(/^La Tapeta - /, ""));
   const mismoLocal = (corto, largo) => !!corto && norm(largo).split(" - ").some((x) => x.trim() === norm(corto));
+  // Solo lo del local elegido arriba (con sus barras: Blanes incluye la Cooperativa). La lista
+  // de Equipo ya viene filtrada, así que «del local» es «de algún local de esa lista».
+  const locales = [...new Set((RRSEG.workers || []).map((w) => w.local).filter(Boolean))];
+  const esDeAqui = (l) => !!l && locales.includes(l);
+  // Sin local en la nómina: no se sabe de dónde es, así que sale en todos.
+  const nominaDeAqui = (corto) => !corto || locales.some((l) => mismoLocal(corto, l));
+  const idsAqui = new Set((RRSEG.workers || []).map((w) => String(w.id)));
   // Las opciones se ordenan poniendo primero las que empiezan por la misma letra.
   const ordenar = (lista, nombre) => [...lista].sort((a, b) => (norm(b.nombre)[0] === norm(nombre)[0]) - (norm(a.nombre)[0] === norm(nombre)[0]) || String(a.nombre).localeCompare(String(b.nombre), "es"));
   const chip = (attrs, txt, cls = "") => `<button class="rrv-chip ${cls}" ${attrs}>${txt}</button>`;
@@ -4320,7 +4329,7 @@ function rrNomRevPintar() {
   const tieneDni = (w) => { const t = rrNomDe(w.id); return !!(t && (t.estado === "enlazada" || t.dni)); };
 
   // 1. Personas de la nómina sin ficha: ¿quién es en el panel?
-  const sinFicha = N.sinFicha.map((p) => {
+  const sinFicha = N.sinFicha.filter((p) => nominaDeAqui(p.local)).map((p) => {
     const nombre = nombrePanelNomina(p.nombre);
     const opciones = ordenar(ws.filter((w) => !tieneDni(w) && mismoLocal(p.local, w.local)), nombre);
     return fila(esc(nombre), `En la nómina de ${esc(rreMes(p.ultimo).toLowerCase())}${p.local ? " · " + esc(p.local) : ""} · no tiene ficha`,
@@ -4344,13 +4353,20 @@ function rrNomRevPintar() {
       (t.estado === "sugerencia" ? [t.candidato] : t.candidatos).map((c) => chip(`data-rre-nom="enlazar" data-id="${w.id}" data-nif="${esc(c.nif)}"`, esc(nombrePanelNomina(c.nombre)))).join(""))).join("");
 
   // 4. Dos fichas de la misma persona y 5. quien ya no cobra.
-  const repes = (N.repetidas || []).map((p) => fila(`${esc(p.original.nombre)} y ${esc(p.duplicada.nombre)}`, `${loc(p.original.local)} · tiene dos fichas`, "",
+  const repes = (N.repetidas || []).filter((p) => idsAqui.has(String(p.original.id))).map((p) => fila(`${esc(p.original.nombre)} y ${esc(p.duplicada.nombre)}`, `${loc(p.original.local)} · tiene dos fichas`, "",
     chip(`data-rre-nom="juntar-uno" data-dup="${p.duplicada.id}"`, "Juntar"))).join("");
   const yaNo = rrNomYaNoCobran().map(([w, t]) => fila(esc(w.nombre), `${loc(w.local)} · última nómina: ${esc(rreMes(t.ultimo).toLowerCase())}`, "",
     chip(`data-rre-nom="baja-uno" data-id="${w.id}" data-fin="${esc(t.ultimo)}"`, "Dar de baja", "fuera"))).join("");
 
   const hechos = [
-    ...(N.fusiones || []).filter((f) => !f.deshecho_en).map((f) => fila(`Juntadas: ${esc(f.antes || "—")} → ${esc(f.nombre || "—")}`, "", "", chip(`data-rre-nom="deshacer" data-id="${f.id}"`, "Deshacer"))),
+    ...(N.fusiones || []).filter((f) => !f.deshecho_en && esDeAqui(f.local)).map((f) => {
+      const w = (RRSEG.workers || []).find((x) => String(x.id) === String(f.original_id));
+      const activa = w && (!w.fecha_baja || String(w.fecha_baja) >= hoy);
+      return fila(`Juntadas: ${esc(f.antes || "—")} → ${esc(f.nombre || "—")}`, w && !activa ? "Ya está de baja" : "", "",
+        chip(`data-rre-nom="deshacer" data-id="${f.id}"`, "Deshacer")
+        + (activa ? chip(`data-rre-nom="baja-fusion" data-fusion="${f.id}" data-id="${w.id}" data-nombre="${esc(w.nombre)}"`, "Ya no trabaja", "fuera") : "")
+        + chip(`data-rre-nom="ocultar" data-id="${f.id}"`, "Quitar de aquí", "fuera"));
+    }),
     ...(N.ignorados || []).map((g) => fila(`Ya no trabaja: ${esc(nombrePanelNomina(g.nombre) || g.nif)}`, "", "", chip(`data-rre-nom="designorar" data-nif="${esc(g.nif)}"`, "Deshacer"))),
   ].join("");
   const pendiente = sinFicha || apodos || props || repes || yaNo;
@@ -4397,6 +4413,15 @@ document.addEventListener("click", async (e) => {
     const hoy = todayStr();
     if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con fecha de hoy (${hoy.split("-").reverse().join("/")}). Si se fue antes, cámbialo luego en su ficha.`, { ok: "Dar de baja" })) return;
     return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: hoy, motivo: "Ya no trabaja (revisión de nóminas)" }), "De baja");
+  }
+  if (a === "ocultar") return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/repetidas/ocultar/" + b.dataset.id, {}), "");
+  if (a === "baja-fusion") {
+    // Fecha: el último día de su último mes con nómina, si lo hay; si no, hoy.
+    const t = rrNomDe(b.dataset.id);
+    const fin = t?.ultimo ? (() => { const [y, m] = t.ultimo.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); })() : todayStr();
+    if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con fecha ${fin.split("-").reverse().join("/")}${t?.ultimo ? " (fin de su último mes con nómina)" : " (hoy)"} y sale de esta lista. Se puede cambiar luego en su ficha.`, { ok: "Dar de baja" })) return;
+    return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: fin, motivo: "Ya no trabaja (revisión de nóminas)" })
+      .then(() => apiSend("POST", "/api/rrhh/nominas/repetidas/ocultar/" + b.dataset.fusion, {})), "De baja");
   }
   if (a === "juntar-uno") {
     if (!await confirmModal("Se juntarán las dos fichas. Se puede deshacer.", { ok: "Juntar" })) return;

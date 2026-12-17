@@ -11956,9 +11956,12 @@ async function referenciasDe(q, id) {
 app.get("/api/rrhh/nominas/repetidas", requireAuth(["direccion"]), async (req, res) => {
   try {
     const pares = (await nominasRepetidas()).filter((p) => rrhhPuedeLocal(req, p.original.local));
+    const ocultas = new Set(await fusionesOcultas());
     res.json({ ok: true, data: pares.map((p) => ({ original: { id: p.original.id, nombre: p.original.nombre, local: p.original.local },
       duplicada: { id: p.duplicada.id, nombre: p.duplicada.nombre, local: p.duplicada.local } })),
-      fusiones: await dbAll("SELECT id, original_id, duplicada_id, original_antes->>'nombre' AS antes, duplicada->'user'->>'nombre' AS nombre, hecho_en, deshecho_en FROM nominas_fusiones ORDER BY id DESC LIMIT 100") });
+      fusiones: (await dbAll("SELECT f.id, f.original_id, f.duplicada_id, f.original_antes->>'nombre' AS antes, f.duplicada->'user'->>'nombre' AS nombre, f.hecho_en, f.deshecho_en, COALESCE(u.local, f.duplicada->'user'->>'local') AS local FROM nominas_fusiones f LEFT JOIN users u ON u.id = f.original_id ORDER BY f.id DESC LIMIT 100"))
+        .filter((f) => !f.local || rrhhPuedeLocal(req, f.local))
+        .filter((f) => !ocultas.has(String(f.id))) });
   } catch (e) { console.error("[nominas] repetidas:", e.message); res.status(500).json({ ok: false, error: "No se pudo revisar." }); }
 });
 // Lo que la ficha repetida puede llevarse a la de siempre (turnos, puestos, contrato, ausencias…).
@@ -12006,6 +12009,16 @@ async function juntarYAuditar(req, originalId, duplicadaId) {
   } catch (e) { await client.query("ROLLBACK").catch(() => {}); return { error: "error: " + e.message }; }
   finally { client.release(); }
 }
+// Sacar de «Hecho antes» las que ya están bien (o de gente que ya no trabaja). No deshace ni
+// borra nada: solo deja de enseñarlas. Se guarda en config, sin tocar el esquema.
+async function fusionesOcultas() { try { return JSON.parse(await getConfig("nominas_fusiones_ocultas") || "[]"); } catch { return []; } }
+app.post("/api/rrhh/nominas/repetidas/ocultar/:id", requireAuth(["direccion"]), async (req, res) => {
+  const id = String(Number(req.params.id) || "");
+  if (!id) return res.status(400).json({ ok: false, error: "Falta cuál." });
+  const l = new Set(await fusionesOcultas()); l.add(id);
+  await setConfig("nominas_fusiones_ocultas", JSON.stringify([...l]));
+  res.json({ ok: true });
+});
 app.post("/api/rrhh/nominas/repetidas/juntar", requireAuth(["direccion"]), async (req, res) => {
   const pedidos = new Set((Array.isArray(req.body?.duplicadas) ? req.body.duplicadas : []).map(String));
   const pares = (await nominasRepetidas()).filter((p) => pedidos.has(String(p.duplicada.id)) && rrhhPuedeLocal(req, p.original.local));
