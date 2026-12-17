@@ -48,7 +48,7 @@ export function mismoNombre(a, b) {
  *   `dniDistinto` marca la sugerencia cuando la ficha YA tiene un DNI y el del recibo es otro:
  *   uno de los dos está mal y no se arregla solo.
  */
-export function emparejarNominas(trabajadores = [], personas = []) {
+export function emparejarNominas(trabajadores = [], personas = [], { locales = null } = {}) {
   const porNif = new Map();
   for (const p of personas) {
     const nif = normalizarDni(p.nif);
@@ -66,6 +66,8 @@ export function emparejarNominas(trabajadores = [], personas = []) {
   for (const s of salida.filter((s) => s.pendiente)) {
     const w = trabajadores.find((x) => x.id === s.id);
     s.candidatos = libres.filter((p) => mismoNombre(w.nombre, p.nombre));
+    // Ficha con el nombre de pila solo («Ana»): se propone la nómina de una Ana del MISMO local.
+    if (!s.candidatos.length && locales) s.candidatos = libres.filter((p) => mismaPila(w, p, locales));
     for (const c of s.candidatos) propuestas.set(c.nif, [...(propuestas.get(c.nif) || []), s.id]);
   }
   for (const s of salida.filter((s) => s.pendiente)) {
@@ -80,6 +82,16 @@ export function emparejarNominas(trabajadores = [], personas = []) {
   }
   const sinFicha = libres.filter((p) => !propuestas.has(p.nif));
   return { trabajadores: salida, sinFicha };
+}
+
+// «Ana» en la ficha y «BALBUENA GOMEZ, ANA» en la nómina, las dos en Lloret: puede ser la misma
+// persona. Solo cuando la ficha tiene UN nombre (el de pila) y el local coincide.
+export function mismaPila(ficha, persona, locales = []) {
+  const tf = tokensNombre(ficha.nombre);
+  if (tf.length !== 1) return false;
+  const tp = tokensNombre(nombrePanelDeNomina(persona.nombre));
+  const local = localPanelDeNomina(persona.local, locales);
+  return !!local && tp[0] === tf[0] && ficha.local === local;
 }
 
 // Una fila por NIF a partir de los recibos de todos los meses: el último recibo manda el nombre
@@ -134,7 +146,7 @@ const ultimoDia = (periodo) => { const [y, m] = String(periodo).split("-").map(N
  * @returns {{ crear: Array<{nif,nombre,local,fecha_alta,fecha_baja}>, omitidas: Array<{nif,nombre,motivo}> }}
  */
 export function planAltasDesdeNominas({ fichas = [], personas = [], locales = [] }) {
-  const { sinFicha } = emparejarNominas(fichas, personas);
+  const { sinFicha } = emparejarNominas(fichas, personas, { locales });
   const ultimoEmpresa = new Map();
   for (const p of personas) if (String(p.ultimo) > String(ultimoEmpresa.get(p.empresa) || "")) ultimoEmpresa.set(p.empresa, p.ultimo);
   const crear = [], omitidas = [];
@@ -144,9 +156,31 @@ export function planAltasDesdeNominas({ fichas = [], personas = [], locales = []
     if (!dniValido(p.nif)) { omitidas.push({ nif: p.nif, nombre: p.nombre, motivo: "DNI no válido en la nómina" }); continue; }
     if (tokensNombre(nombre).length < 2) { omitidas.push({ nif: p.nif, nombre: p.nombre, motivo: "La nómina no trae nombre y apellido" }); continue; }
     if (!local) { omitidas.push({ nif: p.nif, nombre: p.nombre, motivo: p.local ? `No sé a qué local del panel corresponde «${p.local}»` : "La nómina no dice de qué local es" }); continue; }
+    const pila = fichas.find((f) => mismaPila(f, p, locales));
+    if (pila) { omitidas.push({ nif: p.nif, nombre: p.nombre, motivo: `Puede ser la ficha «${pila.nombre}»: se propone el enlace en Equipo → Revisar` }); continue; }
     const sigue = String(p.ultimo) >= String(ultimoEmpresa.get(p.empresa) || "");
     crear.push({ nif: normalizarDni(p.nif), nombre, local, fecha_alta: String(p.primero) + "-01",
       fecha_baja: sigue ? null : ultimoDia(p.ultimo), empresa: p.empresa, ultimo: p.ultimo });
   }
   return { crear, omitidas };
+}
+
+/**
+ * Fichas repetidas por la creación automática: una ficha creada desde la nómina (con DNI) y otra
+ * que ya existía solo con el nombre de pila, en el mismo local y sin DNI. Solo pares claros: si
+ * hay dos candidatas de un lado o del otro, no se propone nada.
+ * @param fichas Array<{id, nombre, local, dni, deNominas}>
+ */
+export function fichasRepetidas(fichas = []) {
+  const nuevas = fichas.filter((f) => f.deNominas && normalizarDni(f.dni));
+  const viejas = fichas.filter((f) => !f.deNominas && !normalizarDni(f.dni) && tokensNombre(f.nombre).length === 1);
+  const casa = (v, n) => v.local === n.local && tokensNombre(v.nombre)[0] === tokensNombre(n.nombre)[0];
+  const pares = [];
+  for (const n of nuevas) {
+    const vs = viejas.filter((v) => casa(v, n));
+    if (vs.length !== 1) continue;
+    if (nuevas.filter((m) => casa(vs[0], m)).length !== 1) continue;
+    pares.push({ original: vs[0], duplicada: n });
+  }
+  return pares;
 }

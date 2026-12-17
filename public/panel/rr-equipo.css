@@ -144,3 +144,5 @@
 .rre-nomquien .mut{font-size:12px}
 
 .rre .rr-ficha-panel>*,.rre .rr-ficha-pestanas>*{min-width:0}
+.rre-repe{cursor:pointer;justify-content:flex-start}
+.rre-repe input{width:18px;height:18px;flex:none}

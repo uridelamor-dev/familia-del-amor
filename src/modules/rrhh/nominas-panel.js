@@ -105,7 +105,7 @@ export function resumenNominasVisible(analisis, permiso) {
   };
 }
 
-export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null }) {
+export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null, locales = null }) {
   // Tras guardar o aceptar nóminas: crear las fichas de quien aún no está en Equipo. Nunca
   // bloquea ni hace fallar la respuesta.
   const avisar = (actor) => { if (alCambiar) Promise.resolve().then(() => alCambiar(actor)).catch(() => {}); };
@@ -139,14 +139,14 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   if(trabajadores){
     app.get('/api/rrhh/nominas/enlaces',...protegido(true,async(req,res)=>{
       const fichas=await trabajadores(req);
-      const r=emparejarNominas(fichas,await archivo.personas());
+      const r=emparejarNominas(fichas,await archivo.personas(),{locales});
       res.json({ok:true,data:{trabajadores:r.trabajadores,sinFicha:r.sinFicha.map(({nif,nombre,ultimo,empresa,local})=>({nif,nombre,ultimo,empresa,local}))}});
     }));
     app.get('/api/rrhh/nominas/trabajador/:id',...protegido(true,async(req,res)=>{
       const fichas=await trabajadores(req);
       const w=fichas.find(x=>String(x.id)===String(req.params.id));
       if(!w)return res.status(404).json({ok:false,error:'Trabajador no encontrado.'});
-      const r=emparejarNominas([w],await archivo.personas()).trabajadores[0];
+      const r=emparejarNominas([w],await archivo.personas(),{locales}).trabajadores[0];
       if(r.estado!=='enlazada')return res.json({ok:true,data:r});
       const f=await archivo.ficha(r.nif,req.actorNominas);
       res.json({ok:true,data:{...r,nombreNomina:f.nombre,recibos:f.recibos,

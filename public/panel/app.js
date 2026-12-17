@@ -4189,7 +4189,17 @@ async function nominasRecordatorioPintar() {
     <p class="mut">Por WhatsApp el día 1 y, si sigue faltando algo, el día 5, a las 10:00. Si no falta nada, no se le escribe. ${ultimo}</p>
     ${n ? `<details><summary>Si fuera hoy, le pediría ${n} ${n === 1 ? "documento" : "documentos"} de ${esc(fechaMesLargo(d.vistaPrevia.periodo).toLowerCase())} · ver el mensaje</summary>
       <pre style="white-space:pre-wrap;font:inherit;font-size:13px;margin:10px 0 0;padding:12px;border-radius:10px;background:var(--surface2)">${esc(d.vistaPrevia.texto)}</pre></details>`
-      : `<p class="mut">De ${esc(fechaMesLargo(d.vistaPrevia.periodo).toLowerCase())} no falta nada.</p>`}</section>`;
+      : `<p class="mut">De ${esc(fechaMesLargo(d.vistaPrevia.periodo).toLowerCase())} no falta nada.</p>`}
+    <form class="nominas-recor-tel" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+      <label for="nomRecTel" class="mut" style="font-size:13px">A la vez, avisarme a mí por WhatsApp al</label>
+      <input id="nomRecTel" inputmode="tel" placeholder="tu móvil" value="${esc(d.telefonoDireccion || "")}" style="min-height:36px;border-radius:10px;border:1px solid var(--border2);padding:0 10px;width:150px;font:inherit">
+      <button class="btn sm" type="submit">Guardar</button></form>
+    ${d.vistaPrevia.confirmacion && d.telefonoDireccion ? `<p class="mut" style="font-size:12.5px;margin-top:6px">Te llegaría: ${esc(d.vistaPrevia.confirmacion)}</p>` : ""}</section>`;
+  caja.querySelector(".nominas-recor-tel")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await apiSend("PUT", "/api/rrhh/nominas/recordatorio", { telefonoDireccion: caja.querySelector("#nomRecTel").value }); toast("Guardado"); nominasRecordatorioPintar(); }
+    catch (er) { toast(er.message); }
+  });
 }
 // ── Nóminas en la ficha ─────────────────────────────────────────────────────
 // La ficha y las nóminas se enlazan por el DNI: el que tiene la ficha y el que trae el recibo de
@@ -4200,7 +4210,9 @@ async function rrNomCargar() {
     const p = await apiRaw("/api/rrhh/nominas/analizar");
     if (p.perfil !== "direccion" || !p.archivo) { RRSEG.nom = null; return; }
     const r = await apiRaw("/api/rrhh/nominas/enlaces");
-    RRSEG.nom = { porId: new Map((r.data.trabajadores || []).map((t) => [String(t.id), t])), sinFicha: r.data.sinFicha || [] };
+    const rep = await apiRaw("/api/rrhh/nominas/repetidas").catch(() => null);
+    RRSEG.nom = { porId: new Map((r.data.trabajadores || []).map((t) => [String(t.id), t])), sinFicha: r.data.sinFicha || [],
+      repetidas: rep?.data || [], fusiones: rep?.fusiones || [] };
   } catch { RRSEG.nom = null; return; }
   if (CURRENT !== "rrhh") return;
   if (RRSEG.sel && !RRSEG.nomFicha) {   // la ficha abierta se pidió antes de saber que había nóminas
@@ -4218,11 +4230,13 @@ function rrNomBarra() {
   const enl = mios.filter((t) => t.estado === "enlazada").length;
   const prop = mios.filter((t) => ["sugerencia", "dudosa"].includes(t.estado)).length;
   const sin = N.sinFicha.length;
+  const repe = (N.repetidas || []).filter((p) => ids.has(String(p.original.id)) || ids.has(String(p.duplicada.id))).length;
   return `<div class="rre-nombar"><span class="rre-nombar-t">Nóminas</span>
     <span><b>${enl}</b> de ${ids.size} enlazadas</span>
     ${prop ? `<span class="aviso"><b>${prop}</b> por confirmar</span>` : ""}
     ${sin ? `<span class="aviso"><b>${sin}</b> con nómina y sin ficha</span>` : ""}
-    ${prop || sin ? '<button class="btn sm" data-rre-nom="revisar">Revisar</button>' : ""}</div>`;
+    ${repe ? `<span class="aviso"><b>${repe}</b> ${repe === 1 ? "ficha repetida" : "fichas repetidas"}</span>` : ""}
+    ${prop || sin || repe ? '<button class="btn sm" data-rre-nom="revisar">Revisar</button>' : ""}</div>`;
 }
 function rrNomPropuesta(id, c, dniDistinto) {
   return `<div class="rre-nomprop"><div><b>${esc(c.nombre || "—")}</b>
@@ -4273,10 +4287,17 @@ function rrNomRevisar() {
   const N = RRSEG.nom; if (!N) return;
   const ws = RRSEG.workers || [];
   const props = ws.map((w) => [w, rrNomDe(w.id)]).filter(([, t]) => t && ["sugerencia", "dudosa"].includes(t.estado));
-  const html = `${props.length ? `<h4 class="rre-h4">Por confirmar</h4>${props.map(([w, t]) => `<div class="rre-nomfila"><div class="rre-nomquien"><span class="rre-av" style="${rreColor(w.id)}">${esc(rreIniciales(w.nombre))}</span><b>${esc(w.nombre)}</b><span class="mut">ficha</span></div>
+  const repes = N.repetidas || [];
+  const deshechables = (N.fusiones || []).filter((f) => !f.deshecho_en).slice(0, 30);
+  const html = `${repes.length ? `<h4 class="rre-h4">Fichas repetidas</h4><p class="mut" style="font-size:13px;margin:0 0 8px">Al crear las fichas desde las nóminas, se duplicó a quien ya estaba en el panel solo con el nombre de pila. Al juntarlas, la ficha de siempre (con sus turnos y fichajes) se queda con el nombre completo y el DNI, y la creada se borra. Se puede deshacer.</p>
+      ${repes.map((p) => `<label class="rre-nomprop rre-repe"><input type="checkbox" checked data-rre-repe="${p.duplicada.id}"><div><b>${esc(p.original.nombre)} → ${esc(p.duplicada.nombre)}</b><small>${esc(String(p.original.local).replace(/^La Tapeta - /, ""))}</small></div></label>`).join("")}
+      <div style="margin-top:10px"><button class="btn primary" data-rre-nom="juntar">Juntar las marcadas</button></div>` : ""}
+    ${props.length ? `<h4 class="rre-h4">Por confirmar</h4>${props.map(([w, t]) => `<div class="rre-nomfila"><div class="rre-nomquien"><span class="rre-av" style="${rreColor(w.id)}">${esc(rreIniciales(w.nombre))}</span><b>${esc(w.nombre)}</b><span class="mut">ficha</span></div>
       ${(t.estado === "sugerencia" ? [t.candidato] : t.candidatos).map((c) => rrNomPropuesta(w.id, c, t.dniDistinto)).join("")}</div>`).join("")}` : ""}
     ${N.sinFicha.length ? `<h4 class="rre-h4">Con nómina y sin ficha en Equipo</h4><p class="mut" style="font-size:13px;margin:0 0 8px">Cobran, pero no tienen ficha en el panel (o su ficha no tiene DNI ni el nombre completo). Dales de alta o completa su ficha.</p>
-      ${N.sinFicha.map((p) => `<div class="rre-nomprop"><div><b>${esc(p.nombre || "—")}</b><small>DNI ${esc(p.nif)} · última nómina de ${esc(rreMes(p.ultimo).toLowerCase())}${p.local ? " · " + esc(p.local) : ""}</small></div></div>`).join("")}` : ""}`;
+      ${N.sinFicha.map((p) => `<div class="rre-nomprop"><div><b>${esc(p.nombre || "—")}</b><small>DNI ${esc(p.nif)} · última nómina de ${esc(rreMes(p.ultimo).toLowerCase())}${p.local ? " · " + esc(p.local) : ""}</small></div></div>`).join("")}` : ""}
+    ${deshechables.length ? `<details style="margin-top:16px"><summary class="mut" style="font-size:13px">Fichas ya juntadas (${deshechables.length})</summary>
+      ${deshechables.map((f) => `<div class="rre-nomprop"><div><b>${esc(f.antes || "—")} → ${esc(f.nombre || "—")}</b></div><button class="btn sm" data-rre-nom="deshacer" data-id="${f.id}">Deshacer</button></div>`).join("")}</details>` : ""}`;
   const ov = modal("Enlazar con nóminas", `<div class="rre rre-modal">${html || '<p class="mut">Todo enlazado.</p>'}</div>`);
   ov.classList?.add("rre-modal-ov");
 }
@@ -4285,6 +4306,17 @@ document.addEventListener("click", async (e) => {
   const a = b.dataset.rreNom;
   if (a === "revisar") rrNomRevisar();
   else if (a === "enlazar") rrNomEnlazar(b.dataset.id, b.dataset.nif);
+  else if (a === "juntar" || a === "deshacer") {
+    const ids = a === "juntar" ? [...document.querySelectorAll("[data-rre-repe]:checked")].map((x) => x.dataset.rreRepe) : [];
+    if (a === "juntar" && !ids.length) return toast("No hay ninguna marcada.");
+    if (!await confirmModal(a === "juntar" ? `Se juntarán ${ids.length} ${ids.length === 1 ? "ficha" : "fichas"}: la de siempre se queda con el nombre completo y el DNI, y la repetida se borra. Se puede deshacer.` : "Se volverá a crear la ficha repetida y la de siempre recuperará su nombre de antes.", { ok: a === "juntar" ? "Juntar" : "Deshacer" })) return;
+    try {
+      const r = a === "juntar" ? await apiSend("POST", "/api/rrhh/nominas/repetidas/juntar", { duplicadas: ids }) : await apiSend("POST", "/api/rrhh/nominas/repetidas/deshacer/" + b.dataset.id, {});
+      toast(a === "juntar" ? `${r.hechos.length} juntadas${r.saltados.length ? ` · ${r.saltados.length} no: ${r.saltados.map((x) => x.nombre + " (" + x.motivo + ")").join(", ")}` : ""}` : "Deshecho");
+      document.querySelectorAll(".modal-ov.rre-modal-ov").forEach((x) => x.remove());
+      if (typeof loadRRHH === "function") await loadRRHH(); else go("rrhh");
+    } catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
+  }
   else if (a === "recibo") {
     const ov = modal("Recibo de nómina", '<div class="nominas-pdf" aria-live="polite">Cargando recibo…</div>');
     const caja = ov.querySelector(".nominas-pdf");

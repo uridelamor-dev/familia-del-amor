@@ -63,3 +63,13 @@ export function textoRecordatorio(faltas, periodo, { segundo = false } = {}) {
   ];
   return lineas.join("\n");
 }
+
+// Lo que se le manda a Uriel a la vez: que ya se ha avisado a Nerea y, entre paréntesis, lo que
+// falta, en dos líneas como mucho.
+const CORTO = [[/^las nóminas \(recibos\).*/, "nóminas"], [/^el resumen de costes.*/, "resumen por centro"], [/^el recibo de la liquidación de vacaciones \((.+)\)$/, "liquidación de vacaciones $1"]];
+export function textoConfirmacion(faltas, periodo, { segundo = false } = {}) {
+  const partes = faltas.map((f) => `${f.empresa}: ${f.falta.map((x) => CORTO.reduce((t, [re, r]) => t.replace(re, r), x)).join(", ")}`);
+  let detalle = partes.join("; ");
+  if (detalle.length > 170) detalle = detalle.slice(0, 167).replace(/[;,]?\s*\S*$/, "") + "…";
+  return `✅ ${segundo ? "Segundo aviso" : "Aviso"} de nóminas de ${nombreMes(periodo)} enviado a Nerea (falta ${detalle}).`;
+}

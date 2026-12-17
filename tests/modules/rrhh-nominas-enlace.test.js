@@ -130,9 +130,30 @@ describe("candados de las fichas creadas desde nóminas", () => {
     assert.match(f, /bcrypt\.hash\(crypto\.randomBytes\(24\)/);
     assert.doesNotMatch(f, /pin_hash/);
   });
-  test("se compara con TODAS las fichas, de cualquier rol y estado", () => assert.match(f, /SELECT id, nombre, dni FROM users", \[\]/));
+  test("se compara con TODAS las fichas, de cualquier rol y estado", () => assert.match(f, /SELECT id, nombre, dni, local FROM users", \[\]/));
   test("aceptar en bloque es solo para Dirección de Nóminas", () => {
     const panel = readFileSync(new URL("../../src/modules/rrhh/nominas-panel.js", import.meta.url), "utf8");
     assert.match(panel, /'\/api\/rrhh\/nominas\/periodo\/todos',\.\.\.protegido\(true,/);
+  });
+});
+
+import { mismaPila, fichasRepetidas } from "../../src/modules/rrhh/nominas-enlace.js";
+describe("fichas con solo el nombre de pila", () => {
+  test("«Ana» de Lloret y la nómina de Ana de Lloret: se propone, no se crea otra", () => {
+    const personas = personasDeRecibos([{ nif: "11111111H", nombre: "BALBUENA GOMEZ, ANA", periodo: "2026-11", empresa: "E", local: "Lloret" }]);
+    const fichas = [{ id: 1, nombre: "Ana", local: "La Tapeta - Lloret" }];
+    assert.equal(planAltasDesdeNominas({ fichas, personas, locales: LOCALES }).crear.length, 0);
+    assert.equal(emparejarNominas(fichas, personas, { locales: LOCALES }).trabajadores[0].estado, "sugerencia");
+  });
+  test("si la Ana de la ficha es de otro local, no es ella", () => {
+    assert.equal(mismaPila({ nombre: "Ana", local: "La Tapeta - Blanes" }, { nombre: "BALBUENA GOMEZ, ANA", local: "Lloret" }, LOCALES), false);
+  });
+  test("encuentra los pares repetidos claros y deja los dudosos", () => {
+    const pares = fichasRepetidas([
+      { id: 1, nombre: "Ana", local: "L" }, { id: 2, nombre: "Ana Balbuena Gomez", local: "L", dni: "11111111H", deNominas: true },
+      { id: 3, nombre: "Sara", local: "B" }, { id: 4, nombre: "Sara Uno", local: "B", dni: "22222222J", deNominas: true }, { id: 5, nombre: "Sara Dos", local: "B", dni: "33333333P", deNominas: true },
+      { id: 6, nombre: "Pepe", local: "L", dni: "44444444A" }, { id: 7, nombre: "Pepe Ruiz", local: "L", dni: "55555555B", deNominas: true },
+    ]);
+    assert.deepEqual(pares.map((p) => [p.original.id, p.duplicada.id]), [[1, 2]]);
   });
 });

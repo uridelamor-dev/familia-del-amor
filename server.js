@@ -204,9 +204,9 @@ import { sanearSolicitud, transitar, solapesVivos, turnosDurante, paraTrabajador
 import { stockNecesario as invStockNecesario, cantidadAPedir as invCantidadAPedir, construirRevision as invConstruirRevision, lineasPropuestaPedido as invLineasPedido, sanitizarCantidad as invSanitizarCantidad, esEstadoPedidoValido, esMMDDValido } from "./src/modules/inventario/calculo.js";
 import { construyeTimeline, antiguedad as rrhhAntiguedad, documentosPorCaducar, resumenEquipoPorLocal, diasHastaCumple } from "./src/modules/rrhh/ficha.js";
 import { primerUsuarioLibre } from "./src/modules/rrhh/usuario.js";
-import { planAltasDesdeNominas } from "./src/modules/rrhh/nominas-enlace.js";
+import { planAltasDesdeNominas, fichasRepetidas } from "./src/modules/rrhh/nominas-enlace.js";
 import { pdfsDeEml } from "./src/modules/facturas/eml.js";
-import { documentosQueFaltan, textoRecordatorio, envioQueToca, mesAnterior as mesAnteriorNominas } from "./src/modules/rrhh/nominas-recordatorio.js";
+import { documentosQueFaltan, textoRecordatorio, textoConfirmacion, envioQueToca, mesAnterior as mesAnteriorNominas } from "./src/modules/rrhh/nominas-recordatorio.js";
 import { PROMPT_CLASIFICAR, TIPOS_NOMINA, interpretarClasificacion } from "./src/modules/rrhh/nominas-ia.js";
 import { tocaRefrescar, sirveGuardado, edadEnPalabras, claveRango, CLAVE_VIVO,
          CADA_MIN as AG_CACHE_MIN } from "./src/modules/agora/cache.js";
@@ -2234,6 +2234,13 @@ async function initDB() {
       dia TEXT PRIMARY KEY, estado TEXT NOT NULL, actualizado_en TEXT NOT NULL
     )`);
     // Recordatorio mensual a Nerea de los documentos de nóminas que faltan (uno por mes y envío).
+    // Fichas repetidas juntadas (la creada desde la nómina dentro de la que ya existía): copia
+    // completa de lo borrado para poder deshacerlo.
+    await client.query(`CREATE TABLE IF NOT EXISTS nominas_fusiones (
+      id SERIAL PRIMARY KEY, original_id INTEGER NOT NULL, duplicada_id INTEGER NOT NULL,
+      original_antes JSONB NOT NULL, duplicada JSONB NOT NULL, hecho_en TEXT NOT NULL, hecho_por TEXT,
+      deshecho_en TEXT
+    )`);
     await client.query(`CREATE TABLE IF NOT EXISTS nominas_recordatorios (
       periodo TEXT NOT NULL, envio TEXT NOT NULL, estado TEXT NOT NULL, texto TEXT,
       actualizado_en TEXT NOT NULL, PRIMARY KEY (periodo, envio)
@@ -11848,6 +11855,12 @@ async function nominasRecordatorioSiToca() {
   let estado = "enviado";
   try { await sendMensajeLibre((await rrhhCumpleConfig()).telefono, texto, { interno: true }); }
   catch (e) { estado = "revisar"; console.error("[nominas] recordatorio a Nerea:", e.message); }
+  // A Uriel, a la vez: que ya se le ha mandado y qué falta, en dos líneas.
+  const telDir = await getConfig("nominas_tel_direccion").catch(() => null);
+  if (estado === "enviado" && telDir) {
+    await sendMensajeLibre(telDir, textoConfirmacion(faltas, periodo, { segundo: envio !== "dia1" }), { interno: true })
+      .catch((e) => console.error("[nominas] confirmación a Dirección:", e.message));
+  }
   await dbRun("UPDATE nominas_recordatorios SET estado = ?, actualizado_en = ? WHERE periodo = ? AND envio = ?", [estado, isoConOffset(Date.now()), periodo, envio]);
   return estado;
 }
@@ -11857,11 +11870,106 @@ app.get("/api/rrhh/nominas/recordatorio", requireAuth(["direccion"]), async (req
     const faltas = archivoNominas ? await nominasFaltasDe(periodo) : [];
     res.json({ ok: true, data: {
       historial: await dbAll("SELECT periodo, envio, estado, actualizado_en FROM nominas_recordatorios ORDER BY actualizado_en DESC LIMIT 6"),
-      vistaPrevia: { periodo, faltas, texto: faltas.length ? textoRecordatorio(faltas, periodo) : null },
+      vistaPrevia: { periodo, faltas, texto: faltas.length ? textoRecordatorio(faltas, periodo) : null,
+        confirmacion: faltas.length ? textoConfirmacion(faltas, periodo) : null },
+      telefonoDireccion: (await getConfig("nominas_tel_direccion").catch(() => null)) || "",
     } });
   } catch { res.status(500).json({ ok: false, error: "No se pudo preparar el recordatorio." }); }
 });
+app.put("/api/rrhh/nominas/recordatorio", requireAuth(["direccion"]), async (req, res) => {
+  const tel = String(req.body?.telefonoDireccion || "").replace(/[^\d]/g, "");
+  if (tel && !/^\d{9,15}$/.test(tel)) return res.status(400).json({ ok: false, error: "Teléfono no válido." });
+  try { await setConfig("nominas_tel_direccion", tel ? (tel.length === 9 ? "34" + tel : tel) : ""); res.json({ ok: true }); }
+  catch { res.status(500).json({ ok: false, error: "No se pudo guardar." }); }
+});
 // fin recordatorio nóminas
+
+// ── Fichas repetidas por la creación desde nóminas ────────────────────────
+// «Ana» (la ficha de siempre, sin DNI) y «Ana Balbuena Gomez» (creada desde la nómina) en el mismo
+// local. Juntar = la ficha de siempre se queda con el DNI y el nombre completo, y la creada se
+// borra, guardando antes una copia entera para poder deshacerlo. Si la creada ya tiene algo suyo
+// (fichajes, turnos, documentos…), no se toca: se avisa.
+const FUSION_PERMITIDAS = new Set(["rrhh_periodos", "rrhh_datos_alta", "fic_auditoria", "announcement_reads"]);
+async function nominasRepetidas() {
+  const fichas = await dbAll(`SELECT u.id, u.nombre, u.local, u.dni,
+      EXISTS (SELECT 1 FROM rrhh_periodos p WHERE p.worker_id = u.id AND p.creado_por = 'nominas') AS "deNominas"
+    FROM users u WHERE u.rol IN ('trabajador','encargado')`, []);
+  return fichasRepetidas(fichas);
+}
+async function referenciasDe(q, id) {
+  const cols = (await q(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'
+      AND column_name IN ('worker_id','usuario_id','user_id','trabajador_id','empleado_id')`)).rows;
+  const usadas = [];
+  for (const c of cols) {
+    if (FUSION_PERMITIDAS.has(c.table_name)) continue;
+    const r = await q(`SELECT 1 FROM "${c.table_name}" WHERE "${c.column_name}" = ? LIMIT 1`, [id]);
+    if (r.rowCount) usadas.push(c.table_name);
+  }
+  return usadas;
+}
+app.get("/api/rrhh/nominas/repetidas", requireAuth(["direccion"]), async (req, res) => {
+  try {
+    const pares = (await nominasRepetidas()).filter((p) => rrhhPuedeLocal(req, p.original.local));
+    res.json({ ok: true, data: pares.map((p) => ({ original: { id: p.original.id, nombre: p.original.nombre, local: p.original.local },
+      duplicada: { id: p.duplicada.id, nombre: p.duplicada.nombre, local: p.duplicada.local } })),
+      fusiones: await dbAll("SELECT id, original_id, duplicada_id, original_antes->>'nombre' AS antes, duplicada->'user'->>'nombre' AS nombre, hecho_en, deshecho_en FROM nominas_fusiones ORDER BY id DESC LIMIT 100") });
+  } catch (e) { console.error("[nominas] repetidas:", e.message); res.status(500).json({ ok: false, error: "No se pudo revisar." }); }
+});
+app.post("/api/rrhh/nominas/repetidas/juntar", requireAuth(["direccion"]), async (req, res) => {
+  const pedidos = new Set((Array.isArray(req.body?.duplicadas) ? req.body.duplicadas : []).map(String));
+  const pares = (await nominasRepetidas()).filter((p) => pedidos.has(String(p.duplicada.id)) && rrhhPuedeLocal(req, p.original.local));
+  const hechos = [], saltados = [];
+  for (const { original, duplicada } of pares) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const q = (sql, p = []) => client.query(toPositional(sql), p);
+      const usadas = await referenciasDe(q, duplicada.id);
+      if (usadas.length) { await client.query("ROLLBACK"); saltados.push({ nombre: duplicada.nombre, motivo: "ya tiene datos en " + usadas.join(", ") }); continue; }
+      const antes = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [original.id])).rows[0];
+      const user = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [duplicada.id])).rows[0];
+      if (!antes || !user || antes.dni) { await client.query("ROLLBACK"); saltados.push({ nombre: duplicada.nombre, motivo: "ha cambiado mientras tanto" }); continue; }
+      const periodos = (await q("SELECT * FROM rrhh_periodos WHERE worker_id = ?", [duplicada.id])).rows;
+      const datos = (await q("SELECT * FROM rrhh_datos_alta WHERE worker_id = ?", [duplicada.id])).rows;
+      await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
+        [original.id, duplicada.id, JSON.stringify({ nombre: antes.nombre, dni: antes.dni }), JSON.stringify({ user, periodos, datos }),
+         isoConOffset(Date.now()), req.user.username || String(req.user.id)]);
+      await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicada.id]);
+      await q("DELETE FROM rrhh_periodos WHERE worker_id = ?", [duplicada.id]);
+      await q("DELETE FROM announcement_reads WHERE user_id = ?", [duplicada.id]).catch(() => {});
+      await q("DELETE FROM users WHERE id = ?", [duplicada.id]);
+      await q("UPDATE users SET dni = ?, nombre = ? WHERE id = ?", [user.dni, user.nombre, original.id]);
+      await client.query("COMMIT");
+      hechos.push({ id: original.id, nombre: user.nombre });
+      await ficAuditar("usuario", original.id, "juntar_ficha", req.user.username || "direccion",
+        { local: original.local, workerId: original.id, detalle: { duplicada: duplicada.id, nombre_antes: antes.nombre, nombre: user.nombre } }).catch(() => {});
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      saltados.push({ nombre: duplicada.nombre, motivo: "error: " + e.message });
+    } finally { client.release(); }
+  }
+  if (hechos.length) invalidarInternos();
+  res.json({ ok: true, hechos, saltados });
+});
+app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const q = (sql, p = []) => client.query(toPositional(sql), p);
+    const f = (await q("SELECT * FROM nominas_fusiones WHERE id = ? AND deshecho_en IS NULL FOR UPDATE", [req.params.id])).rows[0];
+    if (!f) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "No existe o ya se deshizo." }); }
+    const ins = async (tabla, fila) => { const k = Object.keys(fila); await q(`INSERT INTO ${tabla} (${k.map((c) => `"${c}"`).join(",")}) VALUES (${k.map(() => "?").join(",")})`, k.map((c) => fila[c])); };
+    await ins("users", f.duplicada.user);
+    for (const p of f.duplicada.periodos || []) await ins("rrhh_periodos", p);
+    for (const d of f.duplicada.datos || []) await ins("rrhh_datos_alta", d);
+    await q("UPDATE users SET nombre = ?, dni = ? WHERE id = ?", [f.original_antes.nombre, f.original_antes.dni, f.original_id]);
+    await q("UPDATE nominas_fusiones SET deshecho_en = ? WHERE id = ?", [isoConOffset(Date.now()), f.id]);
+    await client.query("COMMIT");
+    invalidarInternos();
+    res.json({ ok: true });
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); res.status(500).json({ ok: false, error: "No se pudo deshacer: " + e.message }); }
+  finally { client.release(); }
+});
 
 // ── RRHH: Seguimiento de trabajadores ─────────────────────────────────────
 // Acceso: dirección y rol `rrhh` ven TODOS los locales; `encargado` solo el suyo (validado aquí,
@@ -11928,6 +12036,7 @@ registrarAnalisisNominas(app, {
  // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
  trabajadores:async req=>(await dbAll("SELECT id,nombre,local,dni FROM users WHERE rol IN ('trabajador','encargado') ORDER BY nombre")).filter(w=>rrhhPuedeLocal(req,w.local)),
  alCambiar:actor=>crearFichasDesdeNominas(actor),
+ locales:INV_LOCALES,
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:0}}),
  usuarioActual:async id=>{
   const usuario=await dbGet("SELECT username,rol,modulos,activo,fecha_baja FROM users WHERE id = ?",[id]);
@@ -12158,7 +12267,7 @@ async function crearFichasDesdeNominasYa(actor) {
   if (!archivoNominas) return { creadas: [] };
   const personas = await archivoNominas.personas({ soloAceptados: true });
   if (!personas.length) return { creadas: [] };
-  const fichas = await dbAll("SELECT id, nombre, dni FROM users", []);
+  const fichas = await dbAll("SELECT id, nombre, dni, local FROM users", []);
   const { crear, omitidas } = planAltasDesdeNominas({ fichas, personas, locales: INV_LOCALES });
   const creadas = [];
   for (const c of crear) {

@@ -41,3 +41,12 @@ describe("recordatorio de documentos de nóminas a Nerea", () => {
     assert.match(f, /if \(!faltas\.length\)/);
   });
 });
+
+import { textoConfirmacion } from "../../src/modules/rrhh/nominas-recordatorio.js";
+test("la confirmación a Uriel cabe en dos líneas y dice lo que falta entre paréntesis", () => {
+  const t = textoConfirmacion([{ empresa: "Pilar Ayllón Torres", falta: ["el resumen de costes por centro de trabajo"] },
+    { empresa: "Del Amor Uriel SLU", falta: ["el recibo de la liquidación de vacaciones (130,80 €)"] }], "2026-11");
+  assert.equal(t, "✅ Aviso de nóminas de noviembre de 2026 enviado a Nerea (falta Pilar Ayllón Torres: resumen por centro; Del Amor Uriel SLU: liquidación de vacaciones 130,80 €).");
+  const largo = textoConfirmacion(Array.from({ length: 9 }, (_, i) => ({ empresa: "Empresa número " + i, falta: ["las nóminas (recibos) de x"] })), "2026-11");
+  assert.ok(largo.length < 240 && /…\)\.$/.test(largo));
+});
