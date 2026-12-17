@@ -204,7 +204,7 @@ import { sanearSolicitud, transitar, solapesVivos, turnosDurante, paraTrabajador
 import { stockNecesario as invStockNecesario, cantidadAPedir as invCantidadAPedir, construirRevision as invConstruirRevision, lineasPropuestaPedido as invLineasPedido, sanitizarCantidad as invSanitizarCantidad, esEstadoPedidoValido, esMMDDValido } from "./src/modules/inventario/calculo.js";
 import { construyeTimeline, antiguedad as rrhhAntiguedad, documentosPorCaducar, resumenEquipoPorLocal, diasHastaCumple } from "./src/modules/rrhh/ficha.js";
 import { primerUsuarioLibre } from "./src/modules/rrhh/usuario.js";
-import { planAltasDesdeNominas, fichasRepetidas } from "./src/modules/rrhh/nominas-enlace.js";
+import { planAltasDesdeNominas, fichasRepetidas, nombrePanelDeNomina, normalizarDni } from "./src/modules/rrhh/nominas-enlace.js";
 import { pdfsDeEml } from "./src/modules/facturas/eml.js";
 import { documentosQueFaltan, textoRecordatorio, textoConfirmacion, envioQueToca, mesAnterior as mesAnteriorNominas } from "./src/modules/rrhh/nominas-recordatorio.js";
 import { PROMPT_CLASIFICAR, TIPOS_NOMINA, interpretarClasificacion } from "./src/modules/rrhh/nominas-ia.js";
@@ -11985,7 +11985,16 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
   // El nombre: si la de siempre es el nombre de pila de la otra («Ana» / «Ana Balbuena Gomez»),
   // se queda el completo. Si es un apodo («Boris»), se respeta el apodo.
   const pilaDe = (n) => String(n || "").trim().split(/\s+/)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const nombre = pilaDe(antes.nombre) === pilaDe(user.nombre) ? user.nombre : antes.nombre;
+  let nombre = pilaDe(antes.nombre) === pilaDe(user.nombre) ? user.nombre : antes.nombre;
+  // Pero si hay nómina con ese DNI, manda el nombre y apellidos de la nómina: es el oficial.
+  const dniF = dniD || dniA;
+  if (dniF) {
+    try {
+      const p = (await archivoNominas.personas({ soloAceptados: true })).find((x) => normalizarDni(x.nif) === normalizarDni(dniF));
+      const oficial = p && nombrePanelDeNomina(p.nombre);
+      if (oficial) nombre = oficial;
+    } catch (e) { console.error("[nominas] nombre oficial al juntar:", e.message); }
+  }
   await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
     [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni }), JSON.stringify({ user, periodos, datos, movidos }), isoConOffset(Date.now()), hechoPor]);
   await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicadaId]);
