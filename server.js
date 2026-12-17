@@ -71,6 +71,7 @@ import { guardarPinVisible, leerPinVisible } from './src/modules/rrhh/pin-visibl
 import { crearEnvioAccesos } from './src/modules/rrhh/acceso-bienvenida.js';
 import { CONFIRMACION_SCHEMA, registrarConfirmaciones } from './src/modules/rrhh/confirmacion-alta.js';
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
+import { evaluarArranque } from "./src/modules/rrhh/puesta-en-marcha.js";
 import {crearPlanificacionPersonal,leerPersonal} from './src/modules/informes/planificacion-personal.js';
 import {crearDecisionesHistorico,cabeceraHistorica} from './src/modules/facturas/repaso-decision.js';
 import { REPASO_HISTORICO_SCHEMA, crearRepasoHistorico } from './src/modules/facturas/repaso-historico.js';
@@ -19715,6 +19716,99 @@ app.put("/api/fichajes/pin/:workerId", requireAuth(FICHAJES_ROLES), async (req, 
   } catch (e) {
     console.error("[fichajes] pin:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo asignar el PIN" });
+  }
+});
+
+// ── PUESTA EN MARCHA ─────────────────────────────────────────────────────────
+//
+// ¿Puede este local empezar a fichar y a trabajar con cuadrante el día X? Una sola lectura
+// por local de lo que ya está en sus tablas; la evaluación es pura (puesta-en-marcha.js).
+// Dirección y RR. HH. ven todos los locales; el encargado, el suyo.
+const ARRANQUE_FECHA = "2027-01-01";
+async function ficArranqueDeLocal(centro, fecha) {
+  const barras = personasDe(centro);
+  const lunes = lunesDe(fecha);
+  const [personas, areas, contratos, tablets, semanas] = await Promise.all([
+    dbAll(`SELECT id, nombre, telefono, pin_hash IS NOT NULL AS tiene_pin, COALESCE(pin_temporal, FALSE) AS pin_temporal
+             FROM users WHERE local = ANY(?) AND ${SQL_ACTIVO_EL_DIA} ORDER BY nombre`, [barras, fecha, fecha]),
+    dbAll(`SELECT wa.worker_id, COUNT(*)::int AS n FROM hor_worker_areas wa JOIN users u ON u.id = wa.worker_id
+            WHERE u.local = ANY(?) GROUP BY wa.worker_id`, [barras]).catch(() => []),
+    dbAll(`SELECT c.worker_id, c.horas_semana FROM hor_contratos c JOIN users u ON u.id = c.worker_id
+            WHERE u.local = ANY(?) AND c.desde <= ? AND (c.hasta IS NULL OR c.hasta >= ?)
+            ORDER BY c.desde DESC`, [barras, fecha, fecha]).catch(() => []),
+    dbGet(`SELECT COUNT(*)::int AS n FROM fic_dispositivos WHERE local = ANY(?) AND revocado_en IS NULL`, [barras]).catch(() => ({ n: 0 })),
+    dbAll(`SELECT lunes, estado FROM hor_semanas WHERE local = ? AND lunes = ?`, [centro, lunes]).catch(() => []),
+  ]);
+  const nAreas = new Map(areas.map((a) => [a.worker_id, a.n]));
+  const horas = new Map();
+  for (const c of contratos) if (!horas.has(c.worker_id)) horas.set(c.worker_id, Number(c.horas_semana) || 0);
+  return evaluarArranque({
+    local: centro, fecha, lunes, tablets: Number(tablets?.n) || 0, semanas,
+    personas: personas.map((p) => ({ ...p, areas: nAreas.get(p.id) || 0, horas: horas.get(p.id) ?? null })),
+  });
+}
+
+app.get("/api/fichajes/arranque", requireAuth(FICHAJES_ROLES), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.fecha || "")) ? String(req.query.fecha) : ARRANQUE_FECHA;
+    const scope = rrhhLocalScope(req);
+    const centros = scope
+      ? [localCentro(scope, "personal")]
+      : [...new Set(INV_LOCALES.map((l) => localCentro(l, "personal")))];
+    const locales = [];
+    for (const c of centros) if (rrhhPuedeLocal(req, c)) locales.push(await ficArranqueDeLocal(c, fecha));
+    res.json({ ok: true, fecha, locales, puedeDarPines: puedeVerPrivado(req.user.rol) });
+  } catch (e) {
+    console.error("[fichajes] arranque:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo comprobar la puesta en marcha" });
+  }
+});
+
+// PIN provisional para quien no tiene ninguno. Solo dirección y RR. HH.: son quienes pueden
+// ver un PIN. Devuelve los PIN UNA vez, para imprimir la hoja al momento; después se pueden
+// volver a sacar con la hoja mientras sigan siendo provisionales.
+app.post("/api/fichajes/arranque/pines", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const local = horLocal(req, req.body?.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.fecha || "")) ? String(req.body.fecha) : ARRANQUE_FECHA;
+    const sinPin = await dbAll(`SELECT id, nombre FROM users WHERE local = ANY(?) AND ${SQL_ACTIVO_EL_DIA} AND pin_hash IS NULL ORDER BY nombre`,
+      [personasDe(local), fecha, fecha]);
+    const dados = [];
+    for (const w of sinPin) {
+      const pin = generarPinProvisional();
+      // `pin_hash IS NULL` otra vez: si alguien le ha puesto uno mientras tanto, no se pisa.
+      const r = await dbRun(
+        `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_len = 4, pin_temporal = TRUE, pin_actualizado_en = ?,
+                pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ? AND pin_hash IS NULL RETURNING id`,
+        [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), isoConOffset(Date.now()), w.id]);
+      if (!r) continue;
+      await ficAuditar("pin", w.id, "provisional_arranque", req.user.username, { local, workerId: w.id }).catch(() => {});
+      dados.push({ id: w.id, nombre: w.nombre, pin });
+    }
+    res.json({ ok: true, local, dados, mensaje: dados.length ? `PIN provisional para ${dados.length} persona${dados.length === 1 ? "" : "s"}.` : "Todo el mundo tenía ya PIN." });
+  } catch (e) {
+    console.error("[fichajes] arranque pines:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudieron dar los PIN" });
+  }
+});
+
+// La hoja para repartir: quien sigue con el PIN provisional, con su PIN. Solo se puede leer
+// si el PIN se guardó cifrado (hace falta DATA_ENC_KEY); si no, sale sin el número.
+app.get("/api/fichajes/arranque/hoja-pines", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.fecha || "")) ? String(req.query.fecha) : ARRANQUE_FECHA;
+    const filas = await dbAll(`SELECT id, nombre, pin_visible_enc FROM users WHERE local = ANY(?) AND ${SQL_ACTIVO_EL_DIA}
+                                  AND pin_hash IS NOT NULL AND pin_temporal = TRUE ORDER BY nombre`, [personasDe(local), fecha, fecha]);
+    await ficAuditar("pin", 0, "hoja_pines", req.user.username, { local, detalle: { personas: filas.length } }).catch(() => {});
+    res.json({ ok: true, local, personas: filas.map((f) => ({ id: f.id, nombre: f.nombre, pin: leerPinVisible(f.pin_visible_enc, LLAVERO, req.user.rol) })) });
+  } catch (e) {
+    console.error("[fichajes] hoja pines:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo sacar la hoja" });
   }
 });
 

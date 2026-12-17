@@ -7991,9 +7991,12 @@ async function loadFichajes() {
   FIC.local = amb;
   // Sin local no se pide NADA: quién está dentro, la bolsa y las tablets son de un sitio.
   if (!amb) {
+    // Sin local, lo único que tiene sentido es la foto de todos: ¿qué local puede empezar a
+    // fichar y cuál no? El resto de pestañas son de un sitio concreto.
     view.innerHTML = `<div class="ph rr-ph-compact"><h1>Fichajes</h1></div>`
-      + pideEstablecimiento("Elige un establecimiento", "Trabajando ahora, la bolsa de horas y las tablets son de un local concreto.");
-    return;
+      + pideEstablecimiento("Elige un establecimiento", "Trabajando ahora, la bolsa de horas y las tablets son de un local concreto.")
+      + `<div id="ficCuerpo" style="margin-top:12px"><p class="mut">Cargando…</p></div>`;
+    return ficPintarArranque();
   }
 
   view.innerHTML = `<div class="ph rr-ph-compact"><h1>Fichajes</h1></div>
@@ -8002,6 +8005,7 @@ async function loadFichajes() {
       <button class="btn ${FIC.tab === "revision" ? "primary" : ""}" data-fictab="revision">Revisión</button>
       <button class="btn ${FIC.tab === "bolsa" ? "primary" : ""}" data-fictab="bolsa">Bolsa de horas</button>
       <button class="btn ${FIC.tab === "disp" ? "primary" : ""}" data-fictab="disp">Tablets</button>
+      <button class="btn ${FIC.tab === "arranque" ? "primary" : ""}" data-fictab="arranque">Puesta en marcha</button>
     </div>
     <div id="ficCuerpo"><p class="mut">Cargando…</p></div>`;
 
@@ -8012,6 +8016,7 @@ async function loadFichajes() {
   });
 
   if (FIC.tab === "disp") return ficPintarDispositivos();
+  if (FIC.tab === "arranque") return ficPintarArranque();
   if (FIC.tab === "revision") return ficPintarRevision();
   if (FIC.tab === "bolsa") return ficPintarBolsa();
   await ficPintarHoy();
@@ -8983,6 +8988,120 @@ async function ficPintarDispositivos() {
       catch { toast("No se pudo revocar"); }
     }
   });
+}
+
+// ── Puesta en marcha ─────────────────────────────────────────────────────────
+// ¿Qué local puede empezar a fichar el día del arranque y qué le falta a cada uno? Arriba la
+// foto de todos; si hay un local elegido, debajo su lista con quién falta y el botón que lo
+// arregla. No guarda nada: lee lo que ya está en cada pantalla.
+const ARR_NIVEL = { bloquea: "Imprescindible para fichar", importante: "Necesario para que cuadren las horas", recomendable: "Recomendable" };
+const ARR_ESTADO = { listo: ["Listo", "ok"], a_medias: ["Puede fichar, faltan datos", "warn"], no_puede: ["No puede fichar todavía", "bad"] };
+
+async function ficPintarArranque() {
+  const cont = document.getElementById("ficCuerpo");
+  if (!cont) return;
+  let j;
+  try { j = await apiRaw("/api/fichajes/arranque"); }
+  catch { cont.innerHTML = `<div class="card"><p class="mut" style="margin:0">No se pudo comprobar la puesta en marcha.</p></div>`; return; }
+  if (!cont.isConnected) return;
+  const elegido = FIC.local ? j.locales.find((l) => l.local === FIC.local) : null;
+  const corto = (p) => p.clave === "cuadrante" || p.clave === "tablet" ? (p.ok ? "Sí" : "No") : `${p.hechos}/${p.total}`;
+  const chip = (r, clave, etiqueta) => {
+    const p = r.pasos.find((x) => x.clave === clave);
+    if (!p) return "";
+    const tono = p.ok ? "ok" : p.nivel === "bloquea" ? "bad" : "warn";
+    return `<span class="arr-chip ${tono}"><span>${esc(etiqueta)}</span><b>${esc(corto(p))}</b></span>`;
+  };
+
+  cont.innerHTML = `
+    <div class="card arr-card">
+      <div class="ch"><h3>Arranque del ${esc(fechaDia(j.fecha))}</h3>
+        <span class="mut">${j.locales.filter((l) => l.estado !== "no_puede").length} de ${j.locales.length} pueden fichar</span></div>
+      <div class="arr-lista">${j.locales.map((r) => {
+        const [txt, tono] = ARR_ESTADO[r.estado];
+        return `<button class="arr-fila${r.local === FIC.local ? " sel" : ""}" data-act="estab-pick" data-local="${esc(r.local)}">
+          <span class="arr-loc"><b>${esc(nombreCortoLocal(r.local))}</b><span class="arr-pill ${tono}">${esc(txt)}</span></span>
+          <span class="arr-chips"><span class="arr-chip"><span>Personas</span><b>${r.total}</b></span>
+            ${chip(r, "tablet", "Tablet")}${chip(r, "pin", "PIN")}${chip(r, "contrato", "Contrato")}${chip(r, "areas", "Áreas")}${chip(r, "cuadrante", "Cuadrante")}${chip(r, "telefono", "Teléfono")}</span>
+        </button>`;
+      }).join("")}</div>
+    </div>
+    ${elegido ? ficArranqueDetalle(elegido, j) : ""}`;
+
+  cont.querySelector("#arrDetalle")?.addEventListener("click", (e) => ficArranqueAccion(e, elegido, j));
+}
+
+function ficArranqueDetalle(r, j) {
+  const boton = (p) => {
+    if (p.clave === "tablet" && !p.ok) return `<button class="btn sm primary" data-arr="tablet">Dar de alta la tablet</button>`;
+    if (p.clave === "pin" && j.puedeDarPines) return [
+      p.faltan.length ? `<button class="btn sm primary" data-arr="pines">Dar PIN provisional a ${p.faltan.length}</button>` : "",
+      (p.provisionales || p.faltan.length < p.total) ? `<button class="btn sm" data-arr="hoja">Imprimir hoja de PIN</button>` : "",
+    ].join("");
+    if (p.clave === "areas" && !p.ok) return `<button class="btn sm" data-arr="areas">Configurar áreas</button>`;
+    if (p.clave === "cuadrante") return `<button class="btn sm${p.ok ? "" : " primary"}" data-arr="cuadrante" data-lunes="${esc(p.lunes || "")}">Abrir el cuadrante</button>`;
+    return "";
+  };
+  return `<div class="card arr-card" id="arrDetalle">
+    <div class="ch"><h3>${esc(nombreCortoLocal(r.local))}: qué falta</h3>
+      <span class="arr-pill ${ARR_ESTADO[r.estado][1]}">${esc(ARR_ESTADO[r.estado][0])}</span></div>
+    <ol class="arr-pasos">${r.pasos.map((p) => `<li class="arr-paso ${p.ok ? "ok" : p.nivel}">
+      <span class="arr-ico" aria-hidden="true">${p.ok ? "✓" : p.nivel === "bloquea" ? "!" : "·"}</span>
+      <div class="arr-txt">
+        <div class="arr-tit"><b>${esc(p.titulo)}</b>
+          ${p.total > 1 || p.clave === "pin" ? `<span class="mut">${p.hechos} de ${p.total}</span>` : ""}
+          ${p.ok ? "" : `<span class="arr-nivel">${esc(ARR_NIVEL[p.nivel])}</span>`}</div>
+        <p class="mut">${esc(p.ayuda)}${p.clave === "pin" && p.provisionales ? ` ${p.provisionales} siguen con el provisional.` : ""}</p>
+        ${p.faltan.length ? `<details class="arr-faltan"><summary>Ver a quién le falta (${p.faltan.length})</summary>
+          <div>${p.faltan.map((w) => `<button class="btn sm" data-arr="ficha" data-id="${w.id}">${esc(w.nombre)}</button>`).join("")}</div></details>` : ""}
+        <div class="arr-acc">${boton(p)}</div>
+      </div></li>`).join("")}</ol>
+  </div>`;
+}
+
+async function ficArranqueAccion(e, r, j) {
+  const b = e.target.closest("[data-arr]"); if (!b) return;
+  const que = b.getAttribute("data-arr");
+  if (que === "tablet") { FIC.tab = "disp"; return loadFichajes(); }
+  if (que === "areas") { HORCFG.tab = "areas"; HORCFG.directo = true; go("horarios"); return setTimeout(horConfig, 60); }
+  if (que === "cuadrante") { const l = b.getAttribute("data-lunes"); if (l) HOR.lunes = l; return go("horarios"); }
+  if (que === "ficha") { const id = b.getAttribute("data-id"); RRTAB = "seguimiento"; go("rrhh"); return setTimeout(() => rrSelWorker(id), 200); }
+  if (que === "pines") {
+    const n = r.pasos.find((p) => p.clave === "pin")?.faltan.length || 0;
+    if (!await confirmModal(`Se dará un PIN provisional de 4 cifras a ${n} persona${n === 1 ? "" : "s"} de ${nombreCortoLocal(r.local)}. Después sale la hoja para imprimir y repartir; cada uno lo cambia desde su perfil.`, { ok: "Dar los PIN" })) return;
+    try {
+      const res = await apiSend("POST", "/api/fichajes/arranque/pines", { local: r.local, fecha: j.fecha });
+      toast(res.mensaje);
+      if (res.dados?.length) ficImprimirPines(r.local, res.dados);
+      ficPintarArranque();
+    } catch (err) { toast(err.message || "No se pudieron dar los PIN"); }
+    return;
+  }
+  if (que === "hoja") {
+    try {
+      const res = await apiRaw("/api/fichajes/arranque/hoja-pines?local=" + encodeURIComponent(r.local) + "&fecha=" + encodeURIComponent(j.fecha));
+      if (!res.personas.length) return toast("Nadie tiene ya el PIN provisional: todos lo han cambiado.");
+      ficImprimirPines(r.local, res.personas);
+    } catch (err) { toast(err.message || "No se pudo sacar la hoja"); }
+  }
+}
+
+// La hoja se abre en una ventana aparte, lista para imprimir y recortar: una tira por persona.
+// Si el PIN no se pudo guardar cifrado, la tira sale con un hueco para escribirlo a mano.
+function ficImprimirPines(local, personas) {
+  const w = window.open("", "_blank");
+  if (!w) return toast("El navegador ha bloqueado la ventana. Permite las ventanas emergentes e inténtalo otra vez.");
+  const tiras = personas.map((p) => `<div class="tira"><div><b>${esc(p.nombre)}</b><span>${esc(nombreCortoLocal(local))}</span></div>
+    <div class="pin">${p.pin ? esc(p.pin) : "____"}</div>
+    <p>Tu PIN para fichar en la tablet. Es provisional: cámbialo desde tu perfil y no se lo digas a nadie.</p></div>`).join("");
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>PIN de fichaje · ${esc(nombreCortoLocal(local))}</title>
+    <style>body{font-family:system-ui,sans-serif;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}.sub{color:#555;font-size:13px;margin:0 0 18px}
+    .tira{border:1px dashed #999;border-radius:8px;padding:12px 16px;margin:0 0 10px;display:grid;grid-template-columns:1fr auto;gap:4px 16px;break-inside:avoid}
+    .tira b{font-size:16px;display:block}.tira span{color:#555;font-size:12px}.pin{font:700 28px ui-monospace,monospace;letter-spacing:6px;align-self:center}
+    .tira p{grid-column:1/-1;margin:4px 0 0;font-size:12px;color:#444}@media print{.np{display:none}body{margin:12mm}}</style></head>
+    <body><h1>PIN de fichaje · ${esc(nombreCortoLocal(local))}</h1><p class="sub">Recorta cada tira y dásela a su persona. Esta hoja no se guarda: tírala después de repartirla.</p>
+    <button class="np" onclick="print()" style="margin:0 0 16px;padding:8px 14px">Imprimir</button>${tiras}</body></html>`);
+  w.document.close();
 }
 
 // El enlace se enseña UNA vez: en la base solo queda su hash. Se dice con todas las letras.
