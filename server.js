@@ -392,7 +392,7 @@ import { elegirIdioma, textosDe, textoWhatsApp as capTextoWA, plantillaWhatsApp 
          telefonoBonito } from "./src/modules/captacion/mensaje.js";
 import { estadoDe, accionesPermitidas, evaluar as evaluarFichaje, calcularJornada, faltaLaSalida } from "./src/modules/fichajes/maquina.js";
 import { validarFormatoPin, estadoBloqueo, trasFallo as pinTrasFallo, trasAcierto as pinTrasAcierto } from "./src/modules/fichajes/pin.js";
-import { construirJornada, firmaDeEventos } from "./src/modules/fichajes/jornadas.js";
+import { construirJornada, firmaDeEventos, MOTIVO_PIN_TABLET } from "./src/modules/fichajes/jornadas.js";
 import { clasificarJornada, resumirRevision, mereceSalir, candidatasDeLote, cuentaDeJornada,
          conContextoDeAusencia, LISTA, CADUCADA } from "./src/modules/fichajes/revision.js";
 import { periodoDe, saldoDe, movimientosParaJornada, estaCerrado, motivoBloqueo,
@@ -14775,7 +14775,7 @@ app.get("/api/fichar/:token", async (req, res) => {
     const equipo = await dbAll(
       // `fecha_baja IS NULL` dejaba fuera a quien tiene la baja puesta para dentro de una
       // semana: sigue viniendo a trabajar y no podía fichar. Ahora se compara con el día.
-      `SELECT id, nombre, pin_hash IS NOT NULL AS tiene_pin, pin_len FROM users
+      `SELECT id, nombre, pin_hash IS NOT NULL AS tiene_pin, pin_len, pin_hash FROM users
        WHERE local = ANY(?) AND ${SQL_ACTIVO_EL_DIA}
        ORDER BY nombre ASC`, [personasDe(disp.local), m.diaNegocio, m.diaNegocio]);
 
@@ -14824,6 +14824,10 @@ app.get("/api/fichar/:token", async (req, res) => {
         id: w.id, nombre: w.nombre, tienePin: !!w.tiene_pin,
         // Cuántos dígitos tiene su PIN, para que el teclado entre solo al completarlo.
         pinLen: Number(w.pin_len) || null,
+        // Versión del PIN: cambia cuando cambia el PIN. La tablet la usa para tirar la huella
+        // que guardó para fichar sin internet en cuanto deja de valer. No revela nada del PIN
+        // (es un resumen del resumen, mezclado con la tablet).
+        pinVer: w.pin_hash ? crypto.createHash("sha256").update(`${disp.id}|${w.pin_hash}`).digest("hex").slice(0, 16) : null,
         estado: estadoDe(porPersona.get(w.id) || []),
       })),
     });
@@ -14922,15 +14926,23 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
     const ahora = Date.now();
     // Un fichaje que estuvo en la cola: la tablet lo marca al subirlo.
     const enDiferido = !!req.body?.offline;
-    const sesion = ficLeerTicket(req.body?.ticket, disp.id, ahora, { gracia: enDiferido ? FIC_TICKET_OFFLINE_MS : 0 });
+    // SIN INTERNET Y CON EL PIN COMPROBADO POR LA TABLET. No hay ticket porque el servidor no
+    // vio el PIN: la tablet lo comparó con la huella que guardó la última vez que esa persona
+    // fichó con conexión. Se acepta (perder el registro de jornada es peor) pero marcado, y la
+    // jornada sale en revisión para que el encargado la mire. Solo en diferido.
+    const pinEnTablet = enDiferido && !!req.body?.pin_tablet && !req.body?.ticket;
+    const sesion = pinEnTablet
+      ? (Number(req.body?.worker_id) > 0 ? { workerId: Number(req.body.worker_id), sinTicket: true } : null)
+      : ficLeerTicket(req.body?.ticket, disp.id, ahora, { gracia: enDiferido ? FIC_TICKET_OFFLINE_MS : 0 });
     if (!sesion) return res.status(401).json({ ok: false, error: "Vuelve a introducir tu PIN." });
 
     const tipo = String(req.body?.tipo || "");
     if (!["entrada", "salida", "pausa_inicio", "pausa_fin"].includes(tipo)) {
       return res.status(400).json({ ok: false, error: "Acción no válida" });
     }
-    const worker = await dbGet(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [sesion.workerId]);
+    const worker = await dbGet(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja, pin_hash FROM users WHERE id = ?`, [sesion.workerId]);
     if (!worker || !mismoCentroPersonal(worker.local, disp.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
+    if (pinEnTablet && !worker.pin_hash) return res.status(403).json({ ok: false, error: "Sin acceso" });
     // Un fichaje en diferido de cuando aún estaba en plantilla sí vale: se mira la fecha del fichaje.
     if (!activoAhora(worker, enDiferido && Number.isFinite(Number(req.body?.cliente_ms)) ? new Date(Number(req.body.cliente_ms)).toISOString().slice(0, 10) : hoyISO()))
       return res.status(403).json({ ok: false, error: "Esta persona no está en plantilla ahora mismo. Habla con tu encargado." });
@@ -14966,7 +14978,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       // tecleado (con 10 min de margen por el reloj de la tablet). Antes, teclear el PIN una vez
       // permitía meter fichajes con la hora que se quisiera durante 48 h (auditoría RR.HH.).
       const MARGEN = 10 * 60000;
-      if (clienteMs > sesion.expMs + MARGEN || clienteMs < sesion.expMs - FIC_TICKET_MS - MARGEN) {
+      if (!sesion.sinTicket && (clienteMs > sesion.expMs + MARGEN || clienteMs < sesion.expMs - FIC_TICKET_MS - MARGEN)) {
         await ficAuditar("evento", null, "rechazado_fuera_de_sesion", "kiosco", { local: disp.local, workerId: worker.id,
           detalle: { tipo, hora_tablet: new Date(clienteMs).toISOString(), pin_valido_hasta: new Date(sesion.expMs).toISOString(), dispositivo: disp.id } }).catch(() => {});
         return res.status(409).json({ ok: false, error: "Ese fichaje no corresponde al momento en que se tecleó el PIN. Avisa a tu encargado para meterlo a mano." });
@@ -15001,7 +15013,8 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
         // Salir estando en pausa la cierra: se escribe el pausa_fin ANTES de la salida, con la
         // misma hora, y marcado como automático para que se vea que no lo pulsó nadie.
         if (v.cierraPausa) filas.push({ tipo: "pausa_fin", motivo: "cierre automático al fichar la salida", clave: clave ? clave + ":p" : null });
-        filas.push({ tipo, motivo: v.incidencia ? "salida sin entrada registrada" : (fueraDeOrden ? "llegó con retraso: hay fichajes posteriores ya registrados" : null), clave });
+        const motivoBase = v.incidencia ? "salida sin entrada registrada" : (fueraDeOrden ? "llegó con retraso: hay fichajes posteriores ya registrados" : null);
+        filas.push({ tipo, motivo: pinEnTablet ? [MOTIVO_PIN_TABLET, motivoBase].filter(Boolean).join(" · ") : motivoBase, clave });
         for (const f of filas) {
           ultimo = (await cx.query(
             `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
@@ -15028,6 +15041,10 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       });
     }
 
+    if (pinEnTablet) {
+      await ficAuditar("evento", ultimo?.id, "pin_en_tablet", "kiosco",
+        { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio, hora_tablet: new Date(cuando).toISOString(), dispositivo: disp.id } }).catch(() => {});
+    }
     if (fueraDeOrden) {
       await ficAuditar("evento", ultimo?.id, "diferido_fuera_de_orden", "kiosco",
         { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio, posteriores: fueraDeOrden } }).catch(() => {});

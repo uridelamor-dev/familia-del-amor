@@ -32,7 +32,12 @@ export const TIPOS = {
   salida_pronto:   { nivel: INFORMA, texto: "Salió antes de lo previsto" },
   salida_tarde:    { nivel: INFORMA, texto: "Salió más tarde de lo previsto" },
   jornada_larga:   { nivel: REVISAR, texto: "Jornada por encima de las 12 horas" },
+  pin_en_tablet:   { nivel: REVISAR, texto: "Fichó sin conexión: el PIN lo comprobó la tablet" },
 };
+
+// Marca que lleva en `motivo` un fichaje hecho sin internet con el PIN comprobado por la
+// propia tablet. El servidor no vio el PIN: por eso la jornada pide que alguien la mire.
+export const MOTIVO_PIN_TABLET = "PIN comprobado en la tablet sin conexión";
 
 export const JORNADA_LARGA_MIN = 12 * 60;
 
@@ -156,6 +161,9 @@ export function construirJornada({
   }
 
   if (minFichado > JORNADA_LARGA_MIN) anota("jornada_larga", { minutos: minFichado });
+
+  const conPinTablet = eventos.filter((e) => !e.anulado_por && String(e.motivo || "").startsWith(MOTIVO_PIN_TABLET));
+  if (conPinTablet.length) anota("pin_en_tablet", { fichajes: conPinTablet.length });
 
   return {
     minPlanificado,

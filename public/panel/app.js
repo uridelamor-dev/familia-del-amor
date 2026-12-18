@@ -5171,7 +5171,7 @@ async function rrAsignarPin(id) {
   const elegido = ["direccion", "rrhh"].includes(USER.rol);
   const ov = modal("PIN de fichaje", `
     <p style="margin:0 0 14px;line-height:1.55">${elegido ? "Introduce los 4 dígitos que ha elegido el propio trabajador. Se guardan como su PIN definitivo." : "PIN provisional de 4 a 6 dígitos. El trabajador podrá cambiarlo desde su perfil."}</p>
-    <p class="mut">Al guardar, el nuevo PIN sustituirá al anterior.</p>
+    <p class="mut">Al guardar, el nuevo PIN sustituirá al anterior. Que no sea el de su tarjeta del banco ni el de su móvil: la tablet lo guarda para poder fichar sin internet.</p>
     <label for="rrPinVal">Nuevo PIN de fichaje</label>
     <input class="inp" id="rrPinVal" inputmode="numeric" type="password" maxlength="${elegido ? 4 : 6}" autocomplete="off" placeholder="4917" style="width:100%;font-size:20px;letter-spacing:.3em;text-align:center">
     <p id="rrPinMsg" style="margin:10px 0 0;min-height:18px;color:var(--danger);font-weight:550"></p>

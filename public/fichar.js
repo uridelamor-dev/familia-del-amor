@@ -23,7 +23,9 @@
 
   var estado = { equipo: [], local: "", ticket: null, worker: null, pin: "", pinTemporal: false, sinLinea: false,
                  // Con qué se ha venido: a fichar (lo normal) o a validar un cupón.
-                 intencion: "fichar" };
+                 intencion: "fichar",
+                 // Sin internet y con el PIN comprobado por la propia tablet (ver «Fichar sin internet»).
+                 pinTablet: false };
   var reloj = { servidorMs: 0, refMs: 0 };
   var temporizadorVuelta = null;
 
@@ -34,6 +36,8 @@
   }
   function pintarReloj() {
     var t = ahoraServidor();
+    // Arrancada sin línea: la hora de la tablet corregida con el último desfase conocido.
+    if (t == null && typeof desfaseGuardado === "number") t = Date.now() + desfaseGuardado;
     if (t == null) return;
     var d = new Date(t);
     $("ficReloj").textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
@@ -62,7 +66,7 @@
   function volverAlInicio() {
     clearTimeout(temporizadorVuelta);
     // Se borra TODO: esta pantalla la ve el siguiente que pase por la barra.
-    estado.ticket = null; estado.worker = null; estado.pin = ""; estado.pinTemporal = false;
+    estado.ticket = null; estado.worker = null; estado.pin = ""; estado.pinTemporal = false; estado.pinTablet = false;
     // La cámara se apaga SIEMPRE al salir de la pantalla del cupón: es una tablet pública en
     // la barra, y un vídeo encendido que nadie mira es lo que no puede pasar (y además se
     // come la batería).
@@ -116,6 +120,8 @@
       estado.local = r.datos.local;
       estado.sinLinea = false;
       reloj.servidorMs = r.datos.servidorMs; reloj.refMs = performance.now();
+      guardarDesfase(r.datos.servidorMs - Date.now());
+      limpiarHuellas(estado.equipo);
       $("ficLocal").textContent = r.datos.local;
       $("ficDisp").textContent = r.datos.dispositivo || "";
       pintarReloj();
@@ -125,7 +131,7 @@
       // "dentro/fuera" de ayer diría que sigue trabajando quien ya se fue, y esa pantalla
       // sería mentira; los nombres, en cambio, cambian una vez cada varios meses.
       guardarPlantilla({ local: r.datos.local, dispositivo: r.datos.dispositivo,
-        equipo: estado.equipo.map(function (p) { return { id: p.id, nombre: p.nombre, tienePin: p.tienePin, pinLen: p.pinLen }; }) });
+        equipo: estado.equipo.map(function (p) { return { id: p.id, nombre: p.nombre, tienePin: p.tienePin, pinLen: p.pinLen, pinVer: p.pinVer }; }) });
       subirCola();
     }).catch(function () {
       // Sin línea se enseña la plantilla guardada, sin estados: la pantalla en blanco no
@@ -344,6 +350,8 @@
     api("/pin", { method: "POST", body: JSON.stringify({ worker_id: estado.worker.id, pin: pin }) })
       .then(function (r) {
         $("ficTeclado").classList.remove("comprobando");
+        // Servidor caído (o su base): es como no tener línea. Un 401/429 no: eso es un «no».
+        if (r.http >= 500) return pinSinConexion(pin);
         if (!r.datos.ok) {
           $("ficPinError").textContent = r.datos.error || "PIN incorrecto.";
           // Un temblor corto: se nota sin leer, que es lo que hace falta con prisa.
@@ -352,6 +360,8 @@
         }
         estado.ticket = r.datos.ticket;
         estado.pinTemporal = !!r.datos.pinTemporal;
+        // PIN bueno y con internet: se guarda su huella para poder fichar si mañana no hay línea.
+        guardarHuella(estado.worker, pin);
         estado.sinLinea = false;
         // Aquí se separan los dos caminos. El ticket es el mismo —prueba que esta persona
         // tecleó su PIN en esta tablet— y sirve igual para fichar que para validar.
@@ -360,9 +370,10 @@
       })
       .catch(function () {
         $("ficTeclado").classList.remove("comprobando");
-        // Sin línea NO se puede comprobar un PIN, y no se va a fingir que sí: dejar entrar
-        // sin comprobarlo permitiría fichar en nombre de cualquiera. Se dice qué hacer.
-        $("ficPinError").textContent = "Sin conexión: no se puede comprobar el PIN ahora. Apunta tu hora y dísela a tu encargado.";
+        // Sin línea el servidor no puede comprobar el PIN. Lo comprueba la tablet contra la
+        // huella que guardó la última vez que esta persona fichó con internet; si no la tiene,
+        // se dice qué hacer. Nunca se deja entrar sin comprobar nada.
+        pinSinConexion(pin);
       });
   }
 
@@ -414,6 +425,7 @@
     }
   }
 
+  function horaCorta(ms) { var d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
   function primerNombre(n) { return String(n || "").trim().split(/\s+/)[0] || ""; }
   function enHoras(min) {
     var h = Math.floor((min || 0) / 60), m = (min || 0) % 60;
@@ -425,10 +437,17 @@
       id: "k" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
       tipo: tipo, ticket: estado.ticket, nombre: estado.worker && estado.worker.nombre,
       // La hora del PULSO, no la del envío. Si esto se queda en la cola seis horas, es la
-      // única forma de que quede registrado a la hora en que ocurrió de verdad.
-      ms: Date.now(),
+      // única forma de que quede registrado a la hora en que ocurrió de verdad. Corregida con
+      // el desfase del reloj de la tablet respecto al servidor, si se conoce.
+      ms: horaPulso(),
     };
     aplazarVuelta(OK_MS + 500);
+    if (estado.pinTablet) {
+      // Sin internet: directo a la cola, sin ticket. El servidor lo acepta marcado y la
+      // jornada sale en revisión para el encargado.
+      trabajo.ticket = null; trabajo.pinTablet = true; trabajo.workerId = estado.worker && estado.worker.id;
+      return encolar(trabajo).then(function () { confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms) }); });
+    }
     api("/evento", {
       method: "POST",
       body: JSON.stringify({ ticket: trabajo.ticket, tipo: tipo, cliente_id: trabajo.id, cliente_ms: trabajo.ms }),
@@ -436,7 +455,7 @@
       if (r.datos.ok) return confirmar(tipo, r.datos);
       // 429 (mucha gente a la vez) o un fallo del servidor: el fichaje NO se pierde. Se guarda
       // en la tablet con la hora del pulso y sube solo, igual que sin conexión.
-      if (r.http === 429 || r.http >= 500) { encolar(trabajo); return confirmar(tipo, { pendiente: true }); }
+      if (r.http === 429 || r.http >= 500) { encolar(trabajo); return confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms) }); }
       // 409 = la máquina de estados dice que eso no cabe (p. ej. entrar estando dentro).
       // No es un fallo de red: NO se encola, se explica.
       $("ficEstado").textContent = r.datos.error || r.datos.mensaje || "No se pudo registrar.";
@@ -444,7 +463,7 @@
     }).catch(function () {
       // Aquí sí: se cayó la red. Se guarda y se reintenta solo.
       encolar(trabajo);
-      confirmar(tipo, { pendiente: true });
+      confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms) });
     });
   }
 
@@ -463,6 +482,123 @@
       : (d.mensaje || (tipo === "salida" && d.jornada ? "Hoy has hecho " + enHoras(d.jornada.minEfectivo) + "." : ""));
     mostrar("ficPasoOk");
     aplazarVuelta(OK_MS);
+  }
+
+  // ── Fichar sin internet: el PIN lo comprueba la tablet ──────────────────────
+  //
+  // Cuando alguien teclea su PIN CON internet y es correcto, la tablet guarda una huella de
+  // ese PIN (PBKDF2 con sal aleatoria: el número no se guarda nunca). Si otro día no hay
+  // línea, compara el PIN con esa huella y, si coincide, deja fichar. Ese fichaje va a la
+  // cola sin ticket y el servidor lo guarda marcado: la jornada sale en revisión.
+  //
+  // Las huellas solo son de la gente de ESTE local (es la lista que da el servidor) y se
+  // tiran solas en cuanto el servidor dice que el PIN ha cambiado (`pinVer`) o que la
+  // persona ya no está. Quien nunca ha fichado con internet en esta tablet no tiene huella.
+  var PREFIJO_HUELLA = "__pin__", CLAVE_RELOJ = "__reloj__", ITERACIONES = 60000;
+  var fallosLocales = {};   // por persona: { n, hasta } — el freno de intentos, también sin línea
+
+  function sutil() { return self.crypto && self.crypto.subtle ? self.crypto.subtle : null; }
+  function aHex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""); }
+  function deHex(h) { var a = new Uint8Array(h.length / 2); for (var i = 0; i < a.length; i++) a[i] = parseInt(h.substr(i * 2, 2), 16); return a; }
+  function derivar(pin, salHex, it) {
+    var c = sutil();
+    if (!c) return Promise.reject(new Error("sin cripto"));
+    return c.importKey("raw", new TextEncoder().encode(String(pin)), "PBKDF2", false, ["deriveBits"])
+      .then(function (k) { return c.deriveBits({ name: "PBKDF2", salt: deHex(salHex), iterations: it, hash: "SHA-256" }, k, 256); })
+      .then(aHex);
+  }
+  function guardarHuella(persona, pin) {
+    if (!persona || !persona.pinVer || !sutil()) return;
+    var sal = new Uint8Array(16); self.crypto.getRandomValues(sal);
+    var salHex = aHex(sal);
+    derivar(pin, salHex, ITERACIONES).then(function (h) {
+      return conTienda("readwrite", function (s) {
+        s.put({ id: PREFIJO_HUELLA + persona.id, ms: 0, huella: { ver: persona.pinVer, sal: salHex, it: ITERACIONES, h: h } });
+      });
+    }).catch(function () { /* sin huella: sin internet esa persona tendrá que avisar, como antes */ });
+  }
+  function leerInternos() {
+    return conTienda("readonly", function (s) { return s.getAll(); }).then(function (l) { return l || []; }).catch(function () { return []; });
+  }
+  function limpiarHuellas(equipo) {
+    leerInternos().then(function (l) {
+      var sobran = l.filter(function (x) {
+        if (String(x.id).indexOf(PREFIJO_HUELLA) !== 0) return false;
+        var wid = Number(String(x.id).slice(PREFIJO_HUELLA.length));
+        var p = (equipo || []).find(function (q) { return Number(q.id) === wid; });
+        return !p || !p.tienePin || !p.pinVer || !x.huella || p.pinVer !== x.huella.ver;
+      });
+      if (sobran.length) conTienda("readwrite", function (s) { sobran.forEach(function (x) { s.delete(x.id); }); });
+    });
+  }
+  function guardarDesfase(ms) {
+    if (!Number.isFinite(ms)) return;
+    conTienda("readwrite", function (s) { s.put({ id: CLAVE_RELOJ, ms: 0, desfase: ms }); }).catch(function () {});
+    desfaseGuardado = ms;
+  }
+  var desfaseGuardado = null;
+  leerInternos().then(function (l) {
+    var r = l.find(function (x) { return x.id === CLAVE_RELOJ; });
+    if (r && Number.isFinite(r.desfase) && desfaseGuardado == null) { desfaseGuardado = r.desfase; pintarReloj(); }
+  });
+  // La hora buena para un fichaje: la del servidor si se conoce; si no, la de la tablet
+  // corregida con el último desfase visto; y si tampoco, la de la tablet tal cual.
+  function horaPulso() {
+    var t = ahoraServidor();
+    if (t != null) return Math.round(t);
+    return Date.now() + (desfaseGuardado || 0);
+  }
+
+  function pinSinConexion(pin) {
+    var w = estado.worker;
+    var noSePuede = "Sin conexión, y esta tablet todavía no tiene tu PIN guardado (se guarda la primera vez que fichas con internet). Apunta tu hora y dísela a tu encargado.";
+    if (!w || !sutil()) { $("ficPinError").textContent = noSePuede; return; }
+    var f = fallosLocales[w.id];
+    if (f && f.hasta > Date.now()) {
+      $("ficPinError").textContent = "Demasiados intentos. Espera unos minutos o avisa a tu encargado.";
+      return;
+    }
+    leerInternos().then(function (l) {
+      var x = l.find(function (y) { return y.id === PREFIJO_HUELLA + w.id; });
+      if (!x || !x.huella) { $("ficPinError").textContent = noSePuede; return; }
+      return derivar(pin, x.huella.sal, x.huella.it || ITERACIONES).then(function (h) {
+        if (!estado.worker || estado.worker.id !== w.id) return;   // se ha ido de la pantalla
+        if (h !== x.huella.h) {
+          var g = fallosLocales[w.id] = fallosLocales[w.id] || { n: 0, hasta: 0 };
+          g.n++;
+          if (g.n >= 5) { g.n = 0; g.hasta = Date.now() + 5 * 60000; }
+          $("ficPinError").textContent = "PIN incorrecto.";
+          var caja = $("ficPuntos"); caja.classList.remove("mal"); void caja.offsetWidth; caja.classList.add("mal");
+          return;
+        }
+        delete fallosLocales[w.id];
+        estado.pinTablet = true; estado.ticket = null; estado.sinLinea = true;
+        if (estado.intencion === "cupon") {
+          // Un canje necesita al servidor (ver «Validar un cupón»): sin línea no se valida.
+          $("ficPinError").textContent = "Ahora mismo no hay conexión: no se puede validar el cupón.";
+          return;
+        }
+        return accionesSinConexion(w);
+      });
+    }).catch(function () { $("ficPinError").textContent = noSePuede; });
+  }
+
+  // Sin línea no se sabe si está dentro o fuera: se deduce de lo que esta misma tablet tenga
+  // en la cola de hoy, y si no hay nada se ofrecen las cuatro acciones.
+  function accionesSinConexion(w) {
+    return leerCola().then(function (cola) {
+      var mios = cola.filter(function (t) { return Number(t.workerId) === Number(w.id) && t.ms > Date.now() - 16 * 3600000; });
+      var ult = mios.length ? mios[mios.length - 1].tipo : null;
+      var est = ult === "entrada" || ult === "pausa_fin" ? "dentro" : ult === "pausa_inicio" ? "pausa" : ult === "salida" ? "fuera" : null;
+      var acciones = est === "dentro" ? [{ tipo: "pausa_inicio", etiqueta: "Pausa" }, { tipo: "salida", etiqueta: "Salir", principal: true }]
+        : est === "pausa" ? [{ tipo: "pausa_fin", etiqueta: "Volver", principal: true }, { tipo: "salida", etiqueta: "Salir" }]
+        : est === "fuera" ? [{ tipo: "entrada", etiqueta: "Entrar", principal: true }]
+        : [{ tipo: "entrada", etiqueta: "Entrar", principal: true }, { tipo: "salida", etiqueta: "Salir", principal: true },
+           { tipo: "pausa_inicio", etiqueta: "Pausa" }, { tipo: "pausa_fin", etiqueta: "Volver de la pausa" }];
+      pintarAcciones({ nombre: w.nombre, estado: est || "", acciones: acciones, hoy: [] });
+      $("ficEstado").textContent = "Sin conexión: tu fichaje se guarda en la tablet y se envía solo." +
+        (est ? "" : " Elige lo que vas a hacer.");
+    });
   }
 
   // ── Cola de pendientes ───────────────────────────────────────────────────
@@ -521,7 +657,7 @@
   function leerCola() {
     return conTienda("readonly", function (t) { return t.getAll(); }).then(function (l) {
       return (l || [])
-        .filter(function (x) { return x.id !== CLAVE_PLANTILLA; })   // comparte tienda, no es un fichaje
+        .filter(function (x) { return String(x.id).indexOf("__") !== 0; })   // plantilla, huellas, reloj: comparten tienda, no son fichajes
         .sort(function (a, b) { return a.ms - b.ms; });              // el orden ES la jornada
     });
   }
@@ -552,7 +688,9 @@
         method: "POST",
         // `offline: true` + la hora de CUANDO SE PULSÓ. El servidor la acepta con el ticket
         // caducado y marca el evento como diferido.
-        body: JSON.stringify({ ticket: t.ticket, tipo: t.tipo, cliente_id: t.id, cliente_ms: t.ms, offline: true }),
+        body: JSON.stringify(t.pinTablet
+          ? { pin_tablet: true, worker_id: t.workerId, tipo: t.tipo, cliente_id: t.id, cliente_ms: t.ms, offline: true }
+          : { ticket: t.ticket, tipo: t.tipo, cliente_id: t.id, cliente_ms: t.ms, offline: true }),
       }).then(function (r) {
         subiendo = false;
         // 409 = el servidor lo ha valorado y dice que no cabe (o que la tablet tiene la

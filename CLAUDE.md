@@ -75,6 +75,13 @@ Módulo grande y con reglas legales detrás (RD-ley 8/2019). Tres invariantes qu
 - La bolsa de horas es un **libro de movimientos**, no un campo `saldo`: `fic_bolsa_movimientos`
   es 100 % append-only y el saldo es `SUM(minutos)`.
 
+**Fichar sin internet.** La tablet guarda la página (service worker), la lista del equipo y, por
+persona, una **huella PBKDF2 del PIN** que crea la primera vez que esa persona ficha con internet
+(nunca el PIN). Sin línea compara el PIN con la huella, encola el fichaje sin ticket
+(`pin_tablet: true`) y el servidor lo guarda como `kiosco_offline` con el motivo
+`MOTIVO_PIN_TABLET`: la jornada sale en revisión (incidencia `pin_en_tablet`). La huella se tira
+sola cuando cambia el PIN (`pinVer` de la lista del kiosco) o la persona deja de estar.
+
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)
 porque no se pueden añadir dependencias; y el generador (`solver.js`) **propone un borrador**,
