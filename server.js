@@ -29590,6 +29590,15 @@ const server = app.listen(PORT, async () => {
   // Inicializar esquema PostgreSQL
   try {
     await initDB();
+    // MODO «SOLO ESQUEMA»: pone la base al día (tablas y columnas, todo aditivo) y se va, sin
+    // WhatsApp, sin colas y sin quedarse escuchando. Para la base de DESARROLLO de Replit antes
+    // de publicar: Replit compara esa base con la de producción y, si en desarrollo faltan
+    // tablas que la app ya creó en producción, propone BORRARLAS. Se lanza a mano en la Shell:
+    //   SOLO_ESQUEMA=1 PORT=5099 node server.js
+    if (process.env.SOLO_ESQUEMA === "1") {
+      console.log("[esquema] Base de datos al día. Sin WhatsApp ni servidor: termino.");
+      process.exit(0);
+    }
     await registrarPermisosConfirmados(pool);
     await sesiones.refrescar();
     setInterval(() => sesiones.refrescar(), 10_000).unref();
