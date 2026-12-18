@@ -143,7 +143,8 @@ describe("LA FICHA AGREGA, NO COPIA", () => {
   test("todo en paralelo: no hay N+1", () => {
     assert.match(fichaLab, /await Promise\.all\(\[/);
     const consultas = (fichaLab.match(/db(All|Get)\(/g) || []).length;
-    assert.ok(consultas <= 14, `${consultas} consultas: se ha colado una por fila`);
+    // 15 desde que la ficha lee también el tipo de jornada (en el mismo Promise.all, no aparte).
+    assert.ok(consultas <= 15, `${consultas} consultas: se ha colado una por fila`);
     assert.ok(!/for \([^)]*\)[\s\S]{0,120}await db(All|Get)/.test(fichaLab), "hay una consulta dentro de un bucle");
   });
 
@@ -326,7 +327,7 @@ describe("la pantalla", () => {
     assert.match(app, /Ninguna, a propósito/);
   });
   test("las áreas se editan donde siempre, no se reimplementan aquí", () => {
-    assert.match(app, /HORCFG\.tab = "areas"; go\("horarios"\)/);
+    assert.match(app, /HORCFG\.tab = "areas"; HORCFG\.directo = true; go\("horarios"\)/);
     const ficha = app.slice(app.indexOf("function renderRRLaboral"), app.indexOf("async function rrDarDeBaja"));
     assert.ok(!/api\/horarios\/capacidades/.test(ficha), "hay un segundo editor de áreas");
   });
@@ -342,8 +343,8 @@ describe("la pantalla", () => {
     assert.match(b, /if \(\/ha cambiado\/i\.test\(e\.message\)\) verPlan\(\)/);
   });
   test("el filtro del listado dice cuántos esconde", () => {
-    assert.match(app, /En plantilla \(\$\{c\.activos\}\)/);
-    assert.match(app, /Bajas \(\$\{c\.bajas\}\)/);
+    // Botones segmentados con el número: «En plantilla 23 · Archivados 4 · Todos 27».
+    assert.match(app, /\["activos", "En plantilla", c\.activos\], \["bajas", "Archivados", c\.bajas\]/);
     assert.match(app, /estado=" \+ \(RRSEG\.estado \|\| "activos"\)/);
   });
   test("y el alta pide contrato y áreas de una vez", () => {

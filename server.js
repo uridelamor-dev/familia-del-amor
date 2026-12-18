@@ -22345,7 +22345,7 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
     const lunes = lunesDe(hoy);
     const domingo = sumaDias(lunes, 6);
 
-    const [contratos, areas, disp, ausencias, semana, delPeriodo, bolsa, docs, notas, checkins, periodos, pendientes] = await Promise.all([
+    const [contratos, areas, disp, ausencias, semana, delPeriodo, bolsa, docs, notas, checkins, periodos, pendientes, jornadaFicha] = await Promise.all([
       dbAll(`SELECT id, worker_id, desde, hasta, horas_semana, dias_semana, creado_en, creado_por
                FROM hor_contratos WHERE worker_id = ? ORDER BY desde DESC, id DESC`, [w.id]),
       dbAll(`SELECT a.id, a.nombre, a.activo, wa.principal FROM hor_worker_areas wa
@@ -22371,6 +22371,7 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
       dbGet(`SELECT COUNT(*)::int AS n FROM fic_jornadas
               WHERE worker_id = ? AND dia_negocio BETWEEN ? AND ? AND min_validado IS NULL AND min_fichado > 0`,
         [w.id, periodo.desde, periodo.hasta]),
+      dbGet('SELECT tipo_jornada FROM rrhh_datos_alta WHERE worker_id=?', [w.id]),
     ]);
 
     // La privacidad NO se relaja porque la ficha sea agregada. El encargado no ve el DNI, ni
@@ -22425,7 +22426,6 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
     };
     // Lo que hay que HACER con esta persona, arriba del todo. Se calcula al final porque
     // necesita la respuesta entera, y solo entra lo que alguien puede resolver.
-    const jornadaFicha=await dbGet('SELECT tipo_jornada FROM rrhh_datos_alta WHERE worker_id=?',[w.id]);
     cuerpo.trabajador.tipo_jornada=jornadaFicha?.tipo_jornada||null;
     cuerpo.asuntos = asuntosPendientes(cuerpo, hoy);
     res.json(cuerpo);
