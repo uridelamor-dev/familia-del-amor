@@ -399,7 +399,7 @@
     pintar();
   }
 
-  document.addEventListener("click", (e) => {
+  document.addEventListener("click", async (e) => {
     // «Ajustes» del cuadrante abre esta pantalla (la configuración de antes sigue en «Más ajustes»).
     const abre = e.target.closest?.('#view .hc [data-act="hor-config"]');
     if (abre && !A.abierto) { e.preventDefault(); e.stopPropagation(); abrir(); return; }
@@ -412,7 +412,7 @@
     if (k === "area-quitar") {
       const a = A.datos.areas[i];
       if (A.datos.areas.length < 2) { A.estado = "error"; A.error = "Tiene que quedar al menos un puesto."; pintarEstado(); return; }
-      if (!confirm(`¿Quitar el puesto «${cap1(a.nombre)}»? Deja de salir en el cuadrante; los horarios ya hechos no se tocan.`)) return;
+      if (!(await confirmModal(`¿Quitar el puesto «${cap1(a.nombre)}»? Deja de salir en el cuadrante; los horarios ya hechos no se tocan.`, { ok: "Quitar puesto", danger: true }))) return;
       A.datos.areas.splice(i, 1); A.refs = A.refs.filter((r) => r.area_id !== Number(a.id));
       guardarAreas(); pintar(); return;
     }
@@ -425,7 +425,7 @@
     if (k === "tramo-listo") { A.editTramo = -1; pintar(); return; }
     if (k === "tramo-quitar") {
       const t = A.datos.tramos[A.editTramo];
-      if (!confirm(`¿Quitar el turno «${cap1(t.nombre)}»? Los horarios ya hechos no se tocan.`)) return;
+      if (!(await confirmModal(`¿Quitar el turno «${cap1(t.nombre)}»? Los horarios ya hechos no se tocan.`, { ok: "Quitar turno", danger: true }))) return;
       A.datos.tramos.splice(A.editTramo, 1); A.editTramo = -1; guardarTramos(); pintar(); return;
     }
     if (k === "dia") {

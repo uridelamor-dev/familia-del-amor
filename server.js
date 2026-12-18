@@ -198,6 +198,7 @@ import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuent
 // no después. El módulo puro es la referencia y quien las prueba.
 import { activoAhora, bajaEfectiva, turnosTrasLaBaja, marcadoActivo } from "./src/modules/rrhh/vigencia.js";
 import { SESIONES_SCHEMA, crearControlSesiones } from "./src/modules/usuarios/sesiones.js";
+import { VACACIONES_SCHEMA, contador as contadorVacaciones, modalidadDe as modalidadVacaciones, costeSolicitud, PRIMER_ANIO as VAC_PRIMER_ANIO } from "./src/modules/rrhh/vacaciones.js";
 import { construirAtencion, agrupar as agruparAtencion } from "./src/modules/rrhh/atencion.js";
 import { periodoAbierto, periodoActual, antiguedadActual, historialLegible, motivoNoRecontratar,
          periodosSolapados, periodoInicialDe, compatibilidadUsers, enPeriodo } from "./src/modules/rrhh/periodos.js";
@@ -2557,6 +2558,7 @@ async function initDB() {
     try { await client.query(FOTO_PDF_SCHEMA); } catch (e) { console.error('[DB] foto-pdf:', e.message); }
     try { await client.query(INCIDENCIAS_SCHEMA); } catch (e) { console.error('[DB] incidencias:', e.message); }
     try { await client.query(SESIONES_SCHEMA); } catch (e) { console.error('[DB] sesiones:', e.message); }
+    try { await client.query(VACACIONES_SCHEMA); } catch (e) { console.error('[DB] vacaciones:', e.message); }
     await client.query(AUTOREGISTRO_SCHEMA);
     await client.query(IMPUTACION_COMPRAS_SCHEMA);
     await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
@@ -6089,7 +6091,7 @@ function puedeAccederFactura(req, local) {
 app.post("/api/auth/login", async (req, res) => {
   // Primera capa del freno: por IP y en memoria. Corta el barrido de miles de intentos
   // desde un sitio antes de tocar siquiera la base.
-  if (!pulsoRateLimit(req, res, 20)) return;
+  if (!pulsoRateLimit(req, res, 30, "login")) return;   // cupo propio: en el Wi-Fi de un local entra media plantilla a la vez
 
   const { username, password } = req.body;
   if (!username || !password) {
@@ -13713,7 +13715,7 @@ app.post("/api/horarios/semanas/whatsapp", requireAuth(HORARIOS_ROLES), async (r
     const cfg = await dbGet(`SELECT wa_grupo_jid FROM hor_config WHERE local = ?`, [local]);
     const grupo = String(req.body?.grupo_jid || cfg?.wa_grupo_jid || "").trim();
     if (!grupo) return res.status(400).json({ ok: false, error: "Elige primero a qué grupo de WhatsApp se manda el horario de este local" });
-    if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no está conectado ahora mismo" });
+    if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no está conectado ahora mismo. No se ha enviado nada. Pasa casi siempre después de publicar una versión nueva del panel: vuelve a vincularlo escaneando el QR en Ajustes → WhatsApp y repite el envío." });
     const { buffer, nombre, desde, hasta } = await horPdfDeSemanas(filas);
     const texto = `📅 *Horarios del ${fechaLarga(desde)} al ${fechaLarga(hasta)}*\n${local}\n` +
       filas.map((f) => `· Semana del ${fechaLarga(f.lunes)}${f.version > 1 ? ` (versión ${f.version})` : ""}`).join("\n") +
@@ -14544,7 +14546,7 @@ app.post("/api/horarios/semana/:id/whatsapp", requireAuth(HORARIOS_ROLES), async
     const cfg = await dbGet(`SELECT wa_grupo_jid FROM hor_config WHERE local = ?`, [s.local]);
     const grupo = String(req.body?.grupo_jid || cfg?.wa_grupo_jid || "").trim();
     if (!grupo) return res.status(400).json({ ok: false, error: "Elige primero a qué grupo de WhatsApp se manda el horario de este local" });
-    if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no está conectado ahora mismo" });
+    if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no está conectado ahora mismo. No se ha enviado nada. Pasa casi siempre después de publicar una versión nueva del panel: vuelve a vincularlo escaneando el QR en Ajustes → WhatsApp y repite el envío." });
 
     const { buffer, dias, nombre } = await horPdfDeSemana(s);
     const texto = `📅 *Horario del ${fechaLarga(dias[0])} al ${fechaLarga(dias[6])}*\n${s.local}` +
@@ -14742,7 +14744,7 @@ async function ficDispositivo(token) {
 // Deliberadamente NO devuelve teléfonos, correos ni nada más que el nombre: esta pantalla
 // está a la vista de todo el mundo en la barra.
 app.get("/api/fichar/:token", async (req, res) => {
-  if (!pulsoRateLimit(req, res, 60)) return;
+  if (!kioscoCupo(req, res, "ver", 120) || !pulsoRateLimit(req, res, 240, "fichar-ver")) return;
   try {
     const disp = await ficDispositivo(req.params.token);
     if (!disp) return res.status(404).json({ ok: false, error: "Este dispositivo no está dado de alta" });
@@ -21599,6 +21601,96 @@ app.post("/api/mi-horario/cambios/:id/entendido", requireAuth(), async (req, res
 // el generador. Lo que no existía era la puerta por la que entra el trabajador.
 
 /** Sus ausencias. Solo las suyas, y sin las notas internas de nadie. */
+// ── Contadores de vacaciones y asuntos propios (src/modules/rrhh/vacaciones.js) ─────────────
+// Un cálculo, tres pantallas: la lista de Dirección, el aviso al aprobar y lo que ve el
+// trabajador en su app. Nada se guarda como saldo: se calcula de las ausencias aprobadas y de
+// los ajustes de Dirección cada vez.
+async function vacContadores(workerIds, anio) {
+  if (!workerIds.length) return new Map();
+  const [personas, aus, ajustes] = await Promise.all([
+    dbAll(`SELECT u.id, u.nombre, u.local, u.fecha_alta, u.fecha_baja, d.vacaciones_modalidad
+             FROM users u LEFT JOIN rrhh_datos_alta d ON d.worker_id = u.id WHERE u.id = ANY(?)`, [workerIds]),
+    dbAll(`SELECT worker_id, tipo, desde, hasta, estado FROM hor_ausencias
+            WHERE worker_id = ANY(?) AND tipo IN ('vacaciones','asuntos_propios') AND estado IN ('aprobada','pendiente')
+              AND hasta >= ?`, [workerIds, `${VAC_PRIMER_ANIO}-01-01`]),
+    dbAll(`SELECT worker_id, anio, tipo, dias, motivo, autor, creado_en FROM rrhh_vacaciones_ajustes WHERE worker_id = ANY(?) ORDER BY id`, [workerIds]),
+  ]);
+  const salida = new Map();
+  for (const p of personas) {
+    const modalidad = modalidadVacaciones({ local: p.local, modalidad: p.vacaciones_modalidad });
+    salida.set(Number(p.id), {
+      worker_id: p.id, nombre: p.nombre, local: p.local, modalidad,
+      ...contadorVacaciones({ anio, modalidad, fechaAlta: p.fecha_alta, fechaBaja: p.fecha_baja,
+        ausencias: aus.filter((x) => Number(x.worker_id) === Number(p.id)),
+        ajustes: ajustes.filter((x) => Number(x.worker_id) === Number(p.id)) }),
+      ajustesLista: ajustes.filter((x) => Number(x.worker_id) === Number(p.id) && Number(x.anio) === anio),
+    });
+  }
+  return salida;
+}
+const vacAnio = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 2000 && n <= 2100 ? n : Math.max(Number(hoyISO().slice(0, 4)), VAC_PRIMER_ANIO); };
+
+app.get("/api/rrhh/vacaciones", requireAuth(RRHH_ROLES), async (req, res) => {
+  try {
+    const anio = vacAnio(req.query.anio);
+    const scope = rrhhLocalScope(req);
+    const pedido = String(req.query.local || "").trim();
+    const locales = scope ? personasDe(scope) : (pedido ? personasDe(pedido) : null);
+    const gente = await dbAll(
+      `SELECT id FROM users WHERE rol IN ('trabajador','encargado') AND COALESCE(activo,1) <> 0
+         ${locales ? "AND local = ANY(?)" : ""} ORDER BY nombre`, locales ? [locales] : []);
+    const c = await vacContadores(gente.map((g) => Number(g.id)), anio);
+    res.json({ ok: true, anio, primerAnio: VAC_PRIMER_ANIO, data: [...c.values()].sort((x, y) => String(x.nombre).localeCompare(String(y.nombre), "es")) });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
+// Ajuste de Dirección: días que trae de antes, compensaciones, festivos de la oficina… Siempre
+// con motivo y autor, y sin borrar nunca: una corrección es otro ajuste.
+app.post("/api/rrhh/vacaciones/ajuste", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const workerId = Number(req.body?.worker_id), anio = Number(req.body?.anio), tipo = String(req.body?.tipo || "");
+    const dias = Math.round(Number(req.body?.dias) * 2) / 2, motivo = String(req.body?.motivo || "").trim().slice(0, 300);
+    if (!Number.isInteger(workerId) || workerId <= 0) return res.status(400).json({ ok: false, error: "Falta la persona." });
+    if (!Number.isInteger(anio) || anio < VAC_PRIMER_ANIO || anio > 2100) return res.status(400).json({ ok: false, error: `El año tiene que ser ${VAC_PRIMER_ANIO} o posterior.` });
+    if (!["vacaciones", "asuntos_propios"].includes(tipo)) return res.status(400).json({ ok: false, error: "Elige vacaciones o asuntos propios." });
+    if (!Number.isFinite(dias) || dias === 0 || Math.abs(dias) > 60) return res.status(400).json({ ok: false, error: "Los días tienen que ser un número distinto de 0 (en medios días, como mucho 60). Para quitar, en negativo." });
+    if (motivo.length < 5) return res.status(400).json({ ok: false, error: "Escribe el motivo: un ajuste sin motivo no se puede explicar luego." });
+    const w = await dbGet(`SELECT id, local, nombre FROM users WHERE id = ?`, [workerId]);
+    if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "Trabajador no encontrado" });
+    await dbRun(`INSERT INTO rrhh_vacaciones_ajustes (worker_id, anio, tipo, dias, motivo, autor, creado_en) VALUES (?,?,?,?,?,?,?)`,
+      [w.id, anio, tipo, dias, motivo, req.user.username, isoConOffset(Date.now())]);
+    await ficAuditar("vacaciones", w.id, "ajuste", req.user.username, { local: w.local, workerId: w.id, detalle: { anio, tipo, dias, motivo } });
+    const c = (await vacContadores([w.id], anio)).get(w.id);
+    res.json({ ok: true, contador: c, mensaje: `${w.nombre}: ${dias > 0 ? "+" : ""}${dias} día(s) de ${tipo === "vacaciones" ? "vacaciones" : "asuntos propios"} en ${anio}.` });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
+// Cambiar cómo cuenta una persona (p. ej. alguien de un local que trabaja en la oficina).
+app.post("/api/rrhh/vacaciones/modalidad", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const workerId = Number(req.body?.worker_id), modalidad = req.body?.modalidad == null ? null : String(req.body.modalidad);
+    if (modalidad !== null && !["local", "oficina"].includes(modalidad)) return res.status(400).json({ ok: false, error: "Elige local u oficina." });
+    const w = await dbGet(`SELECT id, local FROM users WHERE id = ?`, [workerId]);
+    if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "Trabajador no encontrado" });
+    await dbRun(`INSERT INTO rrhh_datos_alta (worker_id) VALUES (?) ON CONFLICT DO NOTHING`, [w.id]);
+    const antes = await dbGet(`SELECT vacaciones_modalidad FROM rrhh_datos_alta WHERE worker_id = ?`, [w.id]);
+    await dbRun(`UPDATE rrhh_datos_alta SET vacaciones_modalidad = ? WHERE worker_id = ?`, [modalidad, w.id]);
+    await ficAuditar("vacaciones", w.id, "modalidad", req.user.username, { local: w.local, workerId: w.id, detalle: { antes: antes?.vacaciones_modalidad ?? null, despues: modalidad } });
+    res.json({ ok: true });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
+// Los contadores del propio trabajador (su app). Solo los suyos: el id sale del token.
+app.get("/api/mis-ausencias/contadores", requireAuth(), async (req, res) => {
+  try {
+    const anio = vacAnio(req.query.anio);
+    const c = (await vacContadores([Number(req.user.id)], anio)).get(Number(req.user.id));
+    if (!c) return res.json({ ok: true, data: null });
+    const { ajustesLista, ...sinAjustes } = c;
+    res.json({ ok: true, data: { ...sinAjustes, ajustes: (ajustesLista || []).map((x) => ({ tipo: x.tipo, dias: Number(x.dias), motivo: x.motivo })) } });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
 app.get("/api/mis-ausencias", requireAuth(), async (req, res) => {
   try {
     const filas = await dbAll(

@@ -1104,7 +1104,18 @@
 
   // Cambiar de local o de semana suelta a la persona elegida y la propuesta: son de otro cuadrante.
   let ultimo = "";
+  // Entrar directamente por #horarios (o recargar) pintaba la vista CLÁSICA: el panel hace su
+  // primer pintado antes de que este fichero haya sustituido renderHorarios (auditoría RR.HH.,
+  // 18 dic 2026: 8 de 8 veces). Si toca el cuadrante y en pantalla no está, se repinta una vez.
+  const asegurarCuadrante = () => {
+    try {
+      const v = document.getElementById("view");
+      if (v && activo() && HOR.dias && HOR.dias.length && !v.querySelector("[data-hc]")) v.innerHTML = window.renderHorarios();
+    } catch { /* sin datos aún: lo intentará la siguiente vuelta */ }
+  };
+  setTimeout(asegurarCuadrante, 0);
   setInterval(() => {
+    asegurarCuadrante();
     const k = `${HOR?.local}|${HOR?.lunes}`;
     if (k !== ultimo) { ultimo = k; P.sel = null; P.mirar = null; P.pila = []; P.idNuevo.clear(); P.aviso = ""; P.prop = null; P.propInfo = null; P.empujon = false; }
   }, 1000);

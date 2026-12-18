@@ -3862,3 +3862,12 @@ h1, h2, h3 {
 .footer-inner-home{flex-wrap:wrap}
 .footer-contact{display:flex;align-items:center;flex-wrap:wrap;gap:0 .8rem;color:var(--text)}
 .footer-contact a{color:var(--text);text-transform:none;letter-spacing:normal;text-decoration:underline;text-underline-offset:3px}
+
+/* App del trabajador: contadores de vacaciones y asuntos propios. */
+.aus-cont { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: rgba(0,0,0,.04); }
+.aus-cont-fila { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 10px; padding: 6px 0; border-top: 1px solid rgba(0,0,0,.06); }
+.aus-cont-fila:first-of-type { border-top: 0; }
+.aus-cont-fila b { font-size: 1.4em; }
+.aus-cont-fila small { grid-column: 1 / -1; color: #6b6f68; }
+/* «Salir» se leía oscuro sobre la cabecera oscura (auditoría RR.HH.). */
+.salir-claro { color: #fff !important; border-color: rgba(255,255,255,.55) !important; }

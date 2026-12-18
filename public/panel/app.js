@@ -6848,11 +6848,20 @@ async function horPublicar() {
        <div class="card p0" style="max-height:38vh;overflow:auto"><div class="rows">${avisos.map((c) => `<div class="row"><span class="sdot st-warn"></span><div class="grow"><div class="t1" style="font-weight:400">${esc(c.mensaje)}</div></div></div>`).join("")}</div></div>`
     : `<p style="margin:0;line-height:1.6">Todo cuadra. Al publicar, el equipo verá este horario y quedará guardado tal cual.</p>`;
   const ov = modal("Publicar el horario", cuerpo + `<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="horPubOk">Publicar</button></div>`);
-  ov.querySelector("#horPubOk").addEventListener("click", async () => {
+  ov.querySelector("#horPubOk").addEventListener("click", async (ev) => {
+    // Bloqueado mientras guarda (dos toques no publican dos veces) y el fallo se queda escrito
+    // en el diálogo, no en un aviso que se va solo.
+    const btn = ev.currentTarget; if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = "Publicando…";
     try {
       const r = await apiSend("POST", `/api/horarios/semana/${HOR.semana.id}/publicar`, { aceptar_avisos: true });
       ov.remove(); toast(`Horario publicado (v${r.version}) ✅`); loadHorarios();
-    } catch (e) { toast("Error: " + e.message); }
+    } catch (e) {
+      btn.disabled = false; btn.textContent = "Publicar";
+      let p = ov.querySelector("#horPubErr");
+      if (!p) { p = document.createElement("p"); p.id = "horPubErr"; p.className = "bad"; p.setAttribute("role", "alert"); btn.parentElement.before(p); }
+      p.textContent = "No se ha publicado: " + e.message;
+    }
   });
 }
 
@@ -6935,6 +6944,11 @@ async function horConfig() {
     if (HORCFG.tab === "areas") {
       try { d.areasCfg = await apiRaw(`/api/horarios/capacidades?local=${encodeURIComponent(HOR.local)}`); }
       catch { d.areasCfg = null; }
+    }
+    // Contadores de vacaciones y asuntos propios del año (los mismos que ve el trabajador).
+    if (HORCFG.tab === "ausencias") {
+      try { d.vac = await apiRaw(`/api/rrhh/vacaciones?local=${encodeURIComponent(HOR.local)}${HORCFG.vacAnio ? "&anio=" + HORCFG.vacAnio : ""}`); }
+      catch (e) { d.vac = { error: e.message }; }
     }
     ov.querySelector(".modal-b").innerHTML = `
       <div class="toolbar invsecs" style="margin-bottom:14px;flex-wrap:nowrap">
@@ -7202,6 +7216,7 @@ function horCfgBandeja(d) {
       <div class="grow" style="min-width:0">
         <div class="t1">${esc(w ? w.nombre : "—")} <span class="mut" style="font-weight:400">· ${esc(HOR_TIPO_AUS[a.tipo] || a.tipo)}</span></div>
         <div class="t2">${esc(fechaDia(a.desde))} → ${esc(fechaDia(a.hasta))}${a.solicitado_por ? " · lo pidió " + esc(a.solicitado_por) : ""}</div>
+        ${horVacQuedan(d, a)}
         ${a.comentario ? `<div class="mut" style="font-size:11.5px;margin-top:3px">«${esc(a.comentario)}»</div>` : ""}
       </div>
       ${["direccion","rrhh"].includes(USER.rol) || !["vacaciones","permiso","asuntos_propios"].includes(a.tipo)
@@ -7215,13 +7230,56 @@ function horCfgBandeja(d) {
     <div class="rows">${pend.map(fila).join("")}</div></div>`;
 }
 
+// «Le quedan…» al lado de cada solicitud pendiente: es lo que hace falta saber para aprobarla.
+function horVacQuedan(d, a) {
+  if (!["vacaciones", "asuntos_propios"].includes(a.tipo) || !d.vac || !Array.isArray(d.vac.data)) return "";
+  const c = d.vac.data.find((x) => +x.worker_id === +a.worker_id);
+  const t = c && c[a.tipo];
+  if (!t) return "";
+  const n = (x) => String(x).replace(".", ",");
+  const tras = t.quedanSiSeAprueba;
+  return `<div class="t2" style="margin-top:3px">En ${esc(String(d.vac.anio))} le quedan <b>${n(t.quedan)}</b> día(s)${t.pendientes ? ` · si se aprueba todo lo pendiente, <b class="${tras < 0 ? "bad" : ""}">${n(tras)}</b>` : ""}${tras < 0 ? " · <b>se pasa del máximo</b>" : ""}</div>`;
+}
+// Tabla de contadores del año. Libro, no saldo: sale de lo aprobado y de los ajustes de Dirección.
+function horCfgVacaciones(d) {
+  const v = d.vac;
+  if (!v) return "";
+  if (v.error) return `<p class="mut">No se pudieron cargar los contadores de vacaciones: ${esc(v.error)}</p>`;
+  const n = (x) => String(x).replace(".", ",");
+  const dir = ["direccion", "rrhh"].includes(USER.rol);
+  const anio = v.anio, años = [v.primerAnio, v.primerAnio + 1, Math.max(v.primerAnio, new Date().getFullYear()) + 1].filter((x, i, l) => l.indexOf(x) === i);
+  const filas = (v.data || []).map((c) => {
+    const va = c.vacaciones || {}, ap = c.asuntos_propios || {};
+    return `<tr>
+      <td><b>${esc(c.nombre || "—")}</b><div class="t2">${c.modalidad === "oficina" ? "Oficina · días laborables" : "Local · días naturales"}${c.proporcional ? " · proporcional" : ""}</div></td>
+      <td style="text-align:right">${n(va.derecho)}${va.arrastre ? `<div class="t2">${va.arrastre > 0 ? "+" : ""}${n(va.arrastre)} del año anterior</div>` : ""}${va.ajustes ? `<div class="t2">${va.ajustes > 0 ? "+" : ""}${n(va.ajustes)} ajuste</div>` : ""}</td>
+      <td style="text-align:right">${n(va.disfrutados)}${va.pendientes ? `<div class="t2">${n(va.pendientes)} pendientes</div>` : ""}</td>
+      <td style="text-align:right"><b class="${va.quedan < 0 ? "bad" : ""}">${n(va.quedan)}</b></td>
+      <td style="text-align:right"><b class="${ap.quedan < 0 ? "bad" : ""}">${n(ap.quedan)}</b> <span class="mut">de ${n((ap.derecho || 0) + (ap.arrastre || 0) + (ap.ajustes || 0))}</span></td>
+      ${dir ? `<td style="text-align:right"><button class="btn sm" data-horcfg="vac-ajuste" data-id="${c.worker_id}" data-nombre="${esc(c.nombre || "")}">Ajustar</button></td>` : ""}
+    </tr>`;
+  }).join("");
+  return `<div class="card" style="margin:0 0 16px;padding:14px">
+    <div class="ch" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">Días de vacaciones ${esc(String(anio))}</h3>
+      <span class="grow"></span>
+      <div class="toolbar" role="group" aria-label="Año">${años.map((a) => `<button class="btn sm ${a === anio ? "primary" : ""}" data-horcfg="vac-anio" data-anio="${a}">${a}</button>`).join("")}</div></div>
+    <p class="mut" style="margin:6px 0 10px;line-height:1.5">Locales: 30 días naturales y 2 de asuntos propios. Oficina: 22 laborables y 1.
+      Lo que sobra pasa al año siguiente. Cuenta solo lo <b>aprobado</b>; quien entra o sale a mitad de año tiene la parte proporcional.
+      ${dir ? "Para días que trae de antes o compensaciones, usa «Ajustar» (queda con motivo y autor)." : "Los ajustes los hace Dirección."}</p>
+    ${filas ? `<div class="tw"><table class="tbl"><thead><tr><th>Persona</th><th style="text-align:right">Le tocan</th><th style="text-align:right">Disfrutados</th><th style="text-align:right">Quedan</th><th style="text-align:right">Asuntos propios</th>${dir ? "<th></th>" : ""}</tr></thead><tbody>${filas}</tbody></table></div>`
+      : `<p class="mut">No hay nadie en plantilla en este local.</p>`}
+  </div>`;
+}
 function horCfgAusencias(d) {
   const nombre = (id) => (d.equipo.find((w) => +w.id === +id) || {}).nombre || "—";
+  const dir = ["direccion", "rrhh"].includes(USER.rol);
   return `
     ${horCfgBandeja(d)}
-    <p class="mut" style="margin:0 0 12px;line-height:1.55">Vacaciones, bajas y permisos. Lo que se añade aquí queda
-      <b>aprobado directamente</b>: es un hecho ya acordado, no una solicitud. El generador no pone a trabajar a quien
-      esté de baja, y solo cuenta lo aprobado — una solicitud pendiente no cambia el cuadrante.</p>
+    ${horCfgVacaciones(d)}
+    <p class="mut" style="margin:0 0 12px;line-height:1.55">Vacaciones, bajas y permisos. ${dir
+      ? "Lo que se añade aquí queda <b>aprobado directamente</b>: es un hecho ya acordado, no una solicitud."
+      : "Las <b>bajas</b> que añadas quedan registradas. Las <b>vacaciones, permisos y asuntos propios</b> quedan pendientes de que los apruebe Dirección."}
+      El generador no pone a trabajar a quien esté de baja, y solo cuenta lo aprobado — una solicitud pendiente no cambia el cuadrante.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:14px">
       <label style="flex:1;min-width:150px"><span class="t2">Persona</span>
         <select class="inp" id="ausW" style="width:100%">${d.equipo.map((w) => `<option value="${w.id}">${esc(w.nombre || w.username)}</option>`).join("")}</select></label>
@@ -7287,6 +7345,28 @@ async function horCfgAccion(e, ov, pintar) {
   const b = e.target.closest("[data-horcfg]");
   if (!b) return;
   const act = b.getAttribute("data-horcfg");
+  if (act === "vac-anio") { HORCFG.vacAnio = Number(b.getAttribute("data-anio")); return pintar(); }
+  if (act === "vac-ajuste") {
+    const id = b.getAttribute("data-id"), nombre = b.getAttribute("data-nombre");
+    const anio = (HORCFG.data && HORCFG.data.vac && HORCFG.data.vac.anio) || new Date().getFullYear();
+    const m = modal(`Ajustar días de ${esc(nombre)} · ${anio}`, `
+      <p class="mut" style="margin-top:0">Para días que trae de antes, una compensación o un festivo de la oficina. En positivo suma; en negativo resta. No se borra nunca: si te equivocas, haz otro ajuste.</p>
+      <label class="field"><span class="t2">Qué</span><select class="inp" id="vacTipo"><option value="vacaciones">Vacaciones</option><option value="asuntos_propios">Asuntos propios</option></select></label>
+      <label class="field"><span class="t2">Días (se admiten medios, p. ej. 1,5 o -2)</span><input class="inp" id="vacDias" inputmode="decimal" placeholder="3"></label>
+      <label class="field"><span class="t2">Motivo</span><input class="inp" id="vacMotivo" maxlength="300" placeholder="Días pendientes de 2026"></label>
+      <p role="alert" id="vacErr" class="bad"></p>
+      <div class="toolbar"><button class="btn" data-close>Cancelar</button><span class="grow"></span><button class="btn primary" id="vacGuardar">Guardar ajuste</button></div>`);
+    m.querySelector("#vacGuardar").onclick = async (ev) => {
+      const btn = ev.currentTarget; btn.disabled = true;
+      try {
+        const r = await apiSend("POST", "/api/rrhh/vacaciones/ajuste", { worker_id: Number(id), anio,
+          tipo: m.querySelector("#vacTipo").value, dias: Number(String(m.querySelector("#vacDias").value).replace(",", ".")),
+          motivo: m.querySelector("#vacMotivo").value });
+        m.remove(); toast(r.mensaje || "Ajuste guardado"); pintar();
+      } catch (err) { m.querySelector("#vacErr").textContent = err.message; btn.disabled = false; }
+    };
+    return;
+  }
 
   if (act === "turno-add") {
     const tbody = ov.querySelector("#horCfgTurnos");
@@ -7662,7 +7742,7 @@ async function horElegirGrupo() {
   let j;
   try { j = await apiRaw(`/api/horarios/grupos?local=${encodeURIComponent(HOR.local)}`); }
   catch (e) { return toast(e.message); }
-  if (!j.conectado) return toast("WhatsApp no está conectado ahora mismo");
+  if (!j.conectado) return toast("WhatsApp no está conectado ahora mismo. No se ha enviado nada. Pasa casi siempre después de publicar una versión nueva del panel: vuelve a vincularlo escaneando el QR en Ajustes → WhatsApp y repite el envío.");
 
   let grupo = j.elegido;
   if (!grupo) {
@@ -8190,7 +8270,7 @@ async function ficPintarHoy() {
 
   cont.innerHTML = `
     <div class="card">
-      <div class="ch"><h3>${j.dia === new Date().toISOString().slice(0, 10) ? "Hoy" : esc(j.dia)} · ${dentro.length} ${dentro.length === 1 ? "persona dentro" : "personas dentro"}</h3>
+      <div class="ch"><h3>${j.dia === todayStr() ? "Hoy" : esc(fechaDia(j.dia))} · ${dentro.length} ${dentro.length === 1 ? "persona dentro" : "personas dentro"}</h3>
         <span class="mut">Actualizado a las ${esc(j.hora)}</span></div>
       ${j.personas.length ? `<div class="tw"><table class="tbl">
         <thead><tr><th>Persona</th><th>Estado</th><th>Fichajes del día</th><th style="text-align:right">Trabajado</th><th></th></tr></thead>
@@ -23395,3 +23475,25 @@ async function rrConfirmaciones(){
  ov.querySelectorAll('[data-recuperar]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const j=await apiSend('POST',`/api/rrhh/confirmaciones/${b.dataset.recuperar}/recuperar`,{});const key=`rrhh-alta-borrador:${USER.id||USER.username}:${localActualFE()||USER.local||'todos'}`;sessionStorage.setItem(key,JSON.stringify({campos:j.datos,areas:j.datos.areas||[]}));ov.remove();rrWorkerAdd();}catch(e){toast(e.message);b.disabled=false;}});
  }catch(e){ov.querySelector('.modal-b').textContent=e.message;}
 }
+
+// ── Pestañas en el móvil: la activa siempre a la vista ──────────────────────────────────
+// En 390 px las barras de pestañas se desplazan de lado, y al elegir «Tablets» o «Puesta en
+// marcha» la activa quedaba fuera (auditoría RR.HH., 18 dic 2026). Se mueve SOLO la barra
+// (scrollLeft), nunca la página. Vale para todas las barras del panel.
+(function pestañaActivaVisible() {
+  const BARRAS = ".tabstrip, .rr-ficha-tabs, .invsecs, .toolbar[role='group']";
+  const ACTIVA = ".primary, .on, [aria-selected='true'], [aria-pressed='true']";
+  let pendiente = false;
+  const ajustar = () => {
+    pendiente = false;
+    document.querySelectorAll(BARRAS).forEach((barra) => {
+      if (barra.scrollWidth <= barra.clientWidth + 2) return;
+      const a = barra.querySelector(ACTIVA); if (!a) return;
+      const izq = a.offsetLeft - barra.offsetLeft, der = izq + a.offsetWidth;
+      if (izq < barra.scrollLeft || der > barra.scrollLeft + barra.clientWidth) barra.scrollLeft = Math.max(0, izq - (barra.clientWidth - a.offsetWidth) / 2);
+    });
+  };
+  const obs = new MutationObserver(() => { if (!pendiente) { pendiente = true; requestAnimationFrame(ajustar); } });
+  const empezar = () => { const v = document.getElementById("view"); if (v) obs.observe(v, { childList: true, subtree: true }); document.querySelectorAll(".modal-b").forEach((m) => obs.observe(m, { childList: true, subtree: true })); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", empezar); else empezar();
+})();

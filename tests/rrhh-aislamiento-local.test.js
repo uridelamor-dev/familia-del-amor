@@ -65,7 +65,9 @@ describe("Horarios · las ausencias de un local son solo las de su gente", () =>
     const consultas = [...server.matchAll(/FROM hor_ausencias[\s\S]{0,260}?(?=`)/g)].map((m) => m[0]);
     assert.ok(consultas.length >= 5, `solo se han encontrado ${consultas.length} consultas de ausencias`);
     for (const q of consultas) {
-      const acotada = /JOIN users u ON u\.id = a\.worker_id/.test(q) || /WHERE worker_id = \?/.test(q) || /WHERE id = \?/.test(q);
+      const acotada = /JOIN users u ON u\.id = a\.worker_id/.test(q) || /WHERE worker_id = \?/.test(q) || /WHERE id = \?/.test(q)
+        // Los contadores de vacaciones: la lista de personas ya sale acotada a su local (vacContadores).
+        || /WHERE worker_id = ANY\(\?\)/.test(q);
       // Excepción razonada: una consulta que no selecciona NINGÚN dato de nadie no puede
       // filtrar nada entre locales. Es el caso de la migración que revisa qué valores de
       // `estado` hay en la tabla antes de cerrarla con un CHECK.

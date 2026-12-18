@@ -81,7 +81,7 @@ async function loadPerfil() {
         ["Usuario", p.username],
         ["Establecimiento", p.local],
         ["Puesto", p.puesto],
-        ["En la empresa desde", (p.fecha_alta || "").slice(0, 10)],
+        ["En la empresa desde", fechaLarga(p.fecha_alta)],
         ["Antigüedad", p.antiguedad && p.antiguedad.texto ? p.antiguedad.texto : ""],
       ].filter(([, v]) => v);
       ficha.innerHTML = filas
@@ -174,6 +174,11 @@ function fechaLargaCorta(iso) {
   return d ? `${Number(d)} ${MES[Number(m) - 1]} ${y}` : "";
 }
 
+/** «16/12/2026»: ninguna fecha se enseña en crudo (2026-12-16). */
+function fechaLarga(iso) {
+  const [a, m, d] = String(iso || "").slice(0, 10).split("-");
+  return d ? `${d}/${m}/${a}` : "";
+}
 function fechaCorta(iso) {
   const [, m, d] = String(iso || "").split("-");
   return d ? `${d}/${m}` : "";
@@ -202,14 +207,16 @@ async function loadRegistro() {
   try {
     const res = await authFetch("/api/mi-registro");
     const data = await res.json();
-    if (!data.ok || data.sinLocal) return;
-    if (!data.dias.length) return;   // sin fichajes todavía, no se enseña una tabla vacía
+    if (!data.ok) { bloque.classList.remove("hidden"); lista.innerHTML = `<p class="mut">${escapeHtml(data.error || "No se ha podido cargar tu registro. Vuelve a abrir la app en un momento.")}</p>`; return; }
+    if (data.sinLocal) return;
     bloque.classList.remove("hidden");
+    // Sin fichajes todavía: se dice, y se explica qué hacer si te olvidaste de fichar.
+    if (!data.dias.length) { lista.innerHTML = `<p class="mut">Aún no tienes fichajes este periodo. Si te olvidaste de fichar algún día, díselo a tu encargado: lo corrige él en el panel y aquí te sale marcado «a mano».</p>`; return; }
 
     const resumen = document.getElementById("registroResumen");
     if (resumen) {
       resumen.innerHTML = `
-        <div class="card"><small>Del ${escapeHtml(data.periodo.desde)} al ${escapeHtml(data.periodo.hasta)}</small>
+        <div class="card"><small>Del ${escapeHtml(fechaLarga(data.periodo.desde))} al ${escapeHtml(fechaLarga(data.periodo.hasta))}</small>
           <p>${escapeHtml(enHoras(data.totalFichado))} fichados</p></div>
         <div class="card"><small>Validado por la empresa</small>
           <p>${data.totalValidado ? escapeHtml(enHoras(data.totalValidado)) : "Todavía nada"}</p></div>
@@ -224,19 +231,25 @@ async function loadRegistro() {
         ${e.motivo ? `<small>· ${escapeHtml(e.motivo)}</small>` : ""}</span>`).join("")}</span>
       <span class="reg-tot">${d.minFichado != null ? escapeHtml(enHoras(d.minFichado)) : "—"}</span>
     </li>`).join("")}</ul>`;
-  } catch { /* idem */ }
+  } catch { bloque.classList.remove("hidden"); lista.innerHTML = `<p class="mut">Sin conexión: no se ha podido cargar tu registro.</p>`; }
 }
 
+function avisoCsv(texto) {
+  const b = document.getElementById("registroCsv"); if (!b) return;
+  let p = document.getElementById("registroCsvAviso");
+  if (!p) { p = document.createElement("p"); p.id = "registroCsvAviso"; p.className = "mut"; p.setAttribute("role", "alert"); b.after(p); }
+  p.textContent = texto;
+}
 // El CSV va por fetch con el token: un <a href> no lleva la cabecera de sesión.
 document.getElementById("registroCsv")?.addEventListener("click", async () => {
   try {
     const res = await authFetch("/api/mi-registro/csv");
-    if (!res.ok) return;
+    if (!res.ok) { avisoCsv("No se ha podido descargar tu registro. Vuelve a intentarlo en un momento."); return; }
     const nombre = (res.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "mi-registro.csv";
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a"); a.href = url; a.download = nombre;
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-  } catch { /* nada que hacer */ }
+  } catch { avisoCsv("Sin conexión: no se ha podido descargar tu registro."); }
 });
 
 // ── Mi PIN ───────────────────────────────────────────────────────────────────
@@ -292,13 +305,15 @@ async function loadAusencias() {
   const bloque = document.getElementById("ausenciasBloque");
   const lista = document.getElementById("ausLista");
   if (!bloque || !lista) return;
-  let data;
+  let data, cont = null;
   try {
-    const res = await authFetch("/api/mis-ausencias");
+    const [res, rc] = await Promise.all([authFetch("/api/mis-ausencias"), authFetch("/api/mis-ausencias/contadores").catch(() => null)]);
     data = await res.json();
-    if (!data.ok) return;
-  } catch { return; }
+    if (rc && rc.ok) cont = (await rc.json().catch(() => null))?.data || null;
+    if (!data.ok) { lista.innerHTML = `<p class="mut">${escapeHtml(data.error || "No se han podido cargar tus ausencias. Vuelve a abrir la app en un momento.")}</p>`; bloque.classList.remove("hidden"); return; }
+  } catch { lista.innerHTML = `<p class="mut">Sin conexión: no se han podido cargar tus ausencias.</p>`; bloque.classList.remove("hidden"); return; }
   bloque.classList.remove("hidden");
+  pintarContadores(cont);
 
   // El selector de tipo lo manda el servidor: la baja médica NO está, y no puede estarlo.
   const sel = document.getElementById("ausTipo");
@@ -320,6 +335,26 @@ async function loadAusencias() {
       ${a.respuesta ? `<div class="aus-resp">Respuesta: ${escapeHtml(a.respuesta)}</div>` : ""}
       ${a.puedeCancelar ? `<button class="btn ghost btn-sm" type="button" data-aus-cancelar="${a.id}">Cancelar solicitud</button>` : ""}
     </li>`).join("")}</ul>`;
+}
+
+// Mis días: lo que me toca, lo que he disfrutado y lo que me queda. Es el mismo cálculo que ve
+// Dirección (no hay dos cifras distintas para la misma persona).
+function pintarContadores(c) {
+  let caja = document.getElementById("ausContadores");
+  if (!caja) {
+    caja = document.createElement("div"); caja.id = "ausContadores"; caja.className = "aus-cont";
+    document.getElementById("ausLista")?.before(caja);
+  }
+  if (!c || c.antesDelControl) { caja.innerHTML = ""; return; }
+  const n = (x) => String(x).replace(".", ",");
+  const fila = (t, titulo) => {
+    const x = c[t]; if (!x) return "";
+    const total = x.derecho + x.arrastre + x.ajustes;
+    return `<div class="aus-cont-fila"><span>${titulo}</span><b>${n(x.quedan)}</b><small>te quedan de ${n(total)}${x.pendientes ? ` · ${n(x.pendientes)} pendientes de aprobar` : ""}</small></div>`;
+  };
+  caja.innerHTML = `<p class="mut" style="margin:0 0 6px">Tus días en ${escapeHtml(String(c.anio))} (${c.unidad === "laborables" ? "días laborables" : "días naturales"}${c.proporcional ? ", parte proporcional" : ""})</p>
+    ${fila("vacaciones", "Vacaciones")}${fila("asuntos_propios", "Asuntos propios")}
+    ${c.vacaciones && c.vacaciones.arrastre ? `<p class="mut" style="margin:6px 0 0">Incluye ${n(c.vacaciones.arrastre)} día(s) que te sobraron el año anterior.</p>` : ""}`;
 }
 
 /** «24–27 de agosto» o «14 de septiembre» si es un solo día. */
@@ -372,7 +407,12 @@ document.getElementById("ausForm")?.addEventListener("submit", async (e) => {
 document.getElementById("ausLista")?.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-aus-cancelar]");
   if (!b) return;
-  if (!confirm("¿Cancelar esta solicitud?")) return;
+  // Confirmación en dos toques, sin ventana del navegador: el primero pide «toca otra vez».
+  if (b.dataset.seguro !== "1") {
+    b.dataset.seguro = "1"; const t = b.textContent; b.textContent = "Toca otra vez para cancelarla";
+    setTimeout(() => { if (b.isConnected) { b.dataset.seguro = ""; b.textContent = t; } }, 4000);
+    return;
+  }
   try {
     const res = await authFetch(`/api/mis-ausencias/${b.getAttribute("data-aus-cancelar")}/cancelar`, { method: "POST" });
     const data = await res.json();
