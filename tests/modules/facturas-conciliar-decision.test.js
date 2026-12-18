@@ -1,3 +1,4 @@
+import { aPosicionales } from '../../src/modules/db/posicionales.js';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -78,7 +79,7 @@ test('adaptador real preserva arrays ANY y revierte un deadlock liberando conexi
    if(deadlock&&sql.includes('FOR UPDATE'))throw Object.assign(Error('deadlock detected'),{code:'40P01'});
    return {rows:[]};
   }};
-  const ctx=vm.createContext({pool:{connect:async()=>client}});vm.runInContext(conversor+wrapper,ctx);
+  const ctx=vm.createContext({pool:{connect:async()=>client},aPosicionales});vm.runInContext(conversor+wrapper,ctx);
   const ids=[252,253];
   const promise=ctx.transaccionPaginas(db=>db.all('SELECT * FROM facturas WHERE id=ANY(?) OR conciliado_con=? ORDER BY id FOR UPDATE',[ids,'428']));
   if(deadlock)await assert.rejects(promise,e=>e.code==='40P01');else await promise;

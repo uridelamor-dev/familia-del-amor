@@ -291,4 +291,40 @@ export async function ensureSchemaFichajes(x) {
   )`);
   await x.run(`CREATE INDEX IF NOT EXISTS idx_fic_aud ON fic_auditoria (entidad, entidad_id)`);
   await x.run(`CREATE INDEX IF NOT EXISTS idx_fic_aud_t ON fic_auditoria (creado_en)`);
+
+  // BLINDAJE EN LA BASE. Hasta aquí la inmutabilidad del registro de jornada y de la bolsa la
+  // garantizaba el código (y unos tests que lo leen). Esto la garantiza la propia base: ni un
+  // script, ni una consola, ni un cambio futuro descuidado pueden reescribir un fichaje o un
+  // movimiento de bolsa. Lo único que se admite es lo que el código ya hace: marcar UNA VEZ
+  // `anulado_por` en un fichaje (la corrección es otra fila, con motivo y autor).
+  // No cambia datos ni columnas: solo añade funciones y disparadores, y se puede repetir.
+  await x.run(`CREATE OR REPLACE FUNCTION fic_eventos_inmutable() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'Registro de jornada: un fichaje no se borra (se anula con una corrección)';
+  END IF;
+  IF OLD.anulado_por IS NOT NULL
+     OR (to_jsonb(NEW) - 'anulado_por') IS DISTINCT FROM (to_jsonb(OLD) - 'anulado_por') THEN
+    RAISE EXCEPTION 'Registro de jornada: un fichaje no se modifica (solo se marca anulado una vez)';
+  END IF;
+  RETURN NEW;
+END $$`);
+  await x.run(`DROP TRIGGER IF EXISTS fic_eventos_inmutable ON fic_eventos`);
+  await x.run(`CREATE TRIGGER fic_eventos_inmutable BEFORE UPDATE OR DELETE ON fic_eventos
+    FOR EACH ROW EXECUTE FUNCTION fic_eventos_inmutable()`);
+
+  await x.run(`CREATE OR REPLACE FUNCTION fic_solo_anadir() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION '%: solo se pueden añadir filas (% no permitido)', TG_TABLE_NAME, TG_OP;
+END $$`);
+  await x.run(`DROP TRIGGER IF EXISTS fic_bolsa_solo_anadir ON fic_bolsa_movimientos`);
+  await x.run(`CREATE TRIGGER fic_bolsa_solo_anadir BEFORE UPDATE OR DELETE ON fic_bolsa_movimientos
+    FOR EACH ROW EXECUTE FUNCTION fic_solo_anadir()`);
+  // TRUNCATE no dispara los de fila: va aparte, para las dos tablas.
+  await x.run(`DROP TRIGGER IF EXISTS fic_eventos_sin_truncate ON fic_eventos`);
+  await x.run(`CREATE TRIGGER fic_eventos_sin_truncate BEFORE TRUNCATE ON fic_eventos
+    FOR EACH STATEMENT EXECUTE FUNCTION fic_solo_anadir()`);
+  await x.run(`DROP TRIGGER IF EXISTS fic_bolsa_sin_truncate ON fic_bolsa_movimientos`);
+  await x.run(`CREATE TRIGGER fic_bolsa_sin_truncate BEFORE TRUNCATE ON fic_bolsa_movimientos
+    FOR EACH STATEMENT EXECUTE FUNCTION fic_solo_anadir()`);
 }

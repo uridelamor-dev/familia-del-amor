@@ -1,3 +1,4 @@
+import { aPosicionales } from '../db/posicionales.js';
 import {getDashboard} from '../dashboard/dashboard.service.js';
 import {avisosDatos} from '../rrhh/avisos-datos.js';
 import {localCoincideConReview} from '../reviews/reviews.service.js';
@@ -44,7 +45,7 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
  if(fuente==='riesgos'){
   // Conservar los riesgos críticos de negocio que ya detectaba el panel general.
   let fallo=false;
-  const consultar=async(sql,params=[])=>{let i=0;try{return await all(sql.replace(/\?/g,()=>'$'+(++i)),params);}catch(e){fallo=true;throw e;}};
+  const consultar=async(sql,params=[])=>{try{return await all(aPosicionales(sql),params);}catch(e){fallo=true;throw e;}};
   const d=await getDashboard({all:consultar,get:async(s,p)=>(await consultar(s,p))[0]},{now:hoy,whatsappConnected});
   if(fallo)throw Error('No se pudieron comprobar todos los riesgos');
   const texto=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');

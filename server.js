@@ -92,6 +92,7 @@ import { setArchivoBandeja, setClienteEscribioReciente } from './whatsapp.js';
 import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modules/messaging/horario-silencio.js";
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
 import { cargoPrevistoEn, diasDeCargoAprendidos } from './src/modules/bancos/importacion.js';
+import { aPosicionales } from './src/modules/db/posicionales.js';
 import { BANCOS_SCHEMA, BANCOS_RECIBOS_SCHEMA, registrarBancos, crearRecordatorioBancos } from './src/modules/bancos/servicio.js';
 import { ATENCION_SCHEMA, crearAtencion } from './src/modules/messaging/atencion.js';
 import { registrarConversaciones } from './src/modules/messaging/conversaciones.js';
@@ -473,9 +474,9 @@ pool.on("error", (err) => {
 });
 
 // Translate ? placeholders → $1, $2, ...
+// (Solo los de la consulta: los de un texto, una expresión regular o un comentario se dejan.)
 function toPositional(sql) {
-  let i = 0;
-  return sql.replace(/\?/g, () => `$${++i}`);
+  return aPosicionales(sql);
 }
 
 async function dbGet(sql, params = []) {
@@ -9348,7 +9349,7 @@ app.get("/api/facturas/categorias", requireAuth(["direccion", "contabilidad"]), 
               GROUP BY proveedor ORDER BY gasto DESC`, params),
       dbAll(`SELECT f.proveedor,l.descripcion,count(DISTINCT f.id)::int AS documentos
               FROM factura_lineas l JOIN facturas f ON f.id=l.factura_id
-              WHERE (${dentro.replace(/\b(fecha|local)\b/g,'f.$1')}) AND l.descripcion ~* '(huevo|(^|[^a-z])ous?([^a-z]|$)|jam[oó]n|pernil|queso|formatge)'
+              WHERE (${dentro.replace(/\b(fecha|local)\b/g,'f.$1')}) AND l.descripcion ~* '(huevo|(^|[^a-z])(ous|ou)([^a-z]|$)|jam[oó]n|pernil|queso|formatge)'
               GROUP BY f.proveedor,l.descripcion`,params),
       dbAll("SELECT clave,datos->>'nif' AS nif FROM facturas_proveedor_fichas WHERE NULLIF(datos->>'nif','') IS NOT NULL"),
       dbAll("SELECT cif FROM facturas_locales WHERE NULLIF(cif,'') IS NOT NULL"),
@@ -9799,7 +9800,10 @@ app.get("/api/facturas/lineas/pendientes", requireAuth(["direccion", "contabilid
 const SQL_RECUADRE = `
   WITH cand AS (
     SELECT id, cantidad, precio_bruto, importe,
-           substring(descripcion from '(?i)([0-9]+)[[:space:]]*(?:uds?[.]?|unidades|units)(?:[^[:alpha:]]|$)')::numeric AS contenido,
+           -- Ni el patrón ni este comentario pueden llevar el signo de interrogación: dbGet lo
+           -- convierte en $1, $2… también dentro de un texto, y la consulta reventaba siempre.
+           -- Por eso minúsculas y alternativas largas en vez de «s opcional» y la bandera de mayúsculas.
+           substring(lower(descripcion) from '([0-9]+)[[:space:]]*(uds[.]|ud[.]|uds|ud|unidades|units)([^[:alpha:]]|$)')::numeric AS contenido,
            (COALESCE(importe_bruto, importe) / precio_bruto / cantidad) AS f
       FROM factura_lineas
      WHERE cantidad > 0 AND precio_bruto > 0 AND COALESCE(importe_bruto, importe) IS NOT NULL
@@ -9814,7 +9818,7 @@ app.get("/api/facturas/lineas/paquetes", requireAuth(["direccion", "contabilidad
     const r = await dbGet(`${SQL_RECUADRE}
       SELECT count(*)::int AS n FROM cand WHERE f >= 2 AND contenido = round(f) AND abs(f - round(f)) < 0.01 AND id IN (${seleccion})`,filtro.params);
     res.json({ ok: true, n: r?.n || 0 });
-  } catch (e) { res.status(500).json({ ok: false, error: "No se pudo comprobar", n: 0 }); }
+  } catch (e) { console.error("[facturas] paquetes:", e.message); res.status(500).json({ ok: false, error: "No se pudo comprobar", n: 0 }); }
 });
 
 app.post("/api/facturas/lineas/recuadrar", requireAuth(["direccion", "contabilidad"]), async (req, res) => {
