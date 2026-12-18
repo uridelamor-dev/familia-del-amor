@@ -4462,11 +4462,10 @@ document.addEventListener("click", async (e) => {
     return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/repetidas/juntar-a-mano", { original: b.dataset.a, duplicada: b.dataset.b }), "Juntadas");
   }
   if (a === "baja-hoy") {
-    // Último día = AYER: con la fecha de hoy seguiría «en plantilla» hasta mañana (hoy aún cuenta
-    // como día trabajado) y parecía que la baja no se había hecho.
-    const ayer = rrAyer();
-    if (!await confirmModal(`${b.dataset.nombre} ya no trabaja: se le da de baja con último día ${ayer.split("-").reverse().join("/")} (ayer). Si se fue antes, cámbialo luego en su ficha.`, { ok: "Dar de baja" })) return;
-    return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: ayer, motivo: "Ya no trabaja (revisión de nóminas)" }), "De baja");
+    // Se propone AYER (con hoy seguiría «en plantilla» hasta mañana) pero la fecha se puede
+    // cambiar: a menudo hace semanas que no viene.
+    return rrDarDeBaja(b.dataset.id, b.dataset.nombre, { fecha: rrAyer(), motivo: "Ya no trabaja (revisión de nóminas)",
+      alTerminar: () => rrNomRevTras(Promise.resolve(), "") });
   }
   if (a === "ocultar") return rrNomRevTras(apiSend("POST", "/api/rrhh/nominas/repetidas/ocultar/" + b.dataset.id, {}), "");
   if (a === "baja-fusion") {
@@ -4485,8 +4484,9 @@ document.addEventListener("click", async (e) => {
   if (a === "baja-uno") {
     const [y, mm] = b.dataset.fin.split("-").map(Number);
     const fin = new Date(Date.UTC(y, mm, 0)).toISOString().slice(0, 10);
-    if (!await confirmModal(`Se le dará de baja con fecha ${fin.split("-").reverse().join("/")}.`, { ok: "Dar de baja" })) return;
-    return rrNomRevTras(apiSend("POST", `/api/rrhh/trabajador/${b.dataset.id}/baja`, { fecha_baja: fin, motivo: "Sin nómina desde " + rreMes(b.dataset.fin).toLowerCase() }), "De baja");
+    const w = (RRSEG.workers || []).find((x) => String(x.id) === String(b.dataset.id));
+    return rrDarDeBaja(b.dataset.id, w?.nombre || "", { fecha: fin < rrHoy() ? fin : rrAyer(), motivo: "Sin nómina desde " + rreMes(b.dataset.fin).toLowerCase(),
+      alTerminar: () => rrNomRevTras(Promise.resolve(), "") });
   }
   if (a === "amano") {
     const A = document.getElementById("rreA")?.value, B = document.getElementById("rreB")?.value;
@@ -4917,9 +4917,10 @@ function renderRRFicha() {
         <button class="btn sm" data-act="rr-reset-pass" data-id="${w.id}" data-nombre="${esc(t.nombre || "")}">Restablecer contraseña</button>
         <button class="btn sm" data-act="rr-alta-gestoria" data-id="${w.id}">Enviar alta a gestoría</button>
         <button class="btn sm" data-act="rr-doc-subir" data-id="${w.id}">Añadir documento</button>
+        ${(!w.fecha_baja || String(w.fecha_baja) >= todayStr()) ? `<button class="btn sm" data-act="rr-baja-ficha" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Dar de baja</button>` : ""}
         <button class="btn sm danger" data-act="rr-worker-del" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Eliminar del sistema</button>
-        <p class="mut" style="margin:8px 0 0;font-size:11.5px;max-width:230px;line-height:1.5">Borra su acceso y su ficha.
-          Para alguien que se va, lo que toca es <b>Dar de baja</b>: conserva su histórico.</p>
+        <p class="mut" style="margin:8px 0 0;font-size:11.5px;max-width:230px;line-height:1.5"><b>Dar de baja</b>: para quien se va. Deja de entrar y de salir en el cuadrante desde esa fecha, y se guarda todo su histórico.<br>
+          <b>Eliminar</b>: solo para fichas creadas por error, sin turnos ni fichajes. Si ya tiene histórico, el panel no deja.</p>
       </div></details>` : ""}</div>${cifrasHero}</div>`;
   const pestañas=[
     ['datos','Datos personales',datos+renderRRPin(),f?.alta?.faltanFicha?.length||0],
@@ -5737,10 +5738,49 @@ function rrAltaPasos(ov) {
   },true);
 }
 
+// Alta rápida: para quien llega a última hora. Nombre y local y ya está en el cuadrante; es
+// la MISMA ficha, con el resto en blanco, y la ficha avisa de lo que falta hasta completarla.
+function rrAltaRapida() {
+  const enc = USER.rol === "encargado";
+  const localBarra = enc ? (USER.local || "") : (localActualFE() || "");
+  const locales = enc ? [localBarra].filter(Boolean) : visiblesFE('personal', LOCALES);
+  const ov = modal("Nuevo trabajador", `<form id="fRapida" class="grid" style="gap:12px">
+    <div class="field"><label>Nombre</label><input name="nombre" required autocomplete="off" placeholder="Nombre y apellido"></div>
+    <div class="form-grid">
+      <div class="field"><label>Local</label><select name="local" required ${enc ? "disabled" : ""}>${locales.map(l=>`<option value="${esc(l)}" ${l===localBarra?'selected':''}>${esc(nombreCortoLocal(l))}</option>`).join('')}</select></div>
+      <div class="field"><label>Empieza</label><input name="fecha_alta" type="date" value="${rrHoy()}" required></div>
+    </div>
+    <p class="mut" style="margin:0;line-height:1.5">Queda creado y se le puede poner ya en el cuadrante. El resto de la ficha (DNI, contrato, teléfono…) se rellena después: la ficha avisará de lo que falta.</p>
+    <div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center">
+      <button type="button" class="btn" id="rapidaCompleta">Rellenar la ficha completa</button>
+      <button type="submit" class="btn primary">Crear</button></div></form>`);
+  const f = ov.querySelector("#fRapida");
+  setTimeout(() => f.nombre.focus(), 50);
+  ov.querySelector("#rapidaCompleta").onclick = () => { const nombre = f.nombre.value.trim(); ov.remove(); rrWorkerAdd({ completa: true, nombre }); };
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector("button[type=submit]"); btn.disabled = true;
+    try {
+      const r = await apiSend("POST", "/api/rrhh/trabajador", { nombre: f.nombre.value.trim(), local: f.local.value,
+        rol: "trabajador", fecha_alta: f.fecha_alta.value, pin_automatico: "1", rapida: true });
+      ov.remove();
+      const fin = modal("Trabajador creado", `<p style="margin:0 0 12px;line-height:1.6"><b>${esc(f.nombre.value.trim())}</b> ya está en el equipo y se le puede poner en el cuadrante.</p>
+        <p class="mut" style="margin:0 0 6px">Usuario del panel: <b>${esc(r.username)}</b> (la contraseña inicial es el mismo usuario).</p>
+        ${r.pinProvisional ? `<p>PIN de fichaje: <strong style="font-size:22px;letter-spacing:.15em">${esc(r.pinProvisional)}</strong></p><p class="mut">Se muestra solo ahora.</p>` : ""}
+        <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="rapidaFicha">Completar la ficha</button></div>`);
+      fin.querySelector("#rapidaFicha").onclick = () => { fin.remove(); rrSelWorker(r.id); };
+      loadRRHH();
+    } catch (err) { btn.disabled = false; toast("Error: " + err.message); }
+  });
+}
+
 function rrWorkerAdd(pre = {}) {
   const draftKey = `rrhh-alta-borrador:${USER.id || USER.username}:${localActualFE() || USER.local || 'todos'}`;
   let draft = null;
   try { draft = JSON.parse(sessionStorage.getItem(draftKey) || 'null'); } catch {}
+  // Por defecto, el alta rápida. La completa sigue a un toque; y si hay un borrador a medias,
+  // se va directamente a él para no perderlo.
+  if (!pre.completa && !pre.nombre && !pre.agora && !draft) return rrAltaRapida();
   if (draft && !pre.borradorElegido) {
     const aviso = modal('Alta sin terminar', `<p>Hay un borrador de <b>${esc(draft.campos?.nombre || 'un nuevo trabajador')}</b>. ¿Quieres continuar?</p><p class="mut">Guardado en esta pestaña. El PIN no se conserva.</p><div class="promo-actions"><button class="btn" id="rrDraftNuevo">Empezar otro</button><button class="btn primary" id="rrDraftRecuperar">Recuperar borrador</button></div>`);
     aviso.querySelector('#rrDraftRecuperar').onclick=()=>{aviso.remove();rrWorkerAdd({...pre,borradorElegido:true});};
@@ -5967,11 +6007,19 @@ function rrWorkerAdd(pre = {}) {
 // ── Dar de baja ─────────────────────────────────────────────────────────────
 // Dos pasos a propósito: primero se enseña TODO lo que va a pasar y después se confirma.
 // Una baja toca cinco sitios y ninguno se ve desde el botón.
-async function rrDarDeBaja(id, nombre) {
-  const hoy = new Date().toISOString().slice(0, 10);
+async function rrDarDeBaja(id, nombre, opts = {}) {
+  const hoy = rrHoy();
+  // Atajos de fecha: lo normal es «hoy» o «hace tiempo que no viene» (fin de su última
+  // nómina o del mes pasado). Cualquier otra, en el calendario.
+  const finDe = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+  const nom = typeof rrNomDe === "function" ? rrNomDe(id) : null;
+  const atajos = [["Hoy", hoy], ["Ayer", rrAyer()], ["Fin del mes pasado", (() => { const d = new Date(hoy.slice(0, 8) + "01T12:00:00Z"); d.setUTCDate(0); return d.toISOString().slice(0, 10); })()]];
+  if (nom?.ultimo && finDe(nom.ultimo) < hoy) atajos.push([`Fin de su última nómina (${rreMes(nom.ultimo).toLowerCase()})`, finDe(nom.ultimo)]);
+  const inicial = opts.fecha || hoy;
   const ov = modal(`Dar de baja · ${nombre}`, `
     <label class="bl-lbl">Último día que trabaja <span class="mut">(ese día sí trabaja)</span>
-      <input class="inp" id="bajaFecha" type="date" value="${hoy}"></label>
+      <input class="inp" id="bajaFecha" type="date" value="${esc(inicial)}" max="${esc(hoy)}"></label>
+    <div class="chips" id="bajaAtajos" style="margin:6px 0 4px">${atajos.map(([t, f]) => `<button type="button" class="chip ${f === inicial ? "on" : ""}" data-f="${f}">${esc(t)}</button>`).join("")}</div>
     <label class="bl-lbl">Motivo interno <span class="mut">(opcional, no lo ve el trabajador)</span>
       <input class="inp" id="bajaMotivo" placeholder="Fin de contrato de temporada"></label>
     <div id="bajaPlan" class="mut" style="margin:12px 0;min-height:40px">Calculando qué pasará…</div>
@@ -6001,7 +6049,16 @@ async function rrDarDeBaja(id, nombre) {
       btn.disabled = false;
     } catch (e) { caja.innerHTML = `<span style="color:var(--danger)">${esc(e.message)}</span>`; }
   }
-  ov.querySelector("#bajaFecha").addEventListener("change", verPlan);
+  ov.querySelector("#bajaFecha").addEventListener("change", () => {
+    ov.querySelectorAll("#bajaAtajos .chip").forEach((c) => c.classList.toggle("on", c.dataset.f === ov.querySelector("#bajaFecha").value));
+    verPlan();
+  });
+  ov.querySelector("#bajaAtajos").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    const campo = ov.querySelector("#bajaFecha"); campo.value = c.dataset.f;
+    campo.dispatchEvent(new Event("change"));
+  });
+  if (opts.motivo) ov.querySelector("#bajaMotivo").value = opts.motivo;
   verPlan();
 
   ov.querySelector("#bajaOk").addEventListener("click", async () => {
@@ -6019,7 +6076,7 @@ async function rrDarDeBaja(id, nombre) {
         horAvisoTurnos({ aviso: `${nombre} tiene ${r.plan.publicados.length} turno(s) en semanas ya publicadas. No se han tocado: para quitarlos hay que crear una versión nueva de esa semana.`, semanas: sem },
           { local: (RRSEG.lab && RRSEG.lab.trabajador.local) || null });
       }
-      rrSelWorker(id); loadRRHH();
+      if (typeof opts.alTerminar === "function") opts.alTerminar(); else { rrSelWorker(id); loadRRHH(); }
     } catch (e) {
       btn.disabled = false;
       ov.querySelector("#bajaMsg").textContent = e.message;
@@ -6121,7 +6178,7 @@ function rrContratar(id, nombre) {
   });
 }
 async function rrWorkerDel(id, nombre) {
-  const ok = await confirmModal(`¿Eliminar a ${nombre || "este trabajador"}? Se borrará su acceso.`, { ok: "Eliminar", danger: true }); if (!ok) return;
+  const ok = await confirmModal(`¿Eliminar a ${nombre || "este trabajador"}? Se borra la ficha entera, como si nunca hubiera existido. Es para fichas creadas por error: si ya ha trabajado, usa «Dar de baja».`, { ok: "Eliminar", danger: true }); if (!ok) return;
   try { await apiSend("DELETE", "/api/users/" + id); RRSEG.sel = null; toast("Trabajador eliminado ✅"); loadRRHH(); }
   catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
 }
@@ -23055,6 +23112,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-ir-revision") { const f = RRSEG.lab; if (f) { FIC.local = f.trabajador.local; FIC.tab = "revision"; FIC.q = f.trabajador.nombre; FIC.desde = ""; FIC.hasta = ""; go("fichajes"); } }
   else if (act === "rr-ir-ausencias") { const f = RRSEG.lab; if (f) { HOR.local = f.trabajador.local; HORCFG.tab = "ausencias"; go("horarios"); setTimeout(horConfig, 60); } }
   else if (act === "rr-recontratar") { const f = RRSEG.lab; if (f) rrRecontratar(f); }
+  else if (act === "rr-baja-ficha") rrDarDeBaja(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
   else if (act === "rr-baja") { const f = RRSEG.lab; if (f) rrDarDeBaja(f.trabajador.id, f.trabajador.nombre); }
   else if (act === "rr-contrato") { const f = RRSEG.lab; if (f) rrCambiarContrato(f.trabajador.id, f.trabajador.nombre, f.contrato.vigente); }
   else if (act === "rr-libro") ficAbrirLibro(Number(t.getAttribute("data-id")));

@@ -12750,8 +12750,14 @@ app.post("/api/rrhh/trabajador", requireAuth(RRHH_ROLES), async (req, res) => {
     // desviación que acaba en la bolsa, y por tanto de lo que se le paga a alguien; eso lo
     // decide quien firma el contrato, no quien cuadra la semana. Puede poner todo lo demás.
     if (esEncargado(req)) { delete datos.horas_semana; delete datos.contrato_desde; delete datos.dias_semana; }
+    // Alta rápida (alguien que llega a última hora): solo nombre y local. El usuario lo pone
+    // el servidor, que es quien conoce todos los que ya existen; la ficha se completa después.
+    if (!String(datos.username || "").trim() && String(datos.nombre || "").trim()) {
+      const filas = await dbAll("SELECT username FROM users", []);
+      datos.username = primerUsuarioLibre(String(datos.nombre).trim(), filas.map((f) => f.username)) || "";
+    }
 
-    const r = await rrhhAltaTransaccion(req, datos, { via: "manual" });
+    const r = await rrhhAltaTransaccion(req, datos, { via: datos.rapida ? "rapida" : "manual" });
     if (!r.ok) return res.status(r.status).json({ ok: false, error: r.error });
     res.json({ ok: true, id: r.id, username: r.username, passwordInicial: r.passwordInicial, pinProvisional: r.pinProvisional,
       contrato: !!r.contrato, areas: r.areas, mensaje: rrhhMensajeAlta(r) });
