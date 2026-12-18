@@ -60,7 +60,13 @@ export function transitar(estado, accion) {
 /** LA regla que conecta esto con Horarios: solo una aprobada es una restricción real. */
 export const bloqueaHorario = (a) => !!a && (a.estado || "aprobada") === "aprobada";
 
-const esFecha = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+// Fecha que EXISTE (2027-02-30 no): antes bastaba la forma y se guardaban días imposibles.
+const esFecha = (v) => {
+  const t = String(v || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return false;
+  const d = new Date(t + "T12:00:00Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t;
+};
 
 /**
  * Comprueba una solicitud del trabajador. Devuelve el error EN CASTELLANO y sin tecnicismos:
@@ -70,7 +76,8 @@ export function sanearSolicitud({ tipo, desde, hasta, comentario } = {}, { hoy =
   if (!TIPOS_SOLICITABLES.includes(String(tipo))) {
     return { error: "Elige qué tipo de ausencia pides." };
   }
-  if (!esFecha(desde) || !esFecha(hasta)) return { error: "Faltan las fechas." };
+  if (!desde || !hasta) return { error: "Faltan las fechas." };
+  if (!esFecha(desde) || !esFecha(hasta)) return { error: "Alguna fecha no existe (por ejemplo, 30 de febrero). Elígela en el calendario." };
   if (String(hasta) < String(desde)) return { error: "La fecha de fin es anterior a la de inicio." };
   // Un tope alto, solo para que un dedo torpe no pida cinco años. No es una regla de negocio.
   const dias = Math.round((Date.parse(hasta + "T12:00:00Z") - Date.parse(desde + "T12:00:00Z")) / 86400000) + 1;

@@ -21,7 +21,7 @@
 8. **Sin local asignado = ningún local.**
 
 ## Pendiente de validar (gestoría / abogado)
-Prorrateo de vacaciones; festivos de la oficina; franquicia diaria de 10 min en la bolsa frente al
+Prorrateo de vacaciones; arrastre sin tope de días de vacaciones (art. 38 ET); festivos de la oficina; franquicia diaria de 10 min en la bolsa frente al
 convenio; contenido mínimo del registro para la Inspección; acceso de los representantes; PIN
 legible por Dirección (`pin_visible_enc`) y su efecto en el valor probatorio.
 

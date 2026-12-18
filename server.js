@@ -14262,15 +14262,20 @@ app.post("/api/horarios/ausencia", requireAuth(HORARIOS_ROLES), async (req, res)
  */
 app.delete("/api/horarios/ausencia/:id", requireAuth(HORARIOS_ROLES), async (req, res) => {
   try {
-    const a = await dbGet(`SELECT a.id, a.estado, a.worker_id, u.local FROM hor_ausencias a JOIN users u ON u.id = a.worker_id WHERE a.id = ?`, [Number(req.params.id)]);
+    const a = await dbGet(`SELECT a.id, a.estado, a.tipo, a.worker_id, u.local FROM hor_ausencias a JOIN users u ON u.id = a.worker_id WHERE a.id = ?`, [Number(req.params.id)]);
     if (!a || !rrhhPuedeLocal(req, a.local || "")) return res.status(404).json({ ok: false, error: "No encontrada" });
     if (a.estado === "cancelada") return res.json({ ok: true });
+    // Lo que aprueba Dirección solo lo deshace Dirección (antes el encargado podía cancelar unas
+    // vacaciones ya aprobadas; auditoría final RR.HH.).
+    if (["vacaciones", "permiso", "asuntos_propios"].includes(a.tipo) && a.estado === "aprobada" && !["direccion", "rrhh"].includes(req.user.rol)) {
+      return res.status(403).json({ ok: false, error: "Estas vacaciones ya las aprobó Dirección: solo Dirección puede cancelarlas. No se ha cambiado nada.", accion: "Pídeselo a Dirección." });
+    }
     await dbRun(`UPDATE hor_ausencias SET estado = 'cancelada', cancelado_por = ?, cancelado_en = ? WHERE id = ?`,
       [req.user.username, isoConOffset(Date.now()), a.id]);
     await ficAuditar("ausencia", a.id, "cancelar", req.user.username,
       { local: a.local, workerId: a.worker_id, detalle: { estadoAnterior: a.estado } });
     res.json({ ok: true, mensaje: "Ausencia cancelada. Se conserva en el histórico." });
-  } catch (e) { res.status(500).json({ ok: false, error: "No se pudo cancelar" }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 /**
@@ -14827,7 +14832,7 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
     const workerId = Number(req.body?.worker_id || 0);
     const pin = String(req.body?.pin || "");
     const worker = await dbGet(
-      `SELECT id, nombre, local, pin_hash, pin_temporal, pin_intentos, pin_bloqueado_hasta FROM users WHERE id = ?`, [workerId]);
+      `SELECT id, nombre, local, pin_hash, pin_temporal, pin_intentos, pin_bloqueado_hasta, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [workerId]);
     // Mismo mensaje si no existe, si es de otro local o si no tiene PIN: la pantalla del
     // kiosco no debe servir para averiguar quién trabaja dónde.
     //
@@ -14838,6 +14843,8 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
     if (!worker || !mismoCentroPersonal(worker.local, disp.local) || !worker.pin_hash) {
       return res.status(401).json({ ok: false, error: "PIN incorrecto." });
     }
+    // Quien está de baja o desactivado no ficha (antes el PIN seguía dando un ticket válido).
+    if (!activoAhora(worker, hoyISO())) return res.status(403).json({ ok: false, error: "Esta persona no está en plantilla ahora mismo. Habla con tu encargado." });
 
     const ahora = Date.now();
     // Comprobar el bloqueo, comparar el PIN y apuntar el fallo van SERIALIZADOS por persona
@@ -14908,8 +14915,11 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
     if (!["entrada", "salida", "pausa_inicio", "pausa_fin"].includes(tipo)) {
       return res.status(400).json({ ok: false, error: "Acción no válida" });
     }
-    const worker = await dbGet(`SELECT id, nombre, local FROM users WHERE id = ?`, [sesion.workerId]);
+    const worker = await dbGet(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [sesion.workerId]);
     if (!worker || !mismoCentroPersonal(worker.local, disp.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
+    // Un fichaje en diferido de cuando aún estaba en plantilla sí vale: se mira la fecha del fichaje.
+    if (!activoAhora(worker, enDiferido && Number.isFinite(Number(req.body?.cliente_ms)) ? new Date(Number(req.body.cliente_ms)).toISOString().slice(0, 10) : hoyISO()))
+      return res.status(403).json({ ok: false, error: "Esta persona no está en plantilla ahora mismo. Habla con tu encargado." });
 
     // Idempotencia: la tablet manda el mismo id si reintenta. La UNIQUE de la columna es
     // la que de verdad lo garantiza; esto solo evita el error feo en el caso normal.
@@ -14950,18 +14960,25 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       cuando = clienteMs; origen = "kiosco_offline";
     }
 
-    const m = await ficMomento(disp.local, cuando);
+    let m = await ficMomento(disp.local, cuando);
     // Leer el estado y escribir el fichaje van juntos y de uno en uno por persona: dos tablets
     // o un doble toque de botones distintos dejaban «pausa después de la salida» y dos salidas
     // (auditoría RR.HH., 18 dic 2026). Candado de transacción por trabajador; las dos filas
     // (cierre de pausa + salida) entran juntas o ninguna.
     const cx = await pool.connect();
-    let respuestaNoRegistrada = null, ultimo = null, v = null;
+    let respuestaNoRegistrada = null, ultimo = null, v = null, fueraDeOrden = 0;
     try {
       await cx.query("BEGIN");
       await cx.query("SELECT pg_advisory_xact_lock(4242, $1::int)", [worker.id]);
-      const eventos = (await cx.query(`SELECT id, tipo, ocurrido_en, epoch_ms, minuto_local, origen, motivo, autor, anulado_por
+      // La hora se toma DESPUÉS del candado: tomada antes, una petición que esperaba el candado
+      // escribía una hora anterior a la del fichaje que acababa de entrar (auditoría final).
+      if (!enDiferido) { cuando = Date.now(); m = await ficMomento(disp.local, cuando); }
+      const todos = (await cx.query(`SELECT id, tipo, ocurrido_en, epoch_ms, minuto_local, origen, motivo, autor, anulado_por
          FROM fic_eventos WHERE worker_id = $1 AND dia_negocio = $2 ORDER BY epoch_ms ASC, id ASC`, [worker.id, m.diaNegocio])).rows;
+      // Un diferido se juzga con lo que había A SU HORA, no con lo que llegó después. Si hay
+      // fichajes posteriores, entra igual (pasó de verdad) pero marcado para revisar.
+      const eventos = todos.filter((e) => Number(e.epoch_ms) <= cuando);
+      fueraDeOrden = todos.length - eventos.length;
       v = evaluarFichaje(eventos, tipo, cuando);
       if (!v.registrar) {
         respuestaNoRegistrada = v;
@@ -14970,7 +14987,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
         // Salir estando en pausa la cierra: se escribe el pausa_fin ANTES de la salida, con la
         // misma hora, y marcado como automático para que se vea que no lo pulsó nadie.
         if (v.cierraPausa) filas.push({ tipo: "pausa_fin", motivo: "cierre automático al fichar la salida", clave: clave ? clave + ":p" : null });
-        filas.push({ tipo, motivo: v.incidencia ? "salida sin entrada registrada" : null, clave });
+        filas.push({ tipo, motivo: v.incidencia ? "salida sin entrada registrada" : (fueraDeOrden ? "llegó con retraso: hay fichajes posteriores ya registrados" : null), clave });
         for (const f of filas) {
           ultimo = (await cx.query(
             `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
@@ -14997,6 +15014,10 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       });
     }
 
+    if (fueraDeOrden) {
+      await ficAuditar("evento", ultimo?.id, "diferido_fuera_de_orden", "kiosco",
+        { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio, posteriores: fueraDeOrden } }).catch(() => {});
+    }
     if (v.incidencia) {
       await ficAuditar("evento", ultimo?.id, "incidencia:" + v.incidencia, "kiosco",
         { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio } });
@@ -15188,8 +15209,11 @@ app.post("/api/fichar/:token/cupon/canjear", async (req, res) => {
     const info = await proEvaluar(qr, promo, { local: disp.local });
     if (!info.canjeable) return res.status(409).json({ ok: false, estado: info.estado, error: info.texto });
 
-    const worker = await dbGet(`SELECT id, nombre, local FROM users WHERE id = ?`, [sesion.workerId]);
+    const worker = await dbGet(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [sesion.workerId]);
     if (!worker || !mismoCentroPersonal(worker.local, disp.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
+    // Un fichaje en diferido de cuando aún estaba en plantilla sí vale: se mira la fecha del fichaje.
+    if (!activoAhora(worker, enDiferido && Number.isFinite(Number(req.body?.cliente_ms)) ? new Date(Number(req.body.cliente_ms)).toISOString().slice(0, 10) : hoyISO()))
+      return res.status(403).json({ ok: false, error: "Esta persona no está en plantilla ahora mismo. Habla con tu encargado." });
 
     // Se gasta el uso ANTES de escribir el canje, y en una sola sentencia: el filtro va dentro
     // del UPDATE, así que dos tablets a la vez no pueden pasar las dos. Si devuelve nada, es
@@ -20438,7 +20462,7 @@ app.get("/api/fichajes/jornada", requireAuth(FICHAJES_ROLES), async (req, res) =
     const local = horLocal(req, req.query.local);
     if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
     const dia = String(req.query.dia || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return res.status(400).json({ ok: false, error: "Falta el día" });
+    if (!fechaIsoValida(dia)) return res.status(400).json({ ok: false, error: dia ? "Ese día no existe. Elígelo en el calendario." : "Falta el día" });
     const w = await dbGet(`SELECT id, nombre, local FROM users WHERE id = ?`, [Number(req.query.worker || 0)]);
     // Por CENTRO y no por barra: Blanes es un solo negocio con dos barras, y quien está de
     // alta en la Cooperativa sale en la lista de revisión de La Tapeta. Comparando el local a
@@ -20546,7 +20570,7 @@ app.post("/api/fichajes/evento", requireAuth(FICHAJES_ROLES), async (req, res) =
     const tipo = String(req.body?.tipo || "");
     const motivo = String(req.body?.motivo || "").trim();
     const minuto = aMinutos(String(req.body?.hora || ""));
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return res.status(400).json({ ok: false, error: "Falta el día" });
+    if (!fechaIsoValida(dia)) return res.status(400).json({ ok: false, error: dia ? "Ese día no existe. Elígelo en el calendario." : "Falta el día" });
     if (!["entrada", "salida", "pausa_inicio", "pausa_fin"].includes(tipo)) return res.status(400).json({ ok: false, error: "Acción no válida" });
     if (minuto == null) return res.status(400).json({ ok: false, error: "La hora tiene que ser HH:MM (admite 26:00 para la madrugada)" });
     if (motivo.length < MOTIVO_MIN) return res.status(400).json({ ok: false, error: "Escribe el motivo: es lo que hace que la corrección valga como prueba" });
@@ -20675,7 +20699,7 @@ app.post("/api/fichajes/validar", requireAuth(VALIDAR_ROLES), async (req, res) =
     const w = await dbGet(`SELECT id, nombre, local FROM users WHERE id = ?`, [Number(req.body?.worker_id || 0)]);
     if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "Trabajador no encontrado" });
     const dia = String(req.body?.dia || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return res.status(400).json({ ok: false, error: "Falta el día" });
+    if (!fechaIsoValida(dia)) return res.status(400).json({ ok: false, error: dia ? "Ese día no existe. Elígelo en el calendario." : "Falta el día" });
     const bloqueo = await ficBloqueoPorCierre(w.local, dia);
     if (bloqueo) return res.status(409).json({ ok: false, error: bloqueo });
 

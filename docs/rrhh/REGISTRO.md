@@ -39,6 +39,13 @@ Invariantes que no se tocan (CLAUDE.md): `fic_eventos` inmutable, nunca copiar
 | R-U2 | Ayuda desfasada («Fichajes todavía no se usa»), sin tablet, PIN, vacaciones ni app | Corregido: guía reescrita (12 capítulos, «Si algo falla», glosario) |
 | R-U3 | «Salir» invisible en la app; fechas ISO; diálogos nativos; Mi registro mudo al fallar | Corregido |
 | R-U4 | Pestaña activa fuera de la vista en el móvil; publicar sin bloqueo | Corregido |
+| R-F1 | (auditoría final) El encargado podía cancelar vacaciones ya aprobadas por Dirección | Corregido + test |
+| R-F2 | (auditoría final) Hora tomada antes del candado: fichajes en orden imposible | Corregido: hora dentro del candado; 24 a la vez → secuencia válida |
+| R-F3 | (auditoría final) Diferido anterior a fichajes ya registrados se juzgaba con el estado final | Corregido: se juzga a su hora y se marca «llegó con retraso» + auditoría |
+| R-F4 | (auditoría final) Fechas imposibles en solicitud del trabajador, fichaje a mano y validar | Corregido + test |
+| R-F5 | (auditoría final) Un trabajador desactivado o de baja podía fichar | Corregido: PIN y fichaje comprueban que está en plantilla (el diferido, a su fecha) |
+| R-P6 | Arrastre de vacaciones «sin tope» frente al art. 38 ET | **Validar con la gestoría** (se aplica lo decidido por Dirección) |
+| R-P7 | Validar + bolsa + auditoría, y ajuste de vacaciones + auditoría, no van en una sola transacción | Pendiente (medio) |
 | R-P1 | Corte del día a las 06:00: una entrada a las 05:45 cuenta para el día anterior | **Pendiente**: configurar el corte por local (Ajustes → Cómo cuenta las horas) si algún local abre antes de las 6 |
 | R-P2 | Puesta en marcha cuenta 8 locales y la meta son 6 | **Pregunta para Uriel** |
 | R-P3 | PIN legible por Dirección (`pin_visible_enc`) | **Decisión de Uriel** (comodidad frente a valor probatorio) |
