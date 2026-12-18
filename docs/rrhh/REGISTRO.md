@@ -22,8 +22,32 @@ Invariantes que no se tocan (CLAUDE.md): `fic_eventos` inmutable, nunca copiar
 | ID | Hallazgo | Estado |
 |---|---|---|
 | R-E1 | Rutas de RR.HH. fuera del estándar de errores; `e.message` en 15 respuestas | Corregido (ef78ba1) |
+| R-A1 | Tablet: fichajes simultáneos entraban duplicados y en orden imposible | Corregido (5b4bbc9): transacción + candado por persona; probado con 16 a la vez |
+| R-A2 | PIN: el bloqueo se saltaba con peticiones en paralelo (≈80 PIN/min) | Corregido: serializado por persona; 40 a la vez → 5 comprobados, 35 bloqueados |
+| R-A3 | Cupo por IP falseable (X-Forwarded-For) y 7 personas en un minuto bloqueaban la tablet; el 429 perdía el fichaje | Corregido: cupo por tableta, IP real, 429 a la cola |
+| R-A4 | Encargado sin local veía a la plantilla de los 6 locales | Corregido: sin local = ninguno; probado |
+| R-A5 | Revalidar un día con otros minutos no movía la bolsa | Corregido: contra-asiento + nuevo; la regla no recalcula el pasado |
+| R-A6 | Vacaciones y asuntos propios sin contadores; aprobaba el encargado | Corregido (52f0330): contadores en panel y app; solo Dirección aprueba |
+| R-M1 | `fic_jornadas` no se actualizaba al fichar: «Mi registro» decía 0 h | Corregido |
+| R-M2 | Anular / añadir fichaje, nueva versión del cuadrante y contrato sin transacción | Corregido |
+| R-M3 | Ficha (IBAN, DNI, activo) sin auditoría | Corregido: antes/después enmascarado en la misma transacción |
+| R-M4 | Ticket de 48 h permitía meter fichajes con hora elegida | Corregido: solo dentro de la sesión del PIN |
+| R-M5 | Diferido rechazado y hora de tablet mala solo en consola | Corregido: `fic_auditoria` |
+| R-M6 | DNI en el CSV para el encargado; CSV sin fecha real ni protección de fórmulas | Corregido |
+| R-M7 | Fechas imposibles aceptadas (ausencias, fecha de nacimiento, revisión) | Corregido |
+| R-U1 | Horarios: vista clásica al entrar directo y táctil al navegar | Corregido |
+| R-U2 | Ayuda desfasada («Fichajes todavía no se usa»), sin tablet, PIN, vacaciones ni app | Corregido: guía reescrita (12 capítulos, «Si algo falla», glosario) |
+| R-U3 | «Salir» invisible en la app; fechas ISO; diálogos nativos; Mi registro mudo al fallar | Corregido |
+| R-U4 | Pestaña activa fuera de la vista en el móvil; publicar sin bloqueo | Corregido |
+| R-P1 | Corte del día a las 06:00: una entrada a las 05:45 cuenta para el día anterior | **Pendiente**: configurar el corte por local (Ajustes → Cómo cuenta las horas) si algún local abre antes de las 6 |
+| R-P2 | Puesta en marcha cuenta 8 locales y la meta son 6 | **Pregunta para Uriel** |
+| R-P3 | PIN legible por Dirección (`pin_visible_enc`) | **Decisión de Uriel** (comodidad frente a valor probatorio) |
+| R-P4 | Tabla de Nóminas ancha en el móvil; 193 avisos al encargado; `rrhh.js` sin uso; sin helmet | Pendiente (bajo) |
+| R-P5 | Sin trigger en la base que impida UPDATE/DELETE de `fic_eventos` (lo protegen tests) | Pendiente: añadir trigger (aditivo) tras validar en staging |
 
 ## Bitácora
 - 18 dic 03:15 — Inventario y tres auditorías independientes en paralelo (seguridad y permisos;
   datos y reglas legales; uso, pantallas y ayuda).
-- 18 dic 03:40 — Estándar de errores aplicado a RR.HH. (ef78ba1).
+- 18 dic 03:40 — Estándar de errores aplicado a RR.HH. (ef78ba1). Tests heredados de RR.HH. al día.
+- 18 dic 04:30 — Correcciones de la auditoría (5b4bbc9), probadas en local contra la API real.
+- 18 dic 05:15 — Contadores de vacaciones, pantallas y ayuda (52f0330). ADR 0008 y `MAPA_TECNICO.md`.

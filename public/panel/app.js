@@ -7252,10 +7252,10 @@ function horCfgVacaciones(d) {
     const va = c.vacaciones || {}, ap = c.asuntos_propios || {};
     return `<tr>
       <td><b>${esc(c.nombre || "—")}</b><div class="t2">${c.modalidad === "oficina" ? "Oficina · días laborables" : "Local · días naturales"}${c.proporcional ? " · proporcional" : ""}</div></td>
-      <td style="text-align:right">${n(va.derecho)}${va.arrastre ? `<div class="t2">${va.arrastre > 0 ? "+" : ""}${n(va.arrastre)} del año anterior</div>` : ""}${va.ajustes ? `<div class="t2">${va.ajustes > 0 ? "+" : ""}${n(va.ajustes)} ajuste</div>` : ""}</td>
-      <td style="text-align:right">${n(va.disfrutados)}${va.pendientes ? `<div class="t2">${n(va.pendientes)} pendientes</div>` : ""}</td>
-      <td style="text-align:right"><b class="${va.quedan < 0 ? "bad" : ""}">${n(va.quedan)}</b></td>
+      <td style="text-align:right"><b class="${va.quedan < 0 ? "bad" : ""}">${n(va.quedan)}</b>${va.pendientes ? `<div class="t2">${n(va.pendientes)} pendientes</div>` : ""}</td>
       <td style="text-align:right"><b class="${ap.quedan < 0 ? "bad" : ""}">${n(ap.quedan)}</b> <span class="mut">de ${n((ap.derecho || 0) + (ap.arrastre || 0) + (ap.ajustes || 0))}</span></td>
+      <td style="text-align:right">${n(va.derecho)}${va.arrastre ? `<div class="t2">${va.arrastre > 0 ? "+" : ""}${n(va.arrastre)} del año anterior</div>` : ""}${va.ajustes ? `<div class="t2">${va.ajustes > 0 ? "+" : ""}${n(va.ajustes)} ajuste</div>` : ""}</td>
+      <td style="text-align:right">${n(va.disfrutados)}</td>
       ${dir ? `<td style="text-align:right"><button class="btn sm" data-horcfg="vac-ajuste" data-id="${c.worker_id}" data-nombre="${esc(c.nombre || "")}">Ajustar</button></td>` : ""}
     </tr>`;
   }).join("");
@@ -7266,7 +7266,7 @@ function horCfgVacaciones(d) {
     <p class="mut" style="margin:6px 0 10px;line-height:1.5">Locales: 30 días naturales y 2 de asuntos propios. Oficina: 22 laborables y 1.
       Lo que sobra pasa al año siguiente. Cuenta solo lo <b>aprobado</b>; quien entra o sale a mitad de año tiene la parte proporcional.
       ${dir ? "Para días que trae de antes o compensaciones, usa «Ajustar» (queda con motivo y autor)." : "Los ajustes los hace Dirección."}</p>
-    ${filas ? `<div class="tw"><table class="tbl"><thead><tr><th>Persona</th><th style="text-align:right">Le tocan</th><th style="text-align:right">Disfrutados</th><th style="text-align:right">Quedan</th><th style="text-align:right">Asuntos propios</th>${dir ? "<th></th>" : ""}</tr></thead><tbody>${filas}</tbody></table></div>`
+    ${filas ? `<div class="tw"><table class="tbl"><thead><tr><th>Persona</th><th style="text-align:right">Vacaciones que quedan</th><th style="text-align:right">Asuntos propios</th><th style="text-align:right">Le tocan</th><th style="text-align:right">Disfrutados</th>${dir ? "<th></th>" : ""}</tr></thead><tbody>${filas}</tbody></table></div>`
       : `<p class="mut">No hay nadie en plantilla en este local.</p>`}
   </div>`;
 }
