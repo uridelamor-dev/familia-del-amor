@@ -176,3 +176,16 @@
 .rrv-chip{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--border2);background:var(--surface);color:var(--ink);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
 .rrv-chip:hover{background:var(--surface2)}
 .rrv-chip.fuera{color:var(--ink3);border-style:dashed}
+
+/* Repaso estético (18 dic 2026): «Necesita tu atención» y «Nóminas» son dos barras hermanas:
+   misma altura, mismo radio y la misma separación entre ellas que con la lista de abajo. */
+#rrAtencion .rr-pendientes>summary.rr-at-bar{margin-bottom:8px;border-radius:12px;border-color:var(--border)}
+#rrAtencion:empty{display:none}
+#rrNomBarra{margin-bottom:12px}
+#rrNomBarra:empty{display:none}
+.rre-nombar{min-height:48px}
+@media (max-width:600px){.rre-nombar{gap:4px 12px}}
+/* El contenedor ya separa sus bloques con su propio hueco: sin márgenes extra, las dos barras
+   y la lista quedan a la misma distancia. */
+#rrAtencion .rr-pendientes>summary.rr-at-bar{margin-bottom:0}
+#rrNomBarra{margin-bottom:0}

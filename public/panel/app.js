@@ -578,7 +578,7 @@ function shell(active, bodyHtml) {
               por lo que se usa. Lo que abría sigue existiendo en «Acción rápida», en el
               Dashboard, que es donde tiene nombre propio. */""}
         <div class="spacer"></div>
-        ${active!=='guias'&&puedeVer(active)?'<button type="button" class="btn sm" data-act="guia-contexto">? Guía</button>':''}
+        ${active!=='guias'&&puedeVer(active)?'<button type="button" class="btn sm guia-ctx" data-act="guia-contexto" aria-label="Guía de esta pantalla">?<span class="guia-txt"> Guía</span></button>':''}
         <span id="waPill" class="gstat"><span class="sdot st-off"></span>WhatsApp…</span>
         <button class="iconbtn bell" data-act="avisos-abrir" aria-label="Alertas">${ic("bell")}${AVISOS_SESION===token()&&AVISOS_RR.length ? `<span class="n">${AVISOS_RR.length}</span>` : ""}</button>
         <button class="iconbtn" id="themeBtn" data-act="theme" aria-label="Cambiar tema">${ic(isDark() ? "moon" : "sun")}</button>
@@ -22360,7 +22360,7 @@ function loadNominas() {
     ];
     const filaLocal=(l,nivel=false)=>`<tr${nivel?' class="nominas-subcentro" hidden':''}><th scope="row">${esc(l.nombre||l.local)}
       ${l.subcentros?.length?` <button type="button" class="linkbtn" data-desglosar aria-expanded="false">${l.subcentros.some(s=>s.nombre==="La Cooperativa")?"incl. La Cooperativa":"Desglose"}</button>`:""}</th>
-      <td>${l.trabajadores}</td>${[l.coste,l.liquido,l.pagado,l.diferencia].map(n=>`<td>${esc(euros(n))}</td>`).join("")}</tr>`;
+      <td data-l="Personas">${l.trabajadores}</td>${[["Coste",l.coste],["Líquido",l.liquido],["Pagado",l.pagado],["Diferencia",l.diferencia]].map(([t,n])=>`<td data-l="${t}">${esc(euros(n))}</td>`).join("")}</tr>`;
     // Carga de muchos meses a la vez (el año entero): aceptar de una vez los PDF que solo esperan
     // a que Dirección confirme el mes. Los que tienen un problema de documento no entran.
     const aceptables=direccion?pendientes.filter(p=>p.admitePeriodo&&p.id!=null):[];
@@ -22384,7 +22384,7 @@ function loadNominas() {
       ${faltas.length>3?`<details><summary>Ver más comprobaciones · ${faltas.length-3}</summary><ul>${faltas.slice(3).join("")}</ul></details>`:""}`:"<p>Al día.</p>"}</section>
       <section class="card nominas-bloque"><h2>Por local</h2>${m.locales.length?`<div class="nominas-tabla"><table><thead><tr><th>Local</th><th>Personas</th><th>Coste</th><th>Líquido</th><th>Pagado</th><th>Diferencia</th></tr></thead><tbody>${m.locales.map(l=>filaLocal(l)+(l.subcentros||[]).map(s=>filaLocal(s,true)).join("")).join("")}</tbody></table></div>`:"<p class=mut>Sin datos para este mes.</p>"}</section>
       ${direccion?`<section class="card nominas-bloque"><div class="ch"><h2>Trabajadores</h2><div class="acts"><label for="nominas-buscar">Buscar trabajador</label><input type="search" id="nominas-buscar" placeholder="Nombre, apellidos o NIF"><button type="button" class="linkbtn" data-ficha-nif>Buscar ficha por NIF</button></div></div>
-        ${m.equipo?.length?`<div class="nominas-tabla"><table><thead><tr><th>Nombre</th><th>Local</th><th>Días</th><th>Líquido</th><th>Estado de pago</th><th>Recibo</th></tr></thead><tbody>${[...m.equipo].sort((a,b)=>a.nombre.localeCompare(b.nombre,"es")).map(r=>`<tr data-nombre-nomina="${esc(r.nombre)}"><th scope="row"><button class="linkbtn" type="button" data-ficha-nif="${esc(r.nif)}">${esc(r.nombre)}</button></th><td>${esc(r.local||"—")}</td><td>${esc(r.dias.join(" · ")||"—")}</td><td>${esc(euros(r.liquido))}</td><td><span class="pill ${r.estado==="Pagado"?"ok":r.estado==="Sin pago"?"warn":"bad"}">${esc(r.estado)}</span>${r.estado==="Diferencia"?` <small>${esc(euros(r.diferencia))}</small>`:""}</td><td>${r.recibos.map((pdf,i)=>pdf.id?`<button type="button" class="btn sm" data-recibo-id="${Number(pdf.id)}" data-recibo-pagina="${Number(pdf.pagina)}">Recibo${r.recibos.length>1?" "+(i+1):""}</button>`:"").join(" ")}</td></tr>`).join("")}</tbody></table></div>`:"<p class=mut>Sin recibos disponibles.</p>"}</section>`:""}`;
+        ${m.equipo?.length?`<div class="nominas-tabla"><table><thead><tr><th>Nombre</th><th>Local</th><th>Días</th><th>Líquido</th><th>Estado de pago</th><th>Recibo</th></tr></thead><tbody>${[...m.equipo].sort((a,b)=>a.nombre.localeCompare(b.nombre,"es")).map(r=>`<tr data-nombre-nomina="${esc(r.nombre)}"><th scope="row"><button class="linkbtn" type="button" data-ficha-nif="${esc(r.nif)}">${esc(r.nombre)}</button></th><td data-l="Local">${esc(r.local||"—")}</td><td data-l="Días">${esc(r.dias.join(" · ")||"—")}</td><td data-l="Líquido">${esc(euros(r.liquido))}</td><td data-l="Pago"><span class="pill ${r.estado==="Pagado"?"ok":r.estado==="Sin pago"?"warn":"bad"}">${esc(r.estado)}</span>${r.estado==="Diferencia"?` <small>${esc(euros(r.diferencia))}</small>`:""}</td><td data-l="Recibo">${r.recibos.map((pdf,i)=>pdf.id?`<button type="button" class="btn sm" data-recibo-id="${Number(pdf.id)}" data-recibo-pagina="${Number(pdf.pagina)}">Recibo${r.recibos.length>1?" "+(i+1):""}</button>`:"").join(" ")}</td></tr>`).join("")}</tbody></table></div>`:"<p class=mut>Sin recibos disponibles.</p>"}</section>`:""}`;
     const buscador=resultado.querySelector("#nominas-buscar");
     const textoBuscado=s=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim();
     if(buscador)buscador.oninput=()=>resultado.querySelectorAll("[data-nombre-nomina]").forEach(r=>{
@@ -23469,7 +23469,7 @@ async function rrConfirmaciones(){
  const ov=modal('Confirmaciones de incorporación','<p>Cargando…</p>');
  try{const r=await apiRaw('/api/rrhh/confirmaciones');ov.querySelector('.modal-b').innerHTML=(r.data||[]).map(x=>`<div class="card"><b>${esc(x.datos.nombre)}</b><p>${esc(x.estado==='confirmada'?'Datos confirmados':x.estado==='corregir'?'Solicita una corrección':'Pendiente de confirmar')} · ${esc(x.datos.local)}</p><p>${esc(x.respuesta||'')}</p>${x.estado==='confirmada'?`<p class="mut">${esc(x.acceso_envio==='revisar'?'No se pudo confirmar la entrega de los accesos. Comprueba WhatsApp y que el trabajador no haya cambiado sus claves.':x.acceso_envio==='enviando'?'Enviando los accesos por WhatsApp.':'Accesos pendientes de envío por WhatsApp.')}</p>${x.acceso_envio==='revisar'?`<button class="btn" data-reenviar-acceso="${x.id}">Reintentar envío de accesos</button>`:''}`:`<p class="mut">Envío: ${esc(x.envio)} · Caduca: ${esc(new Date(x.vence_en).toLocaleDateString('es-ES'))}</p><button class="btn" data-recuperar="${x.id}">Revisar y preparar nuevo envío</button>`}</div>`).join('')||'<p>No hay confirmaciones pendientes.</p>';
  ov.querySelectorAll('[data-reenviar-acceso]').forEach(b=>b.onclick=async()=>{
-  if(!confirm('Comprueba antes WhatsApp: el mensaje anterior podría haberse entregado. ¿Quieres reintentar el envío?'))return;
+  if(!(await confirmModal('Comprueba antes WhatsApp: el mensaje anterior podría haberse entregado. ¿Quieres reintentar el envío?',{ok:'Reintentar envío'})))return;
   b.disabled=true;try{const j=await apiSend('POST',`/api/rrhh/confirmaciones/${b.dataset.reenviarAcceso}/reenviar-acceso`,{});toast(j.mensaje);ov.remove();rrConfirmaciones();}catch(e){toast(e.message);b.disabled=false;}
  });
  ov.querySelectorAll('[data-recuperar]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const j=await apiSend('POST',`/api/rrhh/confirmaciones/${b.dataset.recuperar}/recuperar`,{});const key=`rrhh-alta-borrador:${USER.id||USER.username}:${localActualFE()||USER.local||'todos'}`;sessionStorage.setItem(key,JSON.stringify({campos:j.datos,areas:j.datos.areas||[]}));ov.remove();rrWorkerAdd();}catch(e){toast(e.message);b.disabled=false;}});
@@ -23487,14 +23487,23 @@ async function rrConfirmaciones(){
   const ajustar = () => {
     pendiente = false;
     document.querySelectorAll(BARRAS).forEach((barra) => {
+      marcarMas(barra);
       if (barra.scrollWidth <= barra.clientWidth + 2) return;
       const a = barra.querySelector(ACTIVA); if (!a) return;
       const izq = a.offsetLeft - barra.offsetLeft, der = izq + a.offsetWidth;
       if (izq < barra.scrollLeft || der > barra.scrollLeft + barra.clientWidth) barra.scrollLeft = Math.max(0, izq - (barra.clientWidth - a.offsetWidth) / 2);
+      marcarMas(barra);
     });
   };
+  // «hay-mas»: quedan pestañas a la derecha. El degradado (CSS) avisa de que se desliza, y se
+  // quita al llegar al final para no dejar la última pestaña medio borrada.
+  const marcarMas = (barra) => barra.classList.toggle("hay-mas", barra.scrollLeft + barra.clientWidth < barra.scrollWidth - 4);
+  document.addEventListener("scroll", (e) => { const t = e.target; if (t && t.matches && t.matches(BARRAS)) marcarMas(t); }, true);
+  window.addEventListener("resize", () => { if (!pendiente) { pendiente = true; requestAnimationFrame(ajustar); } });
   const obs = new MutationObserver(() => { if (!pendiente) { pendiente = true; requestAnimationFrame(ajustar); } });
-  const empezar = () => { const v = document.getElementById("view"); if (v) obs.observe(v, { childList: true, subtree: true }); document.querySelectorAll(".modal-b").forEach((m) => obs.observe(m, { childList: true, subtree: true })); };
+  // Se observa todo el documento (la vista y los diálogos se crean y sustituyen enteros); el
+  // trabajo va agrupado en un fotograma, así que no cuesta nada aunque haya muchos cambios.
+  const empezar = () => { obs.observe(document.body, { childList: true, subtree: true }); requestAnimationFrame(ajustar); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", empezar); else empezar();
 })();
 

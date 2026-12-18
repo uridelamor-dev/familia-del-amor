@@ -2764,3 +2764,27 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .aus-form .aus-persona { grid-column: 1 / -1; }
   .aus-form .btn { grid-column: 1 / -1; }
 }
+
+/* ── Repaso estético de RR. HH. (18 dic 2026) ───────────────────────────────────────── */
+/* Barra superior en el móvil: «? Guía» se cortaba en «? Guí»; ahora solo el «?». */
+@media (max-width: 480px) { .guia-ctx .guia-txt { display: none; } .guia-ctx { min-width: 36px; } }
+/* Barras de pestañas desplazables: un degradado a la derecha avisa de que hay más. */
+@media (max-width: 760px) {
+  .tabstrip.hay-mas, .rr-ficha-tabs.hay-mas { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+}
+/* Nóminas en el móvil: cada fila de las tablas se lee como una ficha (nombre arriba y
+   «Líquido · Pago · Recibo» debajo), en vez de una tabla de 555 px cortada a 328. */
+@media (max-width: 600px) {
+  .nominas-tabla table, .nominas-tabla tbody { display: block; }
+  .nominas-tabla thead { display: none; }
+  .nominas-tabla tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--border, #e6dfd3); }
+  .nominas-tabla tr > th { grid-column: 1 / -1; text-align: left; padding: 0; border: 0; }
+  .nominas-tabla tr > td { padding: 0; border: 0; text-align: left; font-size: 13px; }
+  .nominas-tabla tr > td[data-l]::before { content: attr(data-l); display: block; font-size: 11px; color: var(--ink3, #8a8474); }
+  .nominas-tabla tr[hidden] { display: none; }
+  .nominas-cabecera .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+  .nominas-cabecera .acts label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .nominas-cabecera .acts select { width: 100%; min-width: 0; }
+  .nominas-cabecera .acts .btn { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) { .nominas-cabecera .acts select { font-size: 14px; padding-right: 28px; text-overflow: ellipsis; } }
