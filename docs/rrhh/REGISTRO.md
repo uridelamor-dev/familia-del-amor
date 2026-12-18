@@ -44,6 +44,7 @@ Invariantes que no se tocan (CLAUDE.md): `fic_eventos` inmutable, nunca copiar
 | R-F3 | (auditoría final) Diferido anterior a fichajes ya registrados se juzgaba con el estado final | Corregido: se juzga a su hora y se marca «llegó con retraso» + auditoría |
 | R-F4 | (auditoría final) Fechas imposibles en solicitud del trabajador, fichaje a mano y validar | Corregido + test |
 | R-F5 | (auditoría final) Un trabajador desactivado o de baja podía fichar | Corregido: PIN y fichaje comprueban que está en plantilla (el diferido, a su fecha) |
+| R-F6 | (auditoría final UX) Fechas ISO restantes, tabla de contadores y lista de ausencias cortadas en el móvil, diálogo que no se cerraba al cambiar de pantalla, errores mudos en la app, textos «tu responsable», mapa técnico con permisos mal leídos, 4 frases de la ayuda | Corregido |
 | R-P6 | Arrastre de vacaciones «sin tope» frente al art. 38 ET | **Validar con la gestoría** (se aplica lo decidido por Dirección) |
 | R-P7 | Validar + bolsa + auditoría, y ajuste de vacaciones + auditoría, no van en una sola transacción | Pendiente (medio) |
 | R-P1 | Corte del día a las 06:00: una entrada a las 05:45 cuenta para el día anterior | **Pendiente**: configurar el corte por local (Ajustes → Cómo cuenta las horas) si algún local abre antes de las 6 |

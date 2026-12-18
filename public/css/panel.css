@@ -2744,3 +2744,23 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 /* Qué hago hoy: en móvil el texto largo del botón (titular, banco) baja de línea en vez de cortarse. */
 .hoy-fila{flex-wrap:wrap;gap:6px 10px}
 .hoy-fila .btn{white-space:normal;max-width:100%;text-align:left;height:auto;line-height:1.3;padding-top:8px;padding-bottom:8px}
+
+/* Contadores de vacaciones en el móvil: solo persona, lo que queda y Ajustar. */
+@media (max-width: 600px) {
+  .vac-tabla .solo-ancho { display: none; }
+  .vac-tabla th, .vac-tabla td { padding-left: 6px; padding-right: 6px; }
+}
+.vac-tabla .solo-movil { display: none; }
+@media (max-width: 600px) {
+  .vac-tabla .solo-movil { display: inline; }
+  .vac-tabla div.solo-movil { display: block; }
+  .vac-tabla th { font-size: 11px; }
+}
+/* Formulario de ausencias: rejilla que en el móvil queda en dos columnas alineadas. */
+.aus-form { display: grid; grid-template-columns: 2fr 1.2fr 1fr 1fr auto; gap: 8px; align-items: end; margin-bottom: 14px; }
+.aus-form label { min-width: 0; }
+@media (max-width: 600px) {
+  .aus-form { grid-template-columns: 1fr 1fr; }
+  .aus-form .aus-persona { grid-column: 1 / -1; }
+  .aus-form .btn { grid-column: 1 / -1; }
+}

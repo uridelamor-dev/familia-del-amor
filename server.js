@@ -14246,7 +14246,7 @@ app.post("/api/horarios/ausencia", requireAuth(HORARIOS_ROLES), async (req, res)
     // Si ya tenía turnos dentro, se DICE. No se borra ninguno: ver el comentario de resolver.
     const aviso = await horTurnosEnAusencia(w.id, desde, hasta);
     res.json({ ok: true, id: fila.id, avisoTurnos: aviso.total ? aviso : null,
-      mensaje: `${w.nombre}: ${tipo} del ${desde} al ${hasta}.` });
+      mensaje: `${w.nombre}: ${ETIQUETA_TIPO[tipo] || tipo} del ${ddmmaaaa(desde)} al ${ddmmaaaa(hasta)}${estado === "pendiente" ? " — pendiente de que lo apruebe Dirección" : ""}.` });
   } catch (e) {
     console.error("[horarios] ausencia:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo guardar la ausencia" });
@@ -14371,7 +14371,7 @@ app.post("/api/horarios/ausencia/:id/resolver", requireAuth(HORARIOS_ROLES), asy
     res.json({
       ok: true, estado: t.estado,
       avisoTurnos: aviso.total ? aviso : null,
-      mensaje: `${a.nombre}: ${ETIQUETA_TIPO[a.tipo] || a.tipo} del ${a.desde} al ${a.hasta} — ${t.estado}.`,
+      mensaje: `${a.nombre}: ${ETIQUETA_TIPO[a.tipo] || a.tipo} del ${ddmmaaaa(a.desde)} al ${ddmmaaaa(a.hasta)} — ${t.estado}.`,
     });
   } catch (e) {
     console.error("[horarios] resolver ausencia:", e.message);
@@ -21652,6 +21652,7 @@ async function vacContadores(workerIds, anio) {
   }
   return salida;
 }
+const ddmmaaaa = (iso) => { const [a, m, d] = String(iso || "").slice(0, 10).split("-"); return d ? `${d}/${m}/${a}` : String(iso || ""); };
 const vacAnio = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 2000 && n <= 2100 ? n : Math.max(Number(hoyISO().slice(0, 4)), VAC_PRIMER_ANIO); };
 
 app.get("/api/rrhh/vacaciones", requireAuth(RRHH_ROLES), async (req, res) => {
@@ -21758,7 +21759,7 @@ app.post("/api/mis-ausencias", requireAuth(), async (req, res) => {
     await ficAuditar("ausencia", fila.id, "solicitar", req.user.username,
       { local: yo.local, workerId: yo.id, detalle: { tipo: v.tipo, desde: v.desde, hasta: v.hasta, dias: v.dias } });
 
-    res.json({ ok: true, ausencia: paraTrabajador(fila), mensaje: "Solicitud enviada. Tu responsable la verá en su panel." });
+    res.json({ ok: true, ausencia: paraTrabajador(fila), mensaje: "Solicitud enviada. Dirección la revisará; aquí verás si te la aprueban." });
   } catch (e) {
     console.error("[mis-ausencias] crear:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo enviar la solicitud" });

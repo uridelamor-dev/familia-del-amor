@@ -5053,7 +5053,7 @@ function renderRRLaboral() {
     : `<div class="mut" style="padding:8px 0">No ha declarado ninguna restricción: el generador la cuenta disponible siempre.</div>`;
 
   const aus = f.ausencias;
-  const linAus = (a, pre) => `<div class="row"><div class="grow"><b>${esc(pre)}</b> <span class="mut">${esc(a.tipo)} · del ${esc(a.desde)} al ${esc(a.hasta)}${a.estado !== "aprobada" ? " · " + esc(a.estado) : ""}</span></div></div>`;
+  const linAus = (a, pre) => `<div class="row"><div class="grow"><b>${esc(pre)}</b> <span class="mut">${esc(HOR_TIPO_AUS[a.tipo] || a.tipo)} · del ${esc(fechaDia(a.desde))} al ${esc(fechaDia(a.hasta))}${a.estado !== "aprobada" ? " · " + esc(a.estado) : ""}</span></div></div>`;
   const bloqueAus = (aus.actual || aus.proxima || aus.pendientes.length || aus.pasadas.length)
     ? `<div class="rows">
         ${aus.actual ? linAus(aus.actual, "Ahora mismo:") : ""}
@@ -7198,7 +7198,7 @@ function horCfgContratos(d) {
       <tbody>${d.equipo.map((w) => { const c = vigente(w.id); return `<tr>
         <td><b>${esc(w.nombre || w.username)}</b></td>
         <td style="text-align:right">${c ? esc(String(c.horas_semana)) + " h" : '<span class="mut">sin contrato</span>'}</td>
-        <td class="mut">${c ? esc(String(c.desde)) : "—"}</td>
+        <td class="mut">${c ? esc(fechaDia(c.desde)) : "—"}</td>
         <td style="text-align:right"><button class="btn sm" data-horcfg="contrato" data-id="${w.id}" data-nombre="${esc(w.nombre || w.username)}">${c ? "Cambiar" : "Poner"}</button></td>
       </tr>`; }).join("")}</tbody></table></div>`;
 }
@@ -7251,11 +7251,11 @@ function horCfgVacaciones(d) {
   const filas = (v.data || []).map((c) => {
     const va = c.vacaciones || {}, ap = c.asuntos_propios || {};
     return `<tr>
-      <td><b>${esc(c.nombre || "—")}</b><div class="t2">${c.modalidad === "oficina" ? "Oficina · días laborables" : "Local · días naturales"}${c.proporcional ? " · proporcional" : ""}</div></td>
+      <td><b>${esc(c.nombre || "—")}</b><div class="t2 solo-ancho">${c.modalidad === "oficina" ? "Oficina · días laborables" : "Local · días naturales"}${c.proporcional ? " · proporcional" : ""}</div>${c.modalidad === "oficina" || c.proporcional ? `<div class="t2 solo-movil">${c.modalidad === "oficina" ? "Oficina" : ""}${c.proporcional ? " proporcional" : ""}</div>` : ""}</td>
       <td style="text-align:right"><b class="${va.quedan < 0 ? "bad" : ""}">${n(va.quedan)}</b>${va.pendientes ? `<div class="t2">${n(va.pendientes)} pendientes</div>` : ""}</td>
       <td style="text-align:right"><b class="${ap.quedan < 0 ? "bad" : ""}">${n(ap.quedan)}</b> <span class="mut">de ${n((ap.derecho || 0) + (ap.arrastre || 0) + (ap.ajustes || 0))}</span></td>
-      <td style="text-align:right">${n(va.derecho)}${va.arrastre ? `<div class="t2">${va.arrastre > 0 ? "+" : ""}${n(va.arrastre)} del año anterior</div>` : ""}${va.ajustes ? `<div class="t2">${va.ajustes > 0 ? "+" : ""}${n(va.ajustes)} ajuste</div>` : ""}</td>
-      <td style="text-align:right">${n(va.disfrutados)}</td>
+      <td style="text-align:right" class="solo-ancho">${n(va.derecho)}${va.arrastre ? `<div class="t2">${va.arrastre > 0 ? "+" : ""}${n(va.arrastre)} del año anterior</div>` : ""}${va.ajustes ? `<div class="t2">${va.ajustes > 0 ? "+" : ""}${n(va.ajustes)} ajuste</div>` : ""}</td>
+      <td style="text-align:right" class="solo-ancho">${n(va.disfrutados)}</td>
       ${dir ? `<td style="text-align:right"><button class="btn sm" data-horcfg="vac-ajuste" data-id="${c.worker_id}" data-nombre="${esc(c.nombre || "")}">Ajustar</button></td>` : ""}
     </tr>`;
   }).join("");
@@ -7266,7 +7266,7 @@ function horCfgVacaciones(d) {
     <p class="mut" style="margin:6px 0 10px;line-height:1.5">Locales: 30 días naturales y 2 de asuntos propios. Oficina: 22 laborables y 1.
       Lo que sobra pasa al año siguiente. Cuenta solo lo <b>aprobado</b>; quien entra o sale a mitad de año tiene la parte proporcional.
       ${dir ? "Para días que trae de antes o compensaciones, usa «Ajustar» (queda con motivo y autor)." : "Los ajustes los hace Dirección."}</p>
-    ${filas ? `<div class="tw"><table class="tbl"><thead><tr><th>Persona</th><th style="text-align:right">Vacaciones que quedan</th><th style="text-align:right">Asuntos propios</th><th style="text-align:right">Le tocan</th><th style="text-align:right">Disfrutados</th>${dir ? "<th></th>" : ""}</tr></thead><tbody>${filas}</tbody></table></div>`
+    ${filas ? `<div class="tw"><table class="tbl vac-tabla"><thead><tr><th>Persona</th><th style="text-align:right"><span class="solo-ancho">Vacaciones que quedan</span><span class="solo-movil">Vacac.</span></th><th style="text-align:right"><span class="solo-ancho">Asuntos propios</span><span class="solo-movil">A. prop.</span></th><th style="text-align:right" class="solo-ancho">Le tocan</th><th style="text-align:right" class="solo-ancho">Disfrutados</th>${dir ? "<th></th>" : ""}</tr></thead><tbody>${filas}</tbody></table></div>`
       : `<p class="mut">No hay nadie en plantilla en este local.</p>`}
   </div>`;
 }
@@ -7280,25 +7280,25 @@ function horCfgAusencias(d) {
       ? "Lo que se añade aquí queda <b>aprobado directamente</b>: es un hecho ya acordado, no una solicitud."
       : "Las <b>bajas</b> que añadas quedan registradas. Las <b>vacaciones, permisos y asuntos propios</b> quedan pendientes de que los apruebe Dirección."}
       El generador no pone a trabajar a quien esté de baja, y solo cuenta lo aprobado — una solicitud pendiente no cambia el cuadrante.</p>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:14px">
-      <label style="flex:1;min-width:150px"><span class="t2">Persona</span>
+    <div class="aus-form">
+      <label class="aus-persona"><span class="t2">Persona</span>
         <select class="inp" id="ausW" style="width:100%">${d.equipo.map((w) => `<option value="${w.id}">${esc(w.nombre || w.username)}</option>`).join("")}</select></label>
       <label><span class="t2">Motivo</span>
-        <select class="inp" id="ausTipo">${Object.entries(HOR_TIPO_AUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+        <select class="inp" id="ausTipo" style="width:100%">${Object.entries(HOR_TIPO_AUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
       <label><span class="t2">Desde</span>${dpField("ausDesde", "", "Elegir día")}</label>
       <label><span class="t2">Hasta</span>${dpField("ausHasta", "", "Elegir día")}</label>
       <button class="btn" data-horcfg="ausencia-add">Añadir</button>
     </div>
     <p id="ausMsg" style="margin:0 0 10px;min-height:16px;color:var(--danger);font-weight:550"></p>
     ${d.ausencias.length ? `<div class="tw"><table class="tbl">
-      <thead><tr><th>Persona</th><th>Motivo</th><th>Desde</th><th>Hasta</th><th></th></tr></thead>
+      <thead><tr><th>Persona y motivo</th><th>Fechas</th><th></th></tr></thead>
       <tbody>${d.ausencias.map((a) => `<tr>
-        <td><b>${esc(nombre(a.worker_id))}</b></td>
-        <td>${esc(HOR_TIPO_AUS[a.tipo] || a.tipo)}
+        <td><b>${esc(nombre(a.worker_id))}</b><div class="t2">${esc(HOR_TIPO_AUS[a.tipo] || a.tipo)}
           ${a.estado !== "aprobada" ? `<span class="fic-tag ${a.estado === "pendiente" ? "aviso" : ""}">${esc(a.estado)}</span>` : ""}
-          ${a.origen === "solicitada" ? '<span class="fic-tag">la pidió</span>' : ""}</td>
-        <td class="mut">${esc(a.desde)}</td><td class="mut">${esc(a.hasta)}</td>
+          ${a.origen === "solicitada" ? '<span class="fic-tag">la pidió</span>' : ""}</div></td>
+        <td class="mut">${esc(fechaDia(a.desde))}${a.hasta !== a.desde ? ` → ${esc(fechaDia(a.hasta))}` : ""}</td>
         <td style="text-align:right">${a.estado === "cancelada" ? '<span class="mut">—</span>'
+          : (!dir && a.estado === "aprobada" && ["vacaciones","permiso","asuntos_propios"].includes(a.tipo)) ? '<span class="mut t2">Solo Dirección</span>'
           : `<button class="btn sm danger" data-horcfg="ausencia-del" data-id="${a.id}">Quitar</button>`}</td>
       </tr>`).join("")}</tbody></table></div>`
     : `<p class="mut" style="margin:0">Nada apuntado. Se ven las de los últimos 30 días en adelante.</p>`}`;
@@ -23497,3 +23497,7 @@ async function rrConfirmaciones(){
   const empezar = () => { const v = document.getElementById("view"); if (v) obs.observe(v, { childList: true, subtree: true }); document.querySelectorAll(".modal-b").forEach((m) => obs.observe(m, { childList: true, subtree: true })); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", empezar); else empezar();
 })();
+
+// Cambiar de pantalla (atrás del navegador, un enlace con #) cierra los diálogos abiertos: antes
+// «Más ajustes» se quedaba encima de otra pantalla (auditoría RR.HH.).
+window.addEventListener("hashchange", () => { document.querySelectorAll(".modal-ov").forEach((m) => m.remove()); });

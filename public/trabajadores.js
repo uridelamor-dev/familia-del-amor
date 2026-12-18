@@ -207,7 +207,7 @@ async function loadRegistro() {
   try {
     const res = await authFetch("/api/mi-registro");
     const data = await res.json();
-    if (!data.ok) { bloque.classList.remove("hidden"); lista.innerHTML = `<p class="mut">${escapeHtml(data.error || "No se ha podido cargar tu registro. Vuelve a abrir la app en un momento.")}</p>`; return; }
+    if (!data.ok) { bloque.classList.remove("hidden"); lista.innerHTML = `<p class="mut">${escapeHtml(data.error || "No se ha podido cargar tu registro.")}${data.ref ? ` Si se repite, dale a tu encargado esta referencia: <b>${escapeHtml(data.ref)}</b>.` : ""}</p><button class="btn ghost btn-sm" type="button" id="registroReintentar">Volver a intentarlo</button>`; document.getElementById("registroReintentar")?.addEventListener("click", () => loadRegistro()); return; }
     if (data.sinLocal) return;
     bloque.classList.remove("hidden");
     // Sin fichajes todavía: se dice, y se explica qué hacer si te olvidaste de fichar.
@@ -309,7 +309,7 @@ async function loadAusencias() {
   try {
     const [res, rc] = await Promise.all([authFetch("/api/mis-ausencias"), authFetch("/api/mis-ausencias/contadores").catch(() => null)]);
     data = await res.json();
-    if (rc && rc.ok) cont = (await rc.json().catch(() => null))?.data || null;
+    if (rc && rc.ok) cont = (await rc.json().catch(() => null))?.data || null; else cont = "error";
     if (!data.ok) { lista.innerHTML = `<p class="mut">${escapeHtml(data.error || "No se han podido cargar tus ausencias. Vuelve a abrir la app en un momento.")}</p>`; bloque.classList.remove("hidden"); return; }
   } catch { lista.innerHTML = `<p class="mut">Sin conexión: no se han podido cargar tus ausencias.</p>`; bloque.classList.remove("hidden"); return; }
   bloque.classList.remove("hidden");
@@ -345,6 +345,7 @@ function pintarContadores(c) {
     caja = document.createElement("div"); caja.id = "ausContadores"; caja.className = "aus-cont";
     document.getElementById("ausLista")?.before(caja);
   }
+  if (c === "error") { caja.innerHTML = `<p class="mut" style="margin:0">No se han podido cargar tus días de vacaciones. Vuelve a abrir esta pantalla en un momento; si sigue igual, díselo a tu encargado.</p>`; return; }
   if (!c || c.antesDelControl) { caja.innerHTML = ""; return; }
   const n = (x) => String(x).replace(".", ",");
   const fila = (t, titulo) => {

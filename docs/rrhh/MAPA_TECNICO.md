@@ -29,19 +29,21 @@ Generado del código (18 dic 2026). Fichajes y horarios viven en `server.js`; la
 
 ## Rutas
 
+Columna «Acceso»: lista de roles de `requireAuth([...])` o el nombre de la constante (`RRHH_ROLES` = rrhh, direccion, encargado; `HORARIOS_ROLES`, `FICHAJES_ROLES`, `VALIDAR_ROLES` en `server.js`). «sin sesión» = ruta pública a propósito (p. ej. `/api/hr/jobs`, vacantes). Además del rol, cada ruta comprueba módulo (`MODULO_POR_RUTA`) y local.
+
 ### /api/fichajes (26)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
 | GET | `/api/fichajes/arranque` | FICHAJES_ROLES | server.js |
-| GET | `/api/fichajes/arranque/hoja-pines` | (pública / token de dispositivo) | server.js |
-| POST | `/api/fichajes/arranque/pines` | (pública / token de dispositivo) | server.js |
+| GET | `/api/fichajes/arranque/hoja-pines` | [direccion, rrhh] | server.js |
+| POST | `/api/fichajes/arranque/pines` | [direccion, rrhh] | server.js |
 | GET | `/api/fichajes/bolsa` | FICHAJES_ROLES | server.js |
 | GET | `/api/fichajes/bolsa/:workerId` | FICHAJES_ROLES | server.js |
-| POST | `/api/fichajes/bolsa/ajuste` | (pública / token de dispositivo) | server.js |
+| POST | `/api/fichajes/bolsa/ajuste` | [direccion, rrhh] | server.js |
 | POST | `/api/fichajes/bolsa/liquidar` | LIQ_ROLES | server.js |
 | POST | `/api/fichajes/bolsa/revertir` | LIQ_ROLES | server.js |
-| POST | `/api/fichajes/cerrar` | (pública / token de dispositivo) | server.js |
+| POST | `/api/fichajes/cerrar` | [direccion, rrhh] | server.js |
 | GET | `/api/fichajes/cierres` | FICHAJES_ROLES | server.js |
 | GET | `/api/fichajes/comparativo` | FICHAJES_ROLES | server.js |
 | GET | `/api/fichajes/correcciones` | FICHAJES_ROLES | server.js |
@@ -55,7 +57,7 @@ Generado del código (18 dic 2026). Fichajes y horarios viven en `server.js`; la
 | GET | `/api/fichajes/hoy` | FICHAJES_ROLES | server.js |
 | GET | `/api/fichajes/jornada` | FICHAJES_ROLES | server.js |
 | PUT | `/api/fichajes/pin/:workerId` | FICHAJES_ROLES | server.js |
-| POST | `/api/fichajes/reabrir` | ["direccion"] | server.js |
+| POST | `/api/fichajes/reabrir` | [direccion] | server.js |
 | GET | `/api/fichajes/revision` | FICHAJES_ROLES | server.js |
 | POST | `/api/fichajes/validar` | VALIDAR_ROLES | server.js |
 | POST | `/api/fichajes/validar-lote` | VALIDAR_ROLES | server.js |
@@ -64,11 +66,11 @@ Generado del código (18 dic 2026). Fichajes y horarios viven en `server.js`; la
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/fichar/:token` | (pública / token de dispositivo) | server.js |
-| POST | `/api/fichar/:token/cupon/canjear` | (pública / token de dispositivo) | server.js |
-| POST | `/api/fichar/:token/cupon/ver` | (pública / token de dispositivo) | server.js |
-| POST | `/api/fichar/:token/evento` | (pública / token de dispositivo) | server.js |
-| POST | `/api/fichar/:token/pin` | (pública / token de dispositivo) | server.js |
+| GET | `/api/fichar/:token` | tablet (token de dispositivo) | server.js |
+| POST | `/api/fichar/:token/cupon/canjear` | tablet (token de dispositivo) | server.js |
+| POST | `/api/fichar/:token/cupon/ver` | tablet (token de dispositivo) | server.js |
+| POST | `/api/fichar/:token/evento` | tablet (token de dispositivo) | server.js |
+| POST | `/api/fichar/:token/pin` | tablet (token de dispositivo) | server.js |
 
 ### /api/horarios (41)
 
@@ -88,11 +90,11 @@ Generado del código (18 dic 2026). Fichajes y horarios viven en `server.js`; la
 | GET | `/api/horarios/comunicaciones` | HORARIOS_ROLES | server.js |
 | GET | `/api/horarios/config` | HORARIOS_ROLES | server.js |
 | GET | `/api/horarios/config-operativa` | CONFIG_ROLES | server.js |
-| PUT | `/api/horarios/config-operativa` | (pública / token de dispositivo) | server.js |
-| POST | `/api/horarios/contrato` | (pública / token de dispositivo) | server.js |
+| PUT | `/api/horarios/config-operativa` | [direccion, rrhh] | server.js |
+| POST | `/api/horarios/contrato` | [direccion, rrhh] | server.js |
 | PUT | `/api/horarios/disponibilidad/:workerId` | HORARIOS_ROLES | server.js |
 | GET | `/api/horarios/facturacion` | FAC_ROLES | server.js |
-| PUT | `/api/horarios/facturacion` | ["direccion"] | server.js |
+| PUT | `/api/horarios/facturacion` | [direccion] | server.js |
 | POST | `/api/horarios/generar` | HORARIOS_ROLES | server.js |
 | POST | `/api/horarios/generar/aceptar` | HORARIOS_ROLES | server.js |
 | GET | `/api/horarios/grupos` | HORARIOS_ROLES | server.js |
@@ -120,63 +122,63 @@ Generado del código (18 dic 2026). Fichajes y horarios viven en `server.js`; la
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/hr/applications` | (pública / token de dispositivo) | server.js |
-| POST | `/api/hr/applications` | (pública / token de dispositivo) | server.js |
-| PUT | `/api/hr/applications/:id` | (pública / token de dispositivo) | server.js |
-| POST | `/api/hr/applications/:id/contratar` | (pública / token de dispositivo) | server.js |
-| GET | `/api/hr/jobs` | (pública / token de dispositivo) | server.js |
-| POST | `/api/hr/jobs` | (pública / token de dispositivo) | server.js |
-| PUT | `/api/hr/jobs/:id` | (pública / token de dispositivo) | server.js |
-| GET | `/api/hr/jobs/admin` | (pública / token de dispositivo) | server.js |
+| GET | `/api/hr/applications` | [rrhh, direccion] | server.js |
+| POST | `/api/hr/applications` | sin sesión (candidaturas públicas, a propósito) | server.js |
+| PUT | `/api/hr/applications/:id` | [rrhh, direccion] | server.js |
+| POST | `/api/hr/applications/:id/contratar` | [rrhh, direccion] | server.js |
+| GET | `/api/hr/jobs` | sin sesión (vacantes públicas, a propósito) | server.js |
+| POST | `/api/hr/jobs` | [rrhh, direccion] | server.js |
+| PUT | `/api/hr/jobs/:id` | [rrhh, direccion] | server.js |
+| GET | `/api/hr/jobs/admin` | [rrhh, direccion] | server.js |
 
 ### /api/mi-cuadrante (1)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/mi-cuadrante` | cualquier usuario | server.js |
+| GET | `/api/mi-cuadrante` | cualquier usuario con sesión | server.js |
 
 ### /api/mi-disponibilidad (2)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/mi-disponibilidad` | cualquier usuario | server.js |
-| PUT | `/api/mi-disponibilidad` | cualquier usuario | server.js |
+| GET | `/api/mi-disponibilidad` | cualquier usuario con sesión | server.js |
+| PUT | `/api/mi-disponibilidad` | cualquier usuario con sesión | server.js |
 
 ### /api/mi-horario (2)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/mi-horario/cambios` | cualquier usuario | server.js |
-| POST | `/api/mi-horario/cambios/:id/entendido` | cualquier usuario | server.js |
+| GET | `/api/mi-horario/cambios` | cualquier usuario con sesión | server.js |
+| POST | `/api/mi-horario/cambios/:id/entendido` | cualquier usuario con sesión | server.js |
 
 ### /api/mi-perfil (2)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/mi-perfil` | cualquier usuario | server.js |
-| PUT | `/api/mi-perfil` | cualquier usuario | server.js |
+| GET | `/api/mi-perfil` | cualquier usuario con sesión | server.js |
+| PUT | `/api/mi-perfil` | cualquier usuario con sesión | server.js |
 
 ### /api/mi-pin (1)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| PUT | `/api/mi-pin` | cualquier usuario | server.js |
+| PUT | `/api/mi-pin` | cualquier usuario con sesión | server.js |
 
 ### /api/mi-registro (2)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/mi-registro` | cualquier usuario | server.js |
-| GET | `/api/mi-registro/csv` | cualquier usuario | server.js |
+| GET | `/api/mi-registro` | cualquier usuario con sesión | server.js |
+| GET | `/api/mi-registro/csv` | cualquier usuario con sesión | server.js |
 
 ### /api/mis-ausencias (4)
 
 | Método | Ruta | Acceso | Fichero |
 | --- | --- | --- | --- |
-| GET | `/api/mis-ausencias` | cualquier usuario | server.js |
-| POST | `/api/mis-ausencias` | cualquier usuario | server.js |
-| POST | `/api/mis-ausencias/:id/cancelar` | cualquier usuario | server.js |
-| GET | `/api/mis-ausencias/contadores` | cualquier usuario | server.js |
+| GET | `/api/mis-ausencias` | cualquier usuario con sesión | server.js |
+| POST | `/api/mis-ausencias` | cualquier usuario con sesión | server.js |
+| POST | `/api/mis-ausencias/:id/cancelar` | cualquier usuario con sesión | server.js |
+| GET | `/api/mis-ausencias/contadores` | cualquier usuario con sesión | server.js |
 
 ### /api/rrhh (84)
 
@@ -186,84 +188,95 @@ Generado del código (18 dic 2026). Fichajes y horarios viven en `server.js`; la
 | GET | `/api/rrhh/agora/operadores` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/atencion` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/avisos-datos` | RRHH_ROLES | server.js |
-| GET | `/api/rrhh/confirmaciones` | (pública / token de dispositivo) | src/modules/rrhh/confirmacion-alta.js |
-| POST | `/api/rrhh/confirmaciones` | (pública / token de dispositivo) | src/modules/rrhh/confirmacion-alta.js |
-| POST | `/api/rrhh/confirmaciones/:id/recuperar` | (pública / token de dispositivo) | src/modules/rrhh/confirmacion-alta.js |
-| POST | `/api/rrhh/confirmaciones/:id/reenviar-acceso` | (pública / token de dispositivo) | src/modules/rrhh/confirmacion-alta.js |
-| GET | `/api/rrhh/cumpleanos/calendario` | (pública / token de dispositivo) | src/modules/rrhh/calendario-cumpleanos.js |
-| GET | `/api/rrhh/cumpleanos/config` | (pública / token de dispositivo) | server.js |
-| PUT | `/api/rrhh/cumpleanos/config` | (pública / token de dispositivo) | server.js |
-| GET | `/api/rrhh/direcciones` | (pública / token de dispositivo) | src/modules/rrhh/direcciones.js |
+| GET | `/api/rrhh/confirmaciones` | middleware del módulo (ver fichero) | src/modules/rrhh/confirmacion-alta.js |
+| POST | `/api/rrhh/confirmaciones` | middleware del módulo (ver fichero) | src/modules/rrhh/confirmacion-alta.js |
+| POST | `/api/rrhh/confirmaciones/:id/recuperar` | middleware del módulo (ver fichero) | src/modules/rrhh/confirmacion-alta.js |
+| POST | `/api/rrhh/confirmaciones/:id/reenviar-acceso` | middleware del módulo (ver fichero) | src/modules/rrhh/confirmacion-alta.js |
+| GET | `/api/rrhh/cumpleanos/calendario` | middleware del módulo (ver fichero) | src/modules/rrhh/calendario-cumpleanos.js |
+| GET | `/api/rrhh/cumpleanos/config` | ['direccion', 'rrhh'] | server.js |
+| PUT | `/api/rrhh/cumpleanos/config` | ['direccion', 'rrhh'] | server.js |
+| GET | `/api/rrhh/direcciones` | middleware del módulo (ver fichero) | src/modules/rrhh/direcciones.js |
 | DELETE | `/api/rrhh/documento/:id` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/documento/:id/archivo` | RRHH_ROLES | server.js |
-| GET | `/api/rrhh/documento/:id/firma-panel` | (pública / token de dispositivo) | src/modules/rrhh/firmas/panel.js |
-| POST | `/api/rrhh/documento/:id/firma-panel` | (pública / token de dispositivo) | src/modules/rrhh/firmas/panel.js |
-| POST | `/api/rrhh/documento/:id/firma-panel/:firma/cancelar` | (pública / token de dispositivo) | src/modules/rrhh/firmas/panel.js |
-| GET | `/api/rrhh/documento/:id/firmado` | (pública / token de dispositivo) | src/modules/rrhh/firmas/panel.js |
-| GET | `/api/rrhh/documento/:id/firmas` | (pública / token de dispositivo) | src/modules/rrhh/firmas/borradores.js |
-| POST | `/api/rrhh/documento/:id/firmas` | (pública / token de dispositivo) | src/modules/rrhh/firmas/borradores.js |
-| POST | `/api/rrhh/documento/:id/firmas/:solicitud/cancelar` | (pública / token de dispositivo) | src/modules/rrhh/firmas/borradores.js |
-| GET | `/api/rrhh/documentos-masivos` | (pública / token de dispositivo) | src/modules/rrhh/documentos-masivos.js |
-| POST | `/api/rrhh/documentos-masivos` | (pública / token de dispositivo) | src/modules/rrhh/documentos-masivos.js |
-| GET | `/api/rrhh/documentos-masivos/:id` | (pública / token de dispositivo) | src/modules/rrhh/documentos-masivos.js |
-| POST | `/api/rrhh/documentos-masivos/:id/descartar` | (pública / token de dispositivo) | src/modules/rrhh/documentos-masivos.js |
-| POST | `/api/rrhh/documentos-masivos/:id/guardar` | (pública / token de dispositivo) | src/modules/rrhh/documentos-masivos.js |
-| GET | `/api/rrhh/documentos-masivos/:id/pagina/:pagina` | (pública / token de dispositivo) | src/modules/rrhh/documentos-masivos.js |
-| POST | `/api/rrhh/identidad/adjunto` | (pública / token de dispositivo) | src/modules/rrhh/documentos-identidad.js |
-| POST | `/api/rrhh/identidad/estado` | (pública / token de dispositivo) | src/modules/rrhh/documentos-identidad.js |
-| POST | `/api/rrhh/identidad/leer` | (pública / token de dispositivo) | src/modules/rrhh/documentos-identidad.js |
+| GET | `/api/rrhh/documento/:id/firma-panel` | middleware del módulo (ver fichero) | src/modules/rrhh/firmas/panel.js |
+| POST | `/api/rrhh/documento/:id/firma-panel` | middleware del módulo (ver fichero) | src/modules/rrhh/firmas/panel.js |
+| POST | `/api/rrhh/documento/:id/firma-panel/:firma/cancelar` | middleware del módulo (ver fichero) | src/modules/rrhh/firmas/panel.js |
+| GET | `/api/rrhh/documento/:id/firmado` | middleware del módulo (ver fichero) | src/modules/rrhh/firmas/panel.js |
+| GET | `/api/rrhh/documento/:id/firmas` | middleware del módulo (ver fichero) | src/modules/rrhh/firmas/borradores.js |
+| POST | `/api/rrhh/documento/:id/firmas` | middleware del módulo (ver fichero) | src/modules/rrhh/firmas/borradores.js |
+| POST | `/api/rrhh/documento/:id/firmas/:solicitud/cancelar` | middleware del módulo (ver fichero) | src/modules/rrhh/firmas/borradores.js |
+| GET | `/api/rrhh/documentos-masivos` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-masivos.js |
+| POST | `/api/rrhh/documentos-masivos` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-masivos.js |
+| GET | `/api/rrhh/documentos-masivos/:id` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-masivos.js |
+| POST | `/api/rrhh/documentos-masivos/:id/descartar` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-masivos.js |
+| POST | `/api/rrhh/documentos-masivos/:id/guardar` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-masivos.js |
+| GET | `/api/rrhh/documentos-masivos/:id/pagina/:pagina` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-masivos.js |
+| POST | `/api/rrhh/identidad/adjunto` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-identidad.js |
+| POST | `/api/rrhh/identidad/estado` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-identidad.js |
+| POST | `/api/rrhh/identidad/leer` | middleware del módulo (ver fichero) | src/modules/rrhh/documentos-identidad.js |
 | POST | `/api/rrhh/llamada` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/llamadas/:mes` | RRHH_ROLES | server.js |
-| GET | `/api/rrhh/nominas/archivo/:id` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/cierre` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| GET | `/api/rrhh/nominas/enlaces` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/ficha` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/iban` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/iban/aprobar` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/ignorar` | ["direccion"] | server.js |
-| POST | `/api/rrhh/nominas/ignorar/deshacer` | ["direccion"] | server.js |
-| GET | `/api/rrhh/nominas/meses` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/periodo` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/periodo/todos` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| GET | `/api/rrhh/nominas/recibo/:id/:pagina` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| GET | `/api/rrhh/nominas/recordatorio` | ["direccion"] | server.js |
-| PUT | `/api/rrhh/nominas/recordatorio` | ["direccion"] | server.js |
-| POST | `/api/rrhh/nominas/remesa` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| GET | `/api/rrhh/nominas/repetidas` | ["direccion"] | server.js |
-| POST | `/api/rrhh/nominas/repetidas/deshacer/:id` | ["direccion"] | server.js |
-| POST | `/api/rrhh/nominas/repetidas/juntar` | ["direccion"] | server.js |
-| POST | `/api/rrhh/nominas/repetidas/juntar-a-mano` | ["direccion"] | server.js |
-| POST | `/api/rrhh/nominas/repetidas/ocultar/:id` | ["direccion"] | server.js |
-| GET | `/api/rrhh/nominas/trabajador/:id` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| POST | `/api/rrhh/nominas/version` | (pública / token de dispositivo) | src/modules/rrhh/nominas-panel.js |
-| DELETE | `/api/rrhh/nota/:id` | (pública / token de dispositivo) | server.js |
-| GET | `/api/rrhh/preguntas/:mes` | (pública / token de dispositivo) | server.js |
-| PUT | `/api/rrhh/preguntas/:mes` | (pública / token de dispositivo) | server.js |
-| GET | `/api/rrhh/pulso/config` | ["direccion"] | server.js |
-| PUT | `/api/rrhh/pulso/config` | ["direccion"] | server.js |
+| GET | `/api/rrhh/nominas/archivo/:id` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/cierre` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| GET | `/api/rrhh/nominas/enlaces` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/ficha` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/iban` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/iban/aprobar` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/ignorar` | [direccion] | server.js |
+| POST | `/api/rrhh/nominas/ignorar/deshacer` | [direccion] | server.js |
+| GET | `/api/rrhh/nominas/meses` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/periodo` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/periodo/todos` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| GET | `/api/rrhh/nominas/recibo/:id/:pagina` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| GET | `/api/rrhh/nominas/recordatorio` | [direccion] | server.js |
+| PUT | `/api/rrhh/nominas/recordatorio` | [direccion] | server.js |
+| POST | `/api/rrhh/nominas/remesa` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| GET | `/api/rrhh/nominas/repetidas` | [direccion] | server.js |
+| POST | `/api/rrhh/nominas/repetidas/deshacer/:id` | [direccion] | server.js |
+| POST | `/api/rrhh/nominas/repetidas/juntar` | [direccion] | server.js |
+| POST | `/api/rrhh/nominas/repetidas/juntar-a-mano` | [direccion] | server.js |
+| POST | `/api/rrhh/nominas/repetidas/ocultar/:id` | [direccion] | server.js |
+| GET | `/api/rrhh/nominas/trabajador/:id` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| POST | `/api/rrhh/nominas/version` | `protegido()` del módulo de Nóminas (permiso de Nóminas por usuario) | src/modules/rrhh/nominas-panel.js |
+| DELETE | `/api/rrhh/nota/:id` | [direccion, rrhh] | server.js |
+| GET | `/api/rrhh/preguntas/:mes` | [direccion, rrhh] | server.js |
+| PUT | `/api/rrhh/preguntas/:mes` | [rrhh, direccion] | server.js |
+| GET | `/api/rrhh/pulso/config` | [direccion] | server.js |
+| PUT | `/api/rrhh/pulso/config` | [direccion] | server.js |
 | PUT | `/api/rrhh/pulso/contacto/:id` | PULSO_ROLES | server.js |
 | GET | `/api/rrhh/pulso/contactos` | PULSO_ROLES | server.js |
-| POST | `/api/rrhh/pulso/enviar` | ["direccion"] | server.js |
+| POST | `/api/rrhh/pulso/enviar` | [direccion] | server.js |
 | GET | `/api/rrhh/pulso/participacion` | PULSO_ROLES | server.js |
 | GET | `/api/rrhh/pulso/resumen` | PULSO_ROLES | server.js |
 | GET | `/api/rrhh/resumen` | RRHH_ROLES | server.js |
 | POST | `/api/rrhh/trabajador` | RRHH_ROLES | server.js |
 | PUT | `/api/rrhh/trabajador/:id` | RRHH_ROLES | server.js |
-| POST | `/api/rrhh/trabajador/:id/baja` | (pública / token de dispositivo) | server.js |
-| GET | `/api/rrhh/trabajador/:id/baja/plan` | (pública / token de dispositivo) | server.js |
-| POST | `/api/rrhh/trabajador/:id/corregir-fechas` | (pública / token de dispositivo) | server.js |
+| POST | `/api/rrhh/trabajador/:id/baja` | [direccion, rrhh] | server.js |
+| GET | `/api/rrhh/trabajador/:id/baja/plan` | [direccion, rrhh] | server.js |
+| POST | `/api/rrhh/trabajador/:id/corregir-fechas` | [direccion, rrhh] | server.js |
 | POST | `/api/rrhh/trabajador/:id/documento` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/trabajador/:id/documentos` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/trabajador/:id/ficha` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/trabajador/:id/ficha-laboral` | RRHH_ROLES | server.js |
-| POST | `/api/rrhh/trabajador/:id/nota` | (pública / token de dispositivo) | server.js |
-| GET | `/api/rrhh/trabajador/:id/notas` | (pública / token de dispositivo) | server.js |
-| POST | `/api/rrhh/trabajador/:id/recontratar` | (pública / token de dispositivo) | server.js |
+| POST | `/api/rrhh/trabajador/:id/nota` | [direccion, rrhh] | server.js |
+| GET | `/api/rrhh/trabajador/:id/notas` | [direccion, rrhh] | server.js |
+| POST | `/api/rrhh/trabajador/:id/recontratar` | [direccion, rrhh] | server.js |
 | GET | `/api/rrhh/trabajador/:id/rendimiento` | RRHH_ROLES | server.js |
 | POST | `/api/rrhh/trabajador/:id/reset-password` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/trabajadores` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/usuario-libre` | RRHH_ROLES | server.js |
 | GET | `/api/rrhh/vacaciones` | RRHH_ROLES | server.js |
-| POST | `/api/rrhh/vacaciones/ajuste` | (pública / token de dispositivo) | server.js |
-| POST | `/api/rrhh/vacaciones/modalidad` | (pública / token de dispositivo) | server.js |
+| POST | `/api/rrhh/vacaciones/ajuste` | [direccion, rrhh] | server.js |
+| POST | `/api/rrhh/vacaciones/modalidad` | [direccion, rrhh] | server.js |
 
+## Contadores de vacaciones
+
+`GET /api/rrhh/vacaciones` y `GET /api/mis-ausencias/contadores` llaman a `vacContadores()` (server.js), que usa `contador()` de `src/modules/rrhh/vacaciones.js`. Ajustes: `POST /api/rrhh/vacaciones/ajuste` → `rrhh_vacaciones_ajustes`.
+
+## Corte del día
+
+El día de trabajo empieza a las 06:00 por defecto (`hor_config.corte_dia_min`, por local). Afecta al día al que pertenece un fichaje, a «Hoy» en Fichajes y a quién sale en la tablet: quien se da de alta hoy aparece en la tablet a partir del corte siguiente (`SQL_ACTIVO_EL_DIA`).
+
+## Puesta en marcha
+
+Bloquean que un local pueda fichar: tablet activa y personas sin PIN. Contratos, áreas, teléfono y cuadrante publicado salen como «importante», no bloquean (`src/modules/rrhh/puesta-en-marcha.js`).

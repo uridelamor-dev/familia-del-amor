@@ -15,4 +15,6 @@ resolverá cuando se audite su módulo con `docs/estandares/checklist-modulo.md`
 | G-08 | Seguridad | Sin `helmet` (cabeceras) y contraseña seed `tapeta2024` (ya en CLAUDE.md). Sesiones sin revocación al cambiar rol o desactivar usuario (ver S-G4 en el registro de contabilidad). | Media |
 | G-09 | Usuarios | Comprobación por nombre de usuario literal (`'silvia'`) en vez de por rol/permiso. | Baja |
 | G-10 | Analítica / Inventarios | Mantienen su propio selector de local (deuda ya conocida). | Baja |
+| G-12 | Usuarios | La contraseña inicial de un alta es igual al nombre de usuario (se obliga a cambiarla, pero es adivinable hasta entonces). | Media |
+| G-13 | Fidelización | `fidRateLimit` toma el PRIMER valor de X-Forwarded-For (falseable); RR.HH. ya usa el último. | Baja |
 | G-11 | Tests | `tests/sara-entrada.test.js` intermitente (pasa al repetir). | Baja |
