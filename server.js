@@ -197,6 +197,7 @@ import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuent
 // hacen en SQL (SQL_ACTIVO_EL_DIA y SQL_ESTUVO_ENTRE) porque hay que filtrar en la consulta,
 // no después. El módulo puro es la referencia y quien las prueba.
 import { activoAhora, bajaEfectiva, turnosTrasLaBaja, marcadoActivo } from "./src/modules/rrhh/vigencia.js";
+import { SESIONES_SCHEMA, crearControlSesiones } from "./src/modules/usuarios/sesiones.js";
 import { construirAtencion, agrupar as agruparAtencion } from "./src/modules/rrhh/atencion.js";
 import { periodoAbierto, periodoActual, antiguedadActual, historialLegible, motivoNoRecontratar,
          periodosSolapados, periodoInicialDe, compatibilidadUsers, enPeriodo } from "./src/modules/rrhh/periodos.js";
@@ -2548,6 +2549,7 @@ async function initDB() {
     await client.query(RECEPCION_SCHEMA);
     try { await client.query(FOTO_PDF_SCHEMA); } catch (e) { console.error('[DB] foto-pdf:', e.message); }
     try { await client.query(INCIDENCIAS_SCHEMA); } catch (e) { console.error('[DB] incidencias:', e.message); }
+    try { await client.query(SESIONES_SCHEMA); } catch (e) { console.error('[DB] sesiones:', e.message); }
     await client.query(AUTOREGISTRO_SCHEMA);
     await client.query(IMPUTACION_COMPRAS_SCHEMA);
     await client.query(SEGUIMIENTO_COMPRAS_SCHEMA);
@@ -5938,6 +5940,13 @@ app.post("/api/reviews/:id/reply", requireAuth(["direccion", "marketing"]), asyn
 });
 
 // ── Middleware de autenticación
+// Sesiones que se cortan al cambiar permisos o dar de baja (src/modules/usuarios/sesiones.js).
+const sesiones = crearControlSesiones({
+  leer: async () => (await dbAll("SELECT id, token_version, activo, fecha_baja FROM users"))
+    .map((u) => ({ id: u.id, token_version: u.token_version, activo: marcadoActivo(u) && !bajaEfectiva(u, hoyISO()) })),
+});
+const versionToken = (u) => Number(u?.token_version) || 0;
+
 function requireAuth(roles = []) {
   return (req, res, next) => {
     const auth = req.headers.authorization;
@@ -5951,6 +5960,8 @@ function requireAuth(roles = []) {
       // fue gente que no podía trabajar por un formulario: el encargado que llega a las siete
       // de la mañana con el local abriendo no puede quedarse fuera del panel por esto. La
       // marca viaja igual en el token y la interfaz enseña un aviso que se puede posponer.
+      const revocada = sesiones.comprobar(payload, req.path);
+      if (revocada) return res.status(401).json(revocada);
       if (roles.length && !roles.includes(payload.rol)) {
         return res.status(403).json({ ok: false, error: "Sin permiso para este recurso" });
       }
@@ -6116,7 +6127,7 @@ app.post("/api/auth/login", async (req, res) => {
     const debeCambiar = !!user.pass_temporal;
     const token = jwt.sign(
       { id: user.id, username: user.username, rol: user.rol, nombre: user.nombre, local: user.local,
-        modulos: modulosEfectivos(user.rol, user.modulos), locales: localesDe(user), pass_temporal: debeCambiar },
+        modulos: modulosEfectivos(user.rol, user.modulos), locales: localesDe(user), pass_temporal: debeCambiar, tv: versionToken(user) },
       JWT_SECRET,
       { expiresIn: "8h" }
     );
@@ -6152,7 +6163,7 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
     const fresco = await dbGet("SELECT * FROM users WHERE id = ?", [u.id]);
     const token = jwt.sign(
       { id: fresco.id, username: fresco.username, rol: fresco.rol, nombre: fresco.nombre, local: fresco.local,
-        modulos: modulosEfectivos(fresco.rol, fresco.modulos), locales: localesDe(fresco), pass_temporal: false },
+        modulos: modulosEfectivos(fresco.rol, fresco.modulos), locales: localesDe(fresco), pass_temporal: false, tv: versionToken(fresco) },
       JWT_SECRET, { expiresIn: "8h" });
     res.json({ ok: true, token, mensaje: "Contraseña cambiada." });
   } catch (e) {
@@ -6193,7 +6204,7 @@ const archivoNominas = crearArchivoNominas({pool,clave:process.env.NOMINAS_CLAVE
 const grupoNominas = process.env.NOMINAS_WHATSAPP_GRUPO?.trim();
 app.get("/api/auth/me", requireAuth(), async (req, res) => {
   try {
-    const u = await dbGet("SELECT id, username, rol, nombre, local, modulos, locales_extra, pass_temporal, activo, fecha_baja FROM users WHERE id = ?", [req.user.id]);
+    const u = await dbGet("SELECT id, username, rol, nombre, local, modulos, locales_extra, pass_temporal, activo, fecha_baja, token_version FROM users WHERE id = ?", [req.user.id]);
     if (!u || !marcadoActivo(u) || bajaEfectiva(u, hoyISO())) return res.status(401).json({ ok: false, error: "Esta cuenta ya no está activa." });
     const user = {
       id: u.id, username: u.username, rol: u.rol, nombre: u.nombre, local: u.local,
@@ -6201,7 +6212,7 @@ app.get("/api/auth/me", requireAuth(), async (req, res) => {
     };
     // La interfaz y las acciones deben usar los mismos permisos tras recargar.
     // Se conserva la caducidad original: consultar /me no prolonga la sesión.
-    const token = jwt.sign({ ...user, exp: req.user.exp }, JWT_SECRET);
+    const token = jwt.sign({ ...user, tv: versionToken(u), exp: req.user.exp }, JWT_SECRET);
     res.json({ ok: true, user: { ...user, nominas: permisoNominas(u, perfilesNominas) }, token });
   } catch { res.status(503).json({ ok: false, error: "No se pudieron comprobar los permisos actuales. Vuelve a intentarlo." }); }
 });
@@ -7806,7 +7817,11 @@ app.get("/api/facturas/pagos", requireAuth(["direccion", "contabilidad"]), async
     // arreglar para que esta pantalla deje de tener un grupo de «no se sabe».
     const sinFecha = grupos.find((g) => g.clave === "sin_fecha");
     const provsSinCondiciones = [...new Set((sinFecha?.facturas || []).map((f) => f.proveedor).filter(Boolean))].slice(0, 12);
-    res.json({ ok: true, hoy, prevision, grupos, resumen: resumenPagos(grupos), provsSinCondiciones });
+    // Los abonos (importe negativo) no son un cargo con fecha y no entran en los grupos, pero sí
+    // restan en «por pagar» de Compras: se dicen aparte para que las dos cifras se expliquen.
+    const abonos = documentos.filter((f) => !f.reservada && f.tipo === "factura" && Number(f.total) < 0 && !Number(f.pagado));
+    const resumen = { ...resumenPagos(grupos), abonos: { n: abonos.length, total: Math.round(abonos.reduce((t, f) => t + Number(f.total), 0) * 100) / 100 } };
+    res.json({ ok: true, hoy, prevision, grupos, resumen, provsSinCondiciones });
   } catch (e) {
     console.error("[facturas] pagos:", e.message);
     res.status(500).json({ ok: false, error: "No se pudieron cargar los pagos" });
@@ -29094,6 +29109,8 @@ const server = app.listen(PORT, async () => {
   try {
     await initDB();
     await registrarPermisosConfirmados(pool);
+    await sesiones.refrescar();
+    setInterval(() => sesiones.refrescar(), 10_000).unref();
     if (PROD) setInterval(() => pepaEmailQueue.tick(), 60_000).unref();
     await repasoReviews.init();
     if (PROD) setInterval(() => informesReviews.tick().catch(e=>console.error('[Reseñas informes]', e.message)), 60_000).unref();

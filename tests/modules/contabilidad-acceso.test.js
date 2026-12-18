@@ -6,7 +6,7 @@ import {moduloDeRuta,moduloPermitido,modulosDeRol,localForzado} from '../../src/
 const server=fs.readFileSync(new URL('../../server.js',import.meta.url),'utf8');
 const source=server.slice(server.indexOf('function requireAuth(roles'),server.indexOf('// Ámbito por local a nivel de servidor'));
 function acceso(roles,path,payload={rol:'contabilidad'}){
- const auth=vm.runInNewContext(source+';requireAuth',{jwt:{verify:()=>payload},JWT_SECRET:'test',moduloDeRuta,moduloPermitido});
+ const auth=vm.runInNewContext(source+';requireAuth',{jwt:{verify:()=>payload},JWT_SECRET:'test',moduloDeRuta,moduloPermitido,sesiones:{comprobar:()=>null}});
  let status=200,passed=false;
  const res={status(n){status=n;return this;},json(){return this;}};
  auth(roles)({headers:{authorization:'Bearer prueba'},path},res,()=>{passed=true;});

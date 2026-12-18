@@ -146,8 +146,8 @@ function fakeX(hoy) {
     // condición nueva —como excluir los albaranes— lo rompe sin que haya cambiado nada del
     // comportamiento que se está probando.
     if (/COUNT\(\*\)::int n, COALESCE\(SUM\(total\),0\)::float total FROM facturas/.test(sql)
-        && /COALESCE\(pagado,0\) = 0/.test(sql)) return { n: 9, total: 5400 };
-    if (/pagado,0\) = 0 AND fecha IS NOT NULL.*ORDER BY fecha::date ASC/.test(sql)) return { proveedor: "Maresme Fruites", total: 1200, fecha: "2026-05-10" };
+        && /COALESCE\(pagado,0\) = 0/.test(sql) && !/pago_automatico,0\) = 1/.test(sql)) return { n: 9, total: 5400 };
+    if (/pagado,0\) = 0[\s\S]*AND fecha IS NOT NULL.*ORDER BY fecha::date ASC/.test(sql)) return { proveedor: "Maresme Fruites", total: 1200, fecha: "2026-05-10" };
     if (/FROM users u WHERE u.rol IN/.test(sql)) return { n: 18 };
     if (/hr_llamadas_mes c JOIN users/.test(sql)) return { n: 6 };
     if (/hr_applications WHERE estado = 'nuevo'/.test(sql)) return { n: 3, oldest: "2026-08-01" };
@@ -165,7 +165,7 @@ function fakeX(hoy) {
     if (/maintenance_issues WHERE estado NOT IN.*GROUP BY local/.test(sql)) return [{ local: "Can Mateu - Tordera", n: 3 }, { local: "La Tapeta - Girona", n: 1 }];
     if (/rating <= 2/.test(sql)) return [{ author: "X", rating: 2, text: "lento", fecha: "2026-08-03", location_name: "Girona" }];
     if (/GROUP BY location_name/.test(sql)) return [{ location_name: "La Tapeta Girona", media: 3.4, n: 22 }, { location_name: "La Tapeta Blanes", media: 4.5, n: 40 }];
-    if (/pagado,0\) = 0 AND proveedor.*GROUP BY proveedor/.test(sql)) return [{ proveedor: "Maresme Fruites", t: 2200, n: 4 }];
+    if (/pagado,0\) = 0[\s\S]*AND proveedor.*GROUP BY proveedor/.test(sql)) return [{ proveedor: "Maresme Fruites", t: 2200, n: 4 }];
     if (/TO_CHAR\(fecha::date,'YYYY-MM'\) = \? GROUP BY local/.test(sql)) return p[0] === hoy.slice(0, 7)
       ? [{ local: "La Tapeta - Lloret", t: 8000 }, { local: "La Tapeta - Blanes", t: 4000 }]
       : [{ local: "La Tapeta - Lloret", t: 5000 }, { local: "La Tapeta - Blanes", t: 4200 }];

@@ -23,7 +23,12 @@ test("un cierre aísla por titular, local y mes, admite sincronización y se pue
     INSERT INTO facturas_cierres_mes(empresa,local,mes,cerrado,autor) VALUES('A','Lloret','2026-11',true,'prueba');`);
   await assert.rejects(db.raw("UPDATE facturas SET total=20 WHERE id=1"),/Mes de compras cerrado/);
   await assert.rejects(db.raw("UPDATE facturas SET cargos_base='[]' WHERE id=1"),/Mes de compras cerrado/);
-  await assert.rejects(db.raw("UPDATE facturas SET pagado=1 WHERE id=1"),/Mes de compras cerrado/);
+  // El pago cuenta en el mes en que se paga: con noviembre cerrado se puede pagar en diciembre…
+  await db.raw("UPDATE facturas SET pagado=1,fecha_pago='2026-12-03',pago_medio='transferencia' WHERE id=1");
+  // …pero no con fecha de pago en el mes cerrado, ni cambiar un pago hecho en él.
+  await assert.rejects(db.raw("UPDATE facturas SET fecha_pago='2026-11-28' WHERE id=1"),/Mes de compras cerrado/);
+  // Si se cambia algo más que el pago, manda el mes de la factura.
+  await assert.rejects(db.raw("UPDATE facturas SET pagado=0,fecha_pago=NULL,total=11 WHERE id=1"),/Mes de compras cerrado/);
   await assert.rejects(db.raw("UPDATE factura_lineas SET importe=20 WHERE factura_id=1"),/Mes de compras cerrado/);
   await assert.rejects(db.raw("INSERT INTO inv_cierres_recuento VALUES('Lloret','2026-11','{}')"),/Mes de inventario cerrado/);
   await db.raw("UPDATE facturas SET total=20 WHERE id=2");
@@ -84,5 +89,32 @@ test('cierre muestra compras, cargos y huecos del ámbito y omite bancos sin per
   assert.equal(restringido.banco_disponible,false);
   assert.deepEqual(restringido.banco,[]);
   assert.deepEqual(restringido.extractos,[]);
+ }finally{await db.fin();}
+});
+
+test('reabrir un mes cerrado es solo de Dirección; cerrarlo, de Contabilidad también',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try {
+  await db.raw(`CREATE TABLE facturas(id int primary key,empresa text,local text,fecha text,periodo_facturado text,tipo text,
+    proveedor text,nif text,numero_factura text,concepto text,total numeric,base_imponible numeric,cuota_iva numeric,
+    iva_desglose text,porcentaje_iva numeric,recargo_equivalencia numeric,retencion numeric,otros_cargos numeric,
+    pagado int,fecha_pago text,vencimiento text,conciliado_con text,dup_estado text,abono_factura_id int,
+    pago_medio text,pago_justificante text,albaran_pago_directo bool,pago_origen text,pago_revision text,reparto text,
+    cargos_base jsonb,lineas_iva_incluido bool,referencias_albaranes jsonb,sin_albaran_por text,vencimiento_origen text,pago_automatico int);
+    CREATE TABLE factura_lineas(factura_id int,importe numeric); CREATE TABLE inv_cierres_recuento(local text,mes text,lineas jsonb);
+    CREATE TABLE facturas_locales(empresa text,local text,local_contable text);
+    CREATE TABLE fic_auditoria(id serial,entidad text,accion text,local text,autor text,detalle text,creado_en text);
+    INSERT INTO facturas_locales VALUES('A','Lloret',null);`);
+  await db.raw(CIERRE_MES_SCHEMA);
+  let put;
+  registrarCierreMes({get(){},put(_r,_a,h){put=h;}},{auth:()=>{},dbGet:db.get,dbAll:db.all,puedeAccederLocal:()=>true,
+    puedeVerBancos:()=>false,hoy:()=>'2026-12-18',transaccion:async fn=>fn({get:db.get,run:db.run})});
+  const llamar=(rol,cerrado)=>new Promise(r=>{const res={status(s){this.s=s;return this;},json(b){r({s:this.s||200,b});}};
+    put({user:{rol,username:rol},body:{empresa:'A',local:'Lloret',mes:'2026-11',cerrado}},res,e=>r({s:500,e}));});
+  assert.equal((await llamar('contabilidad',true)).s,200);
+  const r=await llamar('contabilidad',false);
+  assert.equal(r.s,403); assert.match(r.b.error,/Solo Dirección/);
+  assert.equal((await llamar('direccion',false)).s,200);
  }finally{await db.fin();}
 });

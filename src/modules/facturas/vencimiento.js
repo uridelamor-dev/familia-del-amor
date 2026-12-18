@@ -131,6 +131,10 @@ export const GRUPOS_PAGO = [
   { clave: "semana", titulo: "Esta semana", nota: "Los próximos 7 días." },
   { clave: "proxima", titulo: "Más adelante", nota: "" },
   { clave: "sin_fecha", titulo: "Sin fecha de pago", nota: "No es que no corran prisa: es que no sabemos cuándo vencen." },
+  // Una domiciliada con la fecha pasada NO está vencida: la cobra el banco solo. Lo que falta es
+  // comprobar el cargo en Bancos (o que no lo hayan devuelto). Antes salía en «Ya vencidas» y
+  // la misma factura sumaba distinto en Compras, en el inicio y aquí (auditoría, F-P1).
+  { clave: "domiciliada", titulo: "Domiciliadas: comprobar el cargo", nota: "Las cobra el banco. Concilia el cargo en Bancos para darlas por pagadas." },
 ];
 
 /**
@@ -145,7 +149,8 @@ export function agruparPagos(filas = [], hoy) {
     const cargo = f.fecha_prevision_bancaria;
     const e = estadoPago(cargo ? { ...f, vencimiento: cargo } : f, hoy);
     if (e.estado === "pagada") continue;
-    const g = porClave.get(e.estado);
+    const clave = f.domiciliado && (e.estado === "vencida" || e.estado === "hoy") ? "domiciliada" : e.estado;
+    const g = porClave.get(clave);
     if (!g) continue;
     g.facturas.push({ ...f, _estado: e });
     g.total += Number(f.total) || 0;
@@ -170,6 +175,7 @@ export function resumenPagos(grupos = []) {
     // «Esta semana» incluye lo de hoy: quien pregunta «qué pago esta semana» cuenta hoy dentro.
     semana: { n: h.n + s.n, total: Math.round((h.total + s.total) * 100) / 100 },
     sinFecha: { n: sf.n, total: sf.total },
+    domiciliadas: { n: de("domiciliada").n, total: de("domiciliada").total },
     total: Math.round(grupos.reduce((t, g) => t + g.total, 0) * 100) / 100,
   };
 }

@@ -166,7 +166,11 @@ export function fusionarDashboards(partes = [], { locales = [], whatsappConnecte
     : null;
 
   const dinero = {
-    porPagar: { total: suma(buenas, (p) => p.dinero?.porPagar?.total), n: suma(buenas, (p) => p.dinero?.porPagar?.n) },
+    // Si algún local no pudo calcularlo, la suma no es fiable: null en vez de una cifra corta.
+    porPagar: buenas.some((p) => p.dinero && p.dinero.porPagar == null) ? null
+      : { total: Math.round(suma(buenas, (p) => p.dinero?.porPagar?.total) * 100) / 100, n: suma(buenas, (p) => p.dinero?.porPagar?.n) },
+    domiciliadas: buenas.some((p) => p.dinero && p.dinero.domiciliadas == null) ? null
+      : { total: Math.round(suma(buenas, (p) => p.dinero?.domiciliadas?.total) * 100) / 100, n: suma(buenas, (p) => p.dinero?.domiciliadas?.n) },
     acreedores: fusionarPorClave(buenas.map((p) => p.dinero?.acreedores || []), (a) => a.proveedor, ["total", "n"])
       .sort((a, b) => b.total - a.total).slice(0, 5),
     masAntigua,

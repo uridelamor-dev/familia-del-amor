@@ -497,3 +497,19 @@ describe("las fechas de la pantalla de pagos se leen", () => {
     assert.match(estadoPago({ vencimiento: "2026-09-15" }, "2026-08-17").texto, /^Vence el /);
   });
 });
+
+test("una domiciliada con la fecha pasada no sale como vencida, sino aparte para comprobar el cargo", () => {
+  const filas = [
+    { id: 1, total: 1040, vencimiento: "2026-12-01", pagado: 0, domiciliado: true },
+    { id: 2, total: 100, vencimiento: "2026-12-01", pagado: 0, domiciliado: false },
+    { id: 3, total: 50, vencimiento: "2026-12-30", pagado: 0, domiciliado: true },
+  ];
+  const g = agruparPagos(filas, "2026-12-18");
+  const de = (c) => g.find((x) => x.clave === c);
+  assert.equal(de("vencida").total, 100);
+  assert.equal(de("domiciliada").total, 1040);
+  assert.equal(de("proxima").total, 50, "una domiciliada futura sigue en su fecha");
+  const r = resumenPagos(g);
+  assert.equal(r.vencidas.total, 100);
+  assert.deepEqual(r.domiciliadas, { n: 1, total: 1040 });
+});

@@ -29,6 +29,26 @@ BEGIN
      NEW.pago_medio,NEW.pago_justificante,NEW.albaran_pago_directo,NEW.pago_origen,NEW.pago_revision,NEW.reparto,
      NEW.cargos_base,NEW.lineas_iva_incluido,NEW.referencias_albaranes,NEW.sin_albaran_por,NEW.vencimiento_origen,NEW.pago_automatico)
     THEN RETURN NEW; END IF;
+  -- Registrar el PAGO de una factura no toca la factura: el pago cuenta en el mes en que se paga
+  -- (decisión de Dirección, 18 dic 2026). Si solo cambian los campos de pago, se comprueba el mes
+  -- del pago (el de antes y el nuevo), no el de la factura.
+  IF TG_OP='UPDATE' AND
+    (OLD.empresa,OLD.local,OLD.fecha,OLD.periodo_facturado,OLD.tipo,OLD.proveedor,OLD.nif,OLD.numero_factura,OLD.concepto,
+     OLD.total,OLD.base_imponible,OLD.cuota_iva,OLD.iva_desglose,OLD.porcentaje_iva,OLD.recargo_equivalencia,OLD.retencion,
+     OLD.otros_cargos,OLD.vencimiento,OLD.conciliado_con,OLD.dup_estado,OLD.abono_factura_id,
+     OLD.albaran_pago_directo,OLD.reparto,
+     OLD.cargos_base,OLD.lineas_iva_incluido,OLD.referencias_albaranes,OLD.sin_albaran_por,OLD.vencimiento_origen,OLD.pago_automatico)
+    IS NOT DISTINCT FROM
+    (NEW.empresa,NEW.local,NEW.fecha,NEW.periodo_facturado,NEW.tipo,NEW.proveedor,NEW.nif,NEW.numero_factura,NEW.concepto,
+     NEW.total,NEW.base_imponible,NEW.cuota_iva,NEW.iva_desglose,NEW.porcentaje_iva,NEW.recargo_equivalencia,NEW.retencion,
+     NEW.otros_cargos,NEW.vencimiento,NEW.conciliado_con,NEW.dup_estado,NEW.abono_factura_id,
+     NEW.albaran_pago_directo,NEW.reparto,
+     NEW.cargos_base,NEW.lineas_iva_incluido,NEW.referencias_albaranes,NEW.sin_albaran_por,NEW.vencimiento_origen,NEW.pago_automatico)
+  THEN
+    IF NULLIF(OLD.fecha_pago,'') IS NOT NULL THEN PERFORM facturas_comprobar_mes(OLD.empresa,OLD.local,left(OLD.fecha_pago,7)); END IF;
+    IF NULLIF(NEW.fecha_pago,'') IS NOT NULL THEN PERFORM facturas_comprobar_mes(NEW.empresa,NEW.local,left(NEW.fecha_pago,7)); END IF;
+    RETURN NEW;
+  END IF;
   IF TG_OP<>'INSERT' THEN
     PERFORM facturas_comprobar_mes(OLD.empresa,OLD.local,left(OLD.fecha,7));
     PERFORM facturas_comprobar_mes(OLD.empresa,OLD.local,OLD.periodo_facturado);
@@ -90,7 +110,7 @@ export function registrarCierreMes(app,{auth,dbGet,dbAll,transaccion,puedeAccede
   };
   const envolver = fn => async(req,res,next) => {
     try {res.json({ok:true,...await fn(req)});}
-    catch(e){if(e.status)res.status(e.status).json({error:e.message});else next(e);}
+    catch(e){if(e.status)res.status(e.status).json({ok:false,error:e.message,...(e.accion?{accion:e.accion}:{})});else next(e);}
   };
   const filtro = `f.empresa=? AND f.local=? AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')
     AND NOT EXISTS (SELECT FROM facturas_recepciones r WHERE r.id IN (3147,3025)
@@ -126,6 +146,9 @@ export function registrarCierreMes(app,{auth,dbGet,dbAll,transaccion,puedeAccede
     const {empresa,local,mes}=await datos(req,req.body);
     const cerrado=req.body?.cerrado;
     if (typeof cerrado!=="boolean" || (cerrado&&finMes(mes)>=hoy())) throw Object.assign(new Error("El mes debe haber terminado."),{status:409});
+    // Reabrir un mes cerrado cambia cifras ya dadas por buenas: solo Dirección (decisión 18 dic 2026).
+    if (!cerrado && req.user?.rol!=="direccion" && (await dbGet("SELECT cerrado FROM facturas_cierres_mes WHERE empresa=? AND local=? AND mes=?",[empresa,local,mes]))?.cerrado)
+      throw Object.assign(new Error("Solo Dirección puede reabrir un mes cerrado. No se ha cambiado nada."),{status:403,accion:"Pide a Dirección que lo reabra."});
     return transaccion(async db=>{
       await db.get("SELECT pg_advisory_xact_lock(hashtext(?))",["cierre:"+local+":"+mes]);
       const autor=req.user.username||req.user.nombre;

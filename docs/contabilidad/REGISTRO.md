@@ -57,7 +57,7 @@ Revisiones independientes del 18 dic: seguridad y permisos (S), datos y cálculo
 | S-G1 | La allowlist de módulos no protegía `/api/facturas` ni `/api/ventas` | Corregido + test |
 | S-G2 | Dashboard daba al encargado gasto y ventas de todos los locales | Corregido (`acotarDashboard`) |
 | S-G3 / D-G3 | Borrar factura sin control de local, sin auditoría, dejando conciliaciones huérfanas | Corregido: comprueba local, bloquea si hay conciliación/albaranes/abonos, copia completa en auditoría |
-| S-G4 | Los permisos van en el token 8 h y no se revocan | **Pendiente de decisión** (token_version) |
+| S-G4 | Los permisos van en el token 8 h y no se revocan | Corregido (decisión 3) |
 | S-M1 | `:id/fecha`, `pendientes/:id/archivo`, `asignar`, `/api/ventas` sin control de local | Corregido |
 | S-M2 | Configuración fiscal y de entrada sin auditoría | Corregido: foto antes/después en `fic_auditoria` |
 | S-M3 | Pagos manuales, productos y alias sin historial | Corregido |
@@ -66,7 +66,7 @@ Revisiones independientes del 18 dic: seguridad y permisos (S), datos y cálculo
 | S-M6 | Subida sin tope total ni comprobación de contenido | Corregido: tipo por bytes, 120 MB por tanda, `nosniff` |
 | D-C1 | «Modelo 303» sumaba duplicados y ponía en 0 % las facturas con varios tipos | Corregido: sale del libro fiscal; renombrado «IVA soportado del trimestre»; año elegible |
 | D-G1 | Los `duplicado` contaban en «por pagar» y en la previsión (incluida la foto apartada por foto+PDF) | Corregido (`SIN_DUDAS`) |
-| D-G2 | Cerrar un mes impide registrar el pago de sus facturas | **Pendiente de decisión**: era a propósito (hay test que lo exige) |
+| D-G2 | Cerrar un mes impide registrar el pago de sus facturas | Corregido (decisión 1) |
 | D-G4 | PATCH permitía local y titular que no encajan | Corregido |
 | D-G5 | PATCH aceptaba cualquier texto como fecha | Corregido |
 
@@ -85,7 +85,7 @@ Revisiones independientes del 18 dic: seguridad y permisos (S), datos y cálculo
 | F-M5 | CSV «modelo303» con coma y punto decimal (Excel en español lo abre mal) | Corregido: «iva-soportado_…», punto y coma, coma decimal, BOM |
 | F-M6 | Qué hago hoy cortaba botones a 390 px; sin capítulo de ayuda | Corregido |
 | F-B | JSON roto en inglés, `prompt()` nativo, mensaje mal redactado, año 1999, ayuda desfasada | Corregido |
-| F-P1 | Tres definiciones de «por pagar» (Compras excluye domiciliadas; el dashboard las incluye; la previsión las marca como vencidas) | **Pendiente**: toca la lógica de pagos (D1). Propuesta: una sola consulta `porPagar()` usada por las tres pantallas, con las domiciliadas aparte |
+| F-P1 | Tres definiciones de «por pagar» (Compras excluye domiciliadas; el dashboard las incluye; la previsión las marca como vencidas) | Corregido (decisión 4) |
 | F-P2 | Compra sin `empresa`: cuenta en Compras y no en el libro fiscal, sin aviso | **Pendiente**: añadir aviso «sin titular» en Fiscal; el `UPDATE` de arranque que lo rellena no deja auditoría |
 | F-P3 | Ids y fechas fijas en código (#3147/#3025, `cotejoSlu2026`, corte 2026-11-01, «683 documentos» en el panel) | Documentado en `MAPA_TECNICO.md`; #3147/#3025 no se tocan por instrucción |
 | F-P4 | Ventana «Tus facturas, ordenadas por empresa y año» aparece en cada carga | Pendiente (UX) |
@@ -94,12 +94,26 @@ Revisiones independientes del 18 dic: seguridad y permisos (S), datos y cálculo
 Tests tras el seguimiento: `npm test` 37 fallos frente a 51 de la línea base, **ninguno nuevo**;
 tests de base contables tocados en verde. Capturas a 1440 y 390 sin errores ni desbordes.
 
-## Decisiones pendientes de Uriel
+## Decisiones de Uriel (18 dic 2026, «Adelante»)
 
-1. **Pago de facturas de un mes cerrado.** Hoy está bloqueado a propósito. Opción propuesta: congelar el pago con el mes en que se paga, no con el de la factura.
-2. **Reabrir un mes cerrado:** hoy puede cualquiera de Contabilidad (queda auditado). ¿Solo Dirección?
-3. **Revocar sesiones** al quitar permisos o dar de baja (hoy duran hasta 8 h).
-4. Criterios para la asesoría (no se implementan sin validación): imputación del IVA por fecha de expedición; tickets con NIF; recargo de equivalencia de la Botiga; pagos entre sociedades; reparto de gasto común.
+1. **Pago de facturas de un mes cerrado: permitido.** El pago cuenta en el mes en que se paga: el
+   trigger `facturas_proteger_mes` deja cambiar solo los campos de pago comprobando el mes de
+   `fecha_pago` (antes y después), no el de la factura. Test en `tests/db/cierre-compras-fase6`.
+2. **Reabrir un mes cerrado: solo Dirección** (403 con explicación; el panel no ofrece el botón). Test.
+3. **Revocar sesiones (S-G4): hecho.** `users.token_version` (columna aditiva) sube por trigger al
+   cambiar rol, módulos, local, locales, activo, contraseña o baja; el token lleva `tv`;
+   `requireAuth` rechaza tokens más viejos (copia en memoria refrescada cada 10 s). El panel
+   renueva el token por `/api/auth/me` y recarga sin pedir contraseña; una baja no puede renovar.
+   `src/modules/usuarios/sesiones.js` + tests.
+4. **«Por pagar» unificado (F-P1): hecho.** Definición única en `src/modules/facturas/por-pagar.js`:
+   Compras e inicio dan la misma cifra, en céntimos; domiciliadas aparte en las tres pantallas y
+   nunca como vencidas (grupo «Domiciliadas: comprobar el cargo» en la previsión); los abonos
+   restan en «por pagar» y la previsión los indica aparte. Si la consulta falla, el inicio da
+   `null`, no 0.
+
+Sigue pendiente de la asesoría (no se implementa sin validación): imputación del IVA por fecha de
+expedición; tickets con NIF; recargo de equivalencia de la Botiga; pagos entre sociedades; reparto
+de gasto común; el 303 completo necesita el IVA repercutido de ventas.
 
 ## Bitácora
 
@@ -110,6 +124,8 @@ tests de base contables tocados en verde. Capturas a 1440 y 390 sin errores ni d
 - 18 dic 01:05 — Ciclo 2 (321255c): ámbito por local, dashboard, inventario, auditorías, subida.
 - 18 dic 02:40 — Ciclo 4: centro de ayuda ampliado, visor de fallos internos, `docs/estandares/`,
   `docs/AUDITORIA_GLOBAL_PENDIENTE.md`, ADR 0007, `MAPA_TECNICO.md`.
+- 18 dic 01:00 — Uriel aprueba las propuestas: pago con mes cerrado, reabrir solo Dirección,
+  revocar sesiones y «por pagar» único. Implementado y probado en local; 37 fallos de test, ninguno nuevo.
 - 18 dic 03:30 — Auditoría final independiente (2 agentes) y corrección de sus hallazgos (1b4a413).
 - 18 dic 01:25 — Ciclo 3 (8c82fe5): duplicados fuera de totales, IVA soportado, PATCH fecha y titular.
   Se probó cambiar el trigger de cierre y se deshizo: el bloqueo del pago era una decisión.

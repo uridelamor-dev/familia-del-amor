@@ -145,7 +145,9 @@ describe("un albarán no es gasto: no puede sumar dos veces", () => {
 
   test("el dashboard también los excluye, en TODAS sus consultas de dinero", () => {
     const sumas = (dash.match(/FROM facturas WHERE/g) || []).length;
-    const filtradas = (dash.match(/FROM facturas WHERE COALESCE\(tipo,'factura'\) <> 'albaran' AND/g) || []).length;
+    // POR_PAGAR_SQL y DOMICILIADA_PENDIENTE_SQL (src/modules/facturas/por-pagar.js) empiezan por
+    // DOCUMENTO_CON_PAGO_PREVISTO, que solo admite facturas y tickets: tampoco suman albaranes.
+    const filtradas = (dash.match(/FROM facturas WHERE (COALESCE\(tipo,'factura'\) <> 'albaran' AND|\$\{POR_PAGAR_SQL\}|\$\{DOMICILIADA_PENDIENTE_SQL\})/g) || []).length;
     assert.equal(filtradas, sumas, `${sumas - filtradas} consultas del dashboard siguen sumando albaranes`);
   });
 
@@ -260,4 +262,14 @@ test("las referencias conservan prefijo, separadores y ceros, incluso tras Nº",
   const r = proponerConciliacion(f, filas);
   assert.deepEqual(r.referencias, ["000550","N001/07"]);
   assert.deepEqual(r.preseleccion, [1,2]);
+});
+
+test("la definición común de «por pagar» no admite albaranes y aparta domiciliadas y repetidas", async () => {
+  const { POR_PAGAR_SQL, DOMICILIADA_PENDIENTE_SQL } = await import("../../src/modules/facturas/por-pagar.js");
+  for (const sql of [POR_PAGAR_SQL, DOMICILIADA_PENDIENTE_SQL]) {
+    assert.match(sql, /COALESCE\(tipo,'factura'\) IN \('factura','ticket'\)/);
+    assert.match(sql, /NOT IN \('duda','duplicado'\)/);
+  }
+  assert.match(POR_PAGAR_SQL, /pago_automatico,0\) = 0/);
+  assert.match(DOMICILIADA_PENDIENTE_SQL, /pago_automatico,0\) = 1/);
 });

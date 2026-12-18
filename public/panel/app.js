@@ -123,6 +123,19 @@ async function apiSend(method, path, body) {
  */
 async function fueraDeSesion(r) {
   if (r.status !== 401) return false;
+  // Permisos cambiados (rol, módulos, locales): no hace falta volver a escribir la contraseña.
+  // Se pide un token con los permisos de ahora y se recarga. Una sola vez por minuto, para que un
+  // fallo no se convierta en un bucle de recargas.
+  let j = null; try { j = await r.clone().json(); } catch {}
+  const ultimo = Number(sessionStorage.getItem("renovado_en") || 0);
+  if (j && j.codigo === "permisos_cambiados" && Date.now() - ultimo > 60000) {
+    sessionStorage.setItem("renovado_en", String(Date.now()));
+    try {
+      const m = await fetch("/api/auth/me", { headers: { Authorization: "Bearer " + token() } });
+      const mj = await m.json();
+      if (mj.ok && mj.token) { localStorage.setItem("token", mj.token); location.reload(); return true; }
+    } catch {}
+  }
   localStorage.removeItem("token");
   location.href = loginConRegreso();
   return true;
@@ -13725,6 +13738,7 @@ function pintarPrevisionPagos(j) {
    if(f.cobertura_albaranes) return eur2(f.cobertura_albaranes.importe)+" acreditados en albaranes · comprobar saldo antes de pagar";
    if(Number(f.pagado)) return f.pago_medio?"Pago registrado · "+f.pago_medio:"Pago registrado";
    const prevista=f.fecha_prevision_bancaria||f.vencimiento;
+   if(prevista&&f.domiciliado&&prevista<hoy)return 'Domiciliada el '+prevista.split('-').reverse().slice(0,2).join('/')+' · la cobra el banco: concilia el cargo en Bancos';
    if(prevista)return 'Previsto el '+prevista.split('-').reverse().slice(0,2).join('/')+' · '+(f.origen_prevision||'Vencimiento de la factura');
    return f.domiciliado?"Domiciliación prevista":"Pago pendiente";
  };
@@ -13735,7 +13749,7 @@ function pintarPrevisionPagos(j) {
  const fechaPagoTitulo=fecha=>{const d=new Date(fecha+'T12:00:00');return Number.isNaN(d.getTime())?fecha:new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'long',year:'numeric'}).format(d);};
  caja.innerHTML=`<div class="toolbar"><h2>Previsión de pagos</h2><button class="btn sm" id="prevReglas">Reglas</button></div><p class="mut">Tus próximos cargos, ordenados por día. Abre una fecha para ver los proveedores y las facturas.</p>
  <div class="toolbar filter-toolbar"><div class="field"><label for="prevModo">Ver</label><select id="prevModo">${[["proximos","Próximos cargos"],["historico","Histórico de pagos"],["cubiertas","Pagadas por albaranes"],["anteriores","Fechas pasadas sin pago registrado"],["sinfecha","Sin fecha prevista"],["revision","Por verificar"]].map(([v,t])=>`<option value="${v}" ${PREVP.modo===v?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label for="prevEmpresa">Empresa</label><select id="prevEmpresa"><option value="">Todas las empresas</option>${empresas.map(e=>`<option ${e===PREVP.empresa?'selected':''}>${esc(e)}</option>`).join('')}</select></div></div>
- <p class="mut prev-resumen">${filas.length} documentos · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':PREVP.modo==='cubiertas'?'cubiertos por albaranes':PREVP.modo==='revision'?'por verificar':'previstos'} · Según las facturas recibidas</p>
+ <p class="mut prev-resumen">${filas.length} documentos · <b>${eur2(total)}</b> ${PREVP.modo==='historico'?'registrados':PREVP.modo==='cubiertas'?'cubiertos por albaranes':PREVP.modo==='revision'?'por verificar':'previstos'} · Según las facturas recibidas${j.resumen?.abonos?.n?` · Aparte, ${num(j.resumen.abonos.n)} ${j.resumen.abonos.n===1?"abono":"abonos"} por compensar (${eur2(j.resumen.abonos.total)}), que en Compras ya restan de «por pagar»`:""}</p>
 
  ${[...dias.entries()].sort(([a],[b])=>PREVP.modo==='historico'?b.localeCompare(a):a.localeCompare(b)).map(([fecha,gs])=>`<details class="card fold prev-dia"><summary><div><b>${esc(fecha==='sin_fecha'?(PREVP.modo==='historico'?'Fecha de pago sin documentar':'Sin fecha prevista'):fechaPagoTitulo(fecha))}</b><div class="t2">${gs.length} ${gs.length===1?'proveedor':'proveedores'} · ${gs.reduce((n,g)=>n+g.fs.length,0)} ${gs.reduce((n,g)=>n+g.fs.length,0)===1?"factura":"facturas"}</div></div><div class="prev-dia-total"><span class="t2">${etiquetaImporte}</span><b>${eur2(gs.reduce((n,g)=>n+g.centimos,0)/100)}</b><span aria-hidden="true">⌄</span></div></summary><div class="prev-proveedores">${gs.map(proveedorHtml).join('')}</div></details>`).join('')||'<div class="card">No hay cargos para esta selección.</div>'}`;
  caja.querySelector('#prevReglas').onclick=banReglasPanel;
@@ -13953,10 +13967,10 @@ async function abrirCierreCompras(config) {
         ${vista("Abonos esperados",j.incidencias,i=>`<p>${esc(i.proveedor)} · ${esc(i.nota)}</p>`)}
         <p>Inventario final · ${j.final?"Recuento guardado por "+esc(j.final.autor):"Sin recuento de cierre"}</p>
         <p class="mut">Cerrar bloquea los cambios contables y el recuento del mes. Las incidencias quedan visibles para que puedas resolverlas.</p>
-        <button class="btn primary" data-cierre-guardar>${j.estado?.cerrado?"Reabrir mes":"Cerrar mes"}</button><p role="alert"></p>`;
+        ${j.estado?.cerrado&&USER.rol!=="direccion"?`<p class="mut">Mes cerrado. Solo Dirección puede reabrirlo. Los pagos de sus facturas se pueden registrar con la fecha en que se pagan.</p>`:`<button class="btn primary" data-cierre-guardar>${j.estado?.cerrado?"Reabrir mes":"Cerrar mes"}</button>`}<p role="alert"></p>`;
       cuerpo.querySelectorAll('a[href^="#bancos/"]').forEach(a=>a.addEventListener("click",()=>ov.remove()));
       const boton=cuerpo.querySelector("[data-cierre-guardar]");
-      boton.onclick=async()=>{
+      if(boton) boton.onclick=async()=>{
         const cerrado=!j.estado?.cerrado;
         if(!await confirmModal(cerrado?"¿Cerrar el mes seleccionado?":"¿Reabrir el mes seleccionado?"))return;
         boton.disabled=true;

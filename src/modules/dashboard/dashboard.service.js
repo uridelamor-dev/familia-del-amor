@@ -1,3 +1,4 @@
+import { POR_PAGAR_SQL, DOMICILIADA_PENDIENTE_SQL, importe2 } from "../facturas/por-pagar.js";
 // Dashboard ejecutivo — motor de inteligencia sobre datos REALES (PostgreSQL). Solo lectura.
 // Filosofía: no enseñar datos, sino RESPONDER preguntas de dirección y terminar en DECISIONES.
 // Sara razona como Directora General cruzando TODA la información que ya existe en la BD:
@@ -97,7 +98,7 @@ async function gatherSignals(x, { hoy, local }) {
     hoyTot, hoyLocal, prox7,                                    // qué viene
     recur, aging, openInc, incPorLocal,                        // mantenimiento
     resAgg, low, repLocal,                                      // reputación
-    porPagar, acreedores, masAntigua, gastoAct, gastoPrev,     // dinero
+    porPagar, domiciliadas, acreedores, masAntigua, gastoAct, gastoPrev, // dinero
     provAct, provPrev,                                          // proveedores
     incWorkers, plantilla, checkinsMes,                        // equipo
     churn, mejores,                                             // clientes
@@ -124,9 +125,10 @@ async function gatherSignals(x, { hoy, local }) {
     () => safe(() => x.all(`SELECT author, rating, text, COALESCE(fecha,creado_en) AS fecha, location_name FROM google_reviews WHERE rating <= 2 AND COALESCE(fecha,creado_en)::date >= ?::date ORDER BY COALESCE(fecha,creado_en) DESC LIMIT 3`, [addDays(hoy, -30)]), []),
     () => safe(() => x.all(`SELECT location_name, ROUND(AVG(rating)::numeric,1)::float media, COUNT(*)::int n FROM google_reviews WHERE rating IS NOT NULL AND location_name IS NOT NULL AND location_name <> '' AND COALESCE(fecha,creado_en)::date >= ?::date GROUP BY location_name HAVING COUNT(*) >= 3 ORDER BY media ASC`, [addDays(hoy, -180)]), []),
     // — dinero (lo que debo) —
-    () => safe(() => x.get(`SELECT COUNT(*)::int n, COALESCE(SUM(total),0)::float total FROM facturas WHERE COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND COALESCE(pagado,0) = 0${lf}`, [...lp]), null),
-    () => safe(() => x.all(`SELECT proveedor, COALESCE(SUM(total),0)::float t, COUNT(*)::int n FROM facturas WHERE COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND COALESCE(pagado,0) = 0 AND proveedor IS NOT NULL AND proveedor <> ''${lf} GROUP BY proveedor ORDER BY t DESC LIMIT 5`, [...lp]), []),
-    () => safe(() => x.get(`SELECT proveedor, total::float total, fecha FROM facturas WHERE COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND COALESCE(pagado,0) = 0 AND fecha IS NOT NULL AND fecha <> ''${lf} ORDER BY fecha::date ASC LIMIT 1`, [...lp]), null),
+    () => safe(() => x.get(`SELECT COUNT(*)::int n, COALESCE(SUM(total),0)::float total FROM facturas WHERE ${POR_PAGAR_SQL}${lf}`, [...lp]), null),
+    () => safe(() => x.get(`SELECT COUNT(*)::int n, COALESCE(SUM(total),0)::float total FROM facturas WHERE ${DOMICILIADA_PENDIENTE_SQL}${lf}`, [...lp]), null),
+    () => safe(() => x.all(`SELECT proveedor, COALESCE(SUM(total),0)::float t, COUNT(*)::int n FROM facturas WHERE ${POR_PAGAR_SQL} AND proveedor IS NOT NULL AND proveedor <> ''${lf} GROUP BY proveedor ORDER BY t DESC LIMIT 5`, [...lp]), []),
+    () => safe(() => x.get(`SELECT proveedor, total::float total, fecha FROM facturas WHERE ${POR_PAGAR_SQL} AND fecha IS NOT NULL AND fecha <> ''${lf} ORDER BY fecha::date ASC LIMIT 1`, [...lp]), null),
     () => safe(() => x.all(`SELECT local, COALESCE(SUM(total),0)::float t FROM facturas WHERE COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND COALESCE(reparto,'') <> 'empresa' AND TO_CHAR(fecha::date,'YYYY-MM') = ? GROUP BY local`, [mesActual]), []),
     () => safe(() => x.all(`SELECT local, COALESCE(SUM(total),0)::float t FROM facturas WHERE COALESCE(tipo,'factura') <> 'albaran' AND factura_mensual_id IS NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') AND COALESCE(reparto,'') <> 'empresa' AND TO_CHAR(fecha::date,'YYYY-MM') = ? GROUP BY local`, [mesPrev]), []),
     // — proveedores (subida de gasto) —
@@ -224,7 +226,7 @@ async function gatherSignals(x, { hoy, local }) {
     ayerTot, ayerLocal: ayerLocalC, base, hoyTot, hoyLocal: hoyLocalC, prox7,
     recur, aging, openInc, incPorLocal: incPorLocalC,
     resAgg, low, lowCorr, repLocal,
-    porPagar, acreedores, masAntigua, gastoLocal, risers,
+    porPagar, domiciliadas, acreedores, masAntigua, gastoLocal, risers,
     incWorkers, plantilla, checkinsMes,
     churn, mejores, cand, facPend, radar, serieRes, sinResp, ventasTot, ventasLocal: ventasLocalC,
   };
@@ -303,7 +305,8 @@ export function buildConcerns(s, { localName, whatsappConnected } = {}) {
   if (s.masAntigua && s.masAntigua.fecha) {
     const dias = diasEntre(s.hoy, s.masAntigua.fecha);
     if (dias >= 45) {
-      const tot = s.porPagar && s.porPagar.total ? ` En total hay ${eur(s.porPagar.total)} sin pagar (${s.porPagar.n} facturas).` : "";
+      const dom = s.domiciliadas && s.domiciliadas.n ? ` Aparte, ${eur(s.domiciliadas.total)} domiciliados que cobra el banco (${s.domiciliadas.n}).` : "";
+      const tot = (s.porPagar && s.porPagar.total ? ` En total hay ${eur(s.porPagar.total)} sin pagar (${s.porPagar.n} facturas).` : "") + dom;
       out.push({ sev: dias >= 75 ? "crit" : "imp", tipo: "facturas", titulo: `Factura de ${esc(s.masAntigua.proveedor || "un proveedor")} sin pagar desde hace ${dias} días`, narrativa: `La factura más antigua pendiente (${eur(s.masAntigua.total || 0)}) lleva <b>${dias} días</b> sin pagarse.${tot} Los proveedores que se cansan de esperar suben precios o dejan de servir.`, decision: `Comprueba la fecha, el documento original y si el pago ya está registrado. Después revisa el vencimiento y acuerda el siguiente paso con el proveedor.`, impacto: "Mantienes la relación con proveedores y evitas recargos o cortes de suministro.", go: "facturas" });
     }
   }
@@ -399,7 +402,10 @@ export async function getDashboard(x, { now, whatsappConnected = null, local = n
     decisionSara: concerns.length ? concerns[0].decision : null,
     radarLocales: local ? [] : (s.radar || []),
     dinero: {
-      porPagar: s.porPagar ? { total: Math.round(s.porPagar.total), n: s.porPagar.n } : { total: 0, n: 0 },
+      // Céntimos exactos y misma definición que Compras (src/modules/facturas/por-pagar.js). Si la
+      // consulta falla sale `null`, no 0: un error no puede parecer «no debes nada».
+      porPagar: s.porPagar ? { total: importe2(s.porPagar.total), n: s.porPagar.n } : null,
+      domiciliadas: s.domiciliadas ? { total: importe2(s.domiciliadas.total), n: s.domiciliadas.n } : null,
       acreedores: (s.acreedores || []).map((a) => ({ proveedor: a.proveedor, total: Math.round(a.t), n: a.n })),
       masAntigua: s.masAntigua ? { proveedor: s.masAntigua.proveedor, total: Math.round(s.masAntigua.total || 0), fecha: String(s.masAntigua.fecha).slice(0, 10), dias: diasEntre(hoy, s.masAntigua.fecha) } : null,
       gastoLocal: (s.gastoLocal || []).slice(0, 8).map((g) => ({ local: g.local, actual: Math.round(g.actual), prev: Math.round(g.prev), delta: g.delta == null ? null : Math.round(g.delta) })),

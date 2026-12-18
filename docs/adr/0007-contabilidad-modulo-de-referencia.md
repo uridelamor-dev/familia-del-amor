@@ -30,3 +30,14 @@
   puede ignorar. No hay migraciones destructivas.
 - Quedan decisiones de negocio abiertas (pago con mes cerrado, quién reabre meses, revocar
   sesiones, criterios fiscales de la asesoría): ver el registro.
+
+## Ampliación (18 dic 2026, decisiones de Dirección)
+
+7. **El pago cuenta en el mes en que se paga.** Con el mes de la factura cerrado se puede registrar
+   su pago si la fecha del pago cae en un mes abierto; el trigger mira el mes de `fecha_pago`.
+8. **Reabrir un mes cerrado es solo de Dirección.**
+9. **Las sesiones se cortan al cambiar permisos o dar de baja** (`users.token_version`, trigger,
+   `src/modules/usuarios/sesiones.js`). Vuelta atrás: quitar la comprobación en `requireAuth`;
+   la columna y el trigger son inofensivos si no se leen.
+10. **«Por pagar» tiene una sola definición** (`src/modules/facturas/por-pagar.js`), con las
+    domiciliadas siempre aparte.

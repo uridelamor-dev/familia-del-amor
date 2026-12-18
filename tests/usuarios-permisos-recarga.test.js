@@ -23,7 +23,7 @@ async function me(user){
  let handler;
  const start=server.indexOf('app.get("/api/auth/me"');
  const end=server.indexOf('// Gestión de usuarios',start);
- vm.runInNewContext(server.slice(start,end),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>{if(user instanceof Error)throw user;return user;},modulosEfectivos,permisoNominas,perfilesNominas:configurarPerfilesNominas(),localesDe:u=>u.local?[u.local]:[],marcadoActivo:u=>u.activo!==false,bajaEfectiva:u=>!!u.fecha_baja,hoyISO:()=> '2026-10-30',jwt,JWT_SECRET:secret});
+ vm.runInNewContext(server.slice(start,end),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>{if(user instanceof Error)throw user;return user;},modulosEfectivos,permisoNominas,perfilesNominas:configurarPerfilesNominas(),localesDe:u=>u.local?[u.local]:[],marcadoActivo:u=>u.activo!==false,bajaEfectiva:u=>!!u.fecha_baja,hoyISO:()=> '2026-10-30',versionToken:u=>Number(u?.token_version)||0,jwt,JWT_SECRET:secret});
  const exp=Math.floor(Date.now()/1000)+3600;
  let code=200,body;
  const res={status:c=>{code=c;return res;},json:b=>{body=b;}};
