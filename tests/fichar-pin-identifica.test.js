@@ -54,3 +54,12 @@ test("la tablet abre con Llegada y Salida, sin lista de nombres, y el PIN dice q
   assert.match(tablet, /etiqueta: "He acabado mi turno"/);
   assert.match(tablet, /api\("\/deshacer"/);
 });
+
+test("la tablet tiene vista clara: sigue al sistema y recuerda la elección de cada tablet", () => {
+  const css = readFileSync(new URL("../public/fichar.css", import.meta.url), "utf8");
+  assert.match(html, /id="ficTema"/);
+  assert.match(tablet, /prefers-color-scheme: light/);
+  assert.match(tablet, /localStorage\.setItem\(TEMA_KEY, nuevo\)/);
+  assert.match(css, /\.fic-claro \.fic-boton--llegada/);
+  assert.match(css, /\.fic-claro \.fic-tecla /);
+});

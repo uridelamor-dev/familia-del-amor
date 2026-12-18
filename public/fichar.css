@@ -383,3 +383,68 @@
   .fic-inicio > .fic-cupon-abrir { grid-column: 1 / -1; }
   .fic-inicio:not(:has(.fic-dia:not(.hidden))) { grid-template-columns: 1fr; }
 }
+
+/* ── Botón de vista clara / oscura ── */
+.fic-head-der { display: flex; align-items: center; gap: .9rem; }
+.fic-tema { width: 44px; height: 44px; border-radius: 50%; border: 1px solid #2b4038; background: rgba(27,42,36,.6);
+  color: #cfded7; font-size: 1.2rem; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.fic-tema:active { transform: scale(.94); }
+
+/* ── VISTA CLARA ──────────────────────────────────────────────────────────────
+   Mismos colores de marca (verde de llegada, rojo de salida, ámbar del descanso), sobre fondo
+   claro y con texto oscuro. Botones grandes en sólido para que se lean a un metro. */
+.fic-claro { --fc-fondo: #f4f1ea; --fc-tarjeta: #ffffff; --fc-borde: #d8d2c4; --fc-texto: #1d2a24; --fc-suave: #5f6f67; }
+.fic-claro.fic-body { background: var(--fc-fondo); background-image: radial-gradient(120% 80% at 50% -10%, #ffffff 0%, #f4f1ea 60%); color: var(--fc-texto); }
+.fic-claro .fic-head { background: rgba(255,255,255,.82); border-bottom-color: var(--fc-borde); }
+.fic-claro .fic-disp, .fic-claro .fic-estado, .fic-claro .fic-vacio, .fic-claro .fic-okmsg, .fic-claro .fic-sub { color: var(--fc-suave); }
+.fic-claro .fic-reloj, .fic-claro .fic-fecha, .fic-claro .fic-okmsg--antes { color: #33443c; }
+.fic-claro .fic-tema { background: var(--fc-tarjeta); border-color: var(--fc-borde); color: #33443c; }
+.fic-claro .fic-cola { background: #f4c84a; color: #3d2f05; }
+
+.fic-claro .fic-boton { box-shadow: 0 8px 22px rgba(60,50,30,.18); }
+.fic-claro .fic-boton--llegada { background: #2f7a52; border-color: #2f7a52; }
+.fic-claro .fic-boton--salida { background: #b0473a; border-color: #b0473a; }
+
+.fic-claro .fic-candado { background: #e9e4d8; box-shadow: 0 0 0 8px rgba(47,122,82,.08); }
+.fic-claro .fic-pin-que--entrada { color: #2f7a52; }
+.fic-claro .fic-pin-que--salida { color: #b0473a; }
+.fic-claro .fic-pin-que--cupon { color: #9a6b00; }
+.fic-claro .fic-punto-pin { border-color: #b8b09f; }
+.fic-claro .fic-punto-pin.lleno { background: #1d2a24; border-color: #1d2a24; }
+.fic-claro .fic-error { color: #b42318; }
+.fic-claro .fic-tecla { background: var(--fc-tarjeta); border-color: var(--fc-borde); color: var(--fc-texto);
+  box-shadow: 0 2px 8px rgba(60,50,30,.10); }
+.fic-claro .fic-tecla:active { background: #e8f2ec; }
+.fic-claro .fic-tecla--aux { color: var(--fc-suave); }
+
+.fic-claro .fic-quien, .fic-claro .fic-persona { background: var(--fc-tarjeta); border-color: var(--fc-borde); box-shadow: 0 4px 14px rgba(60,50,30,.08); }
+.fic-claro .fic-inicial { background: #2c4a3e; color: #fff; }
+.fic-claro .fic-nosoyyo, .fic-claro .fic-salir { border-color: var(--fc-borde); color: #33443c; }
+.fic-claro .fic-accion { color: #fff; border-color: transparent; box-shadow: 0 8px 22px rgba(60,50,30,.16); background: #5f6f67; }
+.fic-claro .fic-accion--principal { background: #2f7a52; }
+.fic-claro .fic-accion--descanso { background: #b8860b; }
+.fic-claro .fic-accion--fin, .fic-claro .fic-accion--fin.fic-accion--principal, .fic-claro .fic-accion--salir { background: #b0473a; box-shadow: 0 8px 22px rgba(60,50,30,.16); }
+.fic-claro .fic-hoy li { color: #33443c; border-bottom-color: #e2ddd1; }
+.fic-claro .fic-hoy .fic-tot { color: var(--fc-texto); border-top-color: #e2ddd1; }
+.fic-claro .fic-aviso { background: #f4c84a; color: #3d2f05; }
+
+.fic-claro .fic-tic { background: #2f7a52; color: #fff; box-shadow: 0 0 0 10px rgba(47,122,82,.12); }
+.fic-claro .fic-tic--salida { background: #b0473a; box-shadow: 0 0 0 10px rgba(176,71,58,.12); }
+.fic-claro .fic-tic--pausa_inicio { background: #b8860b; box-shadow: 0 0 0 10px rgba(184,134,11,.12); }
+.fic-claro .fic-tic.fic-tic--aviso { background: #d99a06; }
+.fic-claro .fic-ok .fic-okhora { background: var(--fc-tarjeta); border: 1px solid var(--fc-borde); }
+.fic-claro .fic-aceptar { background: #2f7a52; }
+
+.fic-claro .fic-dia { border-top-color: var(--fc-borde); }
+.fic-claro .fic-dia-tit, .fic-claro .fic-res-nom { color: #33443c; }
+.fic-claro .fic-dia-sub, .fic-claro .fic-res-eti, .fic-claro .fic-res-mas { color: var(--fc-suave); }
+.fic-claro .fic-res { background: rgba(0,0,0,.03); }
+.fic-claro .fic-res-hora { color: var(--fc-texto); }
+.fic-claro .fic-res-pax { background: #e1efe7; color: #23523a; }
+.fic-claro .fic-cupon-abrir { border-color: var(--fc-borde); color: var(--fc-suave); }
+.fic-claro .fic-cupon-card { background: var(--fc-tarjeta); border-color: var(--fc-borde); }
+.fic-claro .fic-cupon-card.ok { background: #eaf6ef; border-color: #2f7a52; }
+.fic-claro .fic-cupon-card.mal { background: #fbeceb; border-color: #b0473a; }
+.fic-claro .fic-cupon-quien, .fic-claro .fic-cupon-txt, .fic-claro .fic-cupon-alt { color: #33443c; }
+.fic-claro .fic-cupon-promo { background: #eaf6ef; color: var(--fc-texto); }
+.fic-claro .fic-cupon-promo-t { color: var(--fc-suave); }

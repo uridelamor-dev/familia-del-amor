@@ -1035,6 +1035,32 @@
     aplazarVuelta(OK_MS);
   }
 
+  // ── Vista clara / oscura ─────────────────────────────────────────────────
+  // Se guarda en la tablet (no en el servidor): es cosa de dónde está colgada y de la luz del
+  // local. Sin elección guardada, la del sistema de la tablet.
+  var TEMA_KEY = "fic_tema";
+  function temaGuardado() { try { return localStorage.getItem(TEMA_KEY); } catch (e) { return null; } }
+  function temaSistema() { return self.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "claro" : "oscuro"; }
+  function aplicarTema(t) {
+    var claro = t === "claro";
+    document.body.classList.toggle("fic-claro", claro);
+    var b = $("ficTema");
+    if (b) { b.textContent = claro ? "☾" : "☀"; b.setAttribute("aria-label", claro ? "Cambiar a vista oscura" : "Cambiar a vista clara"); }
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", claro ? "#f4f1ea" : "#2c4a3e");
+  }
+  aplicarTema(temaGuardado() || temaSistema());
+  $("ficTema").addEventListener("click", function () {
+    var nuevo = document.body.classList.contains("fic-claro") ? "oscuro" : "claro";
+    try { localStorage.setItem(TEMA_KEY, nuevo); } catch (e) { /* sin sitio: dura hasta recargar */ }
+    aplicarTema(nuevo);
+  });
+  if (self.matchMedia) {
+    var mq = matchMedia("(prefers-color-scheme: light)");
+    var alCambiar = function () { if (!temaGuardado()) aplicarTema(temaSistema()); };
+    if (mq.addEventListener) mq.addEventListener("change", alCambiar); else if (mq.addListener) mq.addListener(alCambiar);
+  }
+
   // ── Arranque ─────────────────────────────────────────────────────────────
   montarTeclado();
   refrescarCola();
