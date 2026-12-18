@@ -17,6 +17,14 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var TOKEN = new URLSearchParams(location.search).get("t") || "";
+  // App instalable: el manifiesto es el de ESTA tablet (lleva su token en la dirección de
+  // inicio), así que se enlaza aquí y no en el HTML, que es igual para todas.
+  if (TOKEN && !document.querySelector('link[rel="manifest"]')) {
+    var enlaceManifiesto = document.createElement("link");
+    enlaceManifiesto.rel = "manifest";
+    enlaceManifiesto.href = "/fichar.webmanifest?t=" + encodeURIComponent(TOKEN);
+    document.head.appendChild(enlaceManifiesto);
+  }
   var COLA_KEY = "fic_cola_v1";
   var VUELTA_MS = 20000;          // inactividad → volver a la lista
   var OK_MS = 3200;               // cuánto se queda la confirmación en pantalla

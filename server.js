@@ -393,6 +393,7 @@ import { elegirIdioma, textosDe, textoWhatsApp as capTextoWA, plantillaWhatsApp 
 import { estadoDe, accionesPermitidas, evaluar as evaluarFichaje, calcularJornada, faltaLaSalida } from "./src/modules/fichajes/maquina.js";
 import { validarFormatoPin, estadoBloqueo, trasFallo as pinTrasFallo, trasAcierto as pinTrasAcierto } from "./src/modules/fichajes/pin.js";
 import { construirJornada, firmaDeEventos, MOTIVO_PIN_TABLET } from "./src/modules/fichajes/jornadas.js";
+import { manifiestoKiosco } from "./src/modules/fichajes/manifiesto.js";
 import { clasificarJornada, resumirRevision, mereceSalir, candidatasDeLote, cuentaDeJornada,
          conContextoDeAusencia, LISTA, CADUCADA } from "./src/modules/fichajes/revision.js";
 import { periodoDe, saldoDe, movimientosParaJornada, estaCerrado, motivoBloqueo,
@@ -14758,6 +14759,23 @@ async function ficDispositivo(token) {
     `SELECT id, local, nombre, activo FROM fic_dispositivos WHERE token_hash = ? AND activo AND revocado_en IS NULL`,
     [ficHash(token)]);
 }
+
+// La tablet como app instalable. Ver src/modules/fichajes/manifiesto.js: uno por tablet,
+// con su token en `start_url`. Con un token que no vale no se da nada (ni el nombre del local).
+app.get("/fichar.webmanifest", async (req, res) => {
+  if (!pulsoRateLimit(req, res, 240, "fichar-ver")) return;
+  try {
+    const token = String(req.query?.t || "");
+    const disp = token ? await ficDispositivo(token) : null;
+    if (!disp) return res.status(404).json({ error: "Este dispositivo no está dado de alta" });
+    res.set("Content-Type", "application/manifest+json; charset=utf-8");
+    res.set("Cache-Control", "no-store");
+    res.send(JSON.stringify(manifiestoKiosco({ token, local: disp.local })));
+  } catch (e) {
+    console.error("[fichar] manifiesto:", e.message);
+    res.status(500).json({ error: "No disponible" });
+  }
+});
 
 // La tablet arranca: quién puede fichar aquí y cómo está cada uno ahora mismo.
 // Deliberadamente NO devuelve teléfonos, correos ni nada más que el nombre: esta pantalla
