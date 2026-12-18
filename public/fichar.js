@@ -31,7 +31,7 @@
 
   var estado = { equipo: [], local: "", ticket: null, worker: null, pin: "", pinTemporal: false, sinLinea: false,
                  // Con qué se ha venido: a fichar (lo normal) o a validar un cupón.
-                 intencion: "fichar",
+                 intencion: "entrada",
                  // Sin internet y con el PIN comprobado por la propia tablet (ver «Fichar sin internet»).
                  pinTablet: false };
   var reloj = { servidorMs: 0, refMs: 0 };
@@ -48,9 +48,12 @@
     if (t == null && typeof desfaseGuardado === "number") t = Date.now() + desfaseGuardado;
     if (t == null) return;
     var d = new Date(t);
-    $("ficReloj").textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    var hhmm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    $("ficReloj").textContent = hhmm;
+    var g = $("ficRelojGrande"); if (g) g.textContent = hhmm;
+    if (d.getHours() === 0 && d.getMinutes() === 0 && typeof pintarFecha === "function") pintarFecha();
   }
-  setInterval(pintarReloj, 10000);
+  setInterval(pintarReloj, 5000);
 
   // ── Red ──────────────────────────────────────────────────────────────────
   function api(ruta, opciones) {
@@ -62,69 +65,72 @@
   }
 
   // ── Pasos ────────────────────────────────────────────────────────────────
+  var PASOS = ["ficPasoInicio", "ficPasoPin", "ficPasoVarios", "ficPasoAcciones", "ficPasoCupon", "ficPasoOk"];
   function mostrar(id) {
-    ["ficPasoQuien", "ficPasoPin", "ficPasoAcciones", "ficPasoCupon", "ficPasoOk"].forEach(function (p) {
-      $(p).classList.toggle("hidden", p !== id);
-    });
+    PASOS.forEach(function (p) { $(p).classList.toggle("hidden", p !== id); });
+    document.body.classList.toggle("fic-en-inicio", id === "ficPasoInicio");
   }
   function aplazarVuelta(ms) {
     clearTimeout(temporizadorVuelta);
     temporizadorVuelta = setTimeout(volverAlInicio, ms || VUELTA_MS);
   }
+  function olvidarPersona() {
+    estado.ticket = null; estado.worker = null; estado.pin = ""; estado.pinTemporal = false; estado.pinTablet = false;
+    estado.ultimo = null; estado.pinTecleado = "";
+  }
   function volverAlInicio() {
     clearTimeout(temporizadorVuelta);
     // Se borra TODO: esta pantalla la ve el siguiente que pase por la barra.
-    estado.ticket = null; estado.worker = null; estado.pin = ""; estado.pinTemporal = false; estado.pinTablet = false;
-    // La cámara se apaga SIEMPRE al salir de la pantalla del cupón: es una tablet pública en
-    // la barra, y un vídeo encendido que nadie mira es lo que no puede pasar (y además se
-    // come la batería).
+    olvidarPersona();
+    // La cámara se apaga SIEMPRE al salir de la pantalla del cupón.
     pararCamara();
     cuponOlvidar();
-    // También del DOM: el nombre se queda escrito en la pantalla del PIN aunque esté
-    // oculta, y esta tablet la ve todo el que pase por la barra.
-    $("ficPinNombre").textContent = "";
-    $("ficPinError").textContent = "";
-    $("ficHola").textContent = "";
-    $("ficHoy").innerHTML = "";
+    ["ficPinError", "ficHola", "ficEstado", "ficAccNom", "ficOkNom", "ficVariosTxt"].forEach(function (id) { $(id).textContent = ""; });
+    $("ficHoy").innerHTML = ""; $("ficVarios").innerHTML = "";
     pintarPuntos();
-    estado.intencion = "fichar";
+    estado.intencion = "entrada";
     var abrirCup = $("ficAbrirCupon");
     if (abrirCup) { abrirCup.classList.remove("on"); abrirCup.textContent = "Validar cupón de cliente"; }
-    var tit = document.querySelector("#ficPasoQuien .fic-titulo");
-    if (tit) tit.textContent = "¿Quién eres?";
-    mostrar("ficPasoQuien");
+    mostrar("ficPasoInicio");
     cargarEquipo();
   }
 
-  // ── 1 · Quién eres ───────────────────────────────────────────────────────
-  /**
-   * La plantilla se pinta ANTES de que conteste el servidor.
-   *
-   * En una tablet clavada en la barra, con el wifi del local, esperar a la respuesta eran
-   * uno o dos segundos de pantalla negra cada vez que alguien iba a fichar. Los nombres ya
-   * están guardados de la última vez y cambian una vez cada varios meses: se enseñan de
-   * inmediato y se corrigen cuando llega la respuesta de verdad.
-   *
-   * Lo que NO se pinta de la caché son los estados (dentro/fuera/pausa): un «dentro» de
-   * ayer diría que sigue trabajando quien ya se fue. Sin respuesta, nadie tiene estado.
-   */
+  // ── 1 · Inicio ───────────────────────────────────────────────────────────
+  var DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+  var MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+  function ahoraBueno() {
+    var t = ahoraServidor();
+    if (t == null && typeof desfaseGuardado === "number") t = Date.now() + desfaseGuardado;
+    return t;
+  }
+  function pintarFecha() {
+    var t = ahoraBueno(); if (t == null) t = Date.now();
+    var d = new Date(t);
+    $("ficFecha").textContent = DIAS[d.getDay()] + " " + d.getDate() + " " + MESES[d.getMonth()];
+  }
+
+  // Lo que se guarda de la lista del equipo ya no se ENSEÑA (el PIN dice quién eres), pero hace
+  // falta: para tirar las huellas de quien cambió el PIN o se fue, y para saber cuántos dígitos
+  // tienen los PIN del local.
   function pintarDesdeCache() {
-    if (estado.equipo.length) return Promise.resolve();
+    if (estado.local) return Promise.resolve();
     return leerPlantilla().then(function (g) {
-      if (!g || estado.equipo.length) return;
+      if (!g || estado.local) return;
       estado.local = g.local;
-      estado.equipo = g.equipo.map(function (p) { return { id: p.id, nombre: p.nombre, tienePin: p.tienePin, pinLen: p.pinLen, estado: null }; });
+      estado.largos = g.largos || estado.largos;
       $("ficLocal").textContent = g.local;
       $("ficDisp").textContent = g.dispositivo || "";
-      pintarEquipo();
     }).catch(function () {});
   }
 
   function cargarEquipo() {
     pintarDesdeCache();
+    pintarFecha();
     api("").then(function (r) {
       if (!r.datos.ok) return pintarVacio(r.datos.error || "Este dispositivo no está dado de alta.");
+      $("ficVacio").classList.add("hidden");
       estado.equipo = r.datos.equipo || [];
+      estado.largos = r.datos.largosPin && r.datos.largosPin.length ? r.datos.largosPin : [4];
       estado.local = r.datos.local;
       estado.sinLinea = false;
       reloj.servidorMs = r.datos.servidorMs; reloj.refMs = performance.now();
@@ -132,29 +138,25 @@
       limpiarHuellas(estado.equipo);
       $("ficLocal").textContent = r.datos.local;
       $("ficDisp").textContent = r.datos.dispositivo || "";
-      pintarReloj();
-      pintarEquipo();
+      pintarReloj(); pintarFecha();
       pintarDia(r.datos.reservas);
-      // Se guarda la PLANTILLA (nombres y quién tiene PIN), nunca el estado. Un
-      // "dentro/fuera" de ayer diría que sigue trabajando quien ya se fue, y esa pantalla
-      // sería mentira; los nombres, en cambio, cambian una vez cada varios meses.
-      guardarPlantilla({ local: r.datos.local, dispositivo: r.datos.dispositivo,
+      guardarPlantilla({ local: r.datos.local, dispositivo: r.datos.dispositivo, largos: estado.largos,
         equipo: estado.equipo.map(function (p) { return { id: p.id, nombre: p.nombre, tienePin: p.tienePin, pinLen: p.pinLen, pinVer: p.pinVer }; }) });
+      if (!estado.equipo.some(function (p) { return p.tienePin; })) {
+        pintarVacio("Todavía no hay nadie con PIN en " + r.datos.local + ". Los PIN se asignan desde el panel, en Fichajes.");
+      }
       subirCola();
     }).catch(function () {
-      // Sin línea se enseña la plantilla guardada, sin estados: la pantalla en blanco no
-      // ayuda a nadie, y quien ya tenga sesión abierta puede seguir fichando.
       leerPlantilla().then(function (guardada) {
-        if (!guardada) return pintarVacio("Sin conexión con el servidor. Los fichajes pendientes se enviarán solos.");
         estado.sinLinea = true;
-        estado.local = guardada.local;
-        estado.equipo = guardada.equipo.map(function (p) { return { id: p.id, nombre: p.nombre, tienePin: p.tienePin, pinLen: p.pinLen, estado: "fuera" }; });
-        $("ficLocal").textContent = guardada.local;
-        $("ficDisp").textContent = guardada.dispositivo || "";
-        pintarEquipo();
-        // Las reservas NO se guardan para el modo sin línea, por lo mismo que no se guardan
-        // los estados: una agenda de ayer no se distingue de la de hoy mirando la pantalla, y
-        // organizar el servicio con las mesas del día anterior es peor que no ver ninguna.
+        if (guardada) {
+          estado.local = guardada.local; estado.largos = guardada.largos || estado.largos;
+          $("ficLocal").textContent = guardada.local;
+          $("ficDisp").textContent = guardada.dispositivo || "";
+        }
+        refrescarCola();
+        // Las reservas NO se guardan para el modo sin línea: una agenda de ayer no se
+        // distingue de la de hoy mirando la pantalla.
         pintarDia(null);
       });
     });
@@ -226,56 +228,24 @@
   function leerPlantilla() {
     return conTienda("readonly", function (s) { return s.getAll(); }).then(function (l) {
       var fila = (l || []).find(function (x) { return x.id === CLAVE_PLANTILLA; });
-      return fila && fila.plantilla && fila.plantilla.equipo && fila.plantilla.equipo.length ? fila.plantilla : null;
+      return fila && fila.plantilla ? fila.plantilla : null;
     }).catch(function () { return null; });
   }
 
   function pintarVacio(texto) {
-    $("ficEquipo").innerHTML = "";
     $("ficVacio").textContent = texto;
     $("ficVacio").classList.remove("hidden");
   }
 
-  var ETIQUETA_ESTADO = { dentro: "Dentro", pausa: "En pausa", fuera: "" };
-  function pintarEquipo() {
-    var cont = $("ficEquipo");
-    cont.innerHTML = "";
-    $("ficVacio").classList.toggle("hidden", estado.equipo.length > 0);
-    if (!estado.equipo.length) {
-      $("ficVacio").textContent = "Todavía no hay nadie con PIN en " + estado.local +
-        ". Los PINes se asignan desde el panel, en Fichajes.";
-    }
-    refrescarCola();   // el aviso de arriba cambia si estamos sin línea
-    estado.equipo.forEach(function (p) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "fic-persona";
-      b.disabled = !p.tienePin;
-      var partes = String(p.nombre || "?").trim().split(/\s+/);
-      var iniciales = (partes[0][0] || "") + (partes.length > 1 ? partes[1][0] : "");
-      b.innerHTML =
-        '<span class="fic-inicial"></span>' +
-        '<span><span class="fic-nombre"></span>' +
-        '<span class="fic-sub"><span class="fic-punto"></span><span class="fic-sub-txt"></span></span></span>';
-      b.querySelector(".fic-inicial").textContent = iniciales.toUpperCase();
-      b.querySelector(".fic-nombre").textContent = p.nombre;
-      var texto = p.tienePin ? (ETIQUETA_ESTADO[p.estado] || "") : "sin PIN";
-      b.querySelector(".fic-punto").className = "fic-punto " + p.estado;
-      b.querySelector(".fic-sub-txt").textContent = texto;
-      // Quien está fuera no lleva ni punto ni texto: la lista se lee de un vistazo
-      // porque solo destacan los que están trabajando.
-      if (!texto) b.querySelector(".fic-sub").style.display = "none";
-      b.addEventListener("click", function () { irAlPin(p); });
-      cont.appendChild(b);
-    });
-  }
-
   // ── 2 · PIN ──────────────────────────────────────────────────────────────
-  function irAlPin(persona) {
+  var QUE_ES = { entrada: "Llegada", salida: "Salida", cupon: "Validar un cupón" };
+  function irAlPin(intencion, aviso) {
     cancelarAuto();
-    estado.worker = persona; estado.pin = "";
-    $("ficPinNombre").textContent = persona.nombre;
-    $("ficPinError").textContent = "";
+    olvidarPersona();
+    estado.intencion = intencion;
+    $("ficPinQue").textContent = QUE_ES[intencion] || "";
+    $("ficPinQue").className = "fic-pin-que fic-pin-que--" + intencion;
+    $("ficPinError").textContent = aviso || "";
     pintarPuntos();
     mostrar("ficPasoPin");
     aplazarVuelta();
@@ -284,8 +254,7 @@
   function pintarPuntos() {
     var c = $("ficPuntos");
     c.innerHTML = "";
-    // Se pintan TODOS los huecos, no solo los llenos: así se ve cuántos faltan sin contar.
-    var total = largoEsperado() || Math.max(4, estado.pin.length);
+    var total = Math.max(largoEsperado() || 4, estado.pin.length);
     for (var i = 0; i < total; i++) {
       var d = document.createElement("span");
       d.className = "fic-punto-pin" + (i < estado.pin.length ? " lleno" : "");
@@ -295,34 +264,27 @@
 
   function montarTeclado() {
     var t = $("ficTeclado");
-    // Ya no hay tecla «Entrar»: se entra solo al completar el PIN. El hueco que deja se
-    // rellena centrando el cero, que es donde el pulgar lo busca.
-    // El hueco a la IZQUIERDA: así el 0 queda centrado y el borrar a la derecha, que es
-    // donde los tiene cualquier teclado numérico de móvil. Al revés el 0 se descoloca.
-    var teclas = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "borrar"];
+    // Abajo: Cancelar · 0 · borrar. El 0 centrado, donde el pulgar lo busca.
+    var teclas = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "cancelar", "0", "borrar"];
     teclas.forEach(function (k) {
-      if (k === "") { var hueco = document.createElement("span"); hueco.className = "fic-tecla-hueco"; t.appendChild(hueco); return; }
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "fic-tecla" + (k === "borrar" ? " fic-tecla--aux" : "");
-      b.setAttribute("aria-label", k === "borrar" ? "Borrar el último dígito" : k);
-      b.textContent = k === "borrar" ? "⌫" : k;
+      b.className = "fic-tecla" + (k === "borrar" || k === "cancelar" ? " fic-tecla--aux" : "") + (k === "cancelar" ? " fic-tecla--texto" : "");
+      b.setAttribute("aria-label", k === "borrar" ? "Borrar el último dígito" : k === "cancelar" ? "Cancelar" : k);
+      b.textContent = k === "borrar" ? "⌫" : k === "cancelar" ? "Cancelar" : k;
       b.addEventListener("click", function () { pulsar(k); });
       t.appendChild(b);
     });
   }
 
   /**
-   * Cuántos dígitos tiene el PIN de quien está tecleando.
-   *
-   * Lo dice el servidor (`pinLen`). A quien todavía no lo tenga guardado —los PINes de
-   * antes de esto— se le trata como de 4, que es lo normal, y se le da un respiro: si sigue
-   * tecleando un quinto dígito antes de que salte, se cancela el envío. Así nadie gasta un
-   * intento de los cinco por una prisa del programa.
+   * Cuántos dígitos esperar. Sin saber quién es, se mira qué largos hay en el local
+   * (`largosPin`): si todos los PIN tienen 4, entra al cuarto; si alguno es más largo, al cuarto
+   * espera un momento por si sigue tecleando.
    */
   function largoEsperado() {
-    var n = estado.worker && Number(estado.worker.pinLen);
-    return n >= 4 && n <= 6 ? n : null;
+    var l = estado.largos || [4];
+    return l.length === 1 ? l[0] : null;
   }
 
   var temporizadorAuto = null;
@@ -331,81 +293,127 @@
   function pulsar(k) {
     aplazarVuelta();
     cancelarAuto();
+    if (k === "cancelar") return volverAlInicio();
     $("ficPinError").textContent = "";
+    if (k === "ok") { if (estado.pin.length >= 4) enviarPin(); return; }
     if (k === "borrar") { estado.pin = estado.pin.slice(0, -1); return pintarPuntos(); }
     if (estado.pin.length >= 6) return;
     estado.pin += k;
     pintarPuntos();
-
-    // ENTRA SOLO. Nadie tiene que buscar un botón con las manos mojadas.
     var largo = largoEsperado();
-    if (largo) {
-      if (estado.pin.length === largo) temporizadorAuto = setTimeout(enviarPin, 140);   // deja ver el último punto
-    } else if (estado.pin.length === 6) {
-      temporizadorAuto = setTimeout(enviarPin, 140);                                    // el máximo: no cabe más
-    } else if (estado.pin.length === 4) {
-      temporizadorAuto = setTimeout(enviarPin, 900);                                    // sin longitud conocida, con respiro
-    }
+    var max = Math.max.apply(null, estado.largos || [4]);
+    if (largo) { if (estado.pin.length === largo) temporizadorAuto = setTimeout(enviarPin, 140); }
+    else if (estado.pin.length >= max) temporizadorAuto = setTimeout(enviarPin, 140);
+    else if (estado.pin.length >= 4) temporizadorAuto = setTimeout(enviarPin, 900);
   }
+
+  function sacudir() { var caja = $("ficPuntos"); caja.classList.remove("mal"); void caja.offsetWidth; caja.classList.add("mal"); }
 
   function enviarPin() {
     cancelarAuto();
     if (estado.pin.length < 4) { $("ficPinError").textContent = "El PIN tiene 4 dígitos como mínimo."; return; }
     var pin = estado.pin;
-    // Se bloquea el teclado mientras se comprueba: dos envíos gastarían dos intentos.
     $("ficTeclado").classList.add("comprobando");
     estado.pin = ""; pintarPuntos();
-    api("/pin", { method: "POST", body: JSON.stringify({ worker_id: estado.worker.id, pin: pin }) })
+    api("/identificar", { method: "POST", body: JSON.stringify({ pin: pin }) })
       .then(function (r) {
         $("ficTeclado").classList.remove("comprobando");
-        // Servidor caído (o su base): es como no tener línea. Un 401/429 no: eso es un «no».
+        // Servidor caído: es como no tener línea. Un 401/429 no: eso es un «no».
         if (r.http >= 500) return pinSinConexion(pin);
-        if (!r.datos.ok) {
-          $("ficPinError").textContent = r.datos.error || "PIN incorrecto.";
-          // Un temblor corto: se nota sin leer, que es lo que hace falta con prisa.
-          var caja = $("ficPuntos"); caja.classList.remove("mal"); void caja.offsetWidth; caja.classList.add("mal");
-          return;
-        }
-        estado.ticket = r.datos.ticket;
-        estado.pinTemporal = !!r.datos.pinTemporal;
-        // PIN bueno y con internet: se guarda su huella para poder fichar si mañana no hay línea.
-        guardarHuella(estado.worker, pin);
+        if (r.datos.varios) return elegirEntreVarios(r.datos.varios, pin, r.datos.error);
+        if (!r.datos.ok) { $("ficPinError").textContent = r.datos.error || "PIN incorrecto. Vuelve a intentarlo."; sacudir(); return; }
         estado.sinLinea = false;
-        // Aquí se separan los dos caminos. El ticket es el mismo —prueba que esta persona
-        // tecleó su PIN en esta tablet— y sirve igual para fichar que para validar.
-        if (estado.intencion === "cupon") abrirCupon();
-        else pintarAcciones(r.datos);
+        trasIdentificar(r.datos, pin);
       })
       .catch(function () {
         $("ficTeclado").classList.remove("comprobando");
-        // Sin línea el servidor no puede comprobar el PIN. Lo comprueba la tablet contra la
-        // huella que guardó la última vez que esta persona fichó con internet; si no la tiene,
-        // se dice qué hacer. Nunca se deja entrar sin comprobar nada.
         pinSinConexion(pin);
       });
   }
 
-  // ── 3 · Fichar ───────────────────────────────────────────────────────────
-  var TEXTO_ESTADO = {
-    fuera: "Ahora mismo no estás fichado.",
-    dentro: "Estás dentro.",
-    pausa: "Estás en pausa.",
-  };
+  function trasIdentificar(d, pin) {
+    estado.ticket = d.ticket;
+    estado.worker = d.worker || estado.worker;
+    estado.pinTemporal = !!d.pinTemporal;
+    // PIN bueno y con internet: se guarda su huella para poder fichar si un día no hay línea.
+    guardarHuella(estado.worker, pin);
+    if (estado.intencion === "cupon") return abrirCupon();
+    decidir(d.estado, d);
+  }
 
-  function pintarAcciones(d) {
-    $("ficHola").textContent = "Hola, " + primerNombre(d.nombre || (estado.worker && estado.worker.nombre));
-    $("ficEstado").textContent = TEXTO_ESTADO[d.estado] || "";
+  // Dos personas con el mismo PIN (de antes de exigir que fuera único): se elige entre ellas.
+  function elegirEntreVarios(lista, pin, texto, sinLinea) {
+    var cont = $("ficVarios"); cont.innerHTML = "";
+    $("ficVariosTxt").textContent = texto || "Ese PIN lo tienen varias personas. Toca tu nombre.";
+    lista.forEach(function (p) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "fic-persona";
+      b.innerHTML = '<span class="fic-inicial"></span><span><span class="fic-nombre"></span></span>';
+      b.querySelector(".fic-inicial").textContent = iniciales(p.nombre);
+      b.querySelector(".fic-nombre").textContent = p.nombre;
+      b.addEventListener("click", function () {
+        if (sinLinea) { estado.worker = { id: p.id, nombre: p.nombre }; return seguirSinConexion(); }
+        api("/pin", { method: "POST", body: JSON.stringify({ worker_id: p.id, pin: pin }) }).then(function (r) {
+          if (!r.datos.ok) { irAlPin(estado.intencion, r.datos.error || "PIN incorrecto."); return; }
+          trasIdentificar(r.datos, pin);
+        }).catch(function () { estado.worker = { id: p.id, nombre: p.nombre }; seguirSinConexion(); });
+      });
+      cont.appendChild(b);
+    });
+    mostrar("ficPasoVarios");
+    aplazarVuelta();
+  }
+
+  // ── 3 · Qué hacer, según lo que pulsó y cómo está ─────────────────────────
+  //   Llegada: fuera → entrada · en el descanso → vuelta · ya dentro → elegir.
+  //   Salida:  dentro → «Me voy al descanso» o «He acabado mi turno» · en el descanso →
+  //            «Vuelvo del descanso» o «He acabado» · sin llegada → elegir (queda para revisar).
+  var A = {
+    entrada: { tipo: "entrada", etiqueta: "Registrar mi llegada", principal: true },
+    descanso: { tipo: "pausa_inicio", etiqueta: "Me voy al descanso", clase: "fic-accion--descanso" },
+    vuelta: { tipo: "pausa_fin", etiqueta: "Vuelvo del descanso", principal: true },
+    fin: { tipo: "salida", etiqueta: "He acabado mi turno", clase: "fic-accion--fin", principal: true },
+  };
+  function decidir(est, d) {
+    d = d || {};
+    var nombre = estado.worker && estado.worker.nombre;
+    var sinLinea = estado.pinTablet ? " Sin conexión: se guarda en la tablet y se envía sola." : "";
+    if (estado.intencion === "entrada") {
+      if (est === "fuera") return fichar("entrada");
+      if (est === "pausa") return fichar("pausa_fin");
+      if (est === "dentro") return pintarAcciones(nombre, "Ya estás dentro" + (d.desde ? " desde las " + d.desde : "") + ". ¿Qué quieres hacer?" + sinLinea, [A.descanso, A.fin], d);
+      return pintarAcciones(nombre, "Sin conexión no sé si ya habías llegado. Elige lo que vas a hacer." + sinLinea, [A.entrada, A.vuelta], d);
+    }
+    if (est === "dentro") return pintarAcciones(nombre, "¿Te vas al descanso o has acabado?" + sinLinea, [A.descanso, A.fin], d);
+    if (est === "pausa") return pintarAcciones(nombre, "Estás en el descanso." + sinLinea, [A.vuelta, A.fin], d);
+    if (est === "fuera") return pintarAcciones(nombre, "No consta tu llegada de hoy. Si has acabado, se guarda igual y tu encargado lo revisa.", [A.fin, A.entrada], d);
+    return pintarAcciones(nombre, "¿Te vas al descanso o has acabado?" + sinLinea, [A.descanso, A.fin], d);
+  }
+
+  function iniciales(n) {
+    var partes = String(n || "?").trim().split(/\s+/);
+    return ((partes[0][0] || "") + (partes.length > 1 ? partes[1][0] : "")).toUpperCase();
+  }
+  function pintarQuien(prefijo, nombre) {
+    $(prefijo + "Ini").textContent = iniciales(nombre);
+    $(prefijo + "Nom").textContent = nombre || "";
+  }
+
+  function pintarAcciones(nombre, texto, acciones, d) {
+    pintarQuien("ficAcc", nombre);
+    $("ficHola").textContent = "Hola, " + primerNombre(nombre);
+    $("ficEstado").textContent = texto;
     var cont = $("ficAcciones");
     cont.innerHTML = "";
-    (d.acciones || []).forEach(function (a) {
+    acciones.forEach(function (a) {
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "fic-accion" + (a.principal ? " fic-accion--principal" : "") + (a.tipo === "salida" ? " fic-accion--salir" : "");
+      b.className = "fic-accion" + (a.principal ? " fic-accion--principal" : "") + (a.clase ? " " + a.clase : "");
       b.textContent = a.etiqueta;
       b.addEventListener("click", function () { fichar(a.tipo); });
       cont.appendChild(b);
     });
-    pintarHoy(d.hoy || [], d.jornada);
+    pintarHoy((d && d.hoy) || [], d && d.jornada);
     var aviso = $("ficAvisoPin");
     aviso.classList.toggle("hidden", !estado.pinTemporal);
     if (estado.pinTemporal) aviso.textContent = "Tu PIN es el que te dio tu encargado. Cámbialo desde tu perfil cuando puedas.";
@@ -413,7 +421,7 @@
     aplazarVuelta();
   }
 
-  var NOMBRE_EVENTO = { entrada: "Entrada", salida: "Salida", pausa_inicio: "Pausa", pausa_fin: "Vuelta de pausa" };
+  var NOMBRE_EVENTO = { entrada: "Llegada", salida: "Salida", pausa_inicio: "Descanso", pausa_fin: "Vuelta del descanso" };
   function pintarHoy(eventos, jornada) {
     var ul = $("ficHoy");
     ul.innerHTML = "";
@@ -444,9 +452,7 @@
     var trabajo = {
       id: "k" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
       tipo: tipo, ticket: estado.ticket, nombre: estado.worker && estado.worker.nombre,
-      // La hora del PULSO, no la del envío. Si esto se queda en la cola seis horas, es la
-      // única forma de que quede registrado a la hora en que ocurrió de verdad. Corregida con
-      // el desfase del reloj de la tablet respecto al servidor, si se conoce.
+      // La hora del PULSO, no la del envío, corregida con el desfase del reloj de la tablet.
       ms: horaPulso(),
     };
     aplazarVuelta(OK_MS + 500);
@@ -454,56 +460,77 @@
       // Sin internet: directo a la cola, sin ticket. El servidor lo acepta marcado y la
       // jornada sale en revisión para el encargado.
       trabajo.ticket = null; trabajo.pinTablet = true; trabajo.workerId = estado.worker && estado.worker.id;
-      return encolar(trabajo).then(function () { confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms) }); });
+      return encolar(trabajo).then(function () { confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms), colaId: trabajo.id }); });
     }
     api("/evento", {
       method: "POST",
       body: JSON.stringify({ ticket: trabajo.ticket, tipo: tipo, cliente_id: trabajo.id, cliente_ms: trabajo.ms }),
     }).then(function (r) {
       if (r.datos.ok) return confirmar(tipo, r.datos);
-      // 429 (mucha gente a la vez) o un fallo del servidor: el fichaje NO se pierde. Se guarda
-      // en la tablet con la hora del pulso y sube solo, igual que sin conexión.
-      if (r.http === 429 || r.http >= 500) { encolar(trabajo); return confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms) }); }
-      // 409 = la máquina de estados dice que eso no cabe (p. ej. entrar estando dentro).
-      // No es un fallo de red: NO se encola, se explica.
+      // 429 o fallo del servidor: el fichaje NO se pierde, se guarda y sube solo.
+      if (r.http === 429 || r.http >= 500) { encolar(trabajo); return confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms), colaId: trabajo.id }); }
+      // 409 = eso no cabe ahora (p. ej. llegar estando dentro). Se explica, no se encola.
+      if (r.http === 401) return irAlPin(estado.intencion, "Han pasado un par de minutos. Vuelve a poner tu PIN.");
       $("ficEstado").textContent = r.datos.error || r.datos.mensaje || "No se pudo registrar.";
-      if (r.datos.acciones) pintarAcciones({ estado: r.datos.estado, acciones: r.datos.acciones, nombre: trabajo.nombre });
     }).catch(function () {
-      // Aquí sí: se cayó la red. Se guarda y se reintenta solo.
       encolar(trabajo);
-      confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms) });
+      confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms), colaId: trabajo.id });
     });
   }
 
+  var TEXTOS_OK = {
+    entrada: { tit: "¡Hola, {n}!", antes: "Hemos registrado tu llegada a las" },
+    salida: { tit: "¡Hasta luego, {n}!", antes: "Hemos registrado tu salida a las" },
+    pausa_inicio: { tit: "¡Buen descanso, {n}!", antes: "Empiezas el descanso a las" },
+    pausa_fin: { tit: "¡De vuelta, {n}!", antes: "Vuelves del descanso a las" },
+  };
   function confirmar(tipo, d) {
-    var tic = $("ficTic");
+    var nombre = estado.worker && estado.worker.nombre;
+    var tx = TEXTOS_OK[tipo] || { tit: "Registrado", antes: "" };
     var aviso = !!(d.incidencia || d.pendiente);
-    tic.className = "fic-tic" + (aviso ? " fic-tic--aviso" : "");
+    var tic = $("ficTic");
+    tic.className = "fic-tic fic-tic--" + tipo + (aviso ? " fic-tic--aviso" : "");
     tic.textContent = aviso ? "!" : "✓";
-    $("ficOkTitulo").textContent = {
-      entrada: "Entrada registrada", salida: "Hasta luego",
-      pausa_inicio: "Pausa registrada", pausa_fin: "Vuelta registrada",
-    }[tipo] || "Registrado";
+    $("ficOkQuien").classList.toggle("hidden", !nombre);
+    pintarQuien("ficOk", nombre);
+    $("ficOkTitulo").textContent = tx.tit.replace("{n}", primerNombre(nombre) || "");
+    $("ficOkAntes").textContent = tx.antes;
     $("ficOkHora").textContent = d.hora || "";
     $("ficOkMsg").textContent = d.pendiente
-      ? "Sin conexión: tu fichaje está guardado en la tablet y se enviará solo. La hora buena es esta."
-      : (d.mensaje || (tipo === "salida" && d.jornada ? "Hoy has hecho " + enHoras(d.jornada.minEfectivo) + "." : ""));
+      ? "Sin conexión: tu fichaje está guardado en la tablet y se enviará solo."
+      : (d.avisoPeriodo || d.mensaje || (tipo === "salida" && d.jornada ? "Hoy has hecho " + enHoras(d.jornada.minEfectivo) + "." : ""));
+    // Lo que se acaba de hacer, por si pulsa «¡No soy yo!».
+    estado.ultimo = { tipo: tipo, eventos: d.eventos || (d.evento ? [d.evento.id] : []), colaId: d.colaId || null, ticket: estado.ticket };
+    $("ficOkAceptar").classList.remove("hidden");
     mostrar("ficPasoOk");
     aplazarVuelta(OK_MS);
   }
 
+  // «¡No soy yo!»: el PIN ha sacado a otra persona (o se ha equivocado de botón). Se deshace lo
+  // que se acaba de fichar —anulado con su motivo, o quitado de la cola si aún no se había
+  // enviado— y se vuelve a pedir el PIN.
+  function noSoyYo() {
+    var u = estado.ultimo, intencion = estado.intencion;
+    if (!u) return irAlPin(intencion, "");
+    if (u.colaId) return desencolar(u.colaId).then(function () { irAlPin(intencion, "Anulado. Pon tu PIN."); });
+    if (!u.eventos.length || !u.ticket) return irAlPin(intencion, "");
+    api("/deshacer", { method: "POST", body: JSON.stringify({ ticket: u.ticket, eventos: u.eventos }) })
+      .then(function (r) { irAlPin(intencion, r.datos.ok ? "Anulado. Pon tu PIN." : (r.datos.error || "No se pudo anular: avisa a tu encargado.")); })
+      .catch(function () { irAlPin(intencion, "Sin conexión: no se pudo anular. Avisa a tu encargado."); });
+  }
+
   // ── Fichar sin internet: el PIN lo comprueba la tablet ──────────────────────
   //
-  // Cuando alguien teclea su PIN CON internet y es correcto, la tablet guarda una huella de
-  // ese PIN (PBKDF2 con sal aleatoria: el número no se guarda nunca). Si otro día no hay
-  // línea, compara el PIN con esa huella y, si coincide, deja fichar. Ese fichaje va a la
-  // cola sin ticket y el servidor lo guarda marcado: la jornada sale en revisión.
+  // Cuando alguien acierta su PIN CON internet, la tablet guarda una huella de ese PIN:
+  // PBKDF2 con la sal de ESTA tablet (el número no se guarda nunca). Con una sola sal por
+  // tablet, sin línea basta con calcular la huella del PIN tecleado UNA vez y buscarla: así
+  // se sabe quién es sin elegir nombre, igual que con internet.
   //
-  // Las huellas solo son de la gente de ESTE local (es la lista que da el servidor) y se
-  // tiran solas en cuanto el servidor dice que el PIN ha cambiado (`pinVer`) o que la
-  // persona ya no está. Quien nunca ha fichado con internet en esta tablet no tiene huella.
-  var PREFIJO_HUELLA = "__pin__", CLAVE_RELOJ = "__reloj__", ITERACIONES = 60000;
-  var fallosLocales = {};   // por persona: { n, hasta } — el freno de intentos, también sin línea
+  // Las huellas solo son de la gente de ESTE local y se tiran solas en cuanto el servidor dice
+  // que el PIN ha cambiado (`pinVer`) o que la persona ya no está. Quien nunca ha fichado con
+  // internet en esta tablet no tiene huella.
+  var PREFIJO_HUELLA = "__pin__", CLAVE_RELOJ = "__reloj__", CLAVE_SAL = "__sal__", ITERACIONES = 60000;
+  var frenoLocal = { n: 0, hasta: 0 };   // el freno de intentos de la tablet, también sin línea
 
   function sutil() { return self.crypto && self.crypto.subtle ? self.crypto.subtle : null; }
   function aHex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""); }
@@ -515,18 +542,26 @@
       .then(function (k) { return c.deriveBits({ name: "PBKDF2", salt: deHex(salHex), iterations: it, hash: "SHA-256" }, k, 256); })
       .then(aHex);
   }
-  function guardarHuella(persona, pin) {
-    if (!persona || !persona.pinVer || !sutil()) return;
-    var sal = new Uint8Array(16); self.crypto.getRandomValues(sal);
-    var salHex = aHex(sal);
-    derivar(pin, salHex, ITERACIONES).then(function (h) {
-      return conTienda("readwrite", function (s) {
-        s.put({ id: PREFIJO_HUELLA + persona.id, ms: 0, huella: { ver: persona.pinVer, sal: salHex, it: ITERACIONES, h: h } });
-      });
-    }).catch(function () { /* sin huella: sin internet esa persona tendrá que avisar, como antes */ });
-  }
   function leerInternos() {
     return conTienda("readonly", function (s) { return s.getAll(); }).then(function (l) { return l || []; }).catch(function () { return []; });
+  }
+  // La sal de la tablet: se crea la primera vez y no cambia.
+  function salTablet() {
+    return leerInternos().then(function (l) {
+      var x = l.find(function (y) { return y.id === CLAVE_SAL; });
+      if (x && x.sal) return x.sal;
+      var a = new Uint8Array(16); self.crypto.getRandomValues(a);
+      var sal = aHex(a);
+      return conTienda("readwrite", function (s) { s.put({ id: CLAVE_SAL, ms: 0, sal: sal }); }).then(function () { return sal; });
+    });
+  }
+  function guardarHuella(persona, pin) {
+    if (!persona || !persona.pinVer || !sutil()) return;
+    salTablet().then(function (sal) { return derivar(pin, sal, ITERACIONES); }).then(function (h) {
+      return conTienda("readwrite", function (s) {
+        s.put({ id: PREFIJO_HUELLA + persona.id, ms: 0, nombre: persona.nombre, huella: { ver: persona.pinVer, h: h } });
+      });
+    }).catch(function () { /* sin huella: sin internet esa persona tendrá que avisar, como antes */ });
   }
   function limpiarHuellas(equipo) {
     leerInternos().then(function (l) {
@@ -534,7 +569,7 @@
         if (String(x.id).indexOf(PREFIJO_HUELLA) !== 0) return false;
         var wid = Number(String(x.id).slice(PREFIJO_HUELLA.length));
         var p = (equipo || []).find(function (q) { return Number(q.id) === wid; });
-        return !p || !p.tienePin || !p.pinVer || !x.huella || p.pinVer !== x.huella.ver;
+        return !p || !p.tienePin || !p.pinVer || !x.huella || !x.huella.h || x.huella.sal || p.pinVer !== x.huella.ver;
       });
       if (sobran.length) conTienda("readwrite", function (s) { sobran.forEach(function (x) { s.delete(x.id); }); });
     });
@@ -547,7 +582,7 @@
   var desfaseGuardado = null;
   leerInternos().then(function (l) {
     var r = l.find(function (x) { return x.id === CLAVE_RELOJ; });
-    if (r && Number.isFinite(r.desfase) && desfaseGuardado == null) { desfaseGuardado = r.desfase; pintarReloj(); }
+    if (r && Number.isFinite(r.desfase) && desfaseGuardado == null) { desfaseGuardado = r.desfase; pintarReloj(); pintarFecha(); }
   });
   // La hora buena para un fichaje: la del servidor si se conoce; si no, la de la tablet
   // corregida con el último desfase visto; y si tampoco, la de la tablet tal cual.
@@ -558,54 +593,44 @@
   }
 
   function pinSinConexion(pin) {
-    var w = estado.worker;
     var noSePuede = "Sin conexión, y esta tablet todavía no tiene tu PIN guardado (se guarda la primera vez que fichas con internet). Apunta tu hora y dísela a tu encargado.";
-    if (!w || !sutil()) { $("ficPinError").textContent = noSePuede; return; }
-    var f = fallosLocales[w.id];
-    if (f && f.hasta > Date.now()) {
-      $("ficPinError").textContent = "Demasiados intentos. Espera unos minutos o avisa a tu encargado.";
-      return;
-    }
-    leerInternos().then(function (l) {
-      var x = l.find(function (y) { return y.id === PREFIJO_HUELLA + w.id; });
-      if (!x || !x.huella) { $("ficPinError").textContent = noSePuede; return; }
-      return derivar(pin, x.huella.sal, x.huella.it || ITERACIONES).then(function (h) {
-        if (!estado.worker || estado.worker.id !== w.id) return;   // se ha ido de la pantalla
-        if (h !== x.huella.h) {
-          var g = fallosLocales[w.id] = fallosLocales[w.id] || { n: 0, hasta: 0 };
-          g.n++;
-          if (g.n >= 5) { g.n = 0; g.hasta = Date.now() + 5 * 60000; }
-          $("ficPinError").textContent = "PIN incorrecto.";
-          var caja = $("ficPuntos"); caja.classList.remove("mal"); void caja.offsetWidth; caja.classList.add("mal");
+    if (!sutil()) { $("ficPinError").textContent = noSePuede; return; }
+    if (frenoLocal.hasta > Date.now()) { $("ficPinError").textContent = "Demasiados intentos. Espera unos minutos o avisa a tu encargado."; return; }
+    Promise.all([leerInternos(), salTablet()]).then(function (res) {
+      var l = res[0], sal = res[1];
+      var huellas = l.filter(function (x) { return String(x.id).indexOf(PREFIJO_HUELLA) === 0 && x.huella && x.huella.h; });
+      if (!huellas.length) { $("ficPinError").textContent = noSePuede; return; }
+      return derivar(pin, sal, ITERACIONES).then(function (h) {
+        var mios = huellas.filter(function (x) { return x.huella.h === h; });
+        if (!mios.length) {
+          frenoLocal.n++;
+          if (frenoLocal.n >= 5) { frenoLocal.n = 0; frenoLocal.hasta = Date.now() + 5 * 60000; }
+          $("ficPinError").textContent = "PIN incorrecto. Si es tu primera vez en esta tablet sin conexión, apunta tu hora y dísela a tu encargado.";
+          sacudir();
           return;
         }
-        delete fallosLocales[w.id];
+        frenoLocal.n = 0;
         estado.pinTablet = true; estado.ticket = null; estado.sinLinea = true;
-        if (estado.intencion === "cupon") {
-          // Un canje necesita al servidor (ver «Validar un cupón»): sin línea no se valida.
-          $("ficPinError").textContent = "Ahora mismo no hay conexión: no se puede validar el cupón.";
-          return;
-        }
-        return accionesSinConexion(w);
+        var personas = mios.map(function (x) { return { id: Number(String(x.id).slice(PREFIJO_HUELLA.length)), nombre: x.nombre || "" }; });
+        if (estado.intencion === "cupon") { $("ficPinError").textContent = "Ahora mismo no hay conexión: no se puede validar el cupón."; return; }
+        if (personas.length > 1) return elegirEntreVarios(personas, pin, "Ese PIN lo tienen varias personas. Toca tu nombre.", true);
+        estado.worker = personas[0];
+        seguirSinConexion();
       });
     }).catch(function () { $("ficPinError").textContent = noSePuede; });
   }
 
   // Sin línea no se sabe si está dentro o fuera: se deduce de lo que esta misma tablet tenga
-  // en la cola de hoy, y si no hay nada se ofrecen las cuatro acciones.
-  function accionesSinConexion(w) {
+  // en la cola de hoy. Si no hay nada, se pregunta.
+  function seguirSinConexion() {
+    estado.pinTablet = true;
+    var w = estado.worker;
     return leerCola().then(function (cola) {
       var mios = cola.filter(function (t) { return Number(t.workerId) === Number(w.id) && t.ms > Date.now() - 16 * 3600000; });
       var ult = mios.length ? mios[mios.length - 1].tipo : null;
       var est = ult === "entrada" || ult === "pausa_fin" ? "dentro" : ult === "pausa_inicio" ? "pausa" : ult === "salida" ? "fuera" : null;
-      var acciones = est === "dentro" ? [{ tipo: "pausa_inicio", etiqueta: "Pausa" }, { tipo: "salida", etiqueta: "Salir", principal: true }]
-        : est === "pausa" ? [{ tipo: "pausa_fin", etiqueta: "Volver", principal: true }, { tipo: "salida", etiqueta: "Salir" }]
-        : est === "fuera" ? [{ tipo: "entrada", etiqueta: "Entrar", principal: true }]
-        : [{ tipo: "entrada", etiqueta: "Entrar", principal: true }, { tipo: "salida", etiqueta: "Salir", principal: true },
-           { tipo: "pausa_inicio", etiqueta: "Pausa" }, { tipo: "pausa_fin", etiqueta: "Volver de la pausa" }];
-      pintarAcciones({ nombre: w.nombre, estado: est || "", acciones: acciones, hoy: [] });
-      $("ficEstado").textContent = "Sin conexión: tu fichaje se guarda en la tablet y se envía solo." +
-        (est ? "" : " Elige lo que vas a hacer.");
+      if (est === "fuera" && estado.intencion === "salida") est = null;   // salir tras salir: que elija
+      decidir(est, {});
     });
   }
 
@@ -998,6 +1023,9 @@
   }
 
   function confirmacionCupon(d) {
+    estado.ultimo = null;
+    $("ficOkQuien").classList.add("hidden");
+    $("ficOkAntes").textContent = "";
     $("ficTic").textContent = "✓";
     $("ficTic").className = "fic-tic";
     $("ficOkTitulo").textContent = d.promocion || "Validado";
@@ -1015,8 +1043,14 @@
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/fichar-sw.js").catch(function () { /* http, modo privado… */ });
   }
-  $("ficVolver").addEventListener("click", volverAlInicio);
+  $("ficLlegada").addEventListener("click", function () { irAlPin("entrada"); });
+  $("ficSalida").addEventListener("click", function () { irAlPin("salida"); });
   $("ficSalir").addEventListener("click", volverAlInicio);
+  $("ficOkAceptar").addEventListener("click", volverAlInicio);
+  $("ficOkNoSoy").addEventListener("click", noSoyYo);
+  // En la pantalla de elegir aún no se ha fichado nada: «no soy yo» es volver a poner el PIN.
+  $("ficAccNoSoy").addEventListener("click", function () { irAlPin(estado.intencion, ""); });
+  $("ficVariosCancelar").addEventListener("click", volverAlInicio);
   $("ficCuponVolver").addEventListener("click", volverAlInicio);
   $("ficCuponAlterna").addEventListener("click", function () { modoManual(""); });
 
@@ -1030,15 +1064,7 @@
    */
   var abrir = $("ficAbrirCupon");
   abrir.hidden = false;
-  abrir.addEventListener("click", function () {
-    var vaAValidar = estado.intencion !== "cupon";
-    estado.intencion = vaAValidar ? "cupon" : "fichar";
-    abrir.classList.toggle("on", vaAValidar);
-    abrir.textContent = vaAValidar ? "Dejarlo: solo quiero fichar" : "Validar cupón de cliente";
-    document.querySelector("#ficPasoQuien .fic-titulo").textContent =
-      vaAValidar ? "¿Quién lo valida?" : "¿Quién eres?";
-    aplazarVuelta();
-  });
+  abrir.addEventListener("click", function () { irAlPin("cupon"); });
   // Teclado físico, por si la tablet lleva uno acoplado.
   document.addEventListener("keydown", function (e) {
     if ($("ficPasoPin").classList.contains("hidden")) return;
@@ -1049,6 +1075,8 @@
   // Al despertar la tablet, la hora del servidor puede estar vieja: se recarga la lista.
   document.addEventListener("visibilitychange", function () { if (!document.hidden) volverAlInicio(); });
 
+  mostrar("ficPasoInicio");
+  pintarFecha();
   if (!TOKEN) pintarVacio("Falta el enlace del dispositivo. Pídeselo a tu encargado.");
   else cargarEquipo();
 })();

@@ -29,10 +29,12 @@ test("la tablet nunca guarda el PIN: solo una huella PBKDF2, y la tira si el PIN
   assert.match(tablet, /name: "PBKDF2"/);
   assert.match(tablet, /p\.pinVer !== x\.huella\.ver/);
   assert.doesNotMatch(tablet, /put\(\{[^}]*\bpin:\s*pin/);
+  // Una sola sal por tablet: sin línea se calcula la huella UNA vez y se busca quién es.
+  assert.match(tablet, /CLAVE_SAL = "__sal__"/);
   // Solo se recurre a la huella si NO hay línea (o el servidor está caído), nunca ante un «PIN incorrecto».
   assert.match(tablet, /if \(r\.http >= 500\) return pinSinConexion\(pin\);/);
   // Freno de intentos también sin línea.
-  assert.match(tablet, /if \(g\.n >= 5\)/);
+  assert.match(tablet, /if \(frenoLocal\.n >= 5\)/);
 });
 
 test("la lista del kiosco da la versión del PIN pero nunca el resumen del PIN", () => {

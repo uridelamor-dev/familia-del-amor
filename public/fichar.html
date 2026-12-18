@@ -34,36 +34,51 @@
     <div class="fic-cola hidden" id="ficCola" role="status" aria-live="polite"></div>
 
     <main class="fic-main">
-      <!-- 1 · Quién eres -->
-      <section class="fic-paso" id="ficPasoQuien">
-        <h1 class="fic-titulo">¿Quién eres?</h1>
-        <div class="fic-equipo" id="ficEquipo"></div>
+      <!-- 1 · Inicio: como un reloj de fichar. Llegada o Salida, y el PIN dice quién eres.
+           No hay lista de nombres (decisión de dirección, dic 2026: «como Skello»). -->
+      <section class="fic-paso fic-inicio" id="ficPasoInicio">
+        <p class="fic-fecha" id="ficFecha"></p>
+        <div class="fic-reloj-grande" id="ficRelojGrande">--:--</div>
+        <div class="fic-botones">
+          <button class="fic-boton fic-boton--llegada" type="button" id="ficLlegada">Llegada</button>
+          <button class="fic-boton fic-boton--salida" type="button" id="ficSalida">Salida</button>
+        </div>
         <p class="fic-vacio hidden" id="ficVacio"></p>
 
-        <!-- Cómo viene el día. Antes del PIN a propósito: la tablet está en la zona de
-             trabajo, y esto es lo que se mira al entrar a currar. Sin teléfonos. -->
+        <!-- Cómo viene el día. Sin teléfonos. -->
         <section class="fic-dia hidden" id="ficDia" aria-label="Reservas de hoy">
           <h2 class="fic-dia-tit"><span id="ficDiaTit"></span><span class="fic-dia-sub" id="ficDiaSub"></span></h2>
           <div id="ficDiaTurnos"></div>
         </section>
 
-        <!-- Validar un cupón. Va DEBAJO de todo y en pequeño a propósito: esta pantalla es
-             para fichar, y quien viene a fichar no se tiene que cruzar con este botón. Al
-             pulsarlo se pide el PIN igual, así que el canje queda con nombre. -->
+        <!-- Validar un cupón: abajo y en pequeño; pide el PIN igual, así el canje lleva nombre. -->
         <button class="fic-cupon-abrir" type="button" id="ficAbrirCupon" hidden>Validar cupón de cliente</button>
       </section>
 
-      <!-- 2 · Tu PIN -->
+      <!-- 2 · Tu PIN (sin decir quién: el PIN lo dice) -->
       <section class="fic-paso hidden" id="ficPasoPin">
-        <button class="fic-volver" type="button" id="ficVolver">‹ No soy yo</button>
-        <h1 class="fic-titulo" id="ficPinNombre">—</h1>
+        <div class="fic-candado" aria-hidden="true">🔒</div>
+        <h1 class="fic-titulo fic-titulo--pin" id="ficPinTitulo">Introduce tu código PIN</h1>
+        <p class="fic-pin-que" id="ficPinQue"></p>
         <div class="fic-puntos" id="ficPuntos" aria-label="PIN"></div>
         <p class="fic-error" id="ficPinError" role="alert" aria-live="assertive"></p>
         <div class="fic-teclado" id="ficTeclado"></div>
       </section>
 
+      <!-- 2b · Solo si dos personas tienen el mismo PIN (de antes de exigir que sea único) -->
+      <section class="fic-paso hidden" id="ficPasoVarios">
+        <h1 class="fic-titulo">¿Quién eres?</h1>
+        <p class="fic-estado" id="ficVariosTxt"></p>
+        <div class="fic-equipo" id="ficVarios"></div>
+        <button class="fic-salir" type="button" id="ficVariosCancelar">Cancelar</button>
+      </section>
+
       <!-- 3 · Fichar -->
       <section class="fic-paso hidden" id="ficPasoAcciones">
+        <div class="fic-quien" id="ficAccQuien">
+          <span class="fic-inicial" id="ficAccIni"></span><span class="fic-quien-nom" id="ficAccNom"></span>
+          <button class="fic-nosoyyo" type="button" id="ficAccNoSoy">¡No soy yo!</button>
+        </div>
         <h1 class="fic-titulo" id="ficHola">—</h1>
         <p class="fic-estado" id="ficEstado"></p>
         <div class="fic-acciones" id="ficAcciones"></div>
@@ -104,10 +119,16 @@
 
       <!-- 4 · Confirmación a pantalla completa -->
       <section class="fic-paso fic-ok hidden" id="ficPasoOk">
+        <div class="fic-quien hidden" id="ficOkQuien">
+          <span class="fic-inicial" id="ficOkIni"></span><span class="fic-quien-nom" id="ficOkNom"></span>
+          <button class="fic-nosoyyo" type="button" id="ficOkNoSoy">¡No soy yo!</button>
+        </div>
         <div class="fic-tic" id="ficTic">✓</div>
         <h1 class="fic-titulo" id="ficOkTitulo">—</h1>
+        <p class="fic-okmsg fic-okmsg--antes" id="ficOkAntes"></p>
         <p class="fic-okhora" id="ficOkHora"></p>
         <p class="fic-okmsg" id="ficOkMsg"></p>
+        <button class="fic-aceptar" type="button" id="ficOkAceptar">Aceptar</button>
       </section>
     </main>
 

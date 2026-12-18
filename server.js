@@ -67,7 +67,7 @@ import { registrarCalendarioCumpleanos } from './src/modules/rrhh/calendario-cum
 import { IDENTIDAD_SCHEMA, registrarIdentidad, adjuntarIdentidad, idsIdentidad } from './src/modules/rrhh/documentos-identidad.js';
 import { registrarDirecciones } from './src/modules/rrhh/direcciones.js';
 import { avisosDatos } from './src/modules/rrhh/avisos-datos.js';
-import { guardarPinVisible, leerPinVisible } from './src/modules/rrhh/pin-visible.js';
+import { guardarPinVisible, leerPinVisible, abrirPinVisibleInterno } from './src/modules/rrhh/pin-visible.js';
 import { crearEnvioAccesos } from './src/modules/rrhh/acceso-bienvenida.js';
 import { CONFIRMACION_SCHEMA, registrarConfirmaciones } from './src/modules/rrhh/confirmacion-alta.js';
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
@@ -394,6 +394,7 @@ import { estadoDe, accionesPermitidas, evaluar as evaluarFichaje, calcularJornad
 import { validarFormatoPin, estadoBloqueo, trasFallo as pinTrasFallo, trasAcierto as pinTrasAcierto } from "./src/modules/fichajes/pin.js";
 import { construirJornada, firmaDeEventos, MOTIVO_PIN_TABLET } from "./src/modules/fichajes/jornadas.js";
 import { manifiestoKiosco } from "./src/modules/fichajes/manifiesto.js";
+import { huellaBusqueda, elegirPorPin } from "./src/modules/fichajes/pin-unico.js";
 import { clasificarJornada, resumirRevision, mereceSalir, candidatasDeLote, cuentaDeJornada,
          conContextoDeAusencia, LISTA, CADUCADA } from "./src/modules/fichajes/revision.js";
 import { periodoDe, saldoDe, movimientosParaJornada, estaCerrado, motivoBloqueo,
@@ -2587,6 +2588,9 @@ async function initDB() {
       await ensureSchemaHorarios(schemaX);
       await ensureSchemaFichajes(schemaX);
       await migrarDescansos(schemaX, isoConOffset(Date.now()));
+      // El índice para saber quién es por su PIN, rellenado desde la copia cifrada. En segundo
+      // plano: no retrasa el arranque, y quien quede sin índice se encuentra igual (bcrypt).
+      setTimeout(() => ficRellenarBusqueda().catch((e) => console.error("[fichar] índice PIN:", e.message)), 2000);
     } catch (e) {
       console.error("[DB] Aviso: esquema de horarios no inicializado (no fatal):", e.message);
     }
@@ -12550,9 +12554,12 @@ async function rrhhCrearTrabajador({ req, datos, client, extras = {}, auditar = 
   const admin = sanearDatosAlta({ ...datos, telefono: datos.telefono ?? extras.telefono, email: datos.email ?? extras.email }, hoyISO());
   if (!admin.ok) return { ok: false, status: 400, error: admin.errores.join(' ') };
   const pinAutomatico = datos.pin_automatico === true || datos.pin_automatico === '1';
-  const pin = pinAutomatico ? generarPinProvisional() : String(datos.pin || '');
+  let pin = pinAutomatico ? generarPinProvisional() : String(datos.pin || '');
   if (pin && (!/^\d{4}$/.test(pin) || !validarFormatoPin(pin).ok)) return { ok: false, status: 400, error: 'El PIN elegido por el trabajador debe tener 4 dígitos y no ser una secuencia fácil.' };
   if (!rrhhPuedeLocal(req, d.local)) return { ok: false, status: 403, error: "Sin acceso a este establecimiento" };
+  // El PIN identifica a la persona en la tablet: no puede repetirse en el mismo centro.
+  if (pin && pinAutomatico) { for (let i = 0; i < 20 && await ficPinEnUso(pin, d.local, 0); i++) pin = generarPinProvisional(); }
+  else if (pin && await ficPinEnUso(pin, d.local, 0)) return { ok: false, status: 409, error: FIC_PIN_EN_USO };
 
   const q = (sql, p = []) => client.query(toPositional(sql), p);
   const ahora = isoConOffset(Date.now());
@@ -12582,7 +12589,7 @@ async function rrhhCrearTrabajador({ req, datos, client, extras = {}, auditar = 
   const presentes = permitidos.filter(k => admin.datos[k] !== undefined);
   if (presentes.length) await q(`UPDATE users SET ${presentes.map(k => `${k} = ?`).join(', ')} WHERE id = ?`, [...presentes.map(k => admin.datos[k]), id]);
   if (puedeVerPrivado(req.user.rol)) await q(`INSERT INTO rrhh_datos_alta (worker_id, ${CAMPOS_PRIVADOS.join(', ')}) VALUES (?,${CAMPOS_PRIVADOS.map(()=>'?').join(',')})`, [id, ...CAMPOS_PRIVADOS.map(k => admin.datos[k] ?? null)]);
-  if (pin) await q(`UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_len = 4, pin_temporal = ?, pin_actualizado_en = ? WHERE id = ?`, [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), pinAutomatico, ahora, id]);
+  if (pin) await q(`UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_temporal = ?, pin_actualizado_en = ?, pin_len = 4, pin_busqueda = ? WHERE id = ?`, [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), pinAutomatico, ahora, await ficPinBusqueda(pin), id]);
 
   // El PRIMER periodo laboral. Se abre aquí, con el alta, porque un trabajador sin periodo
   // es alguien de quien no consta cuándo empezó: la ficha no sabría desde cuándo contar y el
@@ -14751,6 +14758,54 @@ async function ficAuditar(entidad, entidadId, accion, autor, extra = {}) {
      autor, extra.detalle ? JSON.stringify(extra.detalle) : null, isoConOffset(Date.now())]);
 }
 
+// ── PIN que identifica (quiosco estilo Skello) ───────────────────────────────
+// La clave del índice vive en `config`: se crea una vez y no cambia. Si cambiara, el índice
+// dejaría de encontrar a nadie hasta rellenarse otra vez (que se hace solo al arrancar).
+let _ficClaveBusqueda = null;
+async function ficClaveBusqueda() {
+  if (_ficClaveBusqueda) return _ficClaveBusqueda;
+  const nueva = crypto.randomBytes(32).toString("hex");
+  await dbRun(`INSERT INTO config (key, value, updated_at) VALUES ('fic_pin_busqueda_clave', ?, CURRENT_TIMESTAMP) ON CONFLICT (key) DO NOTHING`, [nueva]);
+  const fila = await dbGet(`SELECT value FROM config WHERE key = 'fic_pin_busqueda_clave'`);
+  _ficClaveBusqueda = fila?.value || nueva;
+  return _ficClaveBusqueda;
+}
+async function ficPinBusqueda(pin) { return huellaBusqueda(pin, await ficClaveBusqueda()); }
+
+// Rellena el índice de quien tiene PIN pero aún no índice, abriendo la copia cifrada.
+async function ficRellenarBusqueda() {
+  const filas = await dbAll(`SELECT id, pin_visible_enc FROM users WHERE pin_hash IS NOT NULL AND pin_busqueda IS NULL AND pin_visible_enc IS NOT NULL`);
+  let n = 0;
+  for (const f of filas) {
+    const pin = abrirPinVisibleInterno(f.pin_visible_enc, LLAVERO);
+    if (!pin) continue;
+    await dbRun(`UPDATE users SET pin_busqueda = ? WHERE id = ? AND pin_busqueda IS NULL`, [await ficPinBusqueda(pin), f.id]);
+    n++;
+  }
+  if (n) console.log(`[fichar] índice de PIN rellenado para ${n} persona${n === 1 ? "" : "s"}`);
+}
+
+// Quién puede fichar con un PIN en la tablet de `local`: la gente de su CENTRO (las dos
+// barras de Blanes son un sitio), activa, sin baja ya pasada. La fecha de alta no se mira: a
+// quien empieza la semana que viene ya se le puede dar PIN, y tiene que ser distinto.
+async function ficCandidatosPin(local, { excepto = null } = {}) {
+  const hoy = hoyISO();
+  return dbAll(`SELECT id, nombre, local, pin_hash, pin_busqueda, pin_len, pin_temporal, activo, fecha_alta, fecha_baja
+                  FROM users WHERE local = ANY(?) AND pin_hash IS NOT NULL AND ${SQL_PLANTILLA}
+                   AND COALESCE(activo,1) = 1 AND (fecha_baja IS NULL OR fecha_baja >= ?) AND id <> ?`,
+    [personasDe(local), hoy, Number(excepto) || 0]);
+}
+
+// ¿Ya lo usa otra persona del mismo centro? Dos con el mismo PIN harían imposible saber
+// quién ficha, así que se exige que sea distinto al ponerlo.
+async function ficPinEnUso(pin, local, workerId) {
+  const otros = await ficCandidatosPin(local, { excepto: workerId });
+  if (!otros.length) return false;
+  const { encontrados } = await elegirPorPin(pin, otros, { clave: await ficClaveBusqueda(), comparar: bcrypt.compare });
+  return encontrados.length > 0;
+}
+const FIC_PIN_EN_USO = "Ese PIN ya lo usa otra persona de este local. Elige otro.";
+
 // ── Kiosco: público, sin sesión, con el token del dispositivo en la URL ──────
 // Mismo molde que el pulso: sin cookies, sin JWT, rate limit por IP y el token nunca
 // se guarda en claro (en la base solo su hash).
@@ -14848,6 +14903,9 @@ app.get("/api/fichar/:token", async (req, res) => {
         pinVer: w.pin_hash ? crypto.createHash("sha256").update(`${disp.id}|${w.pin_hash}`).digest("hex").slice(0, 16) : null,
         estado: estadoDe(porPersona.get(w.id) || []),
       })),
+      // Cuántos dígitos tienen los PIN de este local: si todos tienen 4, el teclado entra solo
+      // al cuarto; si hay alguno más largo, espera un momento por si sigue tecleando.
+      largosPin: [...new Set(equipo.filter((w) => w.tiene_pin).map((w) => Number(w.pin_len) || 4))].sort(),
     });
   } catch (e) {
     console.error("[fichar] inicio:", e.message);
@@ -14868,7 +14926,7 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
     const workerId = Number(req.body?.worker_id || 0);
     const pin = String(req.body?.pin || "");
     const worker = await dbGet(
-      `SELECT id, nombre, local, pin_hash, pin_temporal, pin_intentos, pin_bloqueado_hasta, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [workerId]);
+      `SELECT id, nombre, local, pin_hash, pin_busqueda, pin_temporal, pin_intentos, pin_bloqueado_hasta, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [workerId]);
     // Mismo mensaje si no existe, si es de otro local o si no tiene PIN: la pantalla del
     // kiosco no debe servir para averiguar quién trabaja dónde.
     //
@@ -14914,22 +14972,117 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
       return res.status(401).json({ ok: false, error: fallo.mensaje });
     }
 
-    const m = await ficMomento(disp.local, ahora);
-    const eventos = await ficEventosDe(worker.id, m.diaNegocio);
-    const estado = estadoDe(eventos);
-    res.json({
-      ok: true,
-      ticket: ficEmitirTicket(worker.id, disp.id, ahora),
-      nombre: worker.nombre,
-      pinTemporal: !!worker.pin_temporal,
-      estado, acciones: accionesPermitidas(estado),
-      // Con `hastaMs`: al trabajador le importa lo que LLEVA, no lo que tiene cerrado.
-      jornada: calcularJornada(eventos, { hastaMs: ahora }),
-      hoy: eventos.filter((e) => !e.anulado_por).map((e) => ({ tipo: e.tipo, hora: String(e.ocurrido_en).slice(11, 16) })),
-    });
+    // Bien tecleado: si aún no tenía índice de búsqueda, ya lo tiene.
+    if (!worker.pin_busqueda) dbRun(`UPDATE users SET pin_busqueda = ? WHERE id = ? AND pin_busqueda IS NULL`, [await ficPinBusqueda(pin), worker.id]).catch(() => {});
+    res.json(await ficRespuestaPin(worker, disp, ahora));
   } catch (e) {
     console.error("[fichar] pin:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo comprobar el PIN" });
+  }
+});
+
+// La respuesta a un PIN bueno: quién es, su ticket y cómo está hoy. La comparten «elegir el
+// nombre y teclear el PIN» y «teclear solo el PIN».
+async function ficRespuestaPin(worker, disp, ahora) {
+  const m = await ficMomento(disp.local, ahora);
+  const eventos = await ficEventosDe(worker.id, m.diaNegocio);
+  const estado = estadoDe(eventos);
+  const vivos = eventos.filter((e) => !e.anulado_por);
+  return {
+    ok: true,
+    ticket: ficEmitirTicket(worker.id, disp.id, ahora),
+    worker: { id: worker.id, nombre: worker.nombre,
+      pinVer: worker.pin_hash ? crypto.createHash("sha256").update(`${disp.id}|${worker.pin_hash}`).digest("hex").slice(0, 16) : null },
+    nombre: worker.nombre,
+    pinTemporal: !!worker.pin_temporal,
+    estado, acciones: accionesPermitidas(estado),
+    desde: vivos.length ? String(vivos[vivos.length - 1].ocurrido_en).slice(11, 16) : null,
+    jornada: calcularJornada(eventos, { hastaMs: ahora }),
+    hoy: vivos.map((e) => ({ tipo: e.tipo, hora: String(e.ocurrido_en).slice(11, 16) })),
+  };
+}
+
+// Freno POR TABLETA cuando no se sabe de quién es el PIN: se teclea sin elegir nombre, así que
+// el bloqueo por persona no sirve. Cinco fallos seguidos en la misma tablet → espera creciente
+// (las mismas reglas que el freno por persona). En memoria: un reinicio lo suelta, y está bien.
+const _ficFrenoTablet = new Map();
+
+// QUIÉN ERES POR TU PIN (quiosco estilo Skello). Una persona → su ticket, como /pin. Varias con
+// el mismo PIN (de antes de exigir que sea único) → sus nombres, para elegir. Nadie → fallo.
+app.post("/api/fichar/:token/identificar", async (req, res) => {
+  if (!kioscoCupo(req, res, "pin", 90) || !pulsoRateLimit(req, res, 240, "fichar")) return;
+  try {
+    const disp = await ficDispositivo(req.params.token);
+    if (!disp) return res.status(404).json({ ok: false, error: "Este dispositivo no está dado de alta" });
+    const ahora = Date.now();
+    const freno = _ficFrenoTablet.get(disp.id) || { pin_intentos: 0, pin_bloqueado_hasta: null };
+    const bloqueo = estadoBloqueo(freno, ahora);
+    if (bloqueo.bloqueado) return res.status(429).json({ ok: false, error: bloqueo.mensaje, segundos: bloqueo.segundos });
+
+    const pin = String(req.body?.pin || "");
+    if (!/^\d{4,8}$/.test(pin)) return res.status(400).json({ ok: false, error: "PIN incorrecto. Vuelve a intentarlo." });
+    const candidatos = (await ficCandidatosPin(disp.local)).filter((c) => activoAhora(c, hoyISO()));
+    const { huella, encontrados } = await elegirPorPin(pin, candidatos, { clave: await ficClaveBusqueda(), comparar: bcrypt.compare });
+
+    if (!encontrados.length) {
+      const f = pinTrasFallo(freno, ahora);
+      _ficFrenoTablet.set(disp.id, { pin_intentos: f.pin_intentos, pin_bloqueado_hasta: f.pin_bloqueado_hasta });
+      if (f.bloqueado) await ficAuditar("pin", 0, "bloqueo_tablet", "kiosco", { local: disp.local, detalle: { dispositivo: disp.id, segundos: f.segundos } }).catch(() => {});
+      return res.status(401).json({ ok: false, error: f.bloqueado ? f.mensaje : "PIN incorrecto. Vuelve a intentarlo." });
+    }
+    _ficFrenoTablet.delete(disp.id);
+    // Quien se encontró por bcrypt y aún no tenía índice, ya lo tiene.
+    for (const c of encontrados) if (c.rellenar) dbRun(`UPDATE users SET pin_busqueda = ? WHERE id = ? AND pin_busqueda IS NULL`, [huella, c.id]).catch(() => {});
+
+    if (encontrados.length > 1) {
+      return res.json({ ok: false, varios: encontrados.map((c) => ({ id: c.id, nombre: c.nombre })),
+        error: "Ese PIN lo tienen varias personas. Toca tu nombre (y pide a tu encargado que te cambie el PIN)." });
+    }
+    res.json(await ficRespuestaPin(encontrados[0], disp, ahora));
+  } catch (e) {
+    console.error("[fichar] identificar:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo comprobar el PIN" });
+  }
+});
+
+// «¡NO SOY YO!» en la confirmación: deshace el fichaje que se acaba de hacer en ESTA tablet.
+// No se borra nada (el registro es inmutable): se ANULA, con su corrección, motivo y autor,
+// igual que lo haría un encargado. Solo vale con el ticket de ese momento (dos minutos) y
+// sobre fichajes de esa persona hechos en esta tablet hace menos de cinco minutos.
+app.post("/api/fichar/:token/deshacer", async (req, res) => {
+  if (!kioscoCupo(req, res, "evento", 120) || !pulsoRateLimit(req, res, 240, "fichar")) return;
+  try {
+    const disp = await ficDispositivo(req.params.token);
+    if (!disp) return res.status(404).json({ ok: false, error: "Este dispositivo no está dado de alta" });
+    const ahora = Date.now();
+    const sesion = ficLeerTicket(req.body?.ticket, disp.id, ahora, { gracia: 3 * 60000 });
+    if (!sesion) return res.status(401).json({ ok: false, error: "Ha pasado demasiado tiempo. Avisa a tu encargado para corregirlo." });
+    const ids = (Array.isArray(req.body?.eventos) ? req.body.eventos : []).map(Number).filter((n) => n > 0).slice(0, 4);
+    if (!ids.length) return res.status(400).json({ ok: false, error: "Nada que deshacer" });
+    const motivo = "Anulado en la tablet: la persona pulsó «¡No soy yo!»";
+    const cx = await pool.connect();
+    let anulados = 0;
+    try {
+      await cx.query("BEGIN");
+      await cx.query("SELECT pg_advisory_xact_lock(4242, $1::int)", [sesion.workerId]);
+      for (const id of ids) {
+        const ev = (await cx.query(`SELECT id, worker_id, local, dia_negocio, dispositivo_id, epoch_ms, anulado_por, creado_en FROM fic_eventos WHERE id = $1`, [id])).rows[0];
+        if (!ev || ev.anulado_por || Number(ev.worker_id) !== sesion.workerId || Number(ev.dispositivo_id) !== Number(disp.id)) continue;
+        if (ahora - Date.parse(ev.creado_en) > 5 * 60000) continue;
+        const corr = (await cx.query(
+          `INSERT INTO fic_correcciones (worker_id, local, dia_negocio, accion, evento_anulado_id, motivo, autor, creado_en)
+           VALUES ($1,$2,$3,'anular',$4,$5,'kiosco',$6) RETURNING id`,
+          [ev.worker_id, ev.local, ev.dia_negocio, ev.id, motivo, isoConOffset(ahora)])).rows[0];
+        const marcado = await cx.query(`UPDATE fic_eventos SET anulado_por = $1 WHERE id = $2 AND anulado_por IS NULL`, [corr.id, ev.id]);
+        if (marcado.rowCount) anulados++;
+      }
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
+    if (anulados) await ficAuditar("evento", ids[0], "no_soy_yo", "kiosco", { local: disp.local, workerId: sesion.workerId, detalle: { eventos: ids, dispositivo: disp.id } }).catch(() => {});
+    res.json({ ok: true, anulados });
+  } catch (e) {
+    console.error("[fichar] deshacer:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo deshacer. Avisa a tu encargado." });
   }
 });
 
@@ -15011,6 +15164,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
     // (cierre de pausa + salida) entran juntas o ninguna.
     const cx = await pool.connect();
     let respuestaNoRegistrada = null, ultimo = null, v = null, fueraDeOrden = 0;
+    const insertados = [];
     try {
       await cx.query("BEGIN");
       await cx.query("SELECT pg_advisory_xact_lock(4242, $1::int)", [worker.id]);
@@ -15034,6 +15188,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
         const motivoBase = v.incidencia ? "salida sin entrada registrada" : (fueraDeOrden ? "llegó con retraso: hay fichajes posteriores ya registrados" : null);
         filas.push({ tipo, motivo: pinEnTablet ? [MOTIVO_PIN_TABLET, motivoBase].filter(Boolean).join(" · ") : motivoBase, clave });
         for (const f of filas) {
+          if (ultimo) insertados.push(ultimo.id);
           ultimo = (await cx.query(
             `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
                                       origen, dispositivo_id, autor, motivo, idempotencia_key, desfase_ms, creado_en)
@@ -15097,7 +15252,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
     // guardado: no se le dice a la tablet que ha fallado.
     ficCalcularJornada(disp.local, worker.id, m.diaNegocio).catch((e) => console.error("[fichar] jornada:", e.message));
     res.json({
-      ok: true, evento: ultimo, hora: m.hora.slice(0, 5), estado,
+      ok: true, evento: ultimo, eventos: [...insertados, ultimo?.id].filter(Boolean), hora: m.hora.slice(0, 5), estado,
       acciones: accionesPermitidas(estado), incidencia: v.incidencia || null,
       diferido: enDiferido,
       // La tablet lo dice sin alarmar: el fichaje está guardado y lo que queda por hacer es
@@ -20158,10 +20313,11 @@ app.put("/api/fichajes/pin/:workerId", requireAuth(FICHAJES_ROLES), async (req, 
     const elegido = req.body?.elegido_trabajador === true && puedeVerPrivado(req.user.rol);
     const v = elegido && !/^\d{4}$/.test(pin) ? { ok: false, error: 'El PIN elegido debe tener 4 dígitos.' } : validarFormatoPin(pin);
     if (!v.ok) return res.status(400).json({ ok: false, error: v.error });
+    if (await ficPinEnUso(pin, w.local, w.id)) return res.status(409).json({ ok: false, error: FIC_PIN_EN_USO });
 
     await dbRun(
-      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_len = ?, pin_temporal = ?, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ?`,
-      [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), pin.length, !elegido, isoConOffset(Date.now()), w.id]);
+      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_busqueda = ?, pin_len = ?, pin_temporal = ?, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ?`,
+      [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), await ficPinBusqueda(pin), pin.length, !elegido, isoConOffset(Date.now()), w.id]);
     // En auditoría queda QUIÉN lo cambió y CUÁNDO. El PIN, evidentemente, no.
     await ficAuditar("pin", w.id, "asignar", req.user.username, { local: w.local, workerId: w.id });
     res.json({ ok: true, mensaje: elegido ? `PIN elegido por ${w.nombre} guardado.` : `PIN asignado a ${w.nombre}. Dile que lo cambie desde su perfil.` });
@@ -20229,12 +20385,13 @@ app.post("/api/fichajes/arranque/pines", requireAuth(["direccion", "rrhh"]), asy
       [personasDe(local), fecha, fecha]);
     const dados = [];
     for (const w of sinPin) {
-      const pin = generarPinProvisional();
+      let pin = generarPinProvisional();
+      for (let i = 0; i < 20 && await ficPinEnUso(pin, local, w.id); i++) pin = generarPinProvisional();
       // `pin_hash IS NULL` otra vez: si alguien le ha puesto uno mientras tanto, no se pisa.
       const r = await dbRun(
-        `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_len = 4, pin_temporal = TRUE, pin_actualizado_en = ?,
+        `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_busqueda = ?, pin_len = 4, pin_temporal = TRUE, pin_actualizado_en = ?,
                 pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ? AND pin_hash IS NULL RETURNING id`,
-        [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), isoConOffset(Date.now()), w.id]);
+        [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), await ficPinBusqueda(pin), isoConOffset(Date.now()), w.id]);
       if (!r) continue;
       await ficAuditar("pin", w.id, "provisional_arranque", req.user.username, { local, workerId: w.id }).catch(() => {});
       dados.push({ id: w.id, nombre: w.nombre, pin });
@@ -20266,6 +20423,12 @@ app.get("/api/fichajes/arranque/hoja-pines", requireAuth(["direccion", "rrhh"]),
 
 // El propio trabajador cambia su PIN desde su perfil (aquí sí se exige el actual, salvo
 // que sea el temporal que le acaba de dar el encargado).
+const _miPinIntentos = new Map();   // usuario → marcas de tiempo de la última hora
+function miPinCupo(id, ahora = Date.now()) {
+  const l = (_miPinIntentos.get(id) || []).filter((t) => t > ahora - 3600000);
+  if (l.length >= 5) { _miPinIntentos.set(id, l); return false; }
+  l.push(ahora); _miPinIntentos.set(id, l); return true;
+}
 app.put("/api/mi-pin", requireAuth(), async (req, res) => {
   try {
     const yo = await dbGet(`SELECT id, local, pin_hash, pin_temporal FROM users WHERE id = ?`, [req.user.id]);
@@ -20280,9 +20443,14 @@ app.put("/api/mi-pin", requireAuth(), async (req, res) => {
         return res.status(401).json({ ok: false, error: "El PIN actual no es correcto." });
       }
     }
+    // «Ya lo usa otra persona» dice que ESE PIN es de alguien del local. Para que no sirva de
+    // adivino (probar PIN hasta dar con el de un compañero), solo se puede preguntar unas
+    // pocas veces por hora.
+    if (!miPinCupo(yo.id)) return res.status(429).json({ ok: false, error: "Has probado muchos PIN seguidos. Espera un rato o pídeselo a tu encargado." });
+    if (await ficPinEnUso(nuevo, yo.local, yo.id)) return res.status(409).json({ ok: false, error: FIC_PIN_EN_USO });
     await dbRun(
-      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_len = ?, pin_temporal = FALSE, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ?`,
-      [await bcrypt.hash(nuevo, 10), guardarPinVisible(nuevo, LLAVERO), nuevo.length, isoConOffset(Date.now()), yo.id]);
+      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_busqueda = ?, pin_len = ?, pin_temporal = FALSE, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ?`,
+      [await bcrypt.hash(nuevo, 10), guardarPinVisible(nuevo, LLAVERO), await ficPinBusqueda(nuevo), nuevo.length, isoConOffset(Date.now()), yo.id]);
     await ficAuditar("pin", yo.id, "cambio_propio", req.user.username, { local: yo.local, workerId: yo.id });
     res.json({ ok: true, mensaje: "PIN actualizado." });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo cambiar el PIN" }); }

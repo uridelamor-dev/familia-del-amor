@@ -75,9 +75,18 @@ Módulo grande y con reglas legales detrás (RD-ley 8/2019). Tres invariantes qu
 - La bolsa de horas es un **libro de movimientos**, no un campo `saldo`: `fic_bolsa_movimientos`
   es 100 % append-only y el saldo es `SUM(minutos)`.
 
+**La tablet (quiosco) es un reloj de fichar, como Skello**: inicio con fecha, reloj, **Llegada** y
+**Salida**; sin lista de nombres. **El PIN dice quién eres**: `POST /api/fichar/:token/identificar`
+busca por `users.pin_busqueda` (HMAC del PIN, `src/modules/fichajes/pin-unico.js`) y comprueba
+igual el bcrypt. Por eso **el PIN es único por centro**: las cuatro vías que lo ponen llaman a
+`ficPinEnUso` (409 si ya lo tiene otro). Freno de intentos **por tablet** (no se sabe de quién es).
+Salida → «Me voy al descanso» / «He acabado mi turno». **«¡No soy yo!»** en la confirmación anula
+lo recién fichado con su corrección (`/deshacer`, 5 min, misma tablet) — nunca se borra.
+Instalable como app: `/fichar.webmanifest?t=` (uno por tablet, con su token).
+
 **Fichar sin internet.** La tablet guarda la página (service worker), la lista del equipo y, por
 persona, una **huella PBKDF2 del PIN** que crea la primera vez que esa persona ficha con internet
-(nunca el PIN). Sin línea compara el PIN con la huella, encola el fichaje sin ticket
+(nunca el PIN), con una sola sal por tablet para poder buscar quién es. Sin línea compara el PIN con las huellas, encola el fichaje sin ticket
 (`pin_tablet: true`) y el servidor lo guarda como `kiosco_offline` con el motivo
 `MOTIVO_PIN_TABLET`: la jornada sale en revisión (incidencia `pin_en_tablet`). La huella se tira
 sola cuando cambia el PIN (`pinVer` de la lista del kiosco) o la persona deja de estar.

@@ -34,7 +34,7 @@ const server=readFileSync(new URL('../server.js',import.meta.url),'utf8');
 function altaService() {
   const queries=[];
   const query=async(sql,args=[])=>{queries.push({sql,args}); return {rows:sql.includes('INSERT INTO users')?[{id:7}]:sql.includes('SELECT id,cara,worker_id')?[{id:args[0],cara:'frontal',worker_id:null}]:[]};};
-  const env={adjuntarIdentidad,guardarPinVisible:()=>null,LLAVERO:{actual:null},generarPinProvisional,validarAlta,sanearDatosAlta,puedeVerPrivado,CAMPOS_PRIVADOS,validarFormatoPin,INV_LOCALES:['Local de prueba'],hoyISO:()=>hoy,rrhhPuedeLocal:()=>true,toPositional:x=>x,isoConOffset:()=>hoy,passwordInicial:x=>x,bcrypt:{hash:async x=>'hashed:'+x}};
+  const env={adjuntarIdentidad,guardarPinVisible:()=>null,LLAVERO:{actual:null},generarPinProvisional,validarAlta,sanearDatosAlta,puedeVerPrivado,CAMPOS_PRIVADOS,validarFormatoPin,INV_LOCALES:['Local de prueba'],hoyISO:()=>hoy,rrhhPuedeLocal:()=>true,toPositional:x=>x,isoConOffset:()=>hoy,passwordInicial:x=>x,bcrypt:{hash:async x=>'hashed:'+x},ficPinEnUso:async()=>false,ficPinBusqueda:async x=>'busq:'+x,FIC_PIN_EN_USO:'en uso'};
   const start=server.indexOf('async function rrhhCrearTrabajador('), end=server.indexOf('// Envuelve el servicio',start);
   vm.runInNewContext(server.slice(start,end),env);
   return {queries,run:(data,rol='rrhh')=>env.rrhhCrearTrabajador({req:{user:{id:3,username:'rrhh',rol}},datos:{nombre:base.nombre,username:'persona',local:base.local,...data},client:{query}})};

@@ -24,9 +24,14 @@ export async function ensureSchemaFichajes(x) {
     "pin_actualizado_en TEXT",
     "pin_intentos INTEGER DEFAULT 0",
     "pin_bloqueado_hasta TEXT",
+    // Índice para saber QUIÉN es por su PIN, sin elegir antes el nombre (quiosco estilo
+    // Skello). HMAC del PIN con una clave del servidor: rápido de buscar, y sirve para que dos
+    // personas del mismo local no puedan tener el mismo PIN. Ver src/modules/fichajes/pin-unico.js.
+    "pin_busqueda TEXT",
   ]) {
     await x.run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`);
   }
+  await x.run(`CREATE INDEX IF NOT EXISTS idx_users_pin_busqueda ON users (pin_busqueda) WHERE pin_busqueda IS NOT NULL`);
 
   // Cuántos dígitos tiene el PIN de cada uno. NO es el PIN ni parte de él: es su LONGITUD,
   // y sirve para que el kiosco sepa cuándo está completo y entre solo, sin que nadie tenga
