@@ -1,3 +1,4 @@
+import { responderOSeguir } from '../errores/errores.js';
 import { randomBytes, createHash } from 'node:crypto';
 import { ACCESO_SCHEMA } from './acceso-bienvenida.js';
 export const CONFIRMACION_SCHEMA = `CREATE TABLE IF NOT EXISTS rrhh_confirmaciones (
@@ -16,7 +17,7 @@ export function resumenConfirmacion(d) {
  return r;
 }
 export function registrarConfirmaciones(app,{auth,pool,validar,crear,enviar,listo,invalidar,procesarAccesos=async()=>{}}) {
- const seguro=fn=>async(req,res)=>{res.set('Cache-Control','no-store');try{await fn(req,res);}catch(e){res.status(e.code==='23505'?409:400).json({ok:false,error:e.code==='23505'?'Ya hay una solicitud pendiente con este usuario. Revísala en Confirmaciones.':e.message||'No se pudo completar la solicitud'});}};
+ const seguro=fn=>async(req,res,next)=>{res.set('Cache-Control','no-store');try{await fn(req,res);}catch(e){if(e.code==='23505')return res.status(409).json({ok:false,error:'Ya hay una solicitud pendiente con este usuario. Revísala en Confirmaciones.'});responderOSeguir(e,res,next);}};
  app.post('/api/rrhh/confirmaciones',auth,seguro(async(req,res)=>{
   const datos=await validar(req,req.body);
   if(!datos.telefono)throw Error('Añade el teléfono del trabajador antes de enviar.');

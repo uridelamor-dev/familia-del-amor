@@ -72,7 +72,7 @@ import { crearEnvioAccesos } from './src/modules/rrhh/acceso-bienvenida.js';
 import { CONFIRMACION_SCHEMA, registrarConfirmaciones } from './src/modules/rrhh/confirmacion-alta.js';
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
 import { evaluarArranque } from "./src/modules/rrhh/puesta-en-marcha.js";
-import { capturarAsync, manejadorErrores, responderError, mensajePublico, INCIDENCIAS_SCHEMA } from "./src/modules/errores/errores.js";
+import { capturarAsync, manejadorErrores, responderError, mensajePublico, fichaIncidencia, referencia as referenciaError, INCIDENCIAS_SCHEMA } from "./src/modules/errores/errores.js";
 import { tipoReal, validarSubida } from "./src/modules/facturas/archivo-subido.js";
 import { nombresCortos } from "./src/modules/horarios/pdf/nombres.js";
 import {crearPlanificacionPersonal,leerPersonal} from './src/modules/informes/planificacion-personal.js';
@@ -495,6 +495,8 @@ async function registrarIncidencia(f) {
   } catch { /* sin registro, pero sin más fallos */ }
 }
 const responderErrorContable = (req, res, e, opciones = {}) => responderError(req, res, e, { registrar: registrarIncidencia, ...opciones });
+// Mismo estándar para el resto de módulos auditados (RR.HH. …): nombre neutro.
+const responderErrorPanel = responderErrorContable;
 
 async function dbRun(sql, params = []) {
   const result = await pool.query(toPositional(sql), params);
@@ -717,7 +719,12 @@ const app = express();
 // error se contesta con el estándar del panel (src/modules/errores/errores.js). Va AQUÍ, antes
 // de registrar ninguna ruta, porque solo envuelve las que se registran después.
 const PREFIJOS_CONTABILIDAD = ["/api/facturas", "/api/bancos", "/api/inventario", "/api/ventas", "/api/escandallos"];
-capturarAsync(app, PREFIJOS_CONTABILIDAD);
+// RR.HH. (segundo módulo auditado con docs/estandares/checklist-modulo.md, 18 dic 2026).
+const PREFIJOS_RRHH = ["/api/rrhh", "/api/horarios", "/api/fichajes", "/api/hr", "/api/fichar", "/api/mis-ausencias",
+  "/api/mi-registro", "/api/mi-horario", "/api/mi-disponibilidad", "/api/mi-perfil", "/api/mi-pin", "/api/mi-cuadrante"];
+// Módulos que ya siguen el estándar de errores (docs/estandares/errores.md). Se amplía módulo a módulo.
+const PREFIJOS_ESTANDAR = [...PREFIJOS_CONTABILIDAD, ...PREFIJOS_RRHH];
+capturarAsync(app, PREFIJOS_ESTANDAR);
 // La configuración que decide a quién se le asigna cada factura que entra (titular y CIF de cada
 // local, grupos de WhatsApp, carpetas de Drive, reglas de correo) cambiaba sin dejar rastro.
 // Son tablas pequeñas: se guarda cómo estaban antes y cómo quedan después de cada cambio.
@@ -12284,7 +12291,13 @@ async function juntarYAuditar(req, originalId, duplicadaId) {
     await ficAuditar("usuario", originalId, "juntar_ficha", req.user.username || "direccion",
       { local: r.antes.local, workerId: originalId, detalle: { duplicada: duplicadaId, nombre_antes: r.antes.nombre, nombre: r.nombre, movidos: r.movidos } }).catch(() => {});
     return r;
-  } catch (e) { await client.query("ROLLBACK").catch(() => {}); return { error: "error: " + e.message }; }
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    // El detalle técnico va al registro, no a la pantalla: la persona ve qué pasó y que no se cambió nada.
+    const ref = referenciaError();
+    await registrarIncidencia(fichaIncidencia(e, req, ref));
+    return { error: `No se pudieron juntar las fichas; no se ha cambiado nada (referencia ${ref}).` };
+  }
   finally { client.release(); }
 }
 // Sacar de «Hecho antes» las que ya están bien (o de gente que ya no trabaja). No deshace ni
@@ -12338,7 +12351,7 @@ app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]),
     await client.query("COMMIT");
     invalidarInternos();
     res.json({ ok: true });
-  } catch (e) { await client.query("ROLLBACK").catch(() => {}); res.status(500).json({ ok: false, error: "No se pudo deshacer: " + e.message }); }
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); responderErrorPanel(req, res, e); }
   finally { client.release(); }
 });
 
@@ -12820,7 +12833,7 @@ app.get("/api/rrhh/resumen", requireAuth(RRHH_ROLES), async (req, res) => {
         quienes: sinTelefono.map((w) => ({ id: w.id, nombre: w.nombre, local: w.local })),
       },
     });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 // ════════════════════════ HORARIOS ════════════════════════
@@ -13701,7 +13714,7 @@ app.post("/api/horarios/semanas/whatsapp", requireAuth(HORARIOS_ROLES), async (r
     res.json({ ok: true, mensaje: `${filas.length} ${filas.length === 1 ? "semana mandada" : "semanas mandadas"} al grupo.` });
   } catch (e) {
     console.error("[horarios] whatsapp varias:", e.message);
-    res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : "No se pudo mandar al grupo: " + e.message });
+    responderErrorPanel(req, res, e);
   }
 });
 
@@ -14519,7 +14532,7 @@ app.post("/api/horarios/semana/:id/whatsapp", requireAuth(HORARIOS_ROLES), async
     res.json({ ok: true, mensaje: `Horario mandado al grupo.` });
   } catch (e) {
     console.error("[horarios] whatsapp:", e.message);
-    res.status(500).json({ ok: false, error: "No se pudo mandar al grupo: " + e.message });
+    responderErrorPanel(req, res, e);
   }
 });
 
@@ -22119,7 +22132,7 @@ app.post("/api/rrhh/llamada", requireAuth(RRHH_ROLES), async (req, res) => {
     );
     res.json({ ok: true });
   } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
+    responderErrorPanel(req, res, e);
   }
 });
 
@@ -22216,7 +22229,7 @@ app.get("/api/rrhh/trabajador/:id/ficha", requireAuth(RRHH_ROLES), async (req, r
         return {...p,visible};
       })(),
     });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 // ── NECESITA TU ATENCIÓN ─────────────────────────────────────────────────────
@@ -22779,7 +22792,7 @@ app.put("/api/rrhh/trabajador/:id", requireAuth(RRHH_ROLES), async (req, res) =>
       }
     }
     res.json({ ok: true, avisoTurnos });
-  } catch (e) { res.status(e.status || 500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 registrarBorradoresFirma(app, {
@@ -22803,7 +22816,7 @@ app.get("/api/rrhh/trabajador/:id/documentos", requireAuth(RRHH_ROLES), async (r
     let docs = (await dbAll("SELECT * FROM hr_documentos WHERE worker_id = ? ORDER BY creado_en DESC", [req.params.id])).map(docParaPanel);
     if (esEncargado(req)) docs = docs.filter((d) => !(d.sensible === 1 || d.sensible === true));
     res.json({ ok: true, data: docs, alertas: documentosPorCaducar(docs, hoyISO(), 30) });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 // Subida de documento endurecida (magic-bytes, como el CV). Encargado: solo documentos NO sensibles.
@@ -22836,7 +22849,7 @@ app.post("/api/rrhh/trabajador/:id/documento", requireAuth(RRHH_ROLES), (req, re
       `INSERT INTO hr_documentos (worker_id, tipo, nombre, url, sensible, fecha_emision, fecha_caducidad, autor, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       [req.params.id, String(req.body.tipo || "otro"), req.body.nombre || req.file.originalname, `rrhh:${req.file.filename}`, sensible, req.body.fecha_emision || null, req.body.fecha_caducidad || null, req.user?.nombre || req.user?.username || null, new Date().toISOString()]);
     res.json({ ok: true, id: row.id, url: `/api/rrhh/documento/${row.id}/archivo` });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 /**
@@ -22916,7 +22929,7 @@ app.delete("/api/rrhh/documento/:id", requireAuth(RRHH_ROLES), async (req, res) 
       try { fs.unlinkSync(path.join(rrhhDocsDir, path.basename(suelto.slice(5)))); } catch { /* ya no estaba */ }
     }
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 // ── El «¿qué tal fue?» del día siguiente ────────────────────────────────────
@@ -23070,7 +23083,7 @@ app.get("/api/rrhh/agora/operadores", requireAuth(RRHH_ROLES), async (req, res) 
       local ? [personasDe(local)] : []);
     const operadores = emparejaOperadores(userNames, perfiles);
     res.json({ ok: true, operadores, from, to, local, sinDatos: !userNames.length, errores: r.errores });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 // Enlaza (1:1) un UserName de Ágora con un perfil. Libera el enlace previo de ese UserName si lo hubiera.
@@ -23086,7 +23099,7 @@ app.post("/api/rrhh/agora/enlazar", requireAuth(RRHH_ROLES), async (req, res) =>
     await dbRun("UPDATE users SET agora_username = NULL WHERE agora_username = ? AND id <> ?", [agora, worker_id]);
     await dbRun("UPDATE users SET agora_username = ? WHERE id = ?", [agora, worker_id]);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 // Rendimiento del trabajador (ventas/cancelaciones) desde Ágora, si tiene enlace. Solo lectura.
@@ -23102,7 +23115,7 @@ app.get("/api/rrhh/trabajador/:id/rendimiento", requireAuth(RRHH_ROLES), async (
     if (r.sinCredenciales) return res.json({ ok: true, enlazado: true, sinCredenciales: true, from, to });
     const fila = rendimientoDeEmpleado(r.filas, w.agora_username);
     res.json({ ok: true, enlazado: true, fila, from, to, sinDatos: !fila, errores: r.errores });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+  } catch (e) { responderErrorPanel(req, res, e); }
 });
 
 /**
@@ -29099,7 +29112,7 @@ const pepaEmailQueue = createPepaEmailQueue({pool});
 registerPepaEmailRoutes(app,{pool,auth:requireAuth,urlencoded:express.urlencoded,queue:pepaEmailQueue});
 // Errores de Contabilidad con el estándar del panel: mensaje claro, sin detalle técnico, y una
 // referencia que queda en `incidencias_tecnicas` para poder rastrearlo.
-app.use(manejadorErrores({ prefijos: PREFIJOS_CONTABILIDAD, registrar: registrarIncidencia }));
+app.use(manejadorErrores({ prefijos: PREFIJOS_ESTANDAR, registrar: registrarIncidencia }));
 app.use(errorHandler);
 
 const server = app.listen(PORT, async () => {
