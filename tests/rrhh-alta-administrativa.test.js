@@ -102,7 +102,7 @@ test('editar datos guarda campos nuevos sin sobrescribir otros y revierte si fal
     const start=server.indexOf('app.put("/api/rrhh/trabajador/:id",');
     const end=server.indexOf('\nregistrarBorradoresFirma(',start); // La siguiente pieza registrada ya no pertenece a editar datos.
     const client={query:async(sql,args)=>{writes.push({sql,args});if(fallo&&sql.startsWith('UPDATE rrhh_datos_alta'))throw Error('Fallo simulado')},release:()=>{}};
-    const env={app:{put:(_u,_m,fn)=>handler=fn},responderErrorPanel:(_q,r,e)=>r.status(e.status||500).json({ok:false,error:"fallo interno"}),requireAuth:()=>null,RRHH_ROLES:[],dbGet:async()=>({id:7,local:base.local}),rrhhPuedeLocal:()=>true,sanearDatosAlta,guardarHorasFicha,hoyISO:()=>hoy,esEncargado:()=>rol==='encargado',HR_CAMPOS_ENC:['email'],HR_CAMPOS_DIR:['email','dni'],CAMPOS_PRIVADOS,puedeVerPrivado,toPositional:x=>x,pool:{connect:async()=>client},invalidarInternos:()=>{}};
+    const env={app:{put:(_u,_m,fn)=>handler=fn},responderErrorPanel:(_q,r,e)=>r.status(e.status||500).json({ok:false,error:"fallo interno"}),requireAuth:()=>null,RRHH_ROLES:[],dbGet:async()=>({id:7,local:base.local}),rrhhPuedeLocal:()=>true,sanearDatosAlta,guardarHorasFicha,hoyISO:()=>hoy,esEncargado:()=>rol==='encargado',HR_CAMPOS_ENC:['email'],HR_CAMPOS_DIR:['email','dni'],CAMPOS_PRIVADOS,puedeVerPrivado,toPositional:x=>x,pool:{connect:async()=>client},invalidarInternos:()=>{},isoConOffset:()=>hoy};
     vm.runInNewContext(server.slice(start,end),env);
     let status=200;const res={status:n=>{status=n;return res},json:()=>{}};
     await handler({params:{id:7},user:{rol},body:{email:'nuevo@example.org',direccion:'Dirección nueva'}},res);
@@ -111,6 +111,8 @@ test('editar datos guarda campos nuevos sin sobrescribir otros y revierte si fal
   const bien=await ejecutar();assert.equal(bien.status,200);
   assert.ok(bien.writes.some(x=>x.sql==='COMMIT'));
   assert.ok(bien.writes.some(x=>x.sql.includes('SET direccion = ? WHERE worker_id = ?')));
+  // El cambio queda en la auditoría, dentro de la misma transacción.
+  const aud=bien.writes.find(x=>x.sql.includes('INSERT INTO fic_auditoria'));assert.ok(aud);assert.match(aud.args[3],/nuevo@example.org/);
   const mal=await ejecutar(true);assert.equal(mal.status,500);assert.ok(mal.writes.some(x=>x.sql==='ROLLBACK'));assert.ok(!mal.writes.some(x=>x.sql==='COMMIT'));
   const enc=await ejecutar(false,'encargado');assert.ok(!enc.writes.some(x=>x.sql.includes('rrhh_datos_alta')));
 });

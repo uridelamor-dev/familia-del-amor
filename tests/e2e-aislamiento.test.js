@@ -104,7 +104,7 @@ describe("y las guardas hacen lo que dicen", () => {
     assert.ok(!/localScope\(/.test(server.slice(i, i + 260)), "«en cuál está mirando» no decide quién puede tocar qué");
   });
   test("horLocal nunca devuelve un establecimiento ajeno", () => {
-    assert.match(server, /function localScope\(req, pedido\) \{[\s\S]{0,160}localPermitido\(req\.user/);
+    assert.match(server, /function localScope\(req, pedido\) \{[\s\S]{0,320}localPermitido\(req\.user/);
   });
   test("y un turno no se le cuelga a alguien de otro establecimiento", () => {
     // Doble guarda: el local de la semana Y el de la persona.
@@ -202,4 +202,10 @@ describe("KIOSCO", () => {
       assert.match(cab, /requireAuth\((RRHH_ROLES|HORARIOS_ROLES|FICHAJES_ROLES|VALIDAR_ROLES|\[)/, `${ruta} sin rol`);
     }
   });
+});
+
+test("un encargado o trabajador SIN local asignado no ve todos los locales, sino ninguno", () => {
+  const src = readFileSync(new URL("../server.js", import.meta.url), "utf8");
+  assert.match(src, /\["encargado", "trabajador"\]\.includes\(req\.user\.rol\) && !localesDe\(req\.user\)\.length\) return SIN_LOCAL_ASIGNADO/);
+  assert.doesNotMatch(src, /SIN_LOCAL_ASIGNADO = "\\u0000/, "PostgreSQL no admite el byte 0 en un texto");
 });

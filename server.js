@@ -5998,8 +5998,13 @@ function requireAuth(roles = []) {
  * cualquiera de los SUYOS con `?local=`; si pide otro se le devuelve el principal, nunca el
  * que pidió. La regla vive en src/modules/usuarios/locales.js, con tests.
  */
+// Un encargado (o trabajador) SIN local asignado no es «sin restricción»: es «ninguno». Antes
+// `null` significaba ver todos los locales (auditoría RR.HH., 18 dic 2026: un encargado sin
+// local listaba 53 personas de los 6 locales). Este valor no coincide con ningún local real.
+const SIN_LOCAL_ASIGNADO = "(sin local asignado)";
 function localScope(req, pedido) {
   if (!req || !req.user) return null;
+  if (["encargado", "trabajador"].includes(req.user.rol) && !localesDe(req.user).length) return SIN_LOCAL_ASIGNADO;
   const suyo = localPermitido(req.user, pedido !== undefined ? pedido : (req.query && req.query.local));
   // Y AQUÍ se juntan las dos barras de Blanes, en un solo sitio. Primero se comprueba que el
   // local es suyo (eso no cambia) y solo después se traduce al centro, y solo en los ámbitos
@@ -13562,25 +13567,32 @@ app.post("/api/horarios/semana/:id/nueva-version", requireAuth(HORARIOS_ROLES), 
     const ya = await dbGet(`SELECT * FROM hor_semanas WHERE local = ? AND lunes = ? AND estado = 'borrador'`, [s.local, s.lunes]);
     if (ya) return res.json({ ok: true, semana: ya, creada: false });
 
-    const max = await dbGet(`SELECT COALESCE(MAX(version),0) AS v FROM hor_semanas WHERE local = ? AND lunes = ?`, [s.local, s.lunes]);
-    const ahora = isoConOffset(Date.now());
-    const nueva = await dbRun(
-      `INSERT INTO hor_semanas (local, lunes, version, estado, origen, creado_en, creado_por)
-       VALUES (?, ?, ?, 'borrador', ?, ?, ?) RETURNING *`,
-      [s.local, s.lunes, Number(max.v) + 1, `version:${s.version}`, ahora, req.user.nombre || req.user.username]
-    );
-    const filas = await dbAll(`SELECT * FROM hor_asignaciones WHERE semana_id = ?`, [s.id]);
-    for (const f of filas) {
-      await dbRun(
+    // Versión nueva y copia de sus turnos en UNA transacción, con candado por local y semana:
+    // si fallaba a medias quedaba un borrador con la mitad de los turnos (auditoría RR.HH.), y
+    // dos clics a la vez podían crear dos borradores.
+    const cx = await pool.connect();
+    let nueva = null, copiadas = 0;
+    try {
+      await cx.query("BEGIN");
+      await cx.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`hor-version:${s.local}:${s.lunes}`]);
+      const otra = (await cx.query(`SELECT * FROM hor_semanas WHERE local = $1 AND lunes = $2 AND estado = 'borrador'`, [s.local, s.lunes])).rows[0];
+      if (otra) { await cx.query("ROLLBACK"); return res.json({ ok: true, semana: otra, creada: false }); }
+      const max = (await cx.query(`SELECT COALESCE(MAX(version),0) AS v FROM hor_semanas WHERE local = $1 AND lunes = $2`, [s.local, s.lunes])).rows[0];
+      const ahora = isoConOffset(Date.now());
+      nueva = (await cx.query(
+        `INSERT INTO hor_semanas (local, lunes, version, estado, origen, creado_en, creado_por)
+         VALUES ($1, $2, $3, 'borrador', $4, $5, $6) RETURNING *`,
+        [s.local, s.lunes, Number(max.v) + 1, `version:${s.version}`, ahora, req.user.nombre || req.user.username])).rows[0];
+      const r = await cx.query(
         `INSERT INTO hor_asignaciones (semana_id, local, worker_id, dia, area_id, tramo_id, inicio_min, fin_min, fin_abierto, tipo, nota, creado_en)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [nueva.id, f.local, f.worker_id, f.dia, f.area_id, f.tramo_id, f.inicio_min, f.fin_min, f.fin_abierto, f.tipo, f.nota, ahora]
-      );
-    }
-    res.json({ ok: true, semana: nueva, creada: true, copiadas: filas.length });
+         SELECT $1, local, worker_id, dia, area_id, tramo_id, inicio_min, fin_min, fin_abierto, tipo, nota, $2
+           FROM hor_asignaciones WHERE semana_id = $3 ORDER BY id`, [nueva.id, ahora, s.id]);
+      copiadas = r.rowCount;
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
+    res.json({ ok: true, semana: nueva, creada: true, copiadas });
   } catch (e) {
-    console.error("[horarios] nueva versión:", e.message);
-    res.status(500).json({ ok: false, error: "No se pudo crear la versión" });
+    responderErrorPanel(req, res, e);
   }
 });
 
@@ -14173,11 +14185,18 @@ app.post("/api/horarios/contrato", requireAuth(["direccion", "rrhh"]), async (re
     // Con `<=`, el que se reemplaza el mismo día queda cerrado el día antes de empezar: no se
     // borra —sigue en el histórico con quién y cuándo lo puso— pero deja de estar vigente,
     // que es exactamente lo que significa sustituirlo antes de que llegara a aplicarse.
-    await dbRun(`UPDATE hor_contratos SET hasta = ? WHERE worker_id = ? AND hasta IS NULL AND desde <= ?`,
-      [sumaDias(desde, -1), w.id, desde]);
-    await dbRun(`INSERT INTO hor_contratos (worker_id, desde, hasta, horas_semana, dias_semana, creado_en, creado_por)
-                 VALUES (?,?,NULL,?,?,?,?)`,
-      [w.id, desde, horas, req.body?.dias_semana ? Number(req.body.dias_semana) : null, ahora, req.user.username]);
+    // Cerrar el contrato vigente y abrir el nuevo van juntos (si fallaba el segundo paso la
+    // persona se quedaba sin contrato vigente), con candado por persona.
+    const cx = await pool.connect();
+    try {
+      await cx.query("BEGIN");
+      await cx.query("SELECT pg_advisory_xact_lock(4243, $1::int)", [w.id]);
+      await cx.query(`UPDATE hor_contratos SET hasta = $1 WHERE worker_id = $2 AND hasta IS NULL AND desde <= $3`, [sumaDias(desde, -1), w.id, desde]);
+      await cx.query(`INSERT INTO hor_contratos (worker_id, desde, hasta, horas_semana, dias_semana, creado_en, creado_por)
+                      VALUES ($1,$2,NULL,$3,$4,$5,$6)`,
+        [w.id, desde, horas, req.body?.dias_semana ? Number(req.body.dias_semana) : null, ahora, req.user.username]);
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
     // Si en la base había ya contratos pisándose de antes, se DICE y no se toca nada: con dos
     // solapados no se puede saber cuál se quiso poner, y elegir por el usuario escribiría en
     // una nómina una cifra que nadie ha decidido.
@@ -14200,13 +14219,18 @@ app.post("/api/horarios/ausencia", requireAuth(HORARIOS_ROLES), async (req, res)
     if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "Trabajador no encontrado" });
     const { tipo, desde, hasta } = { tipo: String(req.body?.tipo || ""), desde: String(req.body?.desde || ""), hasta: String(req.body?.hasta || "") };
     if (!["vacaciones", "baja", "permiso", "asuntos_propios"].includes(tipo)) return res.status(400).json({ ok: false, error: "Tipo no válido" });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) return res.status(400).json({ ok: false, error: "Faltan las fechas" });
+    if (!fechaIsoValida(desde) || !fechaIsoValida(hasta)) return res.status(400).json({ ok: false, error: "Alguna fecha no existe (por ejemplo, 30 de febrero). No se ha guardado nada." });
     if (hasta < desde) return res.status(400).json({ ok: false, error: "La fecha de fin es anterior a la de inicio" });
 
     // ADJUDICADA: la mete un responsable y nace aprobada. Obligar a dirección a solicitarse a
     // sí misma una baja para luego aprobársela sería un trámite inventado.
+    // EXCEPTO vacaciones, permisos y asuntos propios: los aprueba SOLO Dirección (decisión de
+    // Uriel). Si los mete el encargado, nacen pendientes de Dirección.
     const ahora = isoConOffset(Date.now());
-    const estado = ["pendiente", "aprobada"].includes(String(req.body?.estado)) ? String(req.body.estado) : "aprobada";
+    const apruebaDireccion = ["vacaciones", "permiso", "asuntos_propios"].includes(tipo);
+    const puedeAprobar = ["direccion", "rrhh"].includes(req.user.rol) || !apruebaDireccion;
+    let estado = ["pendiente", "aprobada"].includes(String(req.body?.estado)) ? String(req.body.estado) : "aprobada";
+    if (estado === "aprobada" && !puedeAprobar) estado = "pendiente";
     const fila = await dbRun(
       `INSERT INTO hor_ausencias (worker_id, local, tipo, desde, hasta, estado, origen, motivo, autor,
                                   resuelto_por, resuelto_en, creado_en)
@@ -14308,6 +14332,11 @@ app.post("/api/horarios/ausencia/:id/resolver", requireAuth(HORARIOS_ROLES), asy
     // depende del rol.
     if (Number(a.worker_id) === Number(req.user.id)) {
       return res.status(403).json({ ok: false, error: "No puedes resolver tu propia solicitud." });
+    }
+    // Vacaciones, permisos y asuntos propios los aprueba o rechaza SOLO Dirección (decisión
+    // de Uriel, dic 2026). El encargado los ve para organizar el cuadrante.
+    if (["vacaciones", "permiso", "asuntos_propios"].includes(a.tipo) && !["direccion", "rrhh"].includes(req.user.rol)) {
+      return res.status(403).json({ ok: false, error: "Las vacaciones, permisos y asuntos propios los aprueba Dirección. No se ha cambiado nada.", accion: "Si hay un problema con el cuadrante, coméntaselo a Dirección." });
     }
 
     const accion = String(req.body?.accion || "");
@@ -14678,7 +14707,7 @@ function ficLeerTicket(ticket, dispId, ahoraMs, { gracia = 0 } = {}) {
   if (!crypto.timingSafeEqual(Buffer.from(firma), Buffer.from(esperada))) return null;
   if (Number(disp) !== Number(dispId)) return null;
   if (!(Number(exp) + gracia > ahoraMs)) return null;
-  return { workerId: Number(wk) };
+  return { workerId: Number(wk), expMs: Number(exp) };
 }
 
 // Traduce un instante real al día de negocio del local (corte configurable, 06:00 por
@@ -14785,7 +14814,10 @@ app.get("/api/fichar/:token", async (req, res) => {
 
 // PIN. Rate limit MUY corto: es el único sitio del sistema sin sesión que acepta un secreto.
 app.post("/api/fichar/:token/pin", async (req, res) => {
-  if (!pulsoRateLimit(req, res, 12)) return;
+  // Cupo por TABLETA (su token es secreto), no por IP: en el cambio de turno ficha media
+  // plantilla en un minuto desde la misma tablet. El freno de verdad contra adivinar PIN es el
+  // bloqueo por persona de abajo. Más un cupo por IP alto, contra quien pruebe tokens.
+  if (!kioscoCupo(req, res, "pin", 90) || !pulsoRateLimit(req, res, 240, "fichar")) return;
   try {
     const disp = await ficDispositivo(req.params.token);
     if (!disp) return res.status(404).json({ ok: false, error: "Este dispositivo no está dado de alta" });
@@ -14806,25 +14838,36 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
     }
 
     const ahora = Date.now();
-    // El bloqueo se mira ANTES de bcrypt: si no, cada intento seguiría costando ~100 ms
-    // de CPU y el bloqueo no frenaría nada.
-    const bloqueo = estadoBloqueo(worker, ahora);
-    if (bloqueo.bloqueado) return res.status(429).json({ ok: false, error: bloqueo.mensaje, segundos: bloqueo.segundos });
-
-    if (!(await bcrypt.compare(pin, worker.pin_hash))) {
-      const f = pinTrasFallo(worker, ahora);
-      await dbRun(`UPDATE users SET pin_intentos = ?, pin_bloqueado_hasta = ? WHERE id = ?`,
-        [f.pin_intentos, f.pin_bloqueado_hasta, worker.id]);
-      if (f.bloqueado) {
-        await ficAuditar("pin", worker.id, "bloqueo", "kiosco", {
-          local: disp.local, workerId: worker.id, detalle: { intentos: f.pin_intentos, segundos: f.segundos, dispositivo: disp.id } });
+    // Comprobar el bloqueo, comparar el PIN y apuntar el fallo van SERIALIZADOS por persona
+    // (fila de `users` bloqueada con FOR UPDATE). Sin esto, 40 PIN lanzados a la vez leían el
+    // mismo contador y ninguno llegaba a bloquear: se podían probar ~80 PIN por minuto en vez
+    // de 5 (auditoría RR.HH., 18 dic 2026). Con el candado, a partir del quinto fallo los
+    // siguientes ven el bloqueo y ni siquiera llegan a bcrypt.
+    const cx = await pool.connect();
+    let fallo = null, bloqueo = null;
+    try {
+      await cx.query("BEGIN");
+      const fila = (await cx.query(`SELECT pin_intentos, pin_bloqueado_hasta FROM users WHERE id = $1 FOR UPDATE`, [worker.id])).rows[0] || {};
+      bloqueo = estadoBloqueo(fila, ahora);
+      if (!bloqueo.bloqueado) {
+        if (!(await bcrypt.compare(pin, worker.pin_hash))) {
+          fallo = pinTrasFallo(fila, ahora);
+          await cx.query(`UPDATE users SET pin_intentos = $1, pin_bloqueado_hasta = $2 WHERE id = $3`, [fallo.pin_intentos, fallo.pin_bloqueado_hasta, worker.id]);
+        } else {
+          const ok = pinTrasAcierto();
+          await cx.query(`UPDATE users SET pin_intentos = $1, pin_bloqueado_hasta = $2 WHERE id = $3`, [ok.pin_intentos, ok.pin_bloqueado_hasta, worker.id]);
+        }
       }
-      return res.status(401).json({ ok: false, error: f.mensaje });
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
+    if (bloqueo.bloqueado) return res.status(429).json({ ok: false, error: bloqueo.mensaje, segundos: bloqueo.segundos });
+    if (fallo) {
+      if (fallo.bloqueado) {
+        await ficAuditar("pin", worker.id, "bloqueo", "kiosco", {
+          local: disp.local, workerId: worker.id, detalle: { intentos: fallo.pin_intentos, segundos: fallo.segundos, dispositivo: disp.id } });
+      }
+      return res.status(401).json({ ok: false, error: fallo.mensaje });
     }
-
-    const ok = pinTrasAcierto();
-    await dbRun(`UPDATE users SET pin_intentos = ?, pin_bloqueado_hasta = ? WHERE id = ?`,
-      [ok.pin_intentos, ok.pin_bloqueado_hasta, worker.id]);
 
     const m = await ficMomento(disp.local, ahora);
     const eventos = await ficEventosDe(worker.id, m.diaNegocio);
@@ -14848,7 +14891,7 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
 // El fichaje. La hora sale de Date.now() aquí dentro; lo que manda el cliente es
 // únicamente su reloj (para guardarlo como desfase) y un id de idempotencia.
 app.post("/api/fichar/:token/evento", async (req, res) => {
-  if (!pulsoRateLimit(req, res, 30)) return;
+  if (!kioscoCupo(req, res, "evento", 120) || !pulsoRateLimit(req, res, 240, "fichar")) return;
   try {
     const disp = await ficDispositivo(req.params.token);
     if (!disp) return res.status(404).json({ ok: false, error: "Este dispositivo no está dado de alta" });
@@ -14889,39 +14932,69 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       // el futuro— reescribiría la nómina, y eso es exactamente lo que hay que impedir.
       if (clienteMs > ahora + 5 * 60000 || clienteMs < ahora - FIC_TICKET_OFFLINE_MS) {
         console.warn(`[fichar] hora fuera de rango en dispositivo ${disp.id}: desfase ${Math.round((clienteMs - ahora) / 60000)} min`);
+        await ficAuditar("evento", null, "rechazado_hora_tablet", "kiosco", { local: disp.local, workerId: worker.id,
+          detalle: { tipo, hora_tablet: new Date(clienteMs).toISOString(), desfase_min: Math.round((clienteMs - ahora) / 60000), dispositivo: disp.id } }).catch(() => {});
         return res.status(409).json({ ok: false, error: "La tablet tiene la hora mal. Avisa a tu encargado: el fichaje no se ha perdido, hay que meterlo a mano." });
+      }
+      // La hora del fichaje diferido tiene que caer dentro de los 2 minutos en que valía el PIN
+      // tecleado (con 10 min de margen por el reloj de la tablet). Antes, teclear el PIN una vez
+      // permitía meter fichajes con la hora que se quisiera durante 48 h (auditoría RR.HH.).
+      const MARGEN = 10 * 60000;
+      if (clienteMs > sesion.expMs + MARGEN || clienteMs < sesion.expMs - FIC_TICKET_MS - MARGEN) {
+        await ficAuditar("evento", null, "rechazado_fuera_de_sesion", "kiosco", { local: disp.local, workerId: worker.id,
+          detalle: { tipo, hora_tablet: new Date(clienteMs).toISOString(), pin_valido_hasta: new Date(sesion.expMs).toISOString(), dispositivo: disp.id } }).catch(() => {});
+        return res.status(409).json({ ok: false, error: "Ese fichaje no corresponde al momento en que se tecleó el PIN. Avisa a tu encargado para meterlo a mano." });
       }
       cuando = clienteMs; origen = "kiosco_offline";
     }
 
     const m = await ficMomento(disp.local, cuando);
-    const eventos = await ficEventosDe(worker.id, m.diaNegocio);
-    const v = evaluarFichaje(eventos, tipo, cuando);
-    if (!v.registrar) {
+    // Leer el estado y escribir el fichaje van juntos y de uno en uno por persona: dos tablets
+    // o un doble toque de botones distintos dejaban «pausa después de la salida» y dos salidas
+    // (auditoría RR.HH., 18 dic 2026). Candado de transacción por trabajador; las dos filas
+    // (cierre de pausa + salida) entran juntas o ninguna.
+    const cx = await pool.connect();
+    let respuestaNoRegistrada = null, ultimo = null, v = null;
+    try {
+      await cx.query("BEGIN");
+      await cx.query("SELECT pg_advisory_xact_lock(4242, $1::int)", [worker.id]);
+      const eventos = (await cx.query(`SELECT id, tipo, ocurrido_en, epoch_ms, minuto_local, origen, motivo, autor, anulado_por
+         FROM fic_eventos WHERE worker_id = $1 AND dia_negocio = $2 ORDER BY epoch_ms ASC, id ASC`, [worker.id, m.diaNegocio])).rows;
+      v = evaluarFichaje(eventos, tipo, cuando);
+      if (!v.registrar) {
+        respuestaNoRegistrada = v;
+      } else {
+        const filas = [];
+        // Salir estando en pausa la cierra: se escribe el pausa_fin ANTES de la salida, con la
+        // misma hora, y marcado como automático para que se vea que no lo pulsó nadie.
+        if (v.cierraPausa) filas.push({ tipo: "pausa_fin", motivo: "cierre automático al fichar la salida", clave: clave ? clave + ":p" : null });
+        filas.push({ tipo, motivo: v.incidencia ? "salida sin entrada registrada" : null, clave });
+        for (const f of filas) {
+          ultimo = (await cx.query(
+            `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
+                                      origen, dispositivo_id, autor, motivo, idempotencia_key, desfase_ms, creado_en)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, tipo, ocurrido_en`,
+            [worker.id, disp.local, f.tipo, m.iso, cuando, m.diaNegocio, m.minutoNegocio,
+             origen, disp.id, null, f.motivo, f.clave, Number.isFinite(desfase) ? desfase : null,
+             // `creado_en` es CUÁNDO LLEGÓ, no cuándo pasó: en un fichaje en diferido son
+             // horas distintas, y esa diferencia es justo lo que hay que poder ver.
+             isoConOffset(ahora)])).rows[0];
+        }
+      }
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
+    if (respuestaNoRegistrada) {
+      const v = respuestaNoRegistrada;
+      // Un fichaje en diferido que no cabe se quita de la cola de la tablet: que quede escrito
+      // aquí, para que el encargado lo meta a mano si hace falta.
+      if (enDiferido && !v.duplicado) await ficAuditar("evento", null, "rechazado_diferido", "kiosco", { local: disp.local, workerId: worker.id,
+        detalle: { tipo, hora_tablet: new Date(cuando).toISOString(), motivo: v.mensaje || null, dispositivo: disp.id } }).catch(() => {});
       return res.status(v.duplicado ? 200 : 409).json({
         ok: !!v.duplicado, duplicado: !!v.duplicado, error: v.duplicado ? undefined : v.mensaje,
         mensaje: v.mensaje, estado: v.estado, acciones: accionesPermitidas(v.estado),
       });
     }
 
-    // Salir estando en pausa la cierra: se escribe el pausa_fin ANTES de la salida, con la
-    // misma hora, y marcado como automático para que se vea que no lo pulsó nadie.
-    const filas = [];
-    if (v.cierraPausa) filas.push({ tipo: "pausa_fin", motivo: "cierre automático al fichar la salida", clave: clave ? clave + ":p" : null });
-    filas.push({ tipo, motivo: v.incidencia ? "salida sin entrada registrada" : null, clave });
-
-    let ultimo = null;
-    for (const f of filas) {
-      ultimo = await dbRun(
-        `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
-                                  origen, dispositivo_id, autor, motivo, idempotencia_key, desfase_ms, creado_en)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id, tipo, ocurrido_en`,
-        [worker.id, disp.local, f.tipo, m.iso, cuando, m.diaNegocio, m.minutoNegocio,
-         origen, disp.id, null, f.motivo, f.clave, Number.isFinite(desfase) ? desfase : null,
-         // `creado_en` es CUÁNDO LLEGÓ, no cuándo pasó: en un fichaje en diferido son
-         // horas distintas, y esa diferencia es justo lo que hay que poder ver.
-         isoConOffset(ahora)]);
-    }
     if (v.incidencia) {
       await ficAuditar("evento", ultimo?.id, "incidencia:" + v.incidencia, "kiosco",
         { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio } });
@@ -14947,6 +15020,10 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
 
     const despues = await ficEventosDe(worker.id, m.diaNegocio);
     const estado = estadoDe(despues);
+    // La proyección del día se pone al día AL FICHAR (antes solo al abrir el panel), para que
+    // «Mi registro» del trabajador y el panel enseñen lo mismo. Si falla, el fichaje ya está
+    // guardado: no se le dice a la tablet que ha fallado.
+    ficCalcularJornada(disp.local, worker.id, m.diaNegocio).catch((e) => console.error("[fichar] jornada:", e.message));
     res.json({
       ok: true, evento: ultimo, hora: m.hora.slice(0, 5), estado,
       acciones: accionesPermitidas(estado), incidencia: v.incidencia || null,
@@ -20387,7 +20464,9 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
     // inalcanzable y el rango no coincidía con la unidad en la que se cierra de verdad.
     // Cuando llega un solo día —el deep-link de un aviso— se abre el periodo que lo contiene:
     // enseñar ese día a solas escondería el resto de lo que hay que decidir esa nómina.
-    const fecha = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null);
+    const fecha = (v) => (fechaIsoValida(v) ? String(v) : null);
+    if ((req.query.desde && !fecha(req.query.desde)) || (req.query.hasta && !fecha(req.query.hasta)))
+      return res.status(400).json({ ok: false, error: "Alguna de las fechas no existe. Elige otra en el calendario." });
     const qDesde = fecha(req.query.desde), qHasta = fecha(req.query.hasta);
     let desde, hasta;
     if (qDesde && qHasta) { desde = qDesde < qHasta ? qDesde : qHasta; hasta = qDesde < qHasta ? qHasta : qDesde; }
@@ -20482,22 +20561,28 @@ app.post("/api/fichajes/evento", requireAuth(FICHAJES_ROLES), async (req, res) =
     // El minuto local pasa de 1440 en la madrugada; el instante real es del día siguiente.
     const { epochMs } = epochDeLocal(minuto >= 1440 ? sumaDias(dia, 1) : dia, minuto % 1440);
 
-    const ev = await dbRun(
-      `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
-                                origen, autor, motivo, creado_en)
-       VALUES (?,?,?,?,?,?,?,'manual',?,?,?) RETURNING id, tipo, ocurrido_en`,
-      [w.id, w.local, tipo, isoConOffset(epochMs), epochMs, dia, minuto, req.user.username, motivo, isoConOffset(Date.now())]);
-
-    await dbRun(
-      `INSERT INTO fic_correcciones (worker_id, local, dia_negocio, accion, evento_nuevo_id, motivo, autor, creado_en)
-       VALUES (?,?,?,'anadir',?,?,?,?)`,
-      [w.id, w.local, dia, ev.id, motivo, req.user.username, isoConOffset(Date.now())]);
+    // El fichaje a mano y su corrección entran juntos (antes eran dos escrituras sueltas: si
+    // fallaba la segunda quedaba un fichaje manual sin motivo registrado).
+    const cx = await pool.connect();
+    let ev = null;
+    try {
+      await cx.query("BEGIN");
+      ev = (await cx.query(
+        `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
+                                  origen, autor, motivo, creado_en)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'manual',$8,$9,$10) RETURNING id, tipo, ocurrido_en`,
+        [w.id, w.local, tipo, isoConOffset(epochMs), epochMs, dia, minuto, req.user.username, motivo, isoConOffset(Date.now())])).rows[0];
+      await cx.query(
+        `INSERT INTO fic_correcciones (worker_id, local, dia_negocio, accion, evento_nuevo_id, motivo, autor, creado_en)
+         VALUES ($1,$2,$3,'anadir',$4,$5,$6,$7)`,
+        [w.id, w.local, dia, ev.id, motivo, req.user.username, isoConOffset(Date.now())]);
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
     await ficAuditar("evento", ev.id, "anadir_manual", req.user.username, { local: w.local, workerId: w.id, detalle: { dia, tipo, minuto, motivo } });
 
     res.json({ ok: true, evento: ev, jornada: await ficCalcularJornada(w.local, w.id, dia) });
   } catch (e) {
-    console.error("[fichajes] evento manual:", e.message);
-    res.status(500).json({ ok: false, error: "No se pudo registrar la corrección" });
+    responderErrorPanel(req, res, e);
   }
 });
 
@@ -20514,18 +20599,26 @@ app.post("/api/fichajes/evento/:id/anular", requireAuth(FICHAJES_ROLES), async (
     const motivo = String(req.body?.motivo || "").trim();
     if (motivo.length < MOTIVO_MIN) return res.status(400).json({ ok: false, error: "Escribe el motivo: sin él, anular un fichaje es borrar una prueba" });
 
-    const corr = await dbRun(
-      `INSERT INTO fic_correcciones (worker_id, local, dia_negocio, accion, evento_anulado_id, motivo, autor, creado_en)
-       VALUES (?,?,?,'anular',?,?,?,?) RETURNING id`,
-      [ev.worker_id, ev.local, ev.dia_negocio, ev.id, motivo, req.user.username, isoConOffset(Date.now())]);
-    // Se apunta a la corrección, no al usuario: desde la fila anulada se llega al motivo.
-    await dbRun(`UPDATE fic_eventos SET anulado_por = ? WHERE id = ?`, [corr.id, ev.id]);
+    // Corrección + marca de anulado juntas, y solo si nadie lo ha anulado ya entre medias: dos
+    // anulaciones a la vez dejaban dos correcciones y la segunda pisaba a la primera.
+    const cx = await pool.connect();
+    let corr = null;
+    try {
+      await cx.query("BEGIN");
+      corr = (await cx.query(
+        `INSERT INTO fic_correcciones (worker_id, local, dia_negocio, accion, evento_anulado_id, motivo, autor, creado_en)
+         VALUES ($1,$2,$3,'anular',$4,$5,$6,$7) RETURNING id`,
+        [ev.worker_id, ev.local, ev.dia_negocio, ev.id, motivo, req.user.username, isoConOffset(Date.now())])).rows[0];
+      // Se apunta a la corrección, no al usuario: desde la fila anulada se llega al motivo.
+      const marcado = await cx.query(`UPDATE fic_eventos SET anulado_por = $1 WHERE id = $2 AND anulado_por IS NULL`, [corr.id, ev.id]);
+      if (!marcado.rowCount) { await cx.query("ROLLBACK"); return res.status(409).json({ ok: false, error: "Otra persona acaba de anular este fichaje. No se ha cambiado nada.", accion: "Recarga el día." }); }
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
     await ficAuditar("evento", ev.id, "anular", req.user.username, { local: ev.local, workerId: ev.worker_id, detalle: { motivo, correccion: corr.id } });
 
     res.json({ ok: true, jornada: await ficCalcularJornada(ev.local, ev.worker_id, ev.dia_negocio) });
   } catch (e) {
-    console.error("[fichajes] anular:", e.message);
-    res.status(500).json({ ok: false, error: "No se pudo anular" });
+    responderErrorPanel(req, res, e);
   }
 });
 
@@ -20740,7 +20833,7 @@ async function ficApuntarJornada(local, workerId, dia, { autor = "sistema" } = {
 
   const periodo = await ficPeriodoDe(local, dia);
   const existentes = await dbAll(
-    `SELECT id, dia, concepto, minutos, clave_idem, referencia_id FROM fic_bolsa_movimientos
+    `SELECT id, dia, concepto, minutos, clave_idem, referencia_id, dif_min FROM fic_bolsa_movimientos
      WHERE worker_id = ? AND dia = ? ORDER BY id`, [workerId, dia]);
 
   const tol = await ficToleranciaBolsa(local);
@@ -21279,7 +21372,9 @@ app.get("/api/fichajes/export", requireAuth(FICHAJES_ROLES), async (req, res) =>
     // parta una fila haría que el fichero contase otra cosa.
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${nombreFicheroRegistro(local, p.etiqueta)}"`);
-    res.send(construirCsv(eventos));
+    // El DNI va en el registro para la Inspección, que lo descarga Dirección. El encargado no ve
+    // el DNI en ninguna otra pantalla (RGPD): tampoco aquí.
+    res.send(construirCsv(["direccion", "rrhh"].includes(req.user.rol) ? eventos : eventos.map((e) => ({ ...e, dni: "" }))));
     await ficAuditar("export", null, "descargar", req.user.username, { local, detalle: { periodo: p.etiqueta, filas: eventos.length, worker: soloWorker } });
   } catch (e) {
     console.error("[fichajes] export:", e.message);
@@ -21647,17 +21742,38 @@ const pulsoToken = () => generarToken((n) => crypto.randomBytes(n));
 
 // Antiabuso sencillo, sin dependencias nuevas (mismo patrón que el debounce de WhatsApp).
 const _pulsoHits = new Map();
+// La IP: el ÚLTIMO valor de X-Forwarded-For es el que añade el proxy de Replit (el resto lo
+// puede escribir el cliente, y con el primero bastaba cambiar la cabecera para saltarse el
+// cupo; auditoría RR.HH., 18 dic 2026).
+const ipCliente = (req) => String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean).pop()
+  || req.socket?.remoteAddress || "?";
+function limpiarCupos(mapa, ahora) {
+  if (mapa.size <= 5000) return;
+  for (const [k, r] of mapa) if (ahora - r.desde > 60000) mapa.delete(k);   // caducados, no todos
+  if (mapa.size > 20000) mapa.clear();                                     // techo duro de memoria
+}
+// Cupo por tableta del kiosco: la clave es el token del dispositivo (secreto), no la IP.
+const _kioscoHits = new Map();
+function kioscoCupo(req, res, ambito, max) {
+  const clave = crypto.createHash("sha256").update(String(req.params.token || "")).digest("hex").slice(0, 16) + ":" + ambito;
+  const ahora = Date.now();
+  const reg = _kioscoHits.get(clave) || { n: 0, desde: ahora };
+  if (ahora - reg.desde > 60000) { reg.n = 0; reg.desde = ahora; }
+  reg.n += 1; _kioscoHits.set(clave, reg); limpiarCupos(_kioscoHits, ahora);
+  if (reg.n > max) { res.status(429).json({ ok: false, error: "Hay mucha gente fichando a la vez. Espera unos segundos y vuelve a pulsar.", reintentable: true }); return false; }
+  return true;
+}
 function pulsoRateLimit(req, res, max, ambito = "") {
-  const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?";
+  const ip = ipCliente(req);
   // `ambito` es opcional y aditivo: sin él, la clave es la de siempre. Con él, cada familia de
   // rutas tiene su propio cupo — las de PassKit las llama un iPhone muchas veces seguidas, y
   // gastarle el cupo a la tarjeta web por eso sería dejar sin ver su carnet a quien lo mire.
-  const clave = String(ip).split(",")[0].trim() + ":" + req.method + (ambito ? ":" + ambito : "");
+  const clave = ip + ":" + req.method + (ambito ? ":" + ambito : "");
   const ahora = Date.now();
   const reg = _pulsoHits.get(clave) || { n: 0, desde: ahora };
   if (ahora - reg.desde > 60000) { reg.n = 0; reg.desde = ahora; }
   reg.n += 1; _pulsoHits.set(clave, reg);
-  if (_pulsoHits.size > 5000) _pulsoHits.clear(); // techo de memoria
+  limpiarCupos(_pulsoHits, ahora);
   if (reg.n > max) { res.status(429).json({ ok: false, error: "Demasiadas peticiones, espera un minuto" }); return false; }
   return true;
 }
@@ -22182,8 +22298,8 @@ app.put("/api/mi-perfil", requireAuth(), async (req, res) => {
         const digitos = v.replace(/\D/g, "");
         if (digitos.length < 9) return res.status(400).json({ ok: false, error: "El teléfono no parece correcto" });
       }
-      if (k === "fecha_nac" && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) {
-        return res.status(400).json({ ok: false, error: "Fecha de nacimiento inválida" });
+      if (k === "fecha_nac" && v && (!fechaIsoValida(v) || v > hoyISO() || v < "1900-01-01")) {
+        return res.status(400).json({ ok: false, error: "Esa fecha de nacimiento no existe. No se ha guardado nada." });
       }
       sets.push(`${k} = ?`); vals.push(v);
     }
@@ -22739,10 +22855,23 @@ app.put("/api/rrhh/trabajador/:id", requireAuth(RRHH_ROLES), async (req, res) =>
     if (req.body.nombre !== undefined) { sets.push("nombre = ?"); vals.push(String(req.body.nombre).trim()); }
     const privados = puedeVerPrivado(req.user.rol) ? CAMPOS_PRIVADOS.filter(k => req.body[k] !== undefined) : [];
     if (!sets.length && !privados.length && req.body.horas_semana === undefined) return res.json({ ok: true });
+    // Qué había antes, para la auditoría (antes no quedaba rastro de cambiar el IBAN, el DNI o
+    // desactivar a alguien; auditoría RR.HH., 18 dic 2026). Los datos bancarios e identificativos
+    // se guardan enmascarados: la auditoría prueba QUE cambiaron, no los copia.
+    const camposUsers = [...campos.filter((c) => req.body[c] !== undefined), ...(req.body.nombre !== undefined ? ["nombre"] : [])];
+    const antesUsers = camposUsers.length ? await dbGet(`SELECT ${camposUsers.join(", ")} FROM users WHERE id = ?`, [w.id]) : {};
+    const antesPriv = privados.length ? (await dbGet(`SELECT ${privados.join(", ")} FROM rrhh_datos_alta WHERE worker_id = ?`, [w.id]) || {}) : {};
+    const enmascarar = (k, v) => v == null || v === "" ? null : (["iban", "dni", "nss"].includes(k) ? "…" + String(v).replace(/\s/g, "").slice(-4) : v);
+    const cambios = {};
+    for (const k of camposUsers) { const nuevo = k === "nombre" ? String(req.body.nombre).trim() : (req.body[k] === "" ? null : req.body[k]); if (String(antesUsers?.[k] ?? "") !== String(nuevo ?? "")) cambios[k] = { antes: enmascarar(k, antesUsers?.[k]), despues: enmascarar(k, nuevo) }; }
+    for (const k of privados) if (String(antesPriv?.[k] ?? "") !== String(req.body[k] ?? "")) cambios[k] = { antes: enmascarar(k, antesPriv?.[k]), despues: enmascarar(k, req.body[k]) };
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       if (sets.length) await client.query(toPositional(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`), [...vals, w.id]);
+      if (Object.keys(cambios).length) await client.query(
+        `INSERT INTO fic_auditoria (entidad, entidad_id, accion, local, worker_id, autor, detalle, creado_en) VALUES ('ficha', $1, 'editar', $2, $1, $3, $4, $5)`,
+        [w.id, w.local || null, req.user.username, JSON.stringify(cambios), isoConOffset(Date.now())]);
       if (privados.length) {
         await client.query('INSERT INTO rrhh_datos_alta(worker_id) VALUES ($1) ON CONFLICT DO NOTHING', [w.id]);
         await client.query(toPositional(`UPDATE rrhh_datos_alta SET ${privados.map(k => `${k} = ?`).join(', ')} WHERE worker_id = ?`), [...privados.map(k => req.body[k]), w.id]);

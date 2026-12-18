@@ -28,7 +28,7 @@ describe("export — las celdas no rompen el fichero", () => {
 describe("export — la fila cuenta lo que pasó", () => {
   test("un fichaje normal de tablet", () => {
     assert.deepEqual(filaDeEvento(ev()),
-      ["Ana Ruiz Soler", "12345678Z", "2026-08-08", "Entrada", "20:00", "Tablet", "", "", ""]);
+      ["Ana Ruiz Soler", "12345678Z", "2026-08-08", "Entrada", "20:00", "Tablet", "", "", "", String(ev().ocurrido_en).replace("T", " ").slice(0, 25)]);
   });
   test("uno metido a mano dice QUIÉN y POR QUÉ", () => {
     const f = filaDeEvento(ev({ tipo: "salida", origen: "manual", autor: "direccion", motivo: "Se fue y olvidó fichar" }));
@@ -57,7 +57,7 @@ describe("export — el fichero entero", () => {
     const csv = construirCsv([ev(), ev({ tipo: "salida", anulado_por: 12 })]);
     const filas = csv.trim().split("\r\n");
     assert.equal(filas.length, 3, "cabecera + los dos fichajes");
-    assert.ok(filas[2].endsWith(";SI"), "el anulado se ve, no desaparece");
+    assert.equal(filas[2].split(";")[8], "SI", "el anulado se ve, no desaparece");
   });
 
   test("un fichero sin eventos sigue siendo un CSV válido, no una cadena vacía", () => {
@@ -93,5 +93,19 @@ describe("export — el nombre del fichero", () => {
   });
   test("sin local no se genera un nombre roto", () => {
     assert.match(nombreFicheroRegistro(null, "2026-01"), /^registro-jornada_local_2026-01\.csv$/);
+  });
+});
+
+
+describe("export — seguridad de la hoja", () => {
+  test("un motivo que empieza por = no se ejecuta como fórmula en Excel", () => {
+    assert.equal(celda("=HYPERLINK(\"http://x\")"), `"'=HYPERLINK(""http://x"")"`);
+    assert.equal(celda("+34 600"), "'+34 600");
+    assert.equal(celda("normal"), "normal");
+  });
+  test("la salida de madrugada lleva su fecha real", () => {
+    const f = filaDeEvento(ev({ tipo: "salida", ocurrido_en: "2026-08-09T02:10:00+02:00" }));
+    assert.equal(f[2], ev().dia_negocio);
+    assert.equal(f[9], "2026-08-09 02:10:00+02:00");
   });
 });

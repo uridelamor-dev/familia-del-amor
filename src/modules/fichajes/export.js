@@ -14,6 +14,9 @@
 export const CABECERAS = [
   "Trabajador", "DNI", "Dia de trabajo", "Fichaje", "Hora",
   "Origen", "Introducido por", "Motivo", "Anulado",
+  // La fecha y hora REAL con su huso: una salida a las 02:10 pertenece al día de trabajo
+  // anterior, y sin esta columna no se veía que pasó ya de madrugada del día siguiente.
+  "Fecha y hora real",
 ];
 
 export const NOMBRE_TIPO = {
@@ -29,7 +32,10 @@ export const NOMBRE_ORIGEN = {
 // comillas de dentro se duplican. Sin esto, un motivo como «se fue; volvió a las 22h»
 // partiría la fila y el fichero contaría otra cosa.
 export function celda(valor) {
-  const s = String(valor == null ? "" : valor);
+  let s = String(valor == null ? "" : valor);
+  // Un texto que empieza por = + - @ (o tabulador) lo ejecuta Excel como fórmula: un motivo
+  // escrito «=HIPERVINCULO(…)» se convertiría en un enlace. Se neutraliza con un apóstrofo.
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -44,6 +50,7 @@ export function filaDeEvento(e) {
     e.autor || "",
     e.motivo || "",
     e.anulado_por ? "SI" : "",
+    String(e.ocurrido_en || "").replace("T", " ").slice(0, 25),
   ];
 }
 

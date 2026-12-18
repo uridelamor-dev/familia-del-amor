@@ -162,13 +162,25 @@ export function movimientosParaJornada({
   const tol = Math.max(0, Math.round(Number(toleranciaMin ?? TOLERANCIA_BOLSA_MIN) || 0));
   const minutos = movimientoBolsa(minValidado, minPlanificado, tol);
 
-  const clave = claveJornada(workerId, dia, firma);
+  const base = claveJornada(workerId, dia, firma);
   // Solo los movimientos DE ESTE DÍA. Quien le pase el libro entero por descuido
   // contra-asentaría el lunes al apuntar el martes y borraría horas de días que nadie ha
   // tocado. Las filas que no traen `dia` se aceptan por compatibilidad con lo ya escrito.
   const delDia = existentes.filter((m) => m.dia == null || String(m.dia) === String(dia));
   const vigentes = vigentesDeJornada(delDia);
-  if (vigentes.some((m) => m.clave_idem === clave)) return { insertar: [], sinCambios: true, minutos, diferencia: dif, tolerancia: tol };
+  // «Sin cambios» = mismo registro (firma) Y misma diferencia validada − planificada. Antes
+  // bastaba la firma: volver a validar el mismo día con otros minutos (505 → 600) no tocaba la
+  // bolsa y la dejaba descuadrada con la jornada (auditoría RR.HH., 18 dic 2026).
+  // Lo que NO cuenta como cambio es la REGLA (la franquicia): por eso se compara `dif_min`, no
+  // los minutos apuntados, y un movimiento viejo sin `dif_min` se respeta tal cual (el pasado
+  // no se recalcula por cambiar la norma).
+  const mismaFirma = (m) => m.clave_idem === base || String(m.clave_idem || "").startsWith(base + ":");
+  const mismaDecision = (m) => m.dif_min == null || Number(m.dif_min) === dif;
+  if (vigentes.some((m) => mismaFirma(m) && mismaDecision(m))) return { insertar: [], sinCambios: true, minutos, diferencia: dif, tolerancia: tol };
+  // Clave nueva por versión: la base de siempre la primera vez (lo ya escrito no cambia) y
+  // con el número de filas del día detrás en las siguientes, para que nunca choque con una
+  // fila anterior (la columna es UNIQUE).
+  const clave = delDia.length ? `${base}:v${delDia.length}` : base;
 
   const insertar = vigentes.map((m) => ({
     worker_id: workerId, local, dia, periodo, concepto: "contra", minutos: -Number(m.minutos || 0),

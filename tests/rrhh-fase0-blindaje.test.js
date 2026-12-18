@@ -113,7 +113,7 @@ describe("8 · ninguna transacción se queda abierta", () => {
 describe("9 · un solo contrato vigente por persona y fecha", () => {
   test("el alta cierra también el que empieza el MISMO día", () => {
     const b = bloque('app.post("/api/horarios/contrato"', 'app.post("/api/horarios/ausencia"');
-    assert.match(b, /hasta IS NULL AND desde <= \?/, "antes era `<` y dejaba dos vigentes");
+    assert.match(b, /hasta IS NULL AND desde <= (\?|\$3)/, "antes era `<` y dejaba dos vigentes");
   });
   test("si ya había solapes de antes, se DICEN y no se tocan", () => {
     // Con dos contratos pisándose no se puede saber cuál se quiso poner. Elegir por el usuario

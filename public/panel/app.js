@@ -7201,11 +7201,13 @@ function horCfgBandeja(d) {
     return `<div class="row" style="align-items:flex-start">
       <div class="grow" style="min-width:0">
         <div class="t1">${esc(w ? w.nombre : "—")} <span class="mut" style="font-weight:400">· ${esc(HOR_TIPO_AUS[a.tipo] || a.tipo)}</span></div>
-        <div class="t2">${esc(a.desde)} → ${esc(a.hasta)}${a.solicitado_por ? " · lo pidió " + esc(a.solicitado_por) : ""}</div>
+        <div class="t2">${esc(fechaDia(a.desde))} → ${esc(fechaDia(a.hasta))}${a.solicitado_por ? " · lo pidió " + esc(a.solicitado_por) : ""}</div>
         ${a.comentario ? `<div class="mut" style="font-size:11.5px;margin-top:3px">«${esc(a.comentario)}»</div>` : ""}
       </div>
-      <button class="btn sm" data-horcfg="aus-rechazar" data-id="${a.id}">Rechazar</button>
-      <button class="btn sm primary" data-horcfg="aus-aprobar" data-id="${a.id}">Aprobar</button>
+      ${["direccion","rrhh"].includes(USER.rol) || !["vacaciones","permiso","asuntos_propios"].includes(a.tipo)
+        ? `<button class="btn sm" data-horcfg="aus-rechazar" data-id="${a.id}">Rechazar</button>
+      <button class="btn sm primary" data-horcfg="aus-aprobar" data-id="${a.id}">Aprobar</button>`
+        : `<span class="pill">La aprueba Dirección</span>`}
     </div>`;
   };
   return `<div class="card p0" style="margin-bottom:16px">

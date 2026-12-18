@@ -201,3 +201,24 @@ describe("bolsa — periodo cerrado", () => {
     assert.equal(motivoBloqueo(cierres, "Blanes", "2026-08-01"), null);
   });
 });
+
+test("volver a validar el mismo día con otros minutos corrige la bolsa (contra-asiento + nuevo)", () => {
+  const base = { workerId: 9, local: "L", dia: "2026-12-10", minPlanificado: 480, toleranciaMin: 10, firma: "f1", periodo: "2026-12" };
+  const primero = movimientosParaJornada({ ...base, minValidado: 505 });
+  assert.equal(primero.insertar.length, 1);
+  assert.equal(primero.insertar[0].minutos, 15);
+  const libro = [{ id: 1, dia: base.dia, ...primero.insertar[0] }];   // lleva dif_min = 25
+  // Mismos eventos, otros minutos validados: antes devolvía «sin cambios» y el saldo se quedaba en 15.
+  const segundo = movimientosParaJornada({ ...base, minValidado: 600, existentes: libro });
+  assert.equal(segundo.sinCambios, false);
+  assert.deepEqual(segundo.insertar.map((m) => [m.concepto, m.minutos]), [["contra", -15], ["jornada", 110]]);
+  assert.notEqual(segundo.insertar[1].clave_idem, libro[0].clave_idem, "la clave nueva no choca con la anterior");
+  const libro2 = [...libro, ...segundo.insertar.map((m, i) => ({ id: 2 + i, dia: base.dia, ...m }))];
+  assert.equal(libro2.reduce((t, m) => t + m.minutos, 0), 110);
+  // Y validar otra vez lo mismo ya no escribe nada.
+  assert.equal(movimientosParaJornada({ ...base, minValidado: 600, existentes: libro2 }).sinCambios, true);
+  // Volver a 505: contra del 110 y +15 con otra clave, sin chocar con la primera fila.
+  const tercero = movimientosParaJornada({ ...base, minValidado: 505, existentes: libro2 });
+  const claves = new Set(libro2.map((m) => m.clave_idem));
+  assert.ok(tercero.insertar.every((m) => !claves.has(m.clave_idem)));
+});

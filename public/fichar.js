@@ -434,6 +434,9 @@
       body: JSON.stringify({ ticket: trabajo.ticket, tipo: tipo, cliente_id: trabajo.id, cliente_ms: trabajo.ms }),
     }).then(function (r) {
       if (r.datos.ok) return confirmar(tipo, r.datos);
+      // 429 (mucha gente a la vez) o un fallo del servidor: el fichaje NO se pierde. Se guarda
+      // en la tablet con la hora del pulso y sube solo, igual que sin conexión.
+      if (r.http === 429 || r.http >= 500) { encolar(trabajo); return confirmar(tipo, { pendiente: true }); }
       // 409 = la máquina de estados dice que eso no cabe (p. ej. entrar estando dentro).
       // No es un fallo de red: NO se encola, se explica.
       $("ficEstado").textContent = r.datos.error || r.datos.mensaje || "No se pudo registrar.";
@@ -558,6 +561,8 @@
         // Si el servidor ha contestado, hay línea: se quita el aviso y se recupera la
         // lista de verdad, con los estados al día.
         if (estado.sinLinea) { estado.sinLinea = false; cargarEquipo(); }
+        // 409: el servidor lo ha rechazado Y lo ha anotado en la auditoría (hora de la tablet
+        // fuera de rango o no cabe en la jornada): reintentar daría lo mismo. 429/5xx: se queda.
         if (r.datos.ok || r.http === 409) return desencolar(t.id).then(subirCola);
       }).catch(function () { subiendo = false; });
     });
