@@ -61,8 +61,16 @@ describe("cierre de periodo: carga y atomicidad (Postgres real)", { skip: HAY_BD
     return { jornadas: jornadas.length, insertados: ins };
   }
 
+  // La bolsa está blindada en la base (solo admite añadir). Este esquema es de usar y tirar:
+  // para empezar cada prueba de cero se apaga el blindaje SOLO mientras se vacía.
+  async function vaciarBolsa() {
+    await db.run(`ALTER TABLE fic_bolsa_movimientos DISABLE TRIGGER fic_bolsa_solo_anadir`);
+    try { await db.run(`DELETE FROM fic_bolsa_movimientos`); }
+    finally { await db.run(`ALTER TABLE fic_bolsa_movimientos ENABLE TRIGGER fic_bolsa_solo_anadir`); }
+  }
+
   async function sembrar(nPersonas, nDias) {
-    await db.run(`DELETE FROM fic_bolsa_movimientos`); await db.run(`DELETE FROM fic_jornadas`); await db.run(`DELETE FROM users`);
+    await vaciarBolsa(); await db.run(`DELETE FROM fic_jornadas`); await db.run(`DELETE FROM users`);
     await db.run(`INSERT INTO users (id, username, rol, nombre, local, fecha_alta)
                   SELECT g, 'u'||g, 'trabajador', 'Trabajador '||g, ?, '2024-01-01' FROM generate_series(1, ?) g`, [LOCAL, nPersonas]);
     // Desvíos variados: unos dentro de la franquicia (no apuntan) y otros fuera (sí).
@@ -129,7 +137,7 @@ describe("cierre de periodo: carga y atomicidad (Postgres real)", { skip: HAY_BD
   test("ATOMICIDAD: un fallo a mitad no deja nada apuntado", async () => {
     // La conexión de prueba es persistente, como la del servidor. Tras provocar
     // un fallo se revierte explícitamente antes de comprobar que no se guardó nada.
-    await db.run(`DELETE FROM fic_bolsa_movimientos`);
+    await vaciarBolsa();
     const antes = await db.get(`SELECT COUNT(*)::int AS n FROM fic_bolsa_movimientos`);
     assert.equal(Number(antes.n), 0);
 

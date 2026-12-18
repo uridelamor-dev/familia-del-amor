@@ -93,6 +93,7 @@ import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modul
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
 import { cargoPrevistoEn, diasDeCargoAprendidos } from './src/modules/bancos/importacion.js';
 import { aPosicionales } from './src/modules/db/posicionales.js';
+import { crearContextoTx } from './src/modules/db/transaccion-contexto.js';
 import { BANCOS_SCHEMA, BANCOS_RECIBOS_SCHEMA, registrarBancos, crearRecordatorioBancos } from './src/modules/bancos/servicio.js';
 import { ATENCION_SCHEMA, crearAtencion } from './src/modules/messaging/atencion.js';
 import { registrarConversaciones } from './src/modules/messaging/conversaciones.js';
@@ -473,6 +474,9 @@ pool.on("error", (err) => {
   console.error("[PG] Error en pool (no fatal):", err.message);
 });
 
+// Dentro de `txDb.enTransaccion(fn)`, dbGet/dbAll/dbRun usan la conexión de la transacción.
+const txDb = crearContextoTx(pool);
+
 // Translate ? placeholders → $1, $2, ...
 // (Solo los de la consulta: los de un texto, una expresión regular o un comentario se dejan.)
 function toPositional(sql) {
@@ -480,11 +484,11 @@ function toPositional(sql) {
 }
 
 async function dbGet(sql, params = []) {
-  const result = await pool.query(toPositional(sql), params);
+  const result = await txDb.ejecutor().query(toPositional(sql), params);
   return result.rows[0] || null;
 }
 async function dbAll(sql, params = []) {
-  const result = await pool.query(toPositional(sql), params);
+  const result = await txDb.ejecutor().query(toPositional(sql), params);
   return result.rows;
 }
 // dbRun returns the first row if the query has RETURNING, otherwise undefined.
@@ -501,7 +505,7 @@ const responderErrorContable = (req, res, e, opciones = {}) => responderError(re
 const responderErrorPanel = responderErrorContable;
 
 async function dbRun(sql, params = []) {
-  const result = await pool.query(toPositional(sql), params);
+  const result = await txDb.ejecutor().query(toPositional(sql), params);
   return result.rows[0] || undefined;
 }
 configurarBloqueoDrive(async (id,fn) => {
@@ -20686,7 +20690,13 @@ app.get("/api/fichajes/correcciones", requireAuth(FICHAJES_ROLES), async (req, r
  * La bolsa además es idempotente por su cuenta (la clave lleva la firma de los eventos), así
  * que aquí hay dos frenos y no uno.
  */
-async function ficEscribirValidacion({ local, workerId, dia, minutos, nota, autor, firma, soloSiSinValidar = false }) {
+// TODO O NADA: la validación, su auditoría y el apunte en la bolsa van en UNA transacción.
+// Antes iban por separado y un fallo entre medias dejaba una jornada validada sin su
+// movimiento de bolsa (o al revés, sin rastro en la auditoría).
+async function ficEscribirValidacion(datos) {
+  return txDb.enTransaccion(() => ficEscribirValidacionTx(datos));
+}
+async function ficEscribirValidacionTx({ local, workerId, dia, minutos, nota, autor, firma, soloSiSinValidar = false }) {
   const fila = await dbRun(
     `UPDATE fic_jornadas SET min_validado = ?, firma_eventos = ?, validado_en = ?, validado_por = ?,
             validado_nota = ?, requiere_revision = FALSE
