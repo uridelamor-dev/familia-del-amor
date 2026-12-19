@@ -4917,6 +4917,7 @@ function renderRRFicha() {
         <button class="btn sm" data-act="rr-reset-pass" data-id="${w.id}" data-nombre="${esc(t.nombre || "")}">Restablecer contraseña</button>
         <button class="btn sm" data-act="rr-alta-gestoria" data-id="${w.id}">Enviar alta a gestoría</button>
         <button class="btn sm" data-act="rr-doc-subir" data-id="${w.id}">Añadir documento</button>
+        <button class="btn sm" data-act="rr-juntar-ficha" data-id="${w.id}">Juntar con otra ficha…</button>
         <button class="btn sm" data-act="rr-corregir-alta" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}" data-alta="${esc(String(t.fecha_alta || w.fecha_alta || "").slice(0, 10))}" data-baja="${esc(String(t.fecha_baja || w.fecha_baja || "").slice(0, 10))}">Corregir fechas</button>
         ${(!w.fecha_baja || String(w.fecha_baja) >= todayStr()) ? `<button class="btn sm" data-act="rr-baja-ficha" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Dar de baja</button>` : ""}
         <button class="btn sm danger" data-act="rr-worker-del" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Eliminar del sistema</button>
@@ -6008,6 +6009,51 @@ function rrWorkerAdd(pre = {}) {
 // ── Dar de baja ─────────────────────────────────────────────────────────────
 // Dos pasos a propósito: primero se enseña TODO lo que va a pasar y después se confirma.
 // Una baja toca cinco sitios y ninguno se ve desde el botón.
+// Juntar dos fichas de la MISMA persona que el panel no ha emparejado solo (p. ej. una creada a
+// mano en un local y otra que salió de las nóminas en otro). Se elige la otra ficha y cuál se
+// queda. La que desaparece solo puede llevar turnos, puestos, contrato, disponibilidad y
+// ausencias: si ya tiene fichajes, documentos o nóminas, el servidor no junta y lo dice (entonces
+// suele bastar con quedarse con la otra). Queda en «Juntadas» de la revisión de nóminas, desde
+// donde se puede deshacer.
+function rrJuntarFicha(id) {
+  const yo = (RRSEG.workers || []).find((x) => String(x.id) === String(id));
+  if (!yo) return;
+  const otros = (RRSEG.workers || []).filter((x) => String(x.id) !== String(id))
+    .sort((a, b) => String(a.nombre || "").localeCompare(String(b.nombre || ""), "es"));
+  const ov = modal(`Juntar fichas · ${yo.nombre}`, `<form id="fJuntar" class="grid" style="gap:12px">
+    <p class="mut" style="margin:0;line-height:1.5">Para cuando una misma persona tiene dos fichas. Se juntan en una sola; la otra desaparece.</p>
+    <div class="field"><label>¿Con qué otra ficha?</label>
+      <input name="buscar" placeholder="Buscar por nombre…" autocomplete="off">
+      <select name="otro" size="6" required style="margin-top:6px;width:100%">${otros.map((x) => `<option value="${x.id}">${esc(x.nombre)}${x.local ? " · " + esc(nombreCortoLocal(x.local)) : ""}${x.fecha_baja && String(x.fecha_baja) < todayStr() ? " · de baja" : ""}</option>`).join("")}</select></div>
+    <div class="field"><label>¿Qué ficha se queda?</label>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13.5px"><input type="radio" name="queda" value="yo" checked style="width:auto"> La de <b>${esc(yo.nombre)}</b> (la que tienes abierta)</label>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13.5px"><input type="radio" name="queda" value="otro" style="width:auto"> <span id="jOtroNom">La otra</span></label></div>
+    <p class="mut" style="margin:0;line-height:1.5">La que se queda conserva sus fichajes, documentos y nóminas, y recibe los turnos y el contrato de la otra. Si la que desaparece ya ha fichado o tiene documentos, el panel no deja: prueba a quedarte con esa. Se puede deshacer desde la revisión de nóminas («Juntadas»).</p>
+    <div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Juntar</button></div></form>`);
+  const f = ov.querySelector("#fJuntar");
+  const pintarOtro = () => { const o = otros.find((x) => String(x.id) === f.otro.value); ov.querySelector("#jOtroNom").innerHTML = o ? `La de <b>${esc(o.nombre)}</b>` : "La otra"; };
+  f.otro.addEventListener("change", pintarOtro);
+  f.buscar.addEventListener("input", () => {
+    const q = f.buscar.value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    [...f.otro.options].forEach((op) => { op.hidden = q && !op.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(q); });
+  });
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const o = otros.find((x) => String(x.id) === f.otro.value);
+    if (!o) return toast("Elige la otra ficha");
+    const quedaYo = f.queda.value === "yo";
+    const original = quedaYo ? yo : o, duplicada = quedaYo ? o : yo;
+    if (!await confirmModal(`Se queda la ficha de «${original.nombre}» y desaparece la de «${duplicada.nombre}», que le pasa sus turnos y su contrato. ¿Son la misma persona?`, { ok: "Sí, juntar" })) return;
+    const btn = f.querySelector("button[type=submit]"); btn.disabled = true;
+    try {
+      const r = await apiSend("POST", "/api/rrhh/nominas/repetidas/juntar-a-mano", { original: original.id, duplicada: duplicada.id });
+      ov.remove();
+      toast(`Juntadas: queda «${r.nombre || original.nombre}»`);
+      await loadRRHH(); rrSelWorker(original.id);
+    } catch (err) { btn.disabled = false; toast(err.message); }
+  });
+}
+
 // Corregir las fechas de su etapa actual: el día en que entra (p. ej. se dio de alta hoy y empieza
 // el 2 de enero) y, si tiene baja, su último día (o quitar la baja si se puso por error). Mueve a
 // la vez la ficha y su etapa laboral (el servidor lo hace en una transacción) y queda anotado
@@ -23146,6 +23192,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-ir-ausencias") { const f = RRSEG.lab; if (f) { HOR.local = f.trabajador.local; HORCFG.tab = "ausencias"; go("horarios"); setTimeout(horConfig, 60); } }
   else if (act === "rr-recontratar") { const f = RRSEG.lab; if (f) rrRecontratar(f); }
   else if (act === "rr-baja-ficha") rrDarDeBaja(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
+  else if (act === "rr-juntar-ficha") rrJuntarFicha(t.getAttribute("data-id"));
   else if (act === "rr-corregir-alta") rrCorregirAlta(t.getAttribute("data-id"), t.getAttribute("data-nombre"), t.getAttribute("data-alta"), t.getAttribute("data-baja"));
   else if (act === "rr-baja") { const f = RRSEG.lab; if (f) rrDarDeBaja(f.trabajador.id, f.trabajador.nombre); }
   else if (act === "rr-contrato") { const f = RRSEG.lab; if (f) rrCambiarContrato(f.trabajador.id, f.trabajador.nombre, f.contrato.vigente); }

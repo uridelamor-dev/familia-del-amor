@@ -12270,7 +12270,13 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
   const dniA = String(antes.dni || "").toUpperCase().replace(/[\s.-]/g, ""), dniD = String(user.dni || "").toUpperCase().replace(/[\s.-]/g, "");
   if (dniA && dniD && dniA !== dniD) return { error: "las dos fichas tienen DNI distinto" };
   const usadas = (await referenciasDe(q, duplicadaId)).filter((t) => !FUSION_MOVIBLES.includes(t));
-  if (usadas.length) return { error: "la repetida ya tiene datos en " + usadas.join(", ") };
+  if (usadas.length) {
+    // En palabras, no nombres de tabla: y con lo que suele resolverlo.
+    const QUE = { fic_eventos: "fichajes", fic_jornadas: "fichajes", fic_correcciones: "fichajes", fic_bolsa_movimientos: "bolsa de horas",
+      rrhh_documentos: "documentos", rrhh_nominas: "nóminas", nominas_recibos: "nóminas", rrhh_ausencias: "ausencias", fic_auditoria: "historial" };
+    const cosas = [...new Set(usadas.map((t) => QUE[t] || "otros datos"))];
+    return { error: `la ficha que desaparecería ya tiene ${cosas.join(", ")}. Prueba a quedarte con esa ficha` };
+  }
   const movidos = {};
   for (const t of FUSION_MOVIBLES) {
     const r = await q(`UPDATE "${t}" SET worker_id = ? WHERE worker_id = ? RETURNING id`, [originalId, duplicadaId]).catch((e) => { throw new Error(`${t}: ${e.message}`); });
