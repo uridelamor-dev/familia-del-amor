@@ -4917,6 +4917,7 @@ function renderRRFicha() {
         <button class="btn sm" data-act="rr-reset-pass" data-id="${w.id}" data-nombre="${esc(t.nombre || "")}">Restablecer contraseña</button>
         <button class="btn sm" data-act="rr-alta-gestoria" data-id="${w.id}">Enviar alta a gestoría</button>
         <button class="btn sm" data-act="rr-doc-subir" data-id="${w.id}">Añadir documento</button>
+        <button class="btn sm" data-act="rr-corregir-alta" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}" data-alta="${esc(String(t.fecha_alta || w.fecha_alta || "").slice(0, 10))}">Corregir fecha de alta</button>
         ${(!w.fecha_baja || String(w.fecha_baja) >= todayStr()) ? `<button class="btn sm" data-act="rr-baja-ficha" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Dar de baja</button>` : ""}
         <button class="btn sm danger" data-act="rr-worker-del" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Eliminar del sistema</button>
         <p class="mut" style="margin:8px 0 0;font-size:11.5px;max-width:230px;line-height:1.5"><b>Dar de baja</b>: para quien se va. Deja de entrar y de salir en el cuadrante desde esa fecha, y se guarda todo su histórico.<br>
@@ -6007,6 +6008,29 @@ function rrWorkerAdd(pre = {}) {
 // ── Dar de baja ─────────────────────────────────────────────────────────────
 // Dos pasos a propósito: primero se enseña TODO lo que va a pasar y después se confirma.
 // Una baja toca cinco sitios y ninguno se ve desde el botón.
+// Corregir el día en que entra (o entró): p. ej. se dio de alta hoy y empieza el 2 de enero.
+// Mueve a la vez la ficha y su etapa laboral (el servidor lo hace en una transacción) y queda
+// anotado quién lo cambió y por qué. Con fecha futura no sale en el cuadrante ni en la tablet
+// hasta ese día.
+function rrCorregirAlta(id, nombre, altaActual) {
+  const ov = modal(`Fecha de alta · ${nombre}`, `<form id="fCorrAlta" class="grid" style="gap:12px">
+    <div class="field"><label>Primer día que trabaja</label><input name="fecha_alta" type="date" value="${esc(altaActual || rrHoy())}" required></div>
+    <div class="field"><label>Por qué se corrige</label><input name="motivo" required minlength="5" placeholder="Ej. Se dio de alta antes de tiempo: empieza el 2 de enero"></div>
+    <p class="mut" style="margin:0;line-height:1.5">Hasta ese día no sale en el cuadrante ni puede fichar. Queda anotado quién lo ha cambiado y por qué.</p>
+    <div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div></form>`);
+  const f = ov.querySelector("#fCorrAlta");
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector("button[type=submit]"); btn.disabled = true;
+    try {
+      const r = await apiSend("POST", `/api/rrhh/trabajador/${id}/corregir-fechas`, { fecha_alta: f.fecha_alta.value, motivo: f.motivo.value.trim() });
+      ov.remove();
+      toast(r.mensaje || "Fecha de alta corregida");
+      rrSelWorker(id); loadRRHH();
+    } catch (err) { btn.disabled = false; toast("Error: " + err.message); }
+  });
+}
+
 async function rrDarDeBaja(id, nombre, opts = {}) {
   const hoy = rrHoy();
   // Atajos de fecha: lo normal es «hoy» o «hace tiempo que no viene» (fin de su última
@@ -23113,6 +23137,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-ir-ausencias") { const f = RRSEG.lab; if (f) { HOR.local = f.trabajador.local; HORCFG.tab = "ausencias"; go("horarios"); setTimeout(horConfig, 60); } }
   else if (act === "rr-recontratar") { const f = RRSEG.lab; if (f) rrRecontratar(f); }
   else if (act === "rr-baja-ficha") rrDarDeBaja(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
+  else if (act === "rr-corregir-alta") rrCorregirAlta(t.getAttribute("data-id"), t.getAttribute("data-nombre"), t.getAttribute("data-alta"));
   else if (act === "rr-baja") { const f = RRSEG.lab; if (f) rrDarDeBaja(f.trabajador.id, f.trabajador.nombre); }
   else if (act === "rr-contrato") { const f = RRSEG.lab; if (f) rrCambiarContrato(f.trabajador.id, f.trabajador.nombre, f.contrato.vigente); }
   else if (act === "rr-libro") ficAbrirLibro(Number(t.getAttribute("data-id")));
