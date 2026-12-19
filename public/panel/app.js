@@ -4546,10 +4546,10 @@ function renderRRSegSidebar() {
   const c = RRSEG.cuentas;
   const est = RRSEG.estado || "activos";
   const filtro = c ? `<div class="rre-seg" role="group" aria-label="Qué personas ver">
-      ${[["activos", "En plantilla", c.activos], ["bajas", "Archivados", c.bajas], ["todos", "Todos", c.total]]
+      ${[["activos", "En plantilla", c.activos], ["bajas", "De baja", c.bajas], ["todos", "Todos", c.total]]
         .map(([k, t, n]) => `<button class="${est === k ? "on" : ""}" data-act="rr-estado" data-estado="${k}">${esc(t)} <span>${n}</span></button>`).join("")}
     </div>` : "";
-  const vacio = est === "bajas" ? "No hay trabajadores archivados en este establecimiento." : "Sin trabajadores.";
+  const vacio = est === "bajas" ? "No hay nadie de baja en este establecimiento." : "Sin trabajadores.";
   const buscar = (RRSEG.workers || []).length > 6 ? `<input class="rre-buscar" id="rreBuscar" type="search" placeholder="Buscar persona…" autocomplete="off" aria-label="Buscar persona">` : "";
   return `<div class="rre-lista">${filtro}${buscar}${groups || `<div class="mut" style="padding:14px">${vacio}</div>`}<div class="rre-nada mut" hidden>Nadie con ese nombre.</div></div>`;
 }
@@ -4917,7 +4917,7 @@ function renderRRFicha() {
         <button class="btn sm" data-act="rr-reset-pass" data-id="${w.id}" data-nombre="${esc(t.nombre || "")}">Restablecer contraseña</button>
         <button class="btn sm" data-act="rr-alta-gestoria" data-id="${w.id}">Enviar alta a gestoría</button>
         <button class="btn sm" data-act="rr-doc-subir" data-id="${w.id}">Añadir documento</button>
-        <button class="btn sm" data-act="rr-corregir-alta" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}" data-alta="${esc(String(t.fecha_alta || w.fecha_alta || "").slice(0, 10))}">Corregir fecha de alta</button>
+        <button class="btn sm" data-act="rr-corregir-alta" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}" data-alta="${esc(String(t.fecha_alta || w.fecha_alta || "").slice(0, 10))}" data-baja="${esc(String(t.fecha_baja || w.fecha_baja || "").slice(0, 10))}">Corregir fechas</button>
         ${(!w.fecha_baja || String(w.fecha_baja) >= todayStr()) ? `<button class="btn sm" data-act="rr-baja-ficha" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Dar de baja</button>` : ""}
         <button class="btn sm danger" data-act="rr-worker-del" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}">Eliminar del sistema</button>
         <p class="mut" style="margin:8px 0 0;font-size:11.5px;max-width:230px;line-height:1.5"><b>Dar de baja</b>: para quien se va. Deja de entrar y de salir en el cuadrante desde esa fecha, y se guarda todo su histórico.<br>
@@ -5123,7 +5123,7 @@ function renderRRLaboral() {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${esDir ? accion("Cambiar contrato", "rr-contrato") : ""}
         ${esDir && f.estado.enPlantilla ? accion("Dar de baja", "rr-baja") : ""}
-        ${f.periodos?.puedeRecontratar ? `<button class="btn sm primary" data-act="rr-recontratar">Desarchivar</button>` : ""}
+        ${f.periodos?.puedeRecontratar ? `<button class="btn sm primary" data-act="rr-recontratar">Volver a dar de alta</button>` : ""}
       </div></div>
       ${resumen}${solap}${hist}${incorporaciones}
       <section class="rr-laboral-seccion rr-laboral-horas" aria-label="Horas"><h4>Horas</h4>${horas}</section>
@@ -6008,24 +6008,33 @@ function rrWorkerAdd(pre = {}) {
 // ── Dar de baja ─────────────────────────────────────────────────────────────
 // Dos pasos a propósito: primero se enseña TODO lo que va a pasar y después se confirma.
 // Una baja toca cinco sitios y ninguno se ve desde el botón.
-// Corregir el día en que entra (o entró): p. ej. se dio de alta hoy y empieza el 2 de enero.
-// Mueve a la vez la ficha y su etapa laboral (el servidor lo hace en una transacción) y queda
-// anotado quién lo cambió y por qué. Con fecha futura no sale en el cuadrante ni en la tablet
-// hasta ese día.
-function rrCorregirAlta(id, nombre, altaActual) {
-  const ov = modal(`Fecha de alta · ${nombre}`, `<form id="fCorrAlta" class="grid" style="gap:12px">
-    <div class="field"><label>Primer día que trabaja</label><input name="fecha_alta" type="date" value="${esc(altaActual || rrHoy())}" required></div>
-    <div class="field"><label>Por qué se corrige</label><input name="motivo" required minlength="5" placeholder="Ej. Se dio de alta antes de tiempo: empieza el 2 de enero"></div>
-    <p class="mut" style="margin:0;line-height:1.5">Hasta ese día no sale en el cuadrante ni puede fichar. Queda anotado quién lo ha cambiado y por qué.</p>
+// Corregir las fechas de su etapa actual: el día en que entra (p. ej. se dio de alta hoy y empieza
+// el 2 de enero) y, si tiene baja, su último día (o quitar la baja si se puso por error). Mueve a
+// la vez la ficha y su etapa laboral (el servidor lo hace en una transacción) y queda anotado
+// quién lo cambió y por qué. Con alta futura no sale en el cuadrante ni en la tablet hasta ese día.
+function rrCorregirAlta(id, nombre, altaActual, bajaActual) {
+  const conBaja = !!bajaActual;
+  const ov = modal(`Corregir fechas · ${nombre}`, `<form id="fCorrAlta" class="grid" style="gap:12px">
+    <div class="form-grid">
+      <div class="field"><label>Primer día que trabaja</label><input name="fecha_alta" type="date" value="${esc(altaActual || rrHoy())}" required></div>
+      ${conBaja ? `<div class="field"><label>Último día que trabaja</label><input name="fecha_baja" type="date" value="${esc(bajaActual)}"></div>` : ""}
+    </div>
+    ${conBaja ? `<label style="display:flex;gap:8px;align-items:center;font-size:13.5px"><input type="checkbox" name="quitar_baja" style="width:auto"> Quitar la baja: se puso por error y sigue trabajando</label>` : ""}
+    <div class="field"><label>Por qué se corrige</label><input name="motivo" required minlength="5" placeholder="${conBaja ? "Ej. La baja real fue el día 15, no el 30" : "Ej. Se dio de alta antes de tiempo: empieza el 2 de enero"}"></div>
+    <p class="mut" style="margin:0;line-height:1.5">Fuera de esas fechas no sale en el cuadrante ni puede fichar. Queda anotado quién lo ha cambiado y por qué.${conBaja ? " Si vuelve a trabajar con nosotros más adelante, no se corrige la baja: se usa «Volver a dar de alta» y su historial queda con las dos etapas." : ""}</p>
     <div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div></form>`);
   const f = ov.querySelector("#fCorrAlta");
+  const quitar = f.quitar_baja;
+  if (quitar) quitar.addEventListener("change", () => { f.fecha_baja.disabled = quitar.checked; });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const cuerpo = { fecha_alta: f.fecha_alta.value, motivo: f.motivo.value.trim() };
+    if (conBaja) cuerpo.fecha_baja = quitar && quitar.checked ? null : (f.fecha_baja.value || null);
     const btn = f.querySelector("button[type=submit]"); btn.disabled = true;
     try {
-      const r = await apiSend("POST", `/api/rrhh/trabajador/${id}/corregir-fechas`, { fecha_alta: f.fecha_alta.value, motivo: f.motivo.value.trim() });
+      const r = await apiSend("POST", `/api/rrhh/trabajador/${id}/corregir-fechas`, cuerpo);
       ov.remove();
-      toast(r.mensaje || "Fecha de alta corregida");
+      toast(r.mensaje || "Fechas corregidas");
       rrSelWorker(id); loadRRHH();
     } catch (err) { btn.disabled = false; toast("Error: " + err.message); }
   });
@@ -6117,7 +6126,7 @@ async function rrDarDeBaja(id, nombre, opts = {}) {
 async function rrRecontratar(f) {
   const hoy = rrHoy();
   const ult = (f.periodos?.historial || [])[0];
-  const ov = modal(`Desarchivar · ${f.trabajador.nombre}`, `
+  const ov = modal(`Volver a dar de alta · ${f.trabajador.nombre}`, `
     <p style="margin:0 0 14px">${ult ? `Su última etapa fue <b>${esc(ult.texto)}</b>${ult.local ? ` en ${esc(ult.local)}` : ""}.` : ""}
       Volverá a aparecer en plantilla desde la fecha indicada. Se conserva su ficha, documentos e historial y se registra una nueva incorporación.</p><p class="mut">Esto reactiva su acceso al panel; no tramita el alta laboral en gestoría.</p>
     ${f.bolsa.saldo > 0 ? `<p class="fic-nota" style="border-color:var(--warning)">Conserva <b>${esc(ficSigno(f.bolsa.saldo))}</b> a favor de antes.
@@ -6133,7 +6142,7 @@ async function rrRecontratar(f) {
       <p class="mut" style="margin:6px 0 0;font-size:11.5px">No se heredan las de antes: hay que volver a marcarlas.</p></div>
     <p id="recMsg" style="margin:8px 0 0;min-height:16px;color:var(--danger);font-weight:550"></p>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
-      <button class="btn" data-close>Cancelar</button><button class="btn primary" id="recOk">Desarchivar y guardar incorporación</button></div>`);
+      <button class="btn" data-close>Cancelar</button><button class="btn primary" id="recOk">Dar de alta de nuevo</button></div>`);
 
   async function cargarAreas() {
     const caja = ov.querySelector("#recAreas");
@@ -6161,7 +6170,7 @@ async function rrRecontratar(f) {
     if (ov.querySelectorAll(".recArea").length) cuerpo.areas = marcadas;
     try {
       const r = await apiSend("POST", `/api/rrhh/trabajador/${f.trabajador.id}/recontratar`, cuerpo);
-      ov.remove(); toast(r.mensaje || "Trabajador desarchivado ✅"); rrSelWorker(f.trabajador.id); loadRRHH();
+      ov.remove(); toast(r.mensaje || "Vuelve a estar de alta ✅"); rrSelWorker(f.trabajador.id); loadRRHH();
     } catch (e) { btn.disabled = false; ov.querySelector("#recMsg").textContent = e.message; }
   });
 }
@@ -23137,7 +23146,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-ir-ausencias") { const f = RRSEG.lab; if (f) { HOR.local = f.trabajador.local; HORCFG.tab = "ausencias"; go("horarios"); setTimeout(horConfig, 60); } }
   else if (act === "rr-recontratar") { const f = RRSEG.lab; if (f) rrRecontratar(f); }
   else if (act === "rr-baja-ficha") rrDarDeBaja(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
-  else if (act === "rr-corregir-alta") rrCorregirAlta(t.getAttribute("data-id"), t.getAttribute("data-nombre"), t.getAttribute("data-alta"));
+  else if (act === "rr-corregir-alta") rrCorregirAlta(t.getAttribute("data-id"), t.getAttribute("data-nombre"), t.getAttribute("data-alta"), t.getAttribute("data-baja"));
   else if (act === "rr-baja") { const f = RRSEG.lab; if (f) rrDarDeBaja(f.trabajador.id, f.trabajador.nombre); }
   else if (act === "rr-contrato") { const f = RRSEG.lab; if (f) rrCambiarContrato(f.trabajador.id, f.trabajador.nombre, f.contrato.vigente); }
   else if (act === "rr-libro") ficAbrirLibro(Number(t.getAttribute("data-id")));

@@ -343,8 +343,8 @@ describe("la pantalla", () => {
     assert.match(b, /if \(\/ha cambiado\/i\.test\(e\.message\)\) verPlan\(\)/);
   });
   test("el filtro del listado dice cuántos esconde", () => {
-    // Botones segmentados con el número: «En plantilla 23 · Archivados 4 · Todos 27».
-    assert.match(app, /\["activos", "En plantilla", c\.activos\], \["bajas", "Archivados", c\.bajas\]/);
+    // Botones segmentados con el número: «En plantilla 23 · De baja 4 · Todos 27».
+    assert.match(app, /\["activos", "En plantilla", c\.activos\], \["bajas", "De baja", c\.bajas\]/);
     assert.match(app, /estado=" \+ \(RRSEG\.estado \|\| "activos"\)/);
   });
   test("y el alta pide contrato y áreas de una vez", () => {
