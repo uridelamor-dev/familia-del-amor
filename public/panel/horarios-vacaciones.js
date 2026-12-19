@@ -147,13 +147,9 @@
         }
       } else {
         const tocadas = activas().filter((a) => String(a.worker_id) === String(id) && a.desde <= hasta && a.hasta >= desde);
-        for (const a of tocadas) {
-          await apiSend("DELETE", `/api/horarios/ausencia/${a.id}`);
-          // Lo que queda a cada lado del tramo quitado se vuelve a poner igual que estaba.
-          const cuerpo = { worker_id: Number(id), tipo: a.tipo, estado: a.estado === "pendiente" ? "pendiente" : "aprobada", motivo: a.motivo || undefined };
-          if (a.desde < desde) await apiSend("POST", "/api/horarios/ausencia", { ...cuerpo, desde: a.desde, hasta: masDias(desde, -1) });
-          if (a.hasta > hasta) await apiSend("POST", "/api/horarios/ausencia", { ...cuerpo, desde: masDias(hasta, 1), hasta: a.hasta });
-        }
+        // El servidor quita esos días y deja el resto como estaba (aprobado sigue aprobado),
+        // todo de una vez. Los días que ya han pasado solo los toca Dirección.
+        for (const a of tocadas) await apiSend("POST", `/api/horarios/ausencia/${a.id}/quitar`, { desde, hasta });
       }
     } catch (e) { V.error = e.message; }
     await cargar();

@@ -26,11 +26,15 @@ test("PIN: comprobación serializada por persona y bloqueo de quien no está en 
   assert.match(b, /kioscoCupo\(req, res, "pin", 90\)/);
 });
 
-test("vacaciones, permisos y asuntos propios: aprobar, rechazar y cancelar lo aprobado es solo de Dirección", () => {
+// Aprobar y rechazar sigue siendo de Dirección. Quitar días (aprobados o no) lo puede hacer el
+// encargado mientras no hayan pasado — decisión de Uriel, dic 2026.
+test("vacaciones, permisos y asuntos propios: aprueba Dirección; el encargado solo quita días que no han pasado", () => {
   const resolver = bloque('app.post("/api/horarios/ausencia/:id/resolver"', "app.");
   assert.match(server, /\["vacaciones", "permiso", "asuntos_propios"\]\.includes\(a\.tipo\) && !\["direccion", "rrhh"\]\.includes\(req\.user\.rol\)/);
   const borrar = bloque('app.delete("/api/horarios/ausencia/:id"', "\n});");
-  assert.match(borrar, /a\.estado === "aprobada" && !\["direccion", "rrhh"\]\.includes\(req\.user\.rol\)/);
+  assert.match(borrar, /puedeQuitar\(/);
+  const quitar = bloque('app.post("/api/horarios/ausencia/:id/quitar"', "\n});");
+  assert.match(quitar, /puedeQuitar\(/);
   const crear = bloque('app.post("/api/horarios/ausencia",', "\n});");
   assert.match(crear, /if \(estado === "aprobada" && !puedeAprobar\) estado = "pendiente"/);
   assert.ok(resolver.length > 0);

@@ -233,6 +233,7 @@ import { indiceCapacidades, puedeEnArea, estaConfigurado, areasDe, resumenConfig
 import { instanteANegocio, lunesDe, diasSemana, isoConOffset, aMinutos, deMinutos, epochDeLocal, sumaDias, instanteMadrid } from "./src/modules/horarios/tiempo.js";
 import { detectarConflictos, resumirConflictos, contratosSolapados, contratoVigente } from "./src/modules/horarios/conflictos.js";
 import { planRepetir, resumenPlan } from "./src/modules/horarios/repetir.js";
+import { puedeQuitar, restos as restosAusencia } from "./src/modules/horarios/recortar-ausencia.js";
 import { configLegible, motivoNoGuardar, AVISO_NO_RETROACTIVO, PARAMETROS } from "./src/modules/horarios/config.js";
 import { validarPublicacion, construirSnapshot, cambiosPorTrabajador } from "./src/modules/horarios/versiones.js";
 import { serializarCanonico } from "./src/core/canonico.js";
@@ -14304,13 +14305,15 @@ app.post("/api/horarios/ausencia", requireAuth(HORARIOS_ROLES), async (req, res)
  */
 app.delete("/api/horarios/ausencia/:id", requireAuth(HORARIOS_ROLES), async (req, res) => {
   try {
-    const a = await dbGet(`SELECT a.id, a.estado, a.tipo, a.worker_id, u.local FROM hor_ausencias a JOIN users u ON u.id = a.worker_id WHERE a.id = ?`, [Number(req.params.id)]);
+    const a = await dbGet(`SELECT a.id, a.estado, a.tipo, a.worker_id, a.desde, a.hasta, u.local FROM hor_ausencias a JOIN users u ON u.id = a.worker_id WHERE a.id = ?`, [Number(req.params.id)]);
     if (!a || !rrhhPuedeLocal(req, a.local || "")) return res.status(404).json({ ok: false, error: "No encontrada" });
     if (a.estado === "cancelada") return res.json({ ok: true });
-    // Lo que aprueba Dirección solo lo deshace Dirección (antes el encargado podía cancelar unas
-    // vacaciones ya aprobadas; auditoría final RR.HH.).
-    if (["vacaciones", "permiso", "asuntos_propios"].includes(a.tipo) && a.estado === "aprobada" && !["direccion", "rrhh"].includes(req.user.rol)) {
-      return res.status(403).json({ ok: false, error: "Estas vacaciones ya las aprobó Dirección: solo Dirección puede cancelarlas. No se ha cambiado nada.", accion: "Pídeselo a Dirección." });
+    // Aprobadas o no, el encargado puede quitarlas mientras no hayan empezado (decisión de
+    // Uriel, dic 2026). Lo ya disfrutado solo lo corrige Dirección / RR.HH.
+    const permiso = puedeQuitar({ a, desde: a.desde, hasta: a.hasta, hoy: hoyISO(), esDireccion: ["direccion", "rrhh"].includes(req.user.rol) });
+    if (!permiso.ok) {
+      return res.status(403).json({ ok: false, error: permiso.error,
+        accion: a.hasta >= hoyISO() ? "Si vuelve antes, quítale solo los días que faltan desde la pantalla de Vacaciones." : "Pídeselo a Dirección." });
     }
     await dbRun(`UPDATE hor_ausencias SET estado = 'cancelada', cancelado_por = ?, cancelado_en = ? WHERE id = ?`,
       [req.user.username, isoConOffset(Date.now()), a.id]);
@@ -14318,6 +14321,41 @@ app.delete("/api/horarios/ausencia/:id", requireAuth(HORARIOS_ROLES), async (req
       { local: a.local, workerId: a.worker_id, detalle: { estadoAnterior: a.estado } });
     res.json({ ok: true, mensaje: "Ausencia cancelada. Se conserva en el histórico." });
   } catch (e) { responderErrorPanel(req, res, e); }
+});
+
+/**
+ * Quitar unos días a una ausencia y dejar el resto EXACTAMENTE como estaba (mismo estado, mismo
+ * aprobador). Antes el panel cancelaba y volvía a crear los trozos, y si lo hacía el encargado
+ * los días que quedaban de unas vacaciones aprobadas volvían a «pendiente». Todo o nada.
+ */
+app.post("/api/horarios/ausencia/:id/quitar", requireAuth(HORARIOS_ROLES), async (req, res) => {
+  const desde = String(req.body?.desde || ""), hasta = String(req.body?.hasta || "");
+  if (!fechaIsoValida(desde) || !fechaIsoValida(hasta) || hasta < desde) return res.status(400).json({ ok: false, error: "Fechas no válidas. No se ha cambiado nada." });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const q = (sql, p = []) => client.query(toPositional(sql), p);
+    const a = (await q(`SELECT a.*, u.local AS local_worker FROM hor_ausencias a JOIN users u ON u.id = a.worker_id WHERE a.id = ? FOR UPDATE OF a`, [Number(req.params.id) || 0])).rows[0];
+    if (!a || !rrhhPuedeLocal(req, a.local_worker || "")) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "No encontrada" }); }
+    const permiso = puedeQuitar({ a, desde, hasta, hoy: hoyISO(), esDireccion: ["direccion", "rrhh"].includes(req.user.rol) });
+    if (!permiso.ok) { await client.query("ROLLBACK"); return res.status(403).json({ ok: false, error: permiso.error }); }
+    const ahora = isoConOffset(Date.now());
+    await q(`UPDATE hor_ausencias SET estado = 'cancelada', cancelado_por = ?, cancelado_en = ? WHERE id = ?`, [req.user.username, ahora, a.id]);
+    const nuevos = [];
+    for (const t of restosAusencia(a, desde, hasta)) {
+      const r = await q(`INSERT INTO hor_ausencias (worker_id, local, tipo, desde, hasta, estado, origen, motivo, autor, creado_en,
+                           solicitado_por, solicitado_en, comentario, resuelto_por, resuelto_en, respuesta)
+                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+        [a.worker_id, a.local, a.tipo, t.desde, t.hasta, a.estado, a.origen, a.motivo, a.autor, ahora,
+         a.solicitado_por, a.solicitado_en, a.comentario, a.resuelto_por, a.resuelto_en, a.respuesta]);
+      nuevos.push(r.rows[0].id);
+    }
+    await client.query("COMMIT");
+    await ficAuditar("ausencia", a.id, "quitar_dias", req.user.username,
+      { local: a.local_worker, workerId: a.worker_id, detalle: { quitados: { desde, hasta }, estado: a.estado, quedan: nuevos } });
+    res.json({ ok: true, quedan: nuevos, mensaje: "Días quitados. El resto se queda como estaba." });
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); responderErrorPanel(req, res, e); }
+  finally { client.release(); }
 });
 
 /**
