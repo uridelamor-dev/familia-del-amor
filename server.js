@@ -12277,6 +12277,16 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
     const cosas = [...new Set(usadas.map((t) => QUE[t] || "otros datos"))];
     return { error: `la ficha que desaparecería ya tiene ${cosas.join(", ")}. Prueba a quedarte con esa ficha` };
   }
+  // Áreas: una persona no puede tener la misma área dos veces ni dos principales. Si las dos
+  // fichas tienen «Delante», la de la repetida sobra; y si las dos tienen principal, manda la de
+  // la ficha que se queda. Lo que se quita se GUARDA en la fusión para que «Deshacer» lo deje
+  // exactamente como estaba (antes, esto reventaba con «duplicate key» y no se juntaba nada).
+  const areasDescartadas = (await q(`DELETE FROM hor_worker_areas d WHERE d.worker_id = ?
+      AND EXISTS (SELECT 1 FROM hor_worker_areas o WHERE o.worker_id = ? AND o.area_id = d.area_id) RETURNING *`, [duplicadaId, originalId])).rows;
+  const yaTienePrincipal = (await q(`SELECT 1 FROM hor_worker_areas WHERE worker_id = ? AND principal LIMIT 1`, [originalId])).rowCount > 0;
+  const areasSinPrincipal = yaTienePrincipal
+    ? (await q(`UPDATE hor_worker_areas SET principal = FALSE WHERE worker_id = ? AND principal RETURNING id`, [duplicadaId])).rows.map((x) => x.id)
+    : [];
   const movidos = {};
   for (const t of FUSION_MOVIBLES) {
     const r = await q(`UPDATE "${t}" SET worker_id = ? WHERE worker_id = ? RETURNING id`, [originalId, duplicadaId]).catch((e) => { throw new Error(`${t}: ${e.message}`); });
@@ -12287,7 +12297,8 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
   // El nombre: si la de siempre es el nombre de pila de la otra («Ana» / «Ana Balbuena Gomez»),
   // se queda el completo. Si es un apodo («Boris»), se respeta el apodo.
   const pilaDe = (n) => String(n || "").trim().split(/\s+/)[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  let nombre = pilaDe(antes.nombre) === pilaDe(user.nombre) ? user.nombre : antes.nombre;
+  const masCompleto = String(user.nombre || "").trim().length > String(antes.nombre || "").trim().length ? user.nombre : antes.nombre;
+  let nombre = pilaDe(antes.nombre) === pilaDe(user.nombre) ? masCompleto : antes.nombre;
   // Pero si hay nómina con ese DNI, manda el nombre y apellidos de la nómina: es el oficial.
   const dniF = dniD || dniA;
   if (dniF) {
@@ -12298,7 +12309,7 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
     } catch (e) { console.error("[nominas] nombre oficial al juntar:", e.message); }
   }
   await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
-    [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni }), JSON.stringify({ user, periodos, datos, movidos }), isoConOffset(Date.now()), hechoPor]);
+    [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni }), JSON.stringify({ user, periodos, datos, movidos, areasDescartadas, areasSinPrincipal }), isoConOffset(Date.now()), hechoPor]);
   await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicadaId]);
   await q("DELETE FROM rrhh_periodos WHERE worker_id = ?", [duplicadaId]);
   await q("DELETE FROM announcement_reads WHERE user_id = ?", [duplicadaId]).catch(() => {});
@@ -12373,6 +12384,9 @@ app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]),
     for (const [t, ids] of Object.entries(f.duplicada.movidos || {})) {
       if (FUSION_MOVIBLES.includes(t)) await q(`UPDATE "${t}" SET worker_id = ? WHERE id = ANY(?)`, [f.duplicada_id, ids]);
     }
+    // Lo que se ajustó en las áreas al juntar vuelve como estaba.
+    if ((f.duplicada.areasSinPrincipal || []).length) await q(`UPDATE hor_worker_areas SET principal = TRUE WHERE id = ANY(?)`, [f.duplicada.areasSinPrincipal]);
+    for (const a of f.duplicada.areasDescartadas || []) await ins("hor_worker_areas", a);
     await q("UPDATE nominas_fusiones SET deshecho_en = ? WHERE id = ?", [isoConOffset(Date.now()), f.id]);
     await client.query("COMMIT");
     invalidarInternos();
