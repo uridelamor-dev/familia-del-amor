@@ -44,7 +44,8 @@ Ya está configurado global `pull.rebase=true` + `rebase.autoStash=true`, así q
   fuerte (`resolveJwtSecret`, refuse-to-boot). El login **sí** tiene freno por usuario y en la
   base (`src/modules/usuarios/acceso.js`: 5 fallos → 30 s, 2, 5, 15 min, y se suelta solo).
   **Dic 2026:** la contraseña de ejemplo `tapeta2024` ya no deja entrar: el login da un pase de
-  15 min que solo sirve para `/api/mi-password` y pide otra en el acto (en local se permite con
+  15 min que solo sirve para `/api/mi-password` y pide otra en el acto, **salvo el usuario
+  `direccion`**, que puede seguir con ella por decisión de Uriel (conoce el riesgo) (en local se permite con
   `PERMITIR_PASSWORD_EJEMPLO=1`). Sin helmet (no hay dependencias nuevas), pero cabeceras a mano
   en todas las respuestas (nosniff, Referrer-Policy, HSTS y no enmarcar lo interno).
 - No commitear credenciales reales; el `.env` no va al repo.
