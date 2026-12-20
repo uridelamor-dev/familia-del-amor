@@ -18,7 +18,19 @@ const ROLE_REDIRECT = {
   trabajador: "/trabajadores.html",
 };
 
+// Entrada de Mi app (/mi/ → login.html?app=mi): mismo usuario y contraseña, pero se entra
+// SIEMPRE a Mi app, también encargados y oficina. El panel sigue en /panel/.
+const ES_MI_APP = new URLSearchParams(location.search).get("app") === "mi";
+if (ES_MI_APP) {
+  document.title = "Mi app · Familia del Amor";
+  const h = document.querySelector(".login-box h1"); if (h) h.textContent = "Mi app";
+  const p = document.querySelector(".login-box h1 + p"); if (p) p.textContent = "Tu horario, tus vacaciones y tus horas. Entra con tu usuario y contraseña.";
+  document.querySelector(".login-volver")?.remove();
+  const m = document.createElement("link"); m.rel = "manifest"; m.href = "/mi-app.webmanifest"; document.head.appendChild(m);
+}
+
 function destinoLogin(rol) {
+  if (ES_MI_APP && rol) return "/trabajadores.html";
   const regreso=new URLSearchParams(location.search).get("regreso");
   if(ROLE_REDIRECT[rol]&&/^#guias(?:\/[a-z0-9-]+){0,2}$/.test(regreso||""))return PANEL+regreso;
   return ROLE_REDIRECT[rol]||"/";

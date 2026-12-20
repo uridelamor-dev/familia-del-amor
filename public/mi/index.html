@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Entrada de Mi app. No se enlaza desde la web y no se indexa: se llega con el enlace. -->
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Mi app · Familia del Amor</title>
+  <link rel="manifest" href="/mi-app.webmanifest" />
+  <meta name="theme-color" content="#2c4a3e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Mi app" />
+  <link rel="apple-touch-icon" href="/assets/fichar/apple-touch-icon.png" />
+  <script>
+    // Con sesión, a Mi app; sin ella, al login de Mi app. Nunca al panel.
+    location.replace(localStorage.getItem("token") ? "/trabajadores.html" : "/login.html?app=mi");
+  </script>
+</head>
+<body></body>
+</html>

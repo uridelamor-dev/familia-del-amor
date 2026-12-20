@@ -114,6 +114,10 @@ tienen **Mi app** (`/trabajadores.html`, instalable con `/mi-app.webmanifest`): 
 —Inicio, Horario, Ausencias, Horas, Yo— y solo lo suyo (`/api/mi-*`, `/api/mis-*`). Quien
 además tiene rol de gestión ve «Panel» en Mi app y «Mi app» en el panel; lo que ve en el
 panel depende de su rol. No crear segundas fichas para la misma persona.
+**Entrada propia de Mi app: `/mi/`** (no enlazada desde la web, `noindex`): lleva a
+`login.html?app=mi`, que con el mismo usuario y contraseña entra SIEMPRE a Mi app, también
+encargados y oficina; es la que se instala en el móvil (`start_url` del manifest). El panel
+sigue en `/panel/`. Si caduca la sesión dentro de Mi app, vuelve al login de Mi app.
 
 ## Vales impresos (cupones anónimos)
 Papeles con QR que se reparten en mano y canjea quien los traiga, sin datos. Un vale es un cupón

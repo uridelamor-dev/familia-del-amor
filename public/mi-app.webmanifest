@@ -1,7 +1,7 @@
 {
   "name": "Mi app · Familia del Amor",
   "short_name": "Mi app",
-  "start_url": "/trabajadores.html",
+  "start_url": "/mi/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f3efe6",

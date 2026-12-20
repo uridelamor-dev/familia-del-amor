@@ -17,11 +17,14 @@
     if (s) s.remove();
   }
 
+  // Mi app tiene su propia entrada (/mi/): si se le acaba la sesión dentro de Mi app, vuelve
+  // al login de Mi app, que al entrar le devuelve a Mi app aunque sea encargado o de oficina.
+  const enMiApp = () => location.pathname === "/trabajadores.html" || location.pathname.startsWith("/mi");
   function loginConRegreso() {
     if(location.pathname==="/panel/"&&/^#guias(?:\/[a-z0-9-]+){0,2}$/.test(location.hash)){
       return "/login.html?"+new URLSearchParams({regreso:location.hash});
     }
-    return "/login.html";
+    return enMiApp() ? "/login.html?app=mi" : "/login.html";
   }
   window.loginConRegreso=loginConRegreso;
 
@@ -76,7 +79,7 @@
 
   function logout() {
     localStorage.removeItem("token");
-    window.location.href = "/login.html";
+    window.location.href = enMiApp() ? "/login.html?app=mi" : "/login.html";
   }
 
   // ── Helpers compartidos ────────────────────────────────────────────────
