@@ -1,81 +1,222 @@
-/* Mi app (área de cada persona). Pestañas abajo en el móvil, arriba en el ordenador. */
-.mi-app{--verde:#2c4a3e;--verde-claro:#e6eee9;--borde:#e2ddd2;--tinta:#1f241f;--suave:#6b7067}
-.mi-app main{max-width:760px;margin:0 auto;padding:0 16px 110px}
-.mi-app .app-hola{max-width:760px;margin:0 auto;padding:18px 16px 6px}
-.mi-app .app-hola h1{margin:0;font-size:24px}
-.mi-app .app-hola p{margin:2px 0 0;color:var(--suave);font-size:14px}
+/* Mi app (área de cada persona). Pestañas abajo en el móvil, arriba en el ordenador.
+   Rediseño dic 2026: cada pestaña tiene su color (body[data-tab]) para saber de un vistazo
+   qué se está viendo; letra de sistema (Inter) en toda la app; botones normales, sin mayúsculas. */
+.mi-app{--verde:#2c4a3e;--verde-claro:#e6eee9;--borde:#e7e2d8;--tinta:#1f241f;--suave:#6b7067;--fondo:#f4f2ec;
+  --sombra:0 1px 2px rgba(31,36,31,.05),0 6px 18px rgba(31,36,31,.05);
+  --c-inicio:#2c4a3e;--c-inicio-s:#e3ede7;
+  --c-horario:#2f5d8a;--c-horario-s:#e4edf6;
+  --c-vacaciones:#b0650f;--c-vacaciones-s:#fbefdc;
+  --c-bolsa:#6a4c93;--c-bolsa-s:#eee8f6;
+  --c-yo:#a0465a;--c-yo-s:#f7e6ea;
+  --acento:var(--c-inicio);--acento-s:var(--c-inicio-s);
+  background:var(--fondo);color:var(--tinta);
+  font-family:"Inter","Helvetica Neue",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+.mi-app[data-tab="horario"]{--acento:var(--c-horario);--acento-s:var(--c-horario-s)}
+.mi-app[data-tab="vacaciones"]{--acento:var(--c-vacaciones);--acento-s:var(--c-vacaciones-s)}
+.mi-app[data-tab="bolsa"]{--acento:var(--c-bolsa);--acento-s:var(--c-bolsa-s)}
+.mi-app[data-tab="yo"]{--acento:var(--c-yo);--acento-s:var(--c-yo-s)}
+
+.mi-app main{width:100%;box-sizing:border-box;max-width:760px;margin:0 auto;padding:0 16px calc(104px + env(safe-area-inset-bottom))}
 .mi-app .hidden{display:none!important}
 .mi-app [hidden]{display:none!important}
+.mi-app .solo-lector{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mi-app h1,.mi-app h2,.mi-app h3{font-family:inherit;letter-spacing:-.01em}
+.mi-app .mut{color:var(--suave)}
+
+/* ── Cabecera de cada pestaña ── */
+.mi-app .top{position:relative;z-index:2}
+.app-cab{width:100%;box-sizing:border-box;max-width:760px;margin:0 auto;padding:18px 16px 14px;display:flex;align-items:center;gap:14px}
+.app-cab-ico{flex:none;width:48px;height:48px;border-radius:15px;display:grid;place-items:center;
+  background:var(--acento);color:#fff;box-shadow:0 6px 16px color-mix(in srgb,var(--acento) 30%,transparent)}
+.app-cab-ico svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.app-cab-ico.es-avatar{border-radius:50%;font-weight:700;font-size:18px;letter-spacing:.02em}
+.app-cab-txt{min-width:0}
+.app-cab h1{margin:0;font-size:23px;line-height:1.2;font-weight:700;color:var(--tinta)}
+.app-cab p{margin:3px 0 0;color:var(--suave);font-size:14px;line-height:1.35}
 
 /* ── Barra de pestañas ── */
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(5,1fr);
-  background:#fff;border-top:1px solid var(--borde);padding:6px 4px calc(8px + env(safe-area-inset-bottom))}
-.tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;background:none;border:0;
-  padding:4px 1px;font:inherit;font-size:11px;line-height:1.15;text-align:center;color:var(--suave);cursor:pointer;min-height:48px;justify-content:center}
-.tabbar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.tabbar button[aria-current="page"]{color:var(--verde);font-weight:600}
-.tabbar button[aria-current="page"] svg{stroke-width:2.1}
-.tab-n{position:absolute;top:2px;left:calc(50% + 6px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;
+  background:rgba(255,255,255,.97);backdrop-filter:blur(8px);border-top:1px solid var(--borde);
+  padding:6px 4px calc(8px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(31,36,31,.05)}
+.tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:0;
+  padding:4px 1px;font:inherit;font-size:11px;line-height:1.15;text-align:center;color:var(--suave);cursor:pointer;min-height:50px;justify-content:center}
+.tabbar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;
+  padding:3px 12px;box-sizing:content-box;border-radius:14px;transition:background .15s}
+.tabbar [data-tab="inicio"]{--t:var(--c-inicio);--ts:var(--c-inicio-s)}
+.tabbar [data-tab="horario"]{--t:var(--c-horario);--ts:var(--c-horario-s)}
+.tabbar [data-tab="vacaciones"]{--t:var(--c-vacaciones);--ts:var(--c-vacaciones-s)}
+.tabbar [data-tab="bolsa"]{--t:var(--c-bolsa);--ts:var(--c-bolsa-s)}
+.tabbar [data-tab="yo"]{--t:var(--c-yo);--ts:var(--c-yo-s)}
+.tabbar button[aria-current="page"]{color:var(--t);font-weight:650}
+.tabbar button[aria-current="page"] svg{stroke-width:2.1;background:var(--ts)}
+.tab-n{position:absolute;top:2px;left:calc(50% + 8px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;
   background:#c0392b;color:#fff;font-style:normal;font-size:10px;line-height:16px;font-weight:700;display:none}
 .tab-n.si{display:block}
 @media (min-width:900px){
-  .tabbar{position:sticky;top:0;bottom:auto;max-width:760px;margin:8px auto 14px;border:1px solid var(--borde);
-    border-radius:14px;padding:4px;grid-template-columns:repeat(5,1fr)}
-  .tabbar button{flex-direction:row;gap:8px;font-size:14px;min-height:42px;border-radius:10px}
-  .tabbar button[aria-current="page"]{background:var(--verde-claro)}
-  .tabbar svg{width:20px;height:20px}
+  .tabbar{position:sticky;top:0;bottom:auto;width:calc(100% - 32px);box-sizing:border-box;max-width:728px;margin:0 auto 16px;border:1px solid var(--borde);
+    border-radius:16px;padding:5px;grid-template-columns:repeat(5,1fr);box-shadow:var(--sombra)}
+  .tabbar button{flex-direction:row;gap:8px;font-size:14px;min-height:44px;border-radius:11px}
+  .tabbar svg{width:20px;height:20px;padding:0;background:none!important}
+  .tabbar button[aria-current="page"]{background:var(--ts)}
   .tab-n{position:static;margin-left:2px}
-  .mi-app main{padding-bottom:40px}
+  .mi-app main{padding-bottom:48px}
+  .app-cab{padding-top:24px}
 }
 
+/* ── Piezas comunes ── */
+.mi-app .card,.mi-app .ficha-lista,.mi-app .bolsa-filas,.mi-app .sem-lista,.mi-app .reg-lista,.mi-app .plegable{
+  background:#fff;border:1px solid var(--borde);border-radius:16px;box-shadow:var(--sombra)}
+.mi-app .card{padding:16px}
+.mi-app .block{margin:18px 0 0;padding:0}
+.mi-app .section-head{margin:0 0 10px;text-align:left}
+.mi-app .section-head h2{font-size:17px;font-weight:700;margin:0 0 3px;display:flex;align-items:center;gap:8px;color:var(--tinta)}
+.mi-app .section-head h2::before{content:"";width:4px;height:18px;border-radius:2px;background:var(--acento);flex:none}
+.mi-app .section-head p{font-size:13.5px;line-height:1.45;color:var(--suave);margin:0;max-width:none}
+.mi-app .btn{text-transform:none;letter-spacing:0;font-family:inherit;font-weight:600;font-size:15px;border-radius:12px;
+  padding:11px 18px;min-height:44px;background:var(--acento);border-color:var(--acento);color:#fff;box-shadow:none}
+.mi-app .btn:hover{filter:brightness(1.08)}
+.mi-app .btn.ghost{background:#fff;color:var(--acento);border:1.5px solid color-mix(in srgb,var(--acento) 35%,#fff)}
+.mi-app .btn.btn-sm{min-height:36px;padding:7px 14px;font-size:14px}
+.mi-app .btn.salir-claro{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.55);min-height:36px;padding:6px 14px;font-size:14px}
+.mi-app input,.mi-app select,.mi-app textarea{font-family:inherit;border-radius:12px}
+.mi-app label>span{font-size:14px;font-weight:600}
+.mi-app .form-note{font-size:13px}
+
 /* ── Inicio: resumen ── */
-.res-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 14px}
-.res{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:#fff;border:1px solid var(--borde);
-  border-radius:14px;padding:14px;font:inherit;color:var(--tinta);cursor:pointer;min-height:92px}
-.res-ancho{grid-column:1/-1}
-.res small{font-size:12.5px;color:var(--suave)}
-.res b{font-size:20px;line-height:1.25}
+.res-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 14px}
+.res{--t:var(--c-inicio);--ts:var(--c-inicio-s);display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;
+  background:#fff;border:1px solid var(--borde);border-radius:16px;padding:14px;font:inherit;color:var(--tinta);cursor:pointer;min-height:104px;
+  box-shadow:var(--sombra);position:relative;overflow:hidden}
+.res::after{content:"›";position:absolute;right:14px;top:12px;font-size:20px;color:var(--t);opacity:.55}
+.res-horario{--t:var(--c-horario);--ts:var(--c-horario-s)}
+.res-bolsa{--t:var(--c-bolsa);--ts:var(--c-bolsa-s)}
+.res-vacaciones{--t:var(--c-vacaciones);--ts:var(--c-vacaciones-s)}
+.res-ancho{grid-column:1/-1;background:linear-gradient(135deg,var(--ts),#fff 70%)}
+.res small{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--t);margin-bottom:4px}
+.res-ico{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;background:var(--ts);font-style:normal}
+.res-ancho .res-ico{background:#fff}
+.res-ico svg{width:17px;height:17px;fill:none;stroke:var(--t);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.res b{font-size:21px;line-height:1.2;font-weight:700}
 .res span{font-size:13px;color:var(--suave)}
 .res .pos{color:#1f7a4d}.res .neg{color:#b42318}
 .aviso-ini{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#fff6e5;border:1px solid #f1d9a8;
-  border-radius:12px;padding:12px 14px;margin:0 0 10px;font-size:14px;color:#6b4a07}
-.aviso-ini .btn{white-space:nowrap}
-.mi-app #inicioUrgente .block{margin-top:0}
+  border-radius:14px;padding:12px 14px;margin:0 0 10px;font-size:14px;color:#6b4a07}
+.aviso-ini .btn{white-space:nowrap;background:#b0650f;border-color:#b0650f}
+/* El PIN provisional: un aviso destacado, no media pantalla. */
+.mi-app #inicioUrgente .block{background:#fffaf0;border:1px solid #f1d9a8;border-left:4px solid #d4900f;border-radius:16px;padding:14px 16px;margin:0 0 12px;box-shadow:var(--sombra)}
+.mi-app #inicioUrgente .section-head{margin:0 0 8px}
+.mi-app #inicioUrgente .section-head h2{font-size:16px;margin:0 0 4px}
+.mi-app #inicioUrgente .section-head h2::before{background:#d4900f}
+.mi-app #inicioUrgente .section-head p{font-size:13px;margin:0 0 3px}
+.mi-app #inicioUrgente .form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;max-width:none;margin:0}
+.mi-app #inicioUrgente .form-row{display:block;flex:1 1 180px;margin:0}
+.mi-app #inicioUrgente label{max-width:none;width:100%;margin:0}
+.mi-app #inicioUrgente .form .btn{flex:0 0 auto;background:#b0650f;border-color:#b0650f}
+.mi-app #inicioUrgente .form-note:empty{display:none}
+
+/* ── Horario ── */
+.mi-app .semana-nav{background:#fff;border:1px solid var(--borde);border-radius:14px;padding:5px;box-shadow:var(--sombra);margin:0 0 12px}
+.mi-app .semana-nav .btn{background:transparent;border:0;color:var(--acento);min-height:38px;padding:6px 12px;font-size:14px}
+.mi-app .semana-nav .btn:hover{background:var(--acento-s);filter:none}
+.mi-app #semRango{font-weight:700;font-size:15px;color:var(--tinta)}
+.mi-app .sem-lista{overflow:hidden}
+.mi-app .sem-lista li{display:grid;grid-template-columns:48px 1fr;grid-template-rows:auto auto;column-gap:14px;row-gap:2px;align-items:center;
+  padding:11px 14px;border-bottom:1px solid var(--borde);background:#fff}
+.mi-app .sem-fecha{grid-row:1/3;width:48px;height:48px;border-radius:13px;background:var(--acento-s);color:var(--acento);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
+.mi-app .sem-fecha small{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.mi-app .sem-fecha b{font-size:19px;font-weight:700;margin-top:2px}
+.mi-app .sem-dia{flex:none;font-weight:600;font-size:14px;color:var(--suave)}
+.mi-app .sem-detalle{display:flex;flex-wrap:wrap;gap:4px 10px}
+.mi-app .sem-turno b{font-size:17px;font-variant-numeric:tabular-nums}
+.mi-app .sem-turno small{display:inline-block;margin-left:4px;padding:2px 8px;border-radius:999px;background:var(--acento-s);color:var(--acento);
+  font-size:11.5px;font-weight:600;text-transform:capitalize;vertical-align:2px}
+.mi-app .sem-libre{color:var(--suave);font-size:15px}
+.mi-app .sem-lista li.es-libre .sem-fecha{background:#f1efe9;color:#9a9b93}
+.mi-app .sem-lista li.es-hoy{background:linear-gradient(90deg,var(--acento-s),#fff 75%);box-shadow:inset 4px 0 0 var(--acento)}
+.mi-app .sem-lista li.es-hoy .sem-fecha{background:var(--acento);color:#fff}
+.mi-app .sem-hoy{font-style:normal;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--acento);color:#fff;font-size:11px;font-weight:700}
 
 /* ── Horario: disponibilidad plegada ── */
-.plegable{background:#fff;border:1px solid var(--borde);border-radius:14px;padding:0 14px;margin:16px 0}
+.plegable{padding:0 16px;margin:16px 0}
 .plegable summary{cursor:pointer;list-style:none;padding:14px 0;display:flex;flex-direction:column;gap:2px}
 .plegable summary::-webkit-details-marker{display:none}
 .plegable summary span{font-size:13px;color:var(--suave)}
-.plegable summary::after{content:"Abrir ▾";font-size:12px;color:var(--verde);font-weight:600;margin-top:4px}
+.plegable summary::after{content:"Abrir ▾";font-size:12.5px;color:var(--acento);font-weight:650;margin-top:4px}
 .plegable[open] summary::after{content:"Cerrar ▴"}
-.plegable[open]{padding-bottom:14px}
+.plegable[open]{padding-bottom:16px}
 
-/* ── Horas: bolsa ── */
-.bolsa-cab{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;background:#fff;border:1px solid var(--borde);
-  border-radius:14px;padding:14px;margin-bottom:10px}
-.bolsa-cab b{font-size:24px;white-space:nowrap}
-.bolsa-cab small{display:block;color:var(--suave);font-size:12.5px}
-.bolsa-filas{list-style:none;margin:0 0 10px;padding:0;background:#fff;border:1px solid var(--borde);border-radius:14px;overflow:hidden}
-.bolsa-filas li{display:flex;justify-content:space-between;gap:10px;padding:11px 14px;border-top:1px solid var(--borde);font-size:14px}
+/* ── Vacaciones ── */
+.mi-app #ausNueva{margin:2px 0 14px;width:100%}
+@media (min-width:600px){.mi-app #ausNueva{width:auto}}
+.mi-app .aus-cont{background:#fff;border:1px solid var(--borde);border-radius:16px;padding:16px;margin:0 0 14px;box-shadow:var(--sombra)}
+.mi-app .aus-cont-fila{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 10px;margin:4px 0 10px}
+.mi-app .aus-cont-fila span{font-weight:650;font-size:15px}
+.mi-app .aus-cont-fila b{font-size:30px;font-weight:750;color:var(--acento);line-height:1}
+.mi-app .aus-cont-fila b small{font-size:14px;font-weight:600;color:var(--suave)}
+.mi-app .aus-cont-fila>small{grid-column:1/-1;color:var(--suave);font-size:13px}
+.aus-barra{display:flex;height:10px;border-radius:999px;background:var(--acento-s);overflow:hidden}
+.aus-barra i{display:block;height:100%}
+.aus-barra .usados{background:var(--acento)}
+.aus-barra .pend{background:repeating-linear-gradient(45deg,#e0a64c 0 5px,#ecc27f 5px 10px)}
+.aus-leyenda{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:12.5px;color:var(--suave)}
+.aus-leyenda i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--acento-s)}
+.aus-leyenda i.usados{background:var(--acento)}
+.aus-leyenda i.pend{background:#e0a64c}
+.mi-app .aus-lista{gap:10px}
+.mi-app .aus{background:#fff;border:1px solid var(--borde);border-left-width:4px;border-radius:14px;padding:12px 14px;box-shadow:var(--sombra)}
+.mi-app .aus-cab b{font-size:15px}
+.mi-app .aus-estado{padding:2px 10px;border-radius:999px;font-size:12px;font-weight:650;background:#f1efe9;color:#6b6658}
+.mi-app .aus.pend .aus-estado{background:#fbefdc;color:#8a5208}
+.mi-app .aus.ok .aus-estado{background:#e3f2e7;color:#1f6b3a}
+.mi-app .aus.no .aus-estado{background:#fbe4e1;color:#a12a1d}
+.mi-app .aus-fechas{font-size:16px;font-weight:600;margin-top:4px}
+
+/* ── Bolsa de horas ── */
+.bolsa-cab{display:flex;justify-content:space-between;align-items:stretch;gap:12px;border-radius:18px;padding:18px;margin-bottom:14px;
+  background:linear-gradient(135deg,var(--c-bolsa),#8b6bb8);color:#fff;box-shadow:0 10px 24px rgba(106,76,147,.25)}
+.bolsa-cab small{display:block;font-size:12.5px;opacity:.85}
+.bolsa-cab b{display:block;font-size:30px;font-weight:750;white-space:nowrap;line-height:1.15;margin-top:2px}
+.bolsa-que{display:inline-block;margin-top:6px;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.2);font-size:12.5px;font-weight:600}
+.bolsa-contrato{text-align:right;padding-left:14px;border-left:1px solid rgba(255,255,255,.3)}
+.bolsa-contrato b{font-size:22px}
+.bolsa-contrato small+small,.bolsa-contrato b+small{margin-top:2px}
+.bolsa-filas{list-style:none;margin:0 0 12px;padding:0;overflow:hidden}
+.bolsa-filas li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--borde);font-size:14.5px}
 .bolsa-filas li:first-child{border-top:0}
 .bolsa-filas small{display:block;color:var(--suave);font-size:12px}
-.bolsa-filas .pos{color:#1f7a4d;font-weight:600;white-space:nowrap}.bolsa-filas .neg{color:#b42318;font-weight:600;white-space:nowrap}
-.bolsa-tit{font-size:13px;font-weight:600;color:var(--suave);margin:14px 0 6px}
+.bolsa-filas .pos,.bolsa-filas .neg{font-weight:700;white-space:nowrap;padding:3px 10px;border-radius:999px;font-size:13.5px}
+.bolsa-filas .pos{color:#1f6b3a;background:#e3f2e7}.bolsa-filas .neg{color:#a12a1d;background:#fbe4e1}
+.bolsa-tit{font-size:12.5px;font-weight:700;color:var(--acento);text-transform:uppercase;letter-spacing:.05em;margin:16px 0 8px}
+.mi-app #registroResumen{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.mi-app #registroResumen .card p{font-size:17px;font-weight:700;margin:4px 0 0}
+.mi-app #registroCsv{margin-top:12px}
+.mi-app #registroLista>p.mut,.mi-app #bolsaDetalle>p.mut,.mi-app #ausLista>p.mut{font-size:14px;line-height:1.5;background:#fff;border:1px dashed var(--borde);border-radius:14px;padding:14px;margin:0}
 
-/* ── Yo: ficha en lista compacta ── */
-.ficha-lista{background:#fff;border:1px solid var(--borde);border-radius:14px;overflow:hidden}
-.ficha-lista div{display:flex;justify-content:space-between;gap:12px;padding:11px 14px;border-top:1px solid var(--borde);font-size:14px}
+/* ── Yo ── */
+.mi-app #misDocumentos{padding:14px}
+.mi-app #misDocumentos>p:first-child{margin:0 0 10px;font-weight:600}
+.mi-app #misDocumentos .doc-bulk-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 6px}
+.mi-app #misDocumentos .doc-bulk-actions .btn{justify-content:flex-start;text-align:left;font-size:13.5px;min-height:46px;padding:10px 12px;
+  background:var(--c-yo-s);border:1px solid transparent;color:var(--c-yo);white-space:normal;line-height:1.25}
+.mi-app #misDocumentos .doc-bulk-actions .btn:not(.ghost){background:var(--c-yo);color:#fff}
+.mi-app #misDocumentos .doc-worker-row{border-top:1px solid var(--borde);padding:10px 0}
+.mi-app #annList{display:grid;gap:10px}
+.mi-app #annList .card small{color:var(--suave);font-size:12.5px}
+.mi-app #annList .card p{margin:6px 0 10px;line-height:1.5}
+.mi-app .ficha-lista{overflow:hidden}
+.ficha-lista div{display:flex;justify-content:space-between;gap:12px;padding:12px 14px;border-top:1px solid var(--borde);font-size:14.5px}
 .ficha-lista div:first-child{border-top:0}
 .ficha-lista small{color:var(--suave);font-size:13px}
+.ficha-lista span{font-weight:600;text-align:right}
+.mi-app #perfilForm{background:#fff;border:1px solid var(--borde);border-radius:16px;padding:16px;box-shadow:var(--sombra);max-width:none}
+.mi-app #perfilForm .btn{width:100%}
+.mi-app #pinBloque:not(#inicioUrgente #pinBloque) .form{background:#fff;border:1px solid var(--borde);border-radius:16px;padding:16px;box-shadow:var(--sombra);max-width:none}
 
 /* Registro: sin huecos grandes cuando un día no tiene detalle */
+.mi-app .reg-lista{overflow:hidden}
 .mi-app .reg-lista li{min-height:0}
-.mi-app .block{margin:14px 0 0;padding:0}
-.mi-app #inicioUrgente .block{background:#fff;border:1px solid var(--borde);border-radius:14px;padding:14px;margin:8px 0 12px}
-.mi-app #inicioUrgente .section-head h2{font-size:18px;margin:0 0 4px}
-.mi-app #inicioUrgente .section-head p{font-size:13.5px;margin:0 0 4px}
-.mi-app #inicioUrgente .form-row{display:block}
-.mi-app #inicioUrgente label{max-width:none;width:100%}
-.mi-app .section-head h2{font-size:20px}
-.mi-app #ausNueva{margin:4px 0 12px}
+/* El formulario de pedir vacaciones, en su propia tarjeta */
+.mi-app #ausForm{background:#fff;border:1px solid var(--borde);border-top:4px solid var(--acento);border-radius:16px;padding:16px;margin:0 0 14px;box-shadow:var(--sombra);max-width:none}
+.mi-app #ausForm .form-acciones{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+.mi-app #ausForm .form-note:empty{display:none}

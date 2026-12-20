@@ -44,10 +44,11 @@ async function loadPerfil() {
     if (!data.ok) return;
     const p = data.data;
 
-    const nom = document.getElementById("miNombre");
-    if (nom) nom.textContent = `Hola, ${(p.nombre || "").split(" ")[0] || p.username}`;
-    const sub = document.getElementById("miSub");
-    if (sub) sub.textContent = p.local ? `${p.local}${p.puesto ? " · " + p.puesto : ""}` : "Tus datos y los avisos del equipo.";
+    const partes = String(p.nombre || p.username || "").trim().split(/\s+/);
+    MI_SALUDO.nombre = partes[0] || p.username || "";
+    MI_SALUDO.iniciales = ((partes[0] || "")[0] || "").toUpperCase() + ((partes[1] || "")[0] || "").toUpperCase();
+    MI_SALUDO.sub = p.local ? `${p.local}${p.puesto ? " · " + p.puesto : ""}` : "Tus datos y los avisos del equipo.";
+    pintarCabecera();
 
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
     set("pfTelefono", p.telefono);
@@ -173,8 +174,10 @@ async function loadCuadrante() {
             ? `<span class="sem-turno"><b>${escapeHtml(t.inicio)}–${t.finAbierto ? "cierre" : escapeHtml(t.fin)}</b>${t.area ? ` <small>${escapeHtml(t.area)}</small>` : ""}${t.nota ? ` <small>· ${escapeHtml(t.nota)}</small>` : ""}</span>`
             : `<span class="sem-libre">${escapeHtml(TIPO_NO_TURNO[t.tipo] || t.tipo)}</span>`).join("")
         : `<span class="sem-libre">Libre</span>`;
-      return `<li class="${esHoy ? "es-hoy" : ""}">
-        <span class="sem-dia">${DIAS_SEMANA[i]} <small>${fechaCorta(d)}</small></span>
+      const libre = !turnos.some((t) => t.tipo === "turno");
+      return `<li class="${esHoy ? "es-hoy" : ""}${libre ? " es-libre" : ""}">
+        <span class="sem-fecha" aria-hidden="true"><small>${DIAS_SEMANA[i].slice(0, 3)}</small><b>${Number(d.slice(8, 10))}</b></span>
+        <span class="sem-dia">${DIAS_SEMANA[i]}${esHoy ? ' <em class="sem-hoy">Hoy</em>' : ""}</span>
         <span class="sem-detalle">${detalle}</span></li>`;
     }).join("")}</ul>`;
   } catch { /* si falla, la página sigue sirviendo para lo demás */ }
@@ -363,7 +366,13 @@ function pintarContadores(c) {
   const fila = (t, titulo) => {
     const x = c[t]; if (!x) return "";
     const total = x.derecho + x.arrastre + x.ajustes;
-    return `<div class="aus-cont-fila"><span>${titulo}</span><b>${n(x.quedan)}</b><small>te quedan de ${n(total)}${x.pendientes ? ` · ${n(x.pendientes)} pendientes de aprobar` : ""}</small></div>`;
+    // La barra: lo disfrutado, lo pedido sin aprobar y lo que queda libre, de un vistazo.
+    const pct = (v) => total > 0 ? Math.max(0, Math.min(100, (v / total) * 100)) : 0;
+    const usados = Math.max(0, total - x.quedan - (x.pendientes || 0));
+    return `<div class="aus-cont-fila"><span>${titulo}</span><b>${n(x.quedan)}<small> días</small></b><small>te quedan de ${n(total)}${x.pendientes ? ` · ${n(x.pendientes)} pendientes de aprobar` : ""}</small></div>
+      <div class="aus-barra" role="img" aria-label="${n(usados)} disfrutados, ${n(x.pendientes || 0)} pendientes y ${n(x.quedan)} libres de ${n(total)}">
+        <i class="usados" style="width:${pct(usados)}%"></i><i class="pend" style="width:${pct(x.pendientes || 0)}%"></i></div>
+      <div class="aus-leyenda"><span><i class="usados"></i>Disfrutados ${n(usados)}</span>${x.pendientes ? `<span><i class="pend"></i>Pendientes ${n(x.pendientes)}</span>` : ""}<span><i></i>Te quedan ${n(x.quedan)}</span></div>`;
   };
   pintarResumenVac(c);
   caja.innerHTML = `<p class="mut" style="margin:0 0 6px">Tus días en ${escapeHtml(String(c.anio))} (${c.unidad === "laborables" ? "días laborables" : "días naturales"}${c.proporcional ? ", parte proporcional" : ""})</p>
@@ -648,8 +657,34 @@ document.addEventListener("click", async e => {
 // La pestaña va en la dirección (#horario) para que «atrás» del móvil funcione y para poder
 // mandar un enlace directo a una pestaña.
 const PESTANAS = ["inicio", "horario", "vacaciones", "bolsa", "yo"];
+// Cada pestaña con su color (mi-app.css, `body[data-tab]`), su icono y una línea que dice qué
+// estás viendo. En Inicio, el saludo.
+const MI_SALUDO = { nombre: "", iniciales: "", sub: "" };
+const CAB_PESTANA = {
+  horario: ["Mi horario", "Tus turnos publicados, semana a semana", '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'],
+  vacaciones: ["Mis vacaciones", "Los días que te quedan y lo que has pedido", '<path d="M12 3a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8zM12 11v9M9 20h6"/>'],
+  bolsa: ["Bolsa de horas", "Lo que llevas de más o de menos frente a tu contrato", '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>'],
+  yo: ["Yo", "Tus documentos, comunicados y datos", '<circle cx="12" cy="8.5" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>'],
+};
+let PESTANA_ACTUAL = "inicio";
+function pintarCabecera() {
+  const tab = PESTANA_ACTUAL, h = document.getElementById("miNombre"), p = document.getElementById("miSub"), ico = document.getElementById("appCabIco");
+  if (!h || !p || !ico) return;
+  if (tab === "inicio") {
+    h.textContent = MI_SALUDO.nombre ? `Hola, ${MI_SALUDO.nombre}` : "Hola";
+    p.textContent = MI_SALUDO.sub;
+    ico.className = "app-cab-ico es-avatar"; ico.textContent = MI_SALUDO.iniciales || "·";
+    return;
+  }
+  const [titulo, sub, svg] = CAB_PESTANA[tab];
+  h.textContent = titulo; p.textContent = sub;
+  ico.className = "app-cab-ico"; ico.innerHTML = `<svg viewBox="0 0 24 24">${svg}</svg>`;
+}
 function irA(tab, { sinHistoria = false } = {}) {
   if (!PESTANAS.includes(tab)) tab = "inicio";
+  PESTANA_ACTUAL = tab;
+  document.body.dataset.tab = tab;
+  pintarCabecera();
   document.querySelectorAll(".tab-panel").forEach((p) => { p.hidden = p.dataset.panel !== tab; });
   document.querySelectorAll("#tabbar [data-tab]").forEach((b) => {
     if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -741,8 +776,9 @@ async function loadBolsa() {
     if (!j.contrato) { caja.innerHTML = `<p class="mut">Todavía no tienes un contrato con horas en el sistema. Cuando lo tengas, aquí verás tu bolsa.</p>`; return; }
     const fila = (txt, sub, min) => `<li><div>${escapeHtml(txt)}${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</div><span class="${min > 0 ? "pos" : "neg"}">${escapeHtml(signo(min))}</span></li>`;
     caja.innerHTML = `
-      <div class="bolsa-cab"><div><small>Tu saldo</small><b class="${cls}">${escapeHtml(signo(j.saldo))}</b></div>
-        <div style="text-align:right"><small>Tu contrato</small>${escapeHtml(String(j.contrato.horas_semana))} h/semana<small>1 día libre = ${escapeHtml(horasCortas(j.contrato.jornada_media).replace("+", ""))}</small></div></div>
+      <div class="bolsa-cab ${cls}"><div><small>Tu saldo</small><b>${escapeHtml(signo(j.saldo))}</b>
+          <span class="bolsa-que">${j.saldo > 0 ? "a tu favor" : j.saldo < 0 ? "por recuperar" : "al día"}</span></div>
+        <div class="bolsa-contrato"><small>Tu contrato</small><b>${escapeHtml(String(j.contrato.horas_semana))} h</b><small>por semana</small><small>1 día libre = ${escapeHtml(horasCortas(j.contrato.jornada_media).replace("+", ""))}</small></div></div>
       <p class="bolsa-tit">Semana a semana</p>
       ${j.semanas.length ? `<ul class="bolsa-filas">${j.semanas.map((s) => fila(`Semana del ${fechaLarga(s.lunes)}`, "", s.minutos)).join("")}</ul>`
         : `<p class="mut">Todavía no hay semanas cerradas. Cada lunes se suma la semana anterior.</p>`}

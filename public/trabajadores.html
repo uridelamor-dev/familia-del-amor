@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="styles.css?v=20261218-rrhh" />
     <link rel="stylesheet" href="/calendar.css">
     <link rel="stylesheet" href="/css/documentos.css">
-    <link rel="stylesheet" href="/css/mi-app.css?v=20261220" />
+    <link rel="stylesheet" href="/css/mi-app.css?v=20261221" />
   </head>
   <body class="panel mi-app">
     <header class="top">
@@ -28,10 +28,15 @@
       </div>
     </header>
 
-    <!-- Arriba del todo, fuera de las pestañas: el nombre y dónde trabaja. -->
-    <div class="app-hola">
-      <h1 id="miNombre">Hola</h1>
-      <p id="miSub"></p>
+    <!-- Cabecera de cada pestaña: su color, su icono y qué estás viendo. En Inicio es el saludo
+         (iniciales, nombre y dónde trabaja); en las demás, el nombre de la pestaña. La pinta
+         trabajadores.js (irA). -->
+    <div class="app-cab" id="appCab">
+      <span class="app-cab-ico" id="appCabIco" aria-hidden="true"></span>
+      <div class="app-cab-txt">
+        <h1 id="miNombre">Hola</h1>
+        <p id="miSub"></p>
+      </div>
     </div>
 
     <!-- Las pestañas en el ordenador van aquí arriba; en el móvil, abajo (ver mi-app.css). -->
@@ -70,12 +75,12 @@
         </section>
 
         <div class="res-grid" id="inicioResumen">
-          <button type="button" class="res res-ancho" data-ir="horario" id="resTurno">
-            <small>Próximo turno</small><b>…</b><span></span></button>
-          <button type="button" class="res" data-ir="bolsa" id="resBolsa">
-            <small>Bolsa de horas</small><b>…</b><span></span></button>
-          <button type="button" class="res" data-ir="vacaciones" id="resVac">
-            <small>Vacaciones</small><b>…</b><span></span></button>
+          <button type="button" class="res res-ancho res-horario" data-ir="horario" id="resTurno">
+            <small><i class="res-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></i>Próximo turno</small><b>…</b><span></span></button>
+          <button type="button" class="res res-bolsa" data-ir="bolsa" id="resBolsa">
+            <small><i class="res-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg></i>Bolsa de horas</small><b>…</b><span></span></button>
+          <button type="button" class="res res-vacaciones" data-ir="vacaciones" id="resVac">
+            <small><i class="res-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8zM12 11v9M9 20h6"/></svg></i>Vacaciones</small><b>…</b><span></span></button>
         </div>
         <div id="inicioAvisos"></div>
 
@@ -93,7 +98,7 @@
       <section class="tab-panel" data-panel="horario" hidden>
         <section class="block hidden" id="cuadranteBloque">
           <div class="section-head">
-            <h2>Mi horario</h2>
+            <h2 class="solo-lector">Mi horario</h2>
             <p id="cuadranteSub">Tal y como está publicado.</p>
           </div>
           <div class="semana-nav">
@@ -120,7 +125,7 @@
       <section class="tab-panel" data-panel="vacaciones" hidden>
         <section class="block hidden" id="ausenciasBloque">
           <div class="section-head">
-            <h2>Mis vacaciones</h2>
+            <h2 class="solo-lector">Mis vacaciones</h2>
             <p>Pídelas aquí. Las aprueba Dirección y aquí verás si te las aprueban.</p>
           </div>
           <div id="ausAviso" class="form-note" role="status" aria-live="polite"></div>
@@ -166,8 +171,8 @@
       <section class="tab-panel" data-panel="bolsa" hidden>
         <section class="block" id="bolsaBloque">
           <div class="section-head">
-            <h2>Mi bolsa de horas</h2>
-            <p>Lo que has trabajado de más o de menos frente a tu contrato, semana a semana.</p>
+            <h2 class="solo-lector">Mi bolsa de horas</h2>
+            <p class="solo-lector">Lo que has trabajado de más o de menos frente a tu contrato, semana a semana.</p>
           </div>
           <div id="bolsaDetalle"><p class="mut">Cargando…</p></div>
         </section>
@@ -258,7 +263,7 @@
     <script src="ojo.js"></script>
     <script src="auth.js"></script>
     <script src="datepicker.js"></script>
-    <script src="trabajadores.js?v=20261220"></script>
+    <script src="trabajadores.js?v=20261221"></script>
     <script src="documentos-trabajador.js?v=20261220"></script>
     <script src="/calendar.js"></script>
   </body>
