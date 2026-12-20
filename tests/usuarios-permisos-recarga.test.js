@@ -23,19 +23,22 @@ async function me(user){
  let handler;
  const start=server.indexOf('app.get("/api/auth/me"');
  const end=server.indexOf('// Gestión de usuarios',start);
- vm.runInNewContext(server.slice(start,end),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>{if(user instanceof Error)throw user;return user;},modulosEfectivos,permisoNominas,perfilesNominas:configurarPerfilesNominas(),localesDe:u=>u.local?[u.local]:[],marcadoActivo:u=>u.activo!==false,bajaEfectiva:u=>!!u.fecha_baja,hoyISO:()=> '2026-10-30',versionToken:u=>Number(u?.token_version)||0,jwt,JWT_SECRET:secret});
+ vm.runInNewContext(server.slice(start,end),{app:{get:(_p,_a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>{if(user instanceof Error)throw user;return user;},modulosEfectivos,permisoNominas,perfilesNominas:configurarPerfilesNominas(),localesDe:u=>u.local?[u.local]:[],marcadoActivo:u=>u.activo!==false,bajaEfectiva:u=>!!u.fecha_baja,hoyISO:()=> '2026-10-30',versionToken:u=>Number(u?.token_version)||0,jwt,JWT_SECRET:secret,SESION_DURA:'60d'});
  const exp=Math.floor(Date.now()/1000)+3600;
  let code=200,body;
  const res={status:c=>{code=c;return res;},json:b=>{body=b;}};
  await handler({user:{id:1,rol:'contabilidad',modulos:['dashboard'],exp}},res);
  return {code,body,exp};
 }
-test('recargar renueva los permisos de las acciones sin prolongar la sesión',async()=>{
+// Dic 2026, decisión de Uriel: la sesión NO se cierra mientras se use. Abrir la app la renueva
+// 60 días; la baja o el cambio de permisos la siguen cortando (token_version, cada 10 s).
+test('recargar renueva los permisos de las acciones y alarga la sesión 60 días',async()=>{
  const {code,body,exp}=await me({id:1,rol:'contabilidad',modulos:['facturas','bancos'],local:'Blanes'});
  assert.equal(code,200);
  const payload=jwt.verify(body.token,secret);
  assert.deepEqual(payload.modulos,['bancos','facturas']);
- assert.equal(payload.exp,exp);
+ assert.ok(payload.exp>exp, 'abrir la app alarga la sesión');
+ assert.ok(Math.abs(payload.exp-(Math.floor(Date.now()/1000)+60*86400))<120, 'hasta 60 días desde ahora');
  assert.deepEqual(payload.modulos,Array.from(body.user.modulos));
 });
 test("al recargar la cuenta Contabilidad recibe el perfil administrativo solo con Nóminas permitida",async()=>{

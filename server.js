@@ -5968,6 +5968,8 @@ const sesiones = crearControlSesiones({
     .map((u) => ({ id: u.id, token_version: u.token_version, activo: marcadoActivo(u) && !bajaEfectiva(u, hoyISO()) })),
 });
 const versionToken = (u) => Number(u?.token_version) || 0;
+// Una sesión dura esto desde la última vez que se abrió la app o el panel (se renueva sola).
+const SESION_DURA = "60d";
 
 function requireAuth(roles = []) {
   return (req, res, next) => {
@@ -6156,7 +6158,7 @@ app.post("/api/auth/login", async (req, res) => {
       { id: user.id, username: user.username, rol: user.rol, nombre: user.nombre, local: user.local,
         modulos: modulosEfectivos(user.rol, user.modulos), locales: localesDe(user), pass_temporal: debeCambiar, tv: versionToken(user) },
       JWT_SECRET,
-      { expiresIn: "8h" }
+      { expiresIn: SESION_DURA }
     );
     res.json({ ok: true, token, rol: user.rol, nombre: user.nombre, debeCambiarPassword: debeCambiar });
   } catch (e) {
@@ -6191,7 +6193,7 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
     const token = jwt.sign(
       { id: fresco.id, username: fresco.username, rol: fresco.rol, nombre: fresco.nombre, local: fresco.local,
         modulos: modulosEfectivos(fresco.rol, fresco.modulos), locales: localesDe(fresco), pass_temporal: false, tv: versionToken(fresco) },
-      JWT_SECRET, { expiresIn: "8h" });
+      JWT_SECRET, { expiresIn: SESION_DURA });
     res.json({ ok: true, token, mensaje: "Contraseña cambiada." });
   } catch (e) {
     console.error("[auth] mi-password:", e.message);
@@ -6238,8 +6240,10 @@ app.get("/api/auth/me", requireAuth(), async (req, res) => {
       modulos: modulosEfectivos(u.rol, u.modulos), locales: localesDe(u), pass_temporal: !!u.pass_temporal,
     };
     // La interfaz y las acciones deben usar los mismos permisos tras recargar.
-    // Se conserva la caducidad original: consultar /me no prolonga la sesión.
-    const token = jwt.sign({ ...user, tv: versionToken(u), exp: req.user.exp }, JWT_SECRET);
+    // Y la sesión se RENUEVA (decisión de Uriel, dic 2026): no se cierra mientras se use. Solo la
+    // cierra quien pulsa «Salir», dejar de abrirla SESION_DURA seguidos, o que le den de baja o
+    // le revoquen el acceso (token_version), que se comprueba en cada petición.
+    const token = jwt.sign({ ...user, tv: versionToken(u) }, JWT_SECRET, { expiresIn: SESION_DURA });
     res.json({ ok: true, user: { ...user, nominas: permisoNominas(u, perfilesNominas) }, token });
   } catch { res.status(503).json({ ok: false, error: "No se pudieron comprobar los permisos actuales. Vuelve a intentarlo." }); }
 });

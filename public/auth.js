@@ -37,7 +37,9 @@
     const headers = { ...(options.headers || {}) };
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const res = await fetch(url, { ...options, headers });
-    if (res.status === 401 || res.status === 403) {
+    // Solo un 401 (sesión caducada o revocada) cierra la sesión. Un 403 es «esto no te toca» y
+    // no tiene por qué echarte de la app.
+    if (res.status === 401) {
       localStorage.removeItem("token");
       window.location.href = loginConRegreso();
       throw new Error("No autorizado");
@@ -51,10 +53,17 @@
       window.location.href = loginConRegreso();
       return null;
     }
+    let res;
     try {
-      const res = await fetch("/api/auth/me", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      res = await fetch("/api/auth/me", { headers: { Authorization: `Bearer ${token}` } });
+    } catch {
+      // Sin conexión NO se cierra la sesión: se avisa y se reintenta. Antes, abrir la app sin
+      // cobertura te sacaba y había que volver a escribir la contraseña.
+      sinConexion(roles);
+      return null;
+    }
+    try {
+      if (res.status !== 401 && !res.ok) { sinConexion(roles); return null; }
       if (!res.ok) throw new Error();
       const data = await res.json();
       if (!data.ok) throw new Error();
@@ -75,6 +84,18 @@
       window.location.href = loginConRegreso();
       return null;
     }
+  }
+
+  function sinConexion(roles) {
+    revealPage();
+    if (!document.getElementById("sinConexionAviso")) {
+      const d = document.createElement("div");
+      d.id = "sinConexionAviso";
+      d.style.cssText = "position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#fff6e5;border:1px solid #f1d9a8;color:#6b4a07;border-radius:12px;padding:12px 14px;font:14px system-ui;text-align:center";
+      d.textContent = "Sin conexión. Tu sesión sigue abierta: en cuanto vuelva internet se cargará sola.";
+      document.body.appendChild(d);
+    }
+    setTimeout(() => location.reload(), 8000);
   }
 
   function logout() {
