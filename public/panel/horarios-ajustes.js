@@ -45,12 +45,13 @@
     const v = document.getElementById("view");
     if (v) v.innerHTML = typeof skeleton === "function" ? skeleton() : "";
     try {
-      const [pl, caps, fac] = await Promise.all([
+      const [pl, caps, fac, fest] = await Promise.all([
         apiRaw(`/api/horarios/plantilla?local=${encodeURIComponent(A.local)}`),
         apiRaw(`/api/horarios/capacidades?local=${encodeURIComponent(A.local)}`).catch(() => null),
         apiRaw(`/api/horarios/facturacion?local=${encodeURIComponent(A.local)}&lunes=${HOR.lunes}`).catch(() => null),
+        apiRaw(`/api/horarios/festivos?local=${encodeURIComponent(A.local)}`).catch(() => null),
       ]);
-      A.datos = pl; A.caps = caps; A.fac = fac;
+      A.datos = pl; A.caps = caps; A.fac = fac; A.fest = fest;
       leerNecesidades();
       pintar();
     } catch (e) { if (e.message !== "noauth" && v) v.innerHTML = errorCard(e.message); }
@@ -160,11 +161,28 @@
       <div class="haj-dos">${bloquePuestos()}${bloqueTurnos()}</div>
       ${bloqueGente()}
       ${bloqueEquipo()}
+      ${bloqueFestivos()}
       <button type="button" class="haj-mas" data-haj="mas">Más ajustes: vacaciones, disponibilidad, cómo cuentan las horas… ›</button>
     </div>`;
   }
 
   const xIcono = `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+  // 5 · Festivos. Solo se enseñan en el cuadrante, en rojo; no cambian horas ni bolsa.
+  function bloqueFestivos() {
+    const f = A.fest; if (!f) return "";
+    const M = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+    const fecha = (d) => { const x = new Date(d + "T12:00:00Z"); return `${LARGO[(x.getUTCDay() + 6) % 7].slice(0, 3)} ${x.getUTCDate()} ${M[x.getUTCMonth()]} ${x.getUTCFullYear()}`; };
+    const locales = f.data.filter((x) => x.municipio);
+    return `<section class="haj-caja"><h2>5 · Festivos${f.municipio ? ` · ${esc(f.municipio)}` : ""}</h2>
+      <p>Salen en rojo en el cuadrante para que puedas prever si habrá más o menos faena. No cambian horas ni la bolsa.</p>
+      <div class="haj-fest">${f.data.map((x) => `<div class="haj-fest-f ${x.municipio ? "loc" : ""}"><b>${esc(fecha(x.dia))}</b><span>${esc(x.nombre)}</span>
+        <small>${x.municipio ? "Local" : "Cataluña"}</small>${x.municipio && f.puedeEditar ? `<button type="button" class="hc-b" data-haj="fest-del" data-id="${x.id}" aria-label="Quitar">${xIcono}</button>` : ""}</div>`).join("")}</div>
+      ${!locales.length && f.municipio ? `<p class="haj-aviso">Faltan los dos festivos locales de ${esc(f.municipio)}. Añádelos cuando el ayuntamiento los publique.</p>` : ""}
+      ${f.puedeEditar && f.municipio ? `<div class="haj-fest-n"><input type="date" id="hajFestDia" aria-label="Fecha"><input id="hajFestNom" maxlength="60" placeholder="Nombre (p. ej. Festa Major)" aria-label="Nombre">
+        <button type="button" class="hc-b pri" data-haj="fest-add">Añadir festivo local</button></div>` : ""}
+    </section>`;
+  }
 
   function bloquePuestos() {
     const chips = (A.datos.areas || []).map((a, i) => `<div class="haj-chip">
@@ -407,6 +425,15 @@
     if (!b) return;
     const k = b.dataset.haj, i = Number(b.dataset.i);
     if (k === "volver") { A.abierto = false; loadHorarios(); return; }
+    if (k === "fest-add" || k === "fest-del") {
+      try {
+        if (k === "fest-add") await apiSend("POST", "/api/horarios/festivos", { local: A.local, dia: document.getElementById("hajFestDia").value, nombre: document.getElementById("hajFestNom").value });
+        else await apiSend("DELETE", `/api/horarios/festivos/${b.dataset.id}`);
+        A.fest = await apiRaw(`/api/horarios/festivos?local=${encodeURIComponent(A.local)}`);
+        A.estado = "guardado"; pintar();
+      } catch (err) { A.estado = "error"; A.error = err.message; pintarEstado(); }
+      return;
+    }
     if (k === "mas") { A.abierto = false; horConfig(); return; }
     if (k === "area-nueva") { A.datos.areas.push({ id: null, nombre: `Puesto ${A.datos.areas.length + 1}` }); guardarAreas(); pintar(); return; }
     if (k === "area-quitar") {

@@ -380,13 +380,21 @@
     return out;
   }
 
+  // Cabecera de un día. Un festivo sale en rojo con su nombre: no cambia nada del cuadrante
+  // (ni la bolsa), solo avisa a quien lo hace de que ese día puede haber más o menos faena.
+  function cabDia(dia, i, hoy) {
+    const f = (HOR.festivos || []).filter((x) => x.dia === dia);
+    const nom = f.map((x) => x.nombre).join(" · ");
+    return `<div class="hc-dia ${dia === hoy ? "hoy" : ""} ${f.length ? "fest" : ""}"${f.length ? ` title="Festivo: ${esc(nom)}"` : ""}>${WD[i].toUpperCase()} ${Number(dia.slice(-2))}${f.length ? `<small class="hc-fest">${esc(nom)}</small>` : ""}</div>`;
+  }
+
   // ── Por persona: una fila por persona, con sus turnos de cada día y sus horas ─────────────
   // Mismo estilo que el cuadrante por puesto (mismas casillas, mismos colores por persona).
   function rejillaPersonas() {
     const dias = HOR.dias || [], hoy = todayStr();
     const areaN = (id) => cap(String((HOR.areas || []).find((x) => String(x.id) === String(id))?.nombre || "").toLowerCase());
     const cab = `<div class="hc-fila hc-cabdias"><div class="hc-esq">Persona</div>${dias.map((dia, i) =>
-      `<div class="hc-dia ${dia === hoy ? "hoy" : ""}">${WD[i].toUpperCase()} ${Number(dia.slice(-2))}</div>`).join("")}</div>`;
+      cabDia(dia, i, hoy)).join("")}</div>`;
     const asig = HOR.asignaciones || [];
     const gente = [...(HOR.equipo || [])];
     if (asig.some((a) => a.worker_id == null && esTurno(a))) gente.push({ id: null, nombre: "Sin asignar" });
@@ -444,7 +452,7 @@
     const esquina = P.facNo ? "<div></div>"
       : `<button type="button" class="hc-eur ${P.money ? "on" : ""}" data-hc="money" aria-pressed="${P.money}">€ Facturación</button>`;
     const cab = `<div class="hc-fila hc-cabdias">${esquina}${dias.map((dia, i) =>
-      `<div class="hc-dia ${dia === hoy ? "hoy" : ""}">${WD[i].toUpperCase()} ${Number(dia.slice(-2))}</div>`).join("")}</div>`;
+      cabDia(dia, i, hoy)).join("")}</div>`;
     const secciones = tramosTurno().map((tramo) => {
       const filas = (HOR.areas || []).map((area) => {
         let faltan = 0, hayNec = false;

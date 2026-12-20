@@ -1,3 +1,4 @@
+import { FESTIVOS_BASE } from "./festivos.js";
 // Horarios — esquema. Aditivo e idempotente, como src/db/establecimientos.migration.js.
 // Se invoca desde initDB() en server.js. Recibe un `x` con { run } para poder probarse
 // contra un Postgres temporal sin arrancar el servidor.
@@ -263,6 +264,18 @@ export async function ensureSchemaHorarios(x) {
     CHECK (hasta >= desde)
   )`);
   await x.run(`CREATE INDEX IF NOT EXISTS idx_hor_aus ON hor_ausencias (worker_id, desde, hasta)`);
+  // Festivos (solo se enseñan en el cuadrante; no tocan la bolsa). municipio '' = Cataluña.
+  await x.run(`CREATE TABLE IF NOT EXISTS hor_festivos (
+    id SERIAL PRIMARY KEY,
+    dia TEXT NOT NULL,
+    nombre TEXT NOT NULL,
+    municipio TEXT NOT NULL DEFAULT '',
+    creado_por TEXT, creado_en TEXT,
+    UNIQUE (dia, municipio)
+  )`);
+  for (const [dia, nombre, municipio] of FESTIVOS_BASE) {
+    await x.run(`INSERT INTO hor_festivos (dia, nombre, municipio, creado_por) VALUES (?, ?, ?, 'calendario oficial') ON CONFLICT (dia, municipio) DO NOTHING`, [dia, nombre, municipio]);
+  }
   // Día libre que se paga con horas de la bolsa (`compensacion`). El CHECK se rehace con la
   // lista AMPLIADA: las filas que ya hay cumplían una lista que es subconjunto de la nueva.
   await x.run(`DO $$

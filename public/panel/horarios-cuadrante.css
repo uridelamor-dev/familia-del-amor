@@ -56,6 +56,9 @@
 .hc-cabdias{background:var(--hc-cab,#FAF8F3);align-items:center}
 .hc-dia{padding:9px 0;text-align:center;font-size:13px;font-weight:700;color:var(--ink3);letter-spacing:.04em}
 .hc-dia.hoy{color:var(--brand)}
+.hc-dia.fest{color:#b42318;background:#fdecea;border-radius:8px;box-shadow:inset 0 -2px 0 #e0574a}
+.hc-fest{display:block;font-size:10px;font-weight:600;letter-spacing:0;line-height:1.2;margin-top:2px;padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-theme="dark"] .hc-dia.fest{background:#4a1d1a;color:#ffb4a9}
 .hc-sec{padding:5px 14px;font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--ink3);background:var(--surface2);border-bottom:1px solid var(--border)}
 .hc-puesto{margin:3px;border-radius:12px;text-align:left;padding:0 0 0 11px;display:flex;flex-direction:column;justify-content:center;gap:2px;min-height:56px}
 .hc-puesto:not(:disabled):hover{background:var(--surface2)}
@@ -397,3 +400,15 @@
 .hc-ficha.choca{outline:2px solid var(--danger,#c0392b);outline-offset:-2px;background:#fde8e6!important;color:#9b2c20!important}
 .horchip.choca{outline:2px solid #c0392b;outline-offset:-2px;background:#fde8e6!important;color:#9b2c20!important}
 .hord-fuera{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+
+/* Ajustes · Festivos */
+.haj-fest{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.haj-fest-f{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px;padding:9px 11px;border:1px solid var(--border);border-radius:10px;font-size:13px}
+.haj-fest-f b{color:#b42318}.haj-fest-f span{grid-column:1}.haj-fest-f small{grid-column:1;color:var(--ink3);font-size:11.5px}
+.haj-fest-f button{grid-column:2;grid-row:1/span 3}
+.haj-fest-f.loc{border-color:#f0b4ad;background:#fdf3f2}
+.haj-fest-n{display:flex;gap:8px;flex-wrap:wrap}.haj-fest-n input{padding:9px 10px;border:1px solid var(--border);border-radius:10px;font:inherit;font-size:14px;min-width:0;flex:1 1 160px;background:var(--hc-cel);color:inherit}
+.haj-aviso{color:#9a6400!important}
+[data-theme="dark"] .haj-fest-f.loc{background:#3a1e1c;border-color:#6b2f29}
+.hord-fest{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fdecea;color:#b42318;font-size:11.5px;font-weight:700;letter-spacing:0;vertical-align:middle}
+[data-theme="dark"] .hord-fest{background:#4a1d1a;color:#ffb4a9}

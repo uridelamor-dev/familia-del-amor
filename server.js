@@ -234,6 +234,7 @@ import { instanteANegocio, lunesDe, diasSemana, isoConOffset, aMinutos, deMinuto
 import { detectarConflictos, resumirConflictos, contratosSolapados, contratoVigente } from "./src/modules/horarios/conflictos.js";
 import { planRepetir, resumenPlan } from "./src/modules/horarios/repetir.js";
 import { puedeQuitar, restos as restosAusencia } from "./src/modules/horarios/recortar-ausencia.js";
+import { municipioDeLocal, festivosEnDias, motivoNoFestivo } from "./src/modules/horarios/festivos.js";
 import { esperadoSemana, movimientosSemana, lunesDeIso, masDias as masDiasIso, contratoEn, jornadaMediaMin,
   avisosPersona, diasDeMinutos, horas as enHorasBolsa, TIPO_DIA_LIBRE } from "./src/modules/fichajes/bolsa-semanal.js";
 import { configLegible, motivoNoGuardar, AVISO_NO_RETROACTIVO, PARAMETROS } from "./src/modules/horarios/config.js";
@@ -12940,6 +12941,41 @@ function horLocal(req, pedido) {
 
 // La semana: devuelve la versión de trabajo (el borrador si lo hay, si no la publicada) y
 // todo lo necesario para pintar la rejilla en una sola petición.
+// ── Festivos (solo se enseñan en el cuadrante; no tocan la bolsa — decisión de Uriel) ───────
+app.get("/api/horarios/festivos", requireAuth(HORARIOS_ROLES), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const municipio = municipioDeLocal(local);
+    const desde = `${hoyISO().slice(0, 4)}-01-01`;
+    const data = await dbAll(`SELECT id, dia, nombre, municipio FROM hor_festivos
+       WHERE dia >= ? AND (municipio = '' OR municipio = ?) ORDER BY dia`, [desde, municipio]);
+    res.json({ ok: true, municipio, data, puedeEditar: ["direccion", "rrhh"].includes(req.user.rol) });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+app.post("/api/horarios/festivos", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const local = horLocal(req, req.body?.local);
+    const municipio = municipioDeLocal(local);
+    if (!local || !municipio) return res.status(400).json({ ok: false, error: "Elige un local para saber de qué municipio es el festivo." });
+    const no = motivoNoFestivo(req.body || {});
+    if (no) return res.status(400).json({ ok: false, error: no });
+    const r = await dbRun(`INSERT INTO hor_festivos (dia, nombre, municipio, creado_por, creado_en) VALUES (?,?,?,?,?)
+        ON CONFLICT (dia, municipio) DO NOTHING RETURNING id`,
+      [req.body.dia, String(req.body.nombre).trim(), municipio, req.user.username, isoConOffset(Date.now())]);
+    if (!r) return res.status(409).json({ ok: false, error: `Ese día ya es festivo en ${municipio}.` });
+    res.json({ ok: true, mensaje: `Festivo añadido en ${municipio}.` });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+app.delete("/api/horarios/festivos/:id", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    // Solo los locales: los de Cataluña vienen del calendario oficial.
+    const r = await dbRun(`DELETE FROM hor_festivos WHERE id = ? AND municipio <> '' RETURNING id`, [Number(req.params.id) || 0]);
+    if (!r) return res.status(404).json({ ok: false, error: "Solo se pueden quitar los festivos locales." });
+    res.json({ ok: true, mensaje: "Festivo quitado." });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
 app.get("/api/horarios/semana", requireAuth(HORARIOS_ROLES), async (req, res) => {
   try {
     const local = horLocal(req, req.query.local);
@@ -12986,7 +13022,9 @@ app.get("/api/horarios/semana", requireAuth(HORARIOS_ROLES), async (req, res) =>
     const contexto = await horContexto(local, lunes, dias);
     const operativa = resumenOperativo({ dias, equipo, asignaciones, areas, tramos, ...contexto });
     const progreso=await cargarProgresoFichajes(dbAll,asignaciones,ficLocales(local));
-    res.json({ ok: true, local, lunes, dias, semana: semana || null, areas, tramos, equipo, asignaciones, ausencias, descansos, operativa, progreso });
+    const festivos = festivosEnDias(await dbAll(`SELECT dia, nombre, municipio FROM hor_festivos WHERE dia BETWEEN ? AND ?`, [dias[0], dias[6]]).catch(() => []),
+      municipioDeLocal(local), dias);
+    res.json({ ok: true, local, lunes, dias, semana: semana || null, areas, tramos, equipo, asignaciones, ausencias, descansos, operativa, progreso, festivos });
   } catch (e) {
     console.error("[horarios] semana:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo cargar la semana" });

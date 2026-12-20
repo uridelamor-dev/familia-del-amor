@@ -6794,7 +6794,7 @@ function horListaDias() {
       return `<div class="hord-tramo"><div class="hord-th">${esc(tramo.nombre)} <span class="mut">${esc(horFranja(tramo.inicio_min, tramo.fin_min))}</span></div>${areas}</div>`;
     }).join("");
     return `<li class="${dia === hoy ? "es-hoy" : ""}">
-      <div class="hord-dia">${WD[i]} <b>${Number(dia.slice(-2))}</b></div>
+      <div class="hord-dia">${WD[i]} <b>${Number(dia.slice(-2))}</b>${(HOR.festivos || []).filter((f) => f.dia === dia).map((f) => `<span class="hord-fest">Festivo · ${esc(f.nombre)}</span>`).join("")}</div>
       ${bloques || '<div class="mut" style="font-size:12.5px">Nadie asignado</div>'}
       ${horFueraDia(dia)}
       ${horEditable() ? `<button class="btn sm" data-act="hor-nuevo" data-dia="${dia}" style="margin-top:8px">Añadir turno</button>` : ""}
