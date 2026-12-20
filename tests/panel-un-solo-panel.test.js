@@ -28,7 +28,9 @@ describe("una sola puerta para todos", () => {
   });
 
   test("el panel deja entrar a esos mismos roles", () => {
-    const m = panel.match(/requireRole\(\[([^\]]*)\]\)/);
+    // La lista puede llevar al final la excepción de las guías (`...(enlaceGuiaInicial ? ["trabajador"] : [])`):
+    // un trabajador entra SOLO a leer una guía enlazada. Esa parte no cuenta como rol del panel.
+    const m = panel.match(/requireRole\(\[((?:"\w+",?\s*)+)/);
     assert.ok(m);
     const permitidos = [...m[1].matchAll(/"(\w+)"/g)].map((x) => x[1]);
     assert.deepEqual(permitidos.sort(), [...roles].sort());

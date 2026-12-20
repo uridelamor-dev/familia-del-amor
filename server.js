@@ -30044,6 +30044,7 @@ const server = app.listen(PORT, async () => {
   // Inicializar esquema PostgreSQL
   try {
     await initDB();
+    DB_LISTA = true;   // a partir de aquí la API puede contestar de verdad
     // MODO «SOLO ESQUEMA»: pone la base al día (tablas y columnas, todo aditivo) y se va, sin
     // WhatsApp, sin colas y sin quedarse escuchando. Para la base de DESARROLLO de Replit antes
     // de publicar: Replit compara esa base con la de producción y, si en desarrollo faltan
@@ -30060,7 +30061,6 @@ const server = app.listen(PORT, async () => {
     await repasoReviews.init();
     if (PROD) setInterval(() => informesReviews.tick().catch(e=>console.error('[Reseñas informes]', e.message)), 60_000).unref();
     if (PROD) setInterval(() => repasoReviews.tick().catch(() => {}), 2000).unref();
-    DB_LISTA = true;   // a partir de aquí la API puede contestar de verdad
   } catch (e) {
     console.error("[DB] Error inicializando esquema:", e.message);
     process.exit(1);
