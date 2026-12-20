@@ -215,7 +215,7 @@ cuya primera columna —pegajosa— deja el dinero fuera de la vista.
   `instanteMadrid()` (hora de Madrid). Lo que sigue en UTC —y es correcto— es la **aritmética
   sobre una fecha ya dada** (`addDiasISO`, `addDaysISO`): ahí el huso no estorba y meter hora
   local podría introducir saltos con el cambio de hora. Test: `tests/hora-de-madrid.test.js`.
-- Analítica e Inventarios mantienen su propio selector de local (el resto usa el de la barra).
+- ~~Analítica e Inventarios con selector propio~~ **Arreglado**: los dos usan el de la barra (`analScope`/`invScope` → `localActualFE()`).
 
 ## Roadmap y estado
 Roadmap de 8 mejoras + estado de Google Business/Reseñas: ver memoria global `project-latapeta`
