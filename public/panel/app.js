@@ -610,7 +610,10 @@ function errorCard(msg) { return `<div class="card"><div class="ch"><h3>No se pu
  */
 function stat(lab, icon, val, unit, sub, delta) {
   const d = delta && delta.pct != null ? deltaEl(delta.pct, delta.contra) : "";
-  return `<div class="card stat"><div class="lab"><span class="ci">${icon}</span>${lab}</div>
+  // Admite el icono ya pintado o solo su nombre ("star"): Reseñas pasaba el nombre y salía la
+  // palabra en vez del dibujo.
+  const dib = /^[a-z]+$/.test(String(icon || "")) && typeof ICONS !== "undefined" && ICONS[icon] ? ic(icon, 15) : icon;
+  return `<div class="card stat"><div class="lab"><span class="ci">${dib}</span>${lab}</div>
     <div class="val tnum">${val}${unit ? ` <small>${unit}</small>` : ""}</div>${d}${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
 }
 function kpi({ lab, icon, val, unit, delta, contra, sub }) {
