@@ -31,12 +31,23 @@ function banDetectarColumnas(fila){
  if(columnas.fecha<0||columnas.concepto<0||(columnas.importe<0&&(columnas.cargo<0||columnas.abono<0)))return null;
  return columnas;
 }
+function banEmpresasDelLocal(c){
+ const l=typeof localActualFE==='function'?localActualFE():'';
+ if(!l)return null;
+ const e=[...new Set((c.empresasPorLocal||[]).filter(r=>r.local===l||r.local_contable===l).map(r=>r.empresa))];
+ return e.length?e:null;
+}
 async function loadBancos(){
  const version=++BANCO.version;BANCO.mes||=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit'}).format(new Date());
  const view=document.getElementById('view');view.innerHTML='<p class="mut">Cargando cuentas…</p>';
  try{
   const [c,anos]=await Promise.all([apiRaw('/api/bancos'),apiRaw('/api/bancos/anos').catch(()=>({data:[]}))]);
   if(CURRENT!=='bancos'||version!==BANCO.version)return;
+  // Con un local elegido arriba, solo la empresa titular de ese local y sus cuentas. Para ver
+  // otra empresa se cambia de local (o se elige «varios»). Viva la Pepa va aparte y no se toca.
+  const delLocal=banEmpresasDelLocal(c);
+  if(delLocal){c.empresasTodas=c.empresas;c.empresas=c.empresas.filter(e=>delLocal.includes(e));c.cuentas=c.cuentas.filter(x=>delLocal.includes(x.empresa)||(c.otrasEmpresas||[]).includes(x.empresa));}
+  c.localFiltro=delLocal?localActualFE():'';
   BANCO.config=c;BANCO.anos=(anos.data||[]).filter(Number.isInteger);
   if(![...c.empresas,...(c.otrasEmpresas||[])].includes(BANCO.empresa))BANCO.empresa=c.empresas.length===1?c.empresas[0]:'';
   const cuentas=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
@@ -55,7 +66,7 @@ async function loadBancos(){
   }
   const cuentasVisibles=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   BANCO.datos=[];BANCO.alta=[];BANCO.grupo='';
-  view.innerHTML=`<div class="ph ban-cabecera"><div><div class="eyebrow">Contabilidad</div><h1>Bancos</h1></div>
+  view.innerHTML=`<div class="ph ban-cabecera"><div><div class="eyebrow">Contabilidad</div><h1>Bancos</h1>${c.localFiltro?`<p class="mut" style="margin:4px 0 0;font-size:13px">Cuentas de <b>${esc(c.empresas.join(' y '))}</b>, titular de ${esc(nombreCortoLocal(c.localFiltro))}. Para ver otra empresa, cambia de local arriba.</p>`:''}</div>
    <button class="btn primary" id="banSubir">Subir extracto</button></div>
    <div class="ban-kpis" id="banKpis" aria-live="polite"></div>
    <div class="ban-pestanas hc-vistas" role="tablist" aria-label="Apartado de Bancos">
@@ -265,7 +276,7 @@ async function banLineaTemporal(){
  const caja=document.getElementById('banLinea');
  if(!caja)return;
  try{
-  const r=await apiRaw('/api/bancos/cobertura');
+  let r=await apiRaw('/api/bancos/cobertura');
   if(!caja.isConnected)return;
   const cuentas=(BANCO.config.cuentas||[]).filter(x=>!(BANCO.config.otrasEmpresas||[]).includes(x.empresa)||BANCO.empresa===x.empresa);
   const porId=new Map((r.data||[]).map(x=>[String(x.cuenta_id),x]));
@@ -305,6 +316,13 @@ async function banLineaTemporal(){
      <div class="ban-l-pista">${barras}<span class="ban-l-hoy" style="left:100%"></span></div>
      <div class="ban-l-txt">${resumen}${huecos||(x?.desde?` <span class="ban-l-ok">· al día${curso?' (este mes, en curso)':''}</span>`:'')}</div></div>`;
   }).join('');
+  // Con un local elegido, solo las que faltan de SU empresa. Se compara por la última palabra
+  // del nombre (SLU, Salinas, Torres, Ayllón) porque «Mateo»/«Mateu» y las tildes varían.
+  if(BANCO.config?.localFiltro){
+   const ult=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().split(/\s+/).pop();
+   const mias=new Set((BANCO.config.empresas||[]).map(ult));
+   r={...r,sinAlta:(r.sinAlta||[]).filter(e=>mias.has(ult(e.titular)))};
+  }
   const nSin=(r.sinAlta||[]).length;
   const sinAlta=nSin?`<div class="ban-l-sinalta"><b>Cuentas que faltan en el panel (${nSin})</b><span>Sin darlas de alta no se puede subir su extracto. Toca una para añadirla:</span>
     <div>${(r.sinAlta||[]).map(e=>`<button type="button" class="ban-l-alta" data-ban-alta="${esc(e.titular)}|${esc(e.banco)}">+ ${esc(e.banco)} · ${esc(e.titular.split(' ')[0]==='Del'?'Del Amor SLU':e.titular.split(' ')[0])}</button>`).join('')}</div></div>`:'';

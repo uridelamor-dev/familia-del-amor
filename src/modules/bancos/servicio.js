@@ -144,7 +144,10 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   const tabla=(await pool.query("SELECT to_regclass('compras_otras_empresas') AS tabla")).rows[0];
   return tabla?.tabla&&!!(await pool.query("SELECT 1 FROM compras_otras_empresas WHERE clave='viva-la-pepa'")).rows.length;
  };
- app.get(ruta,permiso,wrap(async()=>({otrasEmpresas:await hayEmpresaEventos()?[EMPRESA_EVENTOS]:[],cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
+ app.get(ruta,permiso,wrap(async()=>({otrasEmpresas:await hayEmpresaEventos()?[EMPRESA_EVENTOS]:[],cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),
+  // Qué empresa es titular de cada local (la misma tabla que usa Compras): con un local elegido
+  // arriba, Bancos enseña solo las cuentas de su empresa (dic 2026).
+  empresasPorLocal:(await pool.query("SELECT DISTINCT local, local_contable, empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL")).rows,categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
  app.get(ruta+'/anos',permiso,wrap(async()=>({data:(await pool.query(`
   SELECT DISTINCT extract(year FROM fecha)::int AS ano FROM banco_movimientos WHERE NOT anulado
   UNION SELECT DISTINCT extract(year FROM periodo_inicio)::int AS ano FROM banco_importaciones WHERE estado='confirmada' AND periodo_inicio IS NOT NULL
