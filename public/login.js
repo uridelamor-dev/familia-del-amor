@@ -71,6 +71,7 @@ form.addEventListener("submit", async (e) => {
       body: JSON.stringify({ username, password })
     });
     const data = await res.json();
+    if (!data.ok && data.cambiarPassword && data.pase) { pedirPasswordNueva(data, password); return; }
     if (!data.ok) {
       errorEl.textContent = data.error || "Credenciales incorrectas";
       errorEl.style.display = "block";
@@ -92,3 +93,32 @@ form.addEventListener("submit", async (e) => {
 });
 
 
+
+
+// Entró con la contraseña de ejemplo: no se le deja pasar hasta que elige una suya. El pase
+// que da el servidor solo sirve para esto, y dura 15 minutos.
+function pedirPasswordNueva(data, actual) {
+  const caja = document.createElement("form");
+  caja.className = form.className;
+  caja.addEventListener("submit", (e) => { e.preventDefault(); caja.querySelector("#pnOk").click(); });
+  caja.innerHTML = `<p style="margin:0 0 12px;font-size:14px;line-height:1.5">${data.error}</p>
+    <label><span>Contraseña nueva</span><input type="password" id="pnNueva" autocomplete="new-password" minlength="6" required></label>
+    <label><span>Repítela</span><input type="password" id="pnRepite" autocomplete="new-password" minlength="6" required></label>
+    <div id="pnErr" style="display:none;margin:4px 0 10px;padding:9px 11px;border-radius:9px;background:#fdeaea;color:#a32020;font-size:13px"></div>
+    <button type="button" class="btn" id="pnOk" style="width:100%">Guardar y entrar</button>`;
+  form.replaceWith(caja);
+  const err = (t) => { const e = caja.querySelector("#pnErr"); e.textContent = t; e.style.display = "block"; };
+  caja.querySelector("#pnOk").addEventListener("click", async () => {
+    const nueva = caja.querySelector("#pnNueva").value, repite = caja.querySelector("#pnRepite").value;
+    if (nueva !== repite) return err("Las dos no coinciden.");
+    try {
+      const r = await fetch("/api/mi-password", { method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.pase}` },
+        body: JSON.stringify({ actual, nueva }) });
+      const j = await r.json();
+      if (!j.ok) return err(j.error || "No se ha podido guardar.");
+      localStorage.setItem("token", j.token);
+      window.location.href = destinoLogin(j.rol || "");
+    } catch { err("Error de conexión. Inténtalo de nuevo."); }
+  });
+}

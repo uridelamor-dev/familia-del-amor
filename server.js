@@ -447,7 +447,7 @@ import { pixelValido as metaPixelValido, pixelEfectivo as metaPixelEfectivo,
          VERSION_CONSENTIMIENTO as META_VERSION_CONSENT } from "./src/modules/marketing/meta.js";
 import { sanearHecho, agruparHechos, resumenHechos, ETIQUETAS, conversacionesParaLeer, hechosNuevos } from "./src/modules/clientes/hechos.js";
 import { comprimir } from "./src/http/comprimir.js";
-import { passwordInicial, validarPassword, estadoFreno, trasFalloLogin, trasLoginCorrecto } from "./src/modules/usuarios/acceso.js";
+import { passwordInicial, validarPassword, estadoFreno, trasFalloLogin, trasLoginCorrecto, PASSWORD_EJEMPLO } from "./src/modules/usuarios/acceso.js";
 import { emparejaOperadores, rendimientoDeEmpleado } from "./src/modules/rrhh/matching.js";
 import { formatTelefonoES, aplicarVariables, pideCupon, filtrarEnviablesWA, dividirPorTope, delayConJitter, esTelefonoInterno, clave9 } from "./src/modules/messaging/queue.js";
 
@@ -727,6 +727,21 @@ const hoyISO = () => instanteMadrid(new Date()).fecha;
 const hoyMas = (n) => sumaDias(hoyISO(), n);
 
 const app = express();
+app.disable("x-powered-by");
+// Cabeceras de seguridad en TODAS las respuestas, sin dependencias (no se puede añadir helmet).
+// No hay Content-Security-Policy completa porque el panel usa scripts en línea; sí se impide que
+// otra web meta el panel en un marco (frame-ancestors) para engañar a alguien con un clic.
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  // Solo en lo interno: la web pública podría estar incrustada en otra (reservas, cartas).
+  if (/^\/(panel|api|login|trabajadores|mi\b|mi\/|fichar|encargados|direccion|contabilidad|marketing)/.test(req.path)) {
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+  }
+  if (req.secure || req.headers["x-forwarded-proto"] === "https") res.setHeader("Strict-Transport-Security", "max-age=15552000");
+  next();
+});
 // Contabilidad: un manejador async que falla pasa a `next()` en vez de tumbar el proceso, y el
 // error se contesta con el estándar del panel (src/modules/errores/errores.js). Va AQUÍ, antes
 // de registrar ninguna ruta, porque solo envuelve las que se registran después.
@@ -5987,6 +6002,10 @@ function requireAuth(roles = []) {
       // marca viaja igual en el token y la interfaz enseña un aviso que se puede posponer.
       const revocada = sesiones.comprobar(payload, req.path);
       if (revocada) return res.status(401).json(revocada);
+      // El pase de «contraseña de ejemplo» solo vale para cambiarla.
+      if (payload.solo_cambiar && req.originalUrl.split("?")[0] !== "/api/mi-password") {
+        return res.status(401).json({ ok: false, codigo: "cambia_password", error: "Primero elige una contraseña nueva." });
+      }
       if (roles.length && !roles.includes(payload.rol)) {
         return res.status(403).json({ ok: false, error: "Sin permiso para este recurso" });
       }
@@ -6136,6 +6155,15 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(401).json({ ok: false, error: "Credenciales incorrectas" });
     }
 
+    // La contraseña de ejemplo no deja entrar: es pública. Se da un pase de 15 minutos que SOLO
+    // sirve para elegir otra (requireAuth corta todo lo demás) y el login pide la nueva ahí mismo.
+    // En local se puede seguir usando con PERMITIR_PASSWORD_EJEMPLO=1 (pruebas).
+    if (password === PASSWORD_EJEMPLO && process.env.PERMITIR_PASSWORD_EJEMPLO !== "1") {
+      const pase = jwt.sign({ id: user.id, username: user.username, rol: user.rol, solo_cambiar: true, tv: versionToken(user) }, JWT_SECRET, { expiresIn: "15m" });
+      return res.json({ ok: false, cambiarPassword: true, pase,
+        error: "Esa contraseña es la de ejemplo y ya no sirve. Elige una nueva para entrar." });
+    }
+
     // Baja o cuenta desactivada: la contraseña era buena, pero ya no trabaja aquí. Se
     // comprueba DESPUÉS de bcrypt a propósito —antes convertiría el login en un buscador de
     // quién sigue en plantilla— y con la fecha de HOY, para que una baja futura no eche a
@@ -6195,7 +6223,7 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
       { id: fresco.id, username: fresco.username, rol: fresco.rol, nombre: fresco.nombre, local: fresco.local,
         modulos: modulosEfectivos(fresco.rol, fresco.modulos), locales: localesDe(fresco), pass_temporal: false, tv: versionToken(fresco) },
       JWT_SECRET, { expiresIn: SESION_DURA });
-    res.json({ ok: true, token, mensaje: "Contraseña cambiada." });
+    res.json({ ok: true, token, rol: fresco.rol, mensaje: "Contraseña cambiada." });
   } catch (e) {
     console.error("[auth] mi-password:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo cambiar la contraseña" });

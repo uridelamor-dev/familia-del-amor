@@ -27,8 +27,13 @@ export const passwordInicial = (username) => String(username || "").trim();
 
 // ¿Vale como contraseña nueva? Deliberadamente laxo en composición y estricto en las dos
 // cosas que importan: que tenga cuerpo y que no sea la que traía puesta.
+// La contraseña de ejemplo está escrita en el código (y en la documentación): es pública. No
+// deja entrar a nadie; quien la use tiene que elegir otra en el mismo login (dic 2026).
+export const PASSWORD_EJEMPLO = "tapeta2024";
+
 export function validarPassword(nueva, { username = "" } = {}) {
   const p = String(nueva || "");
+  if (p === PASSWORD_EJEMPLO) return { ok: false, error: "Esa es la contraseña de ejemplo: elige otra." };
   if (p.length < MIN_PASSWORD) return { ok: false, error: `La contraseña necesita al menos ${MIN_PASSWORD} caracteres.` };
   if (p.toLowerCase() === String(username || "").trim().toLowerCase()) {
     return { ok: false, error: "No puede ser igual que tu usuario: esa es justo la que hay que cambiar." };
