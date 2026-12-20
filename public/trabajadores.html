@@ -40,10 +40,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg><span>Inicio</span><i class="tab-n" id="nInicio"></i></button>
       <button type="button" data-tab="horario" aria-label="Horario">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Horario</span><i class="tab-n" id="nHorario"></i></button>
-      <button type="button" data-tab="ausencias" aria-label="Ausencias">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8zM12 11v9M9 20h6"/></svg><span>Ausencias</span><i class="tab-n" id="nAusencias"></i></button>
-      <button type="button" data-tab="horas" aria-label="Horas">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span>Horas</span><i class="tab-n" id="nHoras"></i></button>
+      <button type="button" data-tab="vacaciones" aria-label="Vacaciones">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8zM12 11v9M9 20h6"/></svg><span>Vacaciones</span><i class="tab-n" id="nVacaciones"></i></button>
+      <button type="button" data-tab="bolsa" aria-label="Bolsa de horas">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span>Bolsa de horas</span><i class="tab-n" id="nBolsa"></i></button>
       <button type="button" data-tab="yo" aria-label="Yo">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg><span>Yo</span><i class="tab-n" id="nYo"></i></button>
     </nav>
@@ -72,9 +72,9 @@
         <div class="res-grid" id="inicioResumen">
           <button type="button" class="res res-ancho" data-ir="horario" id="resTurno">
             <small>Próximo turno</small><b>…</b><span></span></button>
-          <button type="button" class="res" data-ir="horas" id="resBolsa">
+          <button type="button" class="res" data-ir="bolsa" id="resBolsa">
             <small>Bolsa de horas</small><b>…</b><span></span></button>
-          <button type="button" class="res" data-ir="ausencias" id="resVac">
+          <button type="button" class="res" data-ir="vacaciones" id="resVac">
             <small>Vacaciones</small><b>…</b><span></span></button>
         </div>
         <div id="inicioAvisos"></div>
@@ -109,25 +109,25 @@
         <details class="plegable hidden" id="dispBloque">
           <summary><b>Mi disponibilidad</b><span>Los días que no puedes trabajar</span></summary>
           <p class="mut">Dile a tu responsable <b>cuándo NO puedes</b> trabajar. Lo que no marques se entiende que te va bien.
-            <b>No son vacaciones</b>: para eso usa «Solicitar ausencia», en la pestaña Ausencias.</p>
+            <b>No son vacaciones</b>: para eso usa «Solicitar vacaciones», en la pestaña Vacaciones.</p>
           <div id="dispDias"></div>
           <p class="form-note" id="dispMsg" role="status" aria-live="polite"></p>
           <button class="btn" type="button" id="dispGuardar">Guardar mi disponibilidad</button>
         </details>
       </section>
 
-      <!-- ═══════════════════════════ AUSENCIAS ═══════════════════════════ -->
-      <section class="tab-panel" data-panel="ausencias" hidden>
+      <!-- ═══════════════════════════ VACACIONES ═══════════════════════════ -->
+      <section class="tab-panel" data-panel="vacaciones" hidden>
         <section class="block hidden" id="ausenciasBloque">
           <div class="section-head">
-            <h2>Mis ausencias</h2>
-            <p>Vacaciones, permisos, asuntos propios y días libres de tu bolsa de horas. Los aprueba Dirección.</p>
+            <h2>Mis vacaciones</h2>
+            <p>Pídelas aquí. Las aprueba Dirección y aquí verás si te las aprueban.</p>
           </div>
           <div id="ausAviso" class="form-note" role="status" aria-live="polite"></div>
-          <button class="btn" type="button" id="ausNueva">Solicitar ausencia</button>
+          <button class="btn" type="button" id="ausNueva">Solicitar vacaciones</button>
 
           <form id="ausForm" class="form hidden">
-            <div class="form-row">
+            <div class="form-row hidden">
               <label>
                 <span>Tipo</span>
                 <select id="ausTipo" required></select>
@@ -162,8 +162,8 @@
         </section>
       </section>
 
-      <!-- ═══════════════════════════ HORAS ═══════════════════════════ -->
-      <section class="tab-panel" data-panel="horas" hidden>
+      <!-- ═══════════════════════════ BOLSA DE HORAS ═══════════════════════════ -->
+      <section class="tab-panel" data-panel="bolsa" hidden>
         <section class="block" id="bolsaBloque">
           <div class="section-head">
             <h2>Mi bolsa de horas</h2>

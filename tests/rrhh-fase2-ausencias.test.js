@@ -209,7 +209,7 @@ describe("la pantalla del trabajador", () => {
   test("y dice que la disponibilidad NO son vacaciones", () => {
     // Para que nadie ponga «no disponible toda la semana» creyendo que ha pedido vacaciones.
     assert.match(html, /<b>No son vacaciones<\/b>/);
-    assert.match(html, /Solicitar ausencia/);
+    assert.match(html, /Solicitar vacaciones/);
   });
   test("el tipo de ausencia lo manda el servidor, no lo escribe la pantalla", () => {
     // Así la baja médica no puede colarse en el desplegable por un descuido del frontend.

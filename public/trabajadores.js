@@ -333,7 +333,7 @@ async function loadAusencias() {
   }
 
   if (!data.data.length) {
-    lista.innerHTML = `<p class="mut">Todavía no has pedido ninguna. Cuando lo hagas, aparecerá aquí con su estado.</p>`;
+    lista.innerHTML = `<p class="mut">Todavía no has pedido vacaciones. Cuando lo hagas, aparecerán aquí con su estado.</p>`;
     return;
   }
   lista.innerHTML = `<ul class="aus-lista">${data.data.map((a) => `<li class="aus ${AUS_ESTADO_CLASE[a.estado] || ""}">
@@ -367,7 +367,7 @@ function pintarContadores(c) {
   };
   pintarResumenVac(c);
   caja.innerHTML = `<p class="mut" style="margin:0 0 6px">Tus días en ${escapeHtml(String(c.anio))} (${c.unidad === "laborables" ? "días laborables" : "días naturales"}${c.proporcional ? ", parte proporcional" : ""})</p>
-    ${fila("vacaciones", "Vacaciones")}${fila("asuntos_propios", "Asuntos propios")}
+    ${fila("vacaciones", "Vacaciones")}
     ${c.vacaciones && c.vacaciones.arrastre ? `<p class="mut" style="margin:6px 0 0">Incluye ${n(c.vacaciones.arrastre)} día(s) que te sobraron el año anterior.</p>` : ""}`;
 }
 
@@ -647,7 +647,7 @@ document.addEventListener("click", async e => {
 // ══ Pestañas ══════════════════════════════════════════════════════════════════
 // La pestaña va en la dirección (#horario) para que «atrás» del móvil funcione y para poder
 // mandar un enlace directo a una pestaña.
-const PESTANAS = ["inicio", "horario", "ausencias", "horas", "yo"];
+const PESTANAS = ["inicio", "horario", "vacaciones", "bolsa", "yo"];
 function irA(tab, { sinHistoria = false } = {}) {
   if (!PESTANAS.includes(tab)) tab = "inicio";
   document.querySelectorAll(".tab-panel").forEach((p) => { p.hidden = p.dataset.panel !== tab; });
@@ -743,7 +743,6 @@ async function loadBolsa() {
     caja.innerHTML = `
       <div class="bolsa-cab"><div><small>Tu saldo</small><b class="${cls}">${escapeHtml(signo(j.saldo))}</b></div>
         <div style="text-align:right"><small>Tu contrato</small>${escapeHtml(String(j.contrato.horas_semana))} h/semana<small>1 día libre = ${escapeHtml(horasCortas(j.contrato.jornada_media).replace("+", ""))}</small></div></div>
-      ${j.saldo > 0 ? `<button class="btn btn-sm" type="button" data-ir="ausencias" style="margin-bottom:8px">Pedir un día libre con estas horas</button>` : ""}
       <p class="bolsa-tit">Semana a semana</p>
       ${j.semanas.length ? `<ul class="bolsa-filas">${j.semanas.map((s) => fila(`Semana del ${fechaLarga(s.lunes)}`, "", s.minutos)).join("")}</ul>`
         : `<p class="mut">Todavía no hay semanas cerradas. Cada lunes se suma la semana anterior.</p>`}

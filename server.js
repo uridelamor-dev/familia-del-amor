@@ -22279,7 +22279,8 @@ app.get("/api/mis-ausencias", requireAuth(), async (req, res) => {
   try {
     const filas = await dbAll(
       `SELECT * FROM hor_ausencias WHERE worker_id = ? ORDER BY desde DESC, id DESC LIMIT 100`, [req.user.id]);
-    res.json({ ok: true, data: filas.map(paraTrabajador), tipos: TIPOS_SOLICITABLES.map((t) => ({ valor: t, etiqueta: ETIQUETA_TIPO[t] })) });
+    res.json({ ok: true, data: filas.map(paraTrabajador).filter((a) => MI_APP_TIPOS.includes(a.tipo)),
+      tipos: MI_APP_TIPOS.filter((t) => TIPOS_SOLICITABLES.includes(t)).map((t) => ({ valor: t, etiqueta: ETIQUETA_TIPO[t] })) });
   } catch (e) {
     console.error("[mis-ausencias]:", e.message);
     res.status(500).json({ ok: false, error: "No se pudieron cargar tus ausencias" });
@@ -22292,6 +22293,10 @@ app.get("/api/mis-ausencias", requireAuth(), async (req, res) => {
  * `worker_id` sale del TOKEN, nunca del cuerpo: si viniera de fuera, cualquiera podría pedir
  * vacaciones en nombre de otro.
  */
+// Lo que se pide desde Mi app: solo vacaciones (decisión de Uriel, dic 2026). Permisos, asuntos
+// propios y días libres de la bolsa se hablan con el encargado, que los mete desde el panel.
+const MI_APP_TIPOS = ["vacaciones"];
+
 // Mi bolsa, explicada: el saldo, cuánto vale un día, lo que ha sumado o restado cada semana y
 // lo que se ha usado (días libres, vacaciones, pagos). Solo lo suyo.
 app.get("/api/mi-bolsa", requireAuth(), async (req, res) => {
@@ -22331,6 +22336,7 @@ app.post("/api/mis-ausencias", requireAuth(), async (req, res) => {
 
     const v = sanearSolicitud(req.body || {}, { hoy: hoyISO() });
     if (v.error) return res.status(400).json({ ok: false, error: v.error });
+    if (!MI_APP_TIPOS.includes(v.tipo)) return res.status(400).json({ ok: false, error: "Desde aquí solo se piden vacaciones." });
 
     // Un día libre de la bolsa se paga con horas: si no le llegan, se le dice antes de pedirlo.
     if (v.tipo === TIPO_DIA_LIBRE) {
