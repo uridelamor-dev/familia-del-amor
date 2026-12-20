@@ -1,0 +1,81 @@
+/* Mi app (área de cada persona). Pestañas abajo en el móvil, arriba en el ordenador. */
+.mi-app{--verde:#2c4a3e;--verde-claro:#e6eee9;--borde:#e2ddd2;--tinta:#1f241f;--suave:#6b7067}
+.mi-app main{max-width:760px;margin:0 auto;padding:0 16px 110px}
+.mi-app .app-hola{max-width:760px;margin:0 auto;padding:18px 16px 6px}
+.mi-app .app-hola h1{margin:0;font-size:24px}
+.mi-app .app-hola p{margin:2px 0 0;color:var(--suave);font-size:14px}
+.mi-app .hidden{display:none!important}
+.mi-app [hidden]{display:none!important}
+
+/* ── Barra de pestañas ── */
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(5,1fr);
+  background:#fff;border-top:1px solid var(--borde);padding:6px 4px calc(8px + env(safe-area-inset-bottom))}
+.tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;background:none;border:0;
+  padding:4px 0;font:inherit;font-size:11px;color:var(--suave);cursor:pointer;min-height:48px;justify-content:center}
+.tabbar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tabbar button[aria-current="page"]{color:var(--verde);font-weight:600}
+.tabbar button[aria-current="page"] svg{stroke-width:2.1}
+.tab-n{position:absolute;top:2px;left:calc(50% + 6px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;
+  background:#c0392b;color:#fff;font-style:normal;font-size:10px;line-height:16px;font-weight:700;display:none}
+.tab-n.si{display:block}
+@media (min-width:900px){
+  .tabbar{position:sticky;top:0;bottom:auto;max-width:760px;margin:8px auto 14px;border:1px solid var(--borde);
+    border-radius:14px;padding:4px;grid-template-columns:repeat(5,1fr)}
+  .tabbar button{flex-direction:row;gap:8px;font-size:14px;min-height:42px;border-radius:10px}
+  .tabbar button[aria-current="page"]{background:var(--verde-claro)}
+  .tabbar svg{width:20px;height:20px}
+  .tab-n{position:static;margin-left:2px}
+  .mi-app main{padding-bottom:40px}
+}
+
+/* ── Inicio: resumen ── */
+.res-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 14px}
+.res{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:#fff;border:1px solid var(--borde);
+  border-radius:14px;padding:14px;font:inherit;color:var(--tinta);cursor:pointer;min-height:92px}
+.res-ancho{grid-column:1/-1}
+.res small{font-size:12.5px;color:var(--suave)}
+.res b{font-size:20px;line-height:1.25}
+.res span{font-size:13px;color:var(--suave)}
+.res .pos{color:#1f7a4d}.res .neg{color:#b42318}
+.aviso-ini{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#fff6e5;border:1px solid #f1d9a8;
+  border-radius:12px;padding:12px 14px;margin:0 0 10px;font-size:14px;color:#6b4a07}
+.aviso-ini .btn{white-space:nowrap}
+.mi-app #inicioUrgente .block{margin-top:0}
+
+/* ── Horario: disponibilidad plegada ── */
+.plegable{background:#fff;border:1px solid var(--borde);border-radius:14px;padding:0 14px;margin:16px 0}
+.plegable summary{cursor:pointer;list-style:none;padding:14px 0;display:flex;flex-direction:column;gap:2px}
+.plegable summary::-webkit-details-marker{display:none}
+.plegable summary span{font-size:13px;color:var(--suave)}
+.plegable summary::after{content:"Abrir ▾";font-size:12px;color:var(--verde);font-weight:600;margin-top:4px}
+.plegable[open] summary::after{content:"Cerrar ▴"}
+.plegable[open]{padding-bottom:14px}
+
+/* ── Horas: bolsa ── */
+.bolsa-cab{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;background:#fff;border:1px solid var(--borde);
+  border-radius:14px;padding:14px;margin-bottom:10px}
+.bolsa-cab b{font-size:24px;white-space:nowrap}
+.bolsa-cab small{display:block;color:var(--suave);font-size:12.5px}
+.bolsa-filas{list-style:none;margin:0 0 10px;padding:0;background:#fff;border:1px solid var(--borde);border-radius:14px;overflow:hidden}
+.bolsa-filas li{display:flex;justify-content:space-between;gap:10px;padding:11px 14px;border-top:1px solid var(--borde);font-size:14px}
+.bolsa-filas li:first-child{border-top:0}
+.bolsa-filas small{display:block;color:var(--suave);font-size:12px}
+.bolsa-filas .pos{color:#1f7a4d;font-weight:600;white-space:nowrap}.bolsa-filas .neg{color:#b42318;font-weight:600;white-space:nowrap}
+.bolsa-tit{font-size:13px;font-weight:600;color:var(--suave);margin:14px 0 6px}
+
+/* ── Yo: ficha en lista compacta ── */
+.ficha-lista{background:#fff;border:1px solid var(--borde);border-radius:14px;overflow:hidden}
+.ficha-lista div{display:flex;justify-content:space-between;gap:12px;padding:11px 14px;border-top:1px solid var(--borde);font-size:14px}
+.ficha-lista div:first-child{border-top:0}
+.ficha-lista small{color:var(--suave);font-size:13px}
+
+/* Registro: sin huecos grandes cuando un día no tiene detalle */
+.mi-app .reg-lista li{min-height:0}
+.mi-app .block{margin:14px 0 0;padding:0}
+.mi-app #inicioUrgente .block{background:#fff;border:1px solid var(--borde);border-radius:14px;padding:14px;margin:8px 0 12px}
+.mi-app #inicioUrgente .section-head h2{font-size:18px;margin:0 0 4px}
+.mi-app #inicioUrgente .section-head p{font-size:13.5px;margin:0 0 4px}
+.mi-app #inicioUrgente .form-row{display:block}
+.mi-app #inicioUrgente label{max-width:none;width:100%}
+.mi-app .section-head h2{font-size:20px}
+.mi-app #ausNueva{margin:4px 0 12px}

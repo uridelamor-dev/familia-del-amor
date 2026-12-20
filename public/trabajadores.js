@@ -1,5 +1,13 @@
-requireRole(["trabajador", "encargado", "direccion"]).then((user) => {
+// Mi app es de TODOS los que trabajan: cada uno ve solo lo suyo. Quien además tiene un rol de
+// gestión ve el botón «Panel» (y en el panel, el de «Mi app»). Un usuario por persona.
+const ROLES_PANEL = ["direccion", "encargado", "rrhh", "contabilidad", "marketing"];
+requireRole(["trabajador", ...ROLES_PANEL]).then((user) => {
   if (!user) return;
+  if (ROLES_PANEL.includes(user.rol)) document.getElementById("irPanel")?.classList.remove("hidden");
+  iniciarPestanas();
+  loadBolsa();
+  loadResumenTurno();
+  loadAvisosInicio();
   loadPerfil();
   loadCuadrante();
   loadRegistro();
@@ -63,9 +71,13 @@ async function loadPerfil() {
       if (tiene) {
         const provisional = !!p.pin.pin_temporal;
         if (provisional) {
-          pinBloque.parentElement.prepend(pinBloque);
+          // Es lo primero que tiene que hacer: arriba del todo de Inicio.
+          document.getElementById("inicioUrgente")?.prepend(pinBloque);
           pinBloque.querySelector('h2').textContent='Elige tu PIN para fichar';
-        } else pinBloque.querySelector('h2').textContent='Mi PIN para fichar';
+        } else {
+          document.querySelector('[data-panel="yo"]')?.insertBefore(pinBloque, document.getElementById("datosBloque"));
+          pinBloque.querySelector('h2').textContent='Mi PIN para fichar';
+        }
         // Con el provisional no se pide el actual: es el que le acaban de decir en voz
         // alta, y pedírselo sería un obstáculo justo cuando más interesa que lo cambie.
         document.getElementById("pinActualCampo").classList.toggle("hidden", provisional);
@@ -85,8 +97,8 @@ async function loadPerfil() {
         ["Antigüedad", p.antiguedad && p.antiguedad.texto ? p.antiguedad.texto : ""],
       ].filter(([, v]) => v);
       ficha.innerHTML = filas
-        .map(([k, v]) => `<div class="card"><small>${escapeHtml(k)}</small><p>${escapeHtml(String(v))}</p></div>`)
-        .join("") || `<div class="card">Sin datos de ficha todavía.</div>`;
+        .map(([k, v]) => `<div><small>${escapeHtml(k)}</small><span>${escapeHtml(String(v))}</span></div>`)
+        .join("") || `<div><small>Sin datos de ficha todavía.</small></div>`;
     }
   } catch { /* si falla, la página sigue siendo usable para comunicados */ }
 }
@@ -132,7 +144,8 @@ async function loadCuadrante() {
   try {
     const res = await authFetch("/api/mi-cuadrante" + (CUAD_LUNES ? "?lunes=" + CUAD_LUNES : ""));
     const data = await res.json();
-    if (!data.ok || data.sinLocal) return;   // sin local asignado no hay cuadrante que enseñar
+    if (!data.ok) return;
+    if (data.sinLocal) { document.getElementById("horarioSinLocal")?.classList.remove("hidden"); return; }
     bloque.classList.remove("hidden");
     CUAD_LUNES = data.lunes;
 
@@ -219,9 +232,7 @@ async function loadRegistro() {
         <div class="card"><small>Del ${escapeHtml(fechaLarga(data.periodo.desde))} al ${escapeHtml(fechaLarga(data.periodo.hasta))}</small>
           <p>${escapeHtml(enHoras(data.totalFichado))} fichados</p></div>
         <div class="card"><small>Validado por la empresa</small>
-          <p>${data.totalValidado ? escapeHtml(enHoras(data.totalValidado)) : "Todavía nada"}</p></div>
-        <div class="card"><small>Tu bolsa de horas · frente a tu contrato</small>
-          <p>${escapeHtml((data.saldoBolsa > 0 ? "+" : "") + enHoras(data.saldoBolsa))}</p></div>`;
+          <p>${data.totalValidado ? escapeHtml(enHoras(data.totalValidado)) : "Todavía nada"}</p></div>`;
     }
 
     lista.innerHTML = `<ul class="reg-lista">${data.dias.map((d) => `<li>
@@ -345,6 +356,7 @@ function pintarContadores(c) {
     caja = document.createElement("div"); caja.id = "ausContadores"; caja.className = "aus-cont";
     document.getElementById("ausLista")?.before(caja);
   }
+  if (c === "error" || !c || c.antesDelControl) pintarResumenVac(null);
   if (c === "error") { caja.innerHTML = `<p class="mut" style="margin:0">No se han podido cargar tus días de vacaciones. Vuelve a abrir esta pantalla en un momento; si sigue igual, díselo a tu encargado.</p>`; return; }
   if (!c || c.antesDelControl) { caja.innerHTML = ""; return; }
   const n = (x) => String(x).replace(".", ",");
@@ -353,6 +365,7 @@ function pintarContadores(c) {
     const total = x.derecho + x.arrastre + x.ajustes;
     return `<div class="aus-cont-fila"><span>${titulo}</span><b>${n(x.quedan)}</b><small>te quedan de ${n(total)}${x.pendientes ? ` · ${n(x.pendientes)} pendientes de aprobar` : ""}</small></div>`;
   };
+  pintarResumenVac(c);
   caja.innerHTML = `<p class="mut" style="margin:0 0 6px">Tus días en ${escapeHtml(String(c.anio))} (${c.unidad === "laborables" ? "días laborables" : "días naturales"}${c.proporcional ? ", parte proporcional" : ""})</p>
     ${fila("vacaciones", "Vacaciones")}${fila("asuntos_propios", "Asuntos propios")}
     ${c.vacaciones && c.vacaciones.arrastre ? `<p class="mut" style="margin:6px 0 0">Incluye ${n(c.vacaciones.arrastre)} día(s) que te sobraron el año anterior.</p>` : ""}`;
@@ -367,6 +380,17 @@ function rangoCorto(desde, hasta) {
   if (m1 === m2) return `${Number(d1)}–${Number(d2)} de ${M[Number(m1) - 1]}`;
   return `${Number(d1)} de ${M[Number(m1) - 1]} – ${Number(d2)} de ${M[Number(m2) - 1]}`;
 }
+
+// Al elegir «Día libre (bolsa de horas)» se dice cuánto vale un día y cuánto tiene.
+document.getElementById("ausTipo")?.addEventListener("change", () => {
+  const nota = document.getElementById("ausTipoNota");
+  if (!nota) return;
+  const esLibre = document.getElementById("ausTipo").value === "compensacion";
+  nota.classList.toggle("hidden", !esLibre);
+  if (esLibre) nota.textContent = MI_BOLSA && MI_BOLSA.contrato
+    ? `Cada día libre gasta ${enHoras(MI_BOLSA.contrato.jornada_media)} de tu bolsa. Ahora tienes ${signo(MI_BOLSA.saldo)}.`
+    : "Se paga con horas de tu bolsa.";
+});
 
 document.getElementById("ausNueva")?.addEventListener("click", () => {
   document.getElementById("ausForm")?.classList.remove("hidden");
@@ -618,3 +642,114 @@ document.addEventListener("click", async e => {
   try {const r=await authFetch('/api/announcements/'+btn.dataset.annRead+'/leido',{method:'POST'});const j=await r.json();if(!j.ok)throw new Error(j.error);loadAnnouncements();}
   catch {btn.disabled=false;btn.textContent='No se guardó. Reintentar confirmación';}
 });
+
+
+// ══ Pestañas ══════════════════════════════════════════════════════════════════
+// La pestaña va en la dirección (#horario) para que «atrás» del móvil funcione y para poder
+// mandar un enlace directo a una pestaña.
+const PESTANAS = ["inicio", "horario", "ausencias", "horas", "yo"];
+function irA(tab, { sinHistoria = false } = {}) {
+  if (!PESTANAS.includes(tab)) tab = "inicio";
+  document.querySelectorAll(".tab-panel").forEach((p) => { p.hidden = p.dataset.panel !== tab; });
+  document.querySelectorAll("#tabbar [data-tab]").forEach((b) => {
+    if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  if (!sinHistoria && location.hash !== "#" + tab) history.pushState(null, "", tab === "inicio" ? location.pathname : "#" + tab);
+  window.scrollTo(0, 0);
+}
+function iniciarPestanas() {
+  document.getElementById("tabbar")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]"); if (b) irA(b.dataset.tab);
+  });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ir]"); if (b) { e.preventDefault(); irA(b.dataset.ir); }
+  });
+  window.addEventListener("popstate", () => irA(location.hash.slice(1) || "inicio", { sinHistoria: true }));
+  irA(location.hash.slice(1) || "inicio", { sinHistoria: true });
+}
+function marca(id, n) {
+  const el = document.getElementById(id); if (!el) return;
+  el.textContent = n > 9 ? "9+" : String(n || ""); el.classList.toggle("si", n > 0);
+}
+// «+23 h», «+5 h 25 min», «−40 min»: corto, para que quepa en una tarjeta del móvil.
+const horasCortas = (min) => {
+  const n = Math.abs(Math.round(min || 0)), h = Math.floor(n / 60), m = n % 60;
+  return (min < 0 ? "−" : min > 0 ? "+" : "") + (h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`);
+};
+const signo = horasCortas;
+
+// ══ Inicio ════════════════════════════════════════════════════════════════════
+const MESES_C = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+function diaHumano(iso, hoy) {
+  if (iso === hoy) return "Hoy";
+  if (iso === sumaDiasISO(hoy, 1)) return "Mañana";
+  const d = new Date(iso + "T12:00:00Z");
+  return `${DIAS_SEMANA[(d.getUTCDay() + 6) % 7]} ${d.getUTCDate()} ${MESES_C[d.getUTCMonth()]}`;
+}
+function pintarRes(id, valor, sub, clase = "") {
+  const el = document.getElementById(id); if (!el) return;
+  el.querySelector("b").textContent = valor; el.querySelector("b").className = clase;
+  el.querySelector("span").textContent = sub;
+}
+
+// El próximo turno: lo que queda de esta semana y, si no hay nada, la siguiente.
+async function loadResumenTurno() {
+  try {
+    const sem = async (lunes) => (await (await authFetch("/api/mi-cuadrante" + (lunes ? "?lunes=" + lunes : ""))).json());
+    const a = await sem("");
+    if (!a.ok || a.sinLocal) return pintarRes("resTurno", "Sin local asignado", "Cuando lo tengas, verás aquí tu próximo turno.");
+    const proximos = (x) => (x.publicado ? x.turnos : []).filter((t) => t.tipo === "turno" && t.dia >= a.hoy).sort((p, q) => (p.dia + p.inicio < q.dia + q.inicio ? -1 : 1));
+    let lista = proximos(a);
+    if (!lista.length) { const b = await sem(sumaDiasISO(a.lunes, 7)); if (b.ok) lista = proximos(b); }
+    if (!lista.length) return pintarRes("resTurno", "Sin turnos publicados", "Cuando se publique tu horario lo verás aquí.");
+    const dia = lista[0].dia, delDia = lista.filter((t) => t.dia === dia);
+    pintarRes("resTurno", diaHumano(dia, a.hoy),
+      delDia.map((t) => `${t.inicio}–${t.finAbierto ? "cierre" : t.fin}`).join(" y ") + (delDia[0].area ? ` · ${delDia[0].area}` : ""));
+  } catch { pintarRes("resTurno", "—", "Sin conexión"); }
+}
+
+function pintarResumenVac(c) {
+  if (!c || !c.vacaciones) return pintarRes("resVac", "—", "Sin datos todavía");
+  pintarRes("resVac", `${String(c.vacaciones.quedan).replace(".", ",")} días`, `te quedan en ${c.anio}`);
+}
+
+// Lo que pide hacer algo: documentos por firmar y comunicados sin leer. Lo demás, en su pestaña.
+async function loadAvisosInicio() {
+  const caja = document.getElementById("inicioAvisos"); if (!caja) return;
+  const avisos = [];
+  let docs = 0, ann = 0;
+  try { const j = await (await authFetch("/api/mis-documentos")).json(); docs = (j.data || []).filter((d) => d.estado === "pendiente").length; } catch { /* sin datos */ }
+  try { const j = await (await authFetch("/api/announcements?rol=trabajadores")).json(); ann = (j.data || []).filter((a) => !a.leido).length; } catch { /* sin datos */ }
+  if (docs) avisos.push(`Tienes ${docs} documento${docs > 1 ? "s" : ""} para firmar`);
+  if (ann) avisos.push(`${ann} comunicado${ann > 1 ? "s" : ""} sin leer`);
+  caja.innerHTML = avisos.map((t) => `<div class="aviso-ini"><span>${escapeHtml(t)}</span><button class="btn btn-sm" type="button" data-ir="yo">Ver</button></div>`).join("");
+  marca("nYo", docs + ann);
+}
+
+// ══ Horas: la bolsa explicada ═════════════════════════════════════════════════
+let MI_BOLSA = null;
+const USO_TXT = { compensacion: "Usadas", pago: "Pagadas", ajuste: "Ajuste", liquidacion: "Usadas", arrastre: "Del periodo anterior" };
+async function loadBolsa() {
+  const caja = document.getElementById("bolsaDetalle");
+  try {
+    const j = await (await authFetch("/api/mi-bolsa")).json();
+    if (!j.ok) throw new Error(j.error);
+    MI_BOLSA = j;
+    const cls = j.saldo > 0 ? "pos" : j.saldo < 0 ? "neg" : "";
+    pintarRes("resBolsa", signo(j.saldo), j.saldo > 0 ? "a tu favor" : j.saldo < 0 ? "por recuperar" : "al día", cls);
+    if (!caja) return;
+    if (!j.contrato) { caja.innerHTML = `<p class="mut">Todavía no tienes un contrato con horas en el sistema. Cuando lo tengas, aquí verás tu bolsa.</p>`; return; }
+    const fila = (txt, sub, min) => `<li><div>${escapeHtml(txt)}${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</div><span class="${min > 0 ? "pos" : "neg"}">${escapeHtml(signo(min))}</span></li>`;
+    caja.innerHTML = `
+      <div class="bolsa-cab"><div><small>Tu saldo</small><b class="${cls}">${escapeHtml(signo(j.saldo))}</b></div>
+        <div style="text-align:right"><small>Tu contrato</small>${escapeHtml(String(j.contrato.horas_semana))} h/semana<small>1 día libre = ${escapeHtml(horasCortas(j.contrato.jornada_media).replace("+", ""))}</small></div></div>
+      ${j.saldo > 0 ? `<button class="btn btn-sm" type="button" data-ir="ausencias" style="margin-bottom:8px">Pedir un día libre con estas horas</button>` : ""}
+      <p class="bolsa-tit">Semana a semana</p>
+      ${j.semanas.length ? `<ul class="bolsa-filas">${j.semanas.map((s) => fila(`Semana del ${fechaLarga(s.lunes)}`, "", s.minutos)).join("")}</ul>`
+        : `<p class="mut">Todavía no hay semanas cerradas. Cada lunes se suma la semana anterior.</p>`}
+      ${j.usos.length ? `<p class="bolsa-tit">Usadas o pagadas</p><ul class="bolsa-filas">${j.usos.map((u) => fila(USO_TXT[u.concepto] || u.concepto, `${fechaLarga(u.dia)}${u.nota ? " · " + u.nota : ""}`, u.minutos)).join("")}</ul>` : ""}`;
+  } catch {
+    pintarRes("resBolsa", "—", "Sin conexión");
+    if (caja) caja.innerHTML = `<p class="mut">No se ha podido cargar tu bolsa. Vuelve a abrir esta pestaña en un momento.</p>`;
+  }
+}

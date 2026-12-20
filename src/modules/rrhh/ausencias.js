@@ -24,7 +24,8 @@ export const TIPOS = ["vacaciones", "baja", "permiso", "asuntos_propios"];
  * médica la abre un parte, no un formulario, y dejar que alguien se la autodeclare aquí
  * confundiría un documento oficial con una casilla. Se sigue metiendo administrativamente.
  */
-export const TIPOS_SOLICITABLES = ["vacaciones", "permiso", "asuntos_propios"];
+// `compensacion` = un día libre pagado con horas de su bolsa (dic 2026). Lo aprueba Dirección.
+export const TIPOS_SOLICITABLES = ["vacaciones", "permiso", "asuntos_propios", "compensacion"];
 
 export const ETIQUETA_TIPO = {
   vacaciones: "Vacaciones", baja: "Baja médica",

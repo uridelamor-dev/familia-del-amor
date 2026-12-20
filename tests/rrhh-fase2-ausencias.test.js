@@ -104,7 +104,7 @@ describe("una baja médica no cuenta más de lo necesario", () => {
   test("un trabajador no puede autodeclararse una baja", () => {
     assert.match(server, /TIPOS_SOLICITABLES/);
     const m = readFileSync(new URL("../src/modules/rrhh/ausencias.js", import.meta.url), "utf8");
-    assert.match(m, /export const TIPOS_SOLICITABLES = \["vacaciones", "permiso", "asuntos_propios"\]/);
+    assert.match(m, /export const TIPOS_SOLICITABLES = \["vacaciones", "permiso", "asuntos_propios", "compensacion"\]/);
   });
 });
 

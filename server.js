@@ -22292,6 +22292,38 @@ app.get("/api/mis-ausencias", requireAuth(), async (req, res) => {
  * `worker_id` sale del TOKEN, nunca del cuerpo: si viniera de fuera, cualquiera podría pedir
  * vacaciones en nombre de otro.
  */
+// Mi bolsa, explicada: el saldo, cuánto vale un día, lo que ha sumado o restado cada semana y
+// lo que se ha usado (días libres, vacaciones, pagos). Solo lo suyo.
+app.get("/api/mi-bolsa", requireAuth(), async (req, res) => {
+  try {
+    const yo = await dbGet(`SELECT id, local FROM users WHERE id = ?`, [req.user.id]);
+    if (!yo) return res.status(404).json({ ok: false, error: "No encontrado" });
+    if (yo.local) await ficApuntarSemanas(yo.local).catch(() => {});
+    const [movs, contratos] = await Promise.all([
+      dbAll(`SELECT id, dia, concepto, minutos, nota, referencia_id, clave_idem FROM fic_bolsa_movimientos WHERE worker_id = ? ORDER BY dia, id`, [yo.id]),
+      dbAll(`SELECT id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ?`, [yo.id]),
+    ]);
+    const saldo = movs.reduce((t, m) => t + Number(m.minutos || 0), 0);
+    const revertidos = new Set(movs.filter((m) => m.concepto === "reversion").map((m) => Number(m.referencia_id)));
+    const porSemana = new Map();
+    const usos = [];
+    for (const m of movs) {
+      if (["jornada", "semana", "contra"].includes(m.concepto)) {
+        const l = lunesDeIso(m.dia);
+        porSemana.set(l, (porSemana.get(l) || 0) + Number(m.minutos || 0));
+      } else if (m.concepto !== "reversion" && !revertidos.has(Number(m.id))) {
+        usos.push({ dia: m.dia, concepto: m.concepto, minutos: Number(m.minutos), nota: m.nota });
+      }
+    }
+    const c = contratoEn(contratos, hoyISO());
+    res.json({ ok: true, saldo,
+      contrato: c ? { horas_semana: Number(c.horas_semana), dias_semana: Number(c.dias_semana) || 5, jornada_media: jornadaMediaMin(c) } : null,
+      semanas: [...porSemana.entries()].filter(([, v]) => v !== 0).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 12)
+        .map(([lunes, minutos]) => ({ lunes, minutos })),
+      usos: usos.reverse().slice(0, 20) });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
 app.post("/api/mis-ausencias", requireAuth(), async (req, res) => {
   try {
     const yo = await dbGet(`SELECT id, nombre, local, rol, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [req.user.id]);
@@ -22299,6 +22331,16 @@ app.post("/api/mis-ausencias", requireAuth(), async (req, res) => {
 
     const v = sanearSolicitud(req.body || {}, { hoy: hoyISO() });
     if (v.error) return res.status(400).json({ ok: false, error: v.error });
+
+    // Un día libre de la bolsa se paga con horas: si no le llegan, se le dice antes de pedirlo.
+    if (v.tipo === TIPO_DIA_LIBRE) {
+      const contratos = await dbAll(`SELECT id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ?`, [yo.id]);
+      const coste = ficValorDiasLibres(contratos, v.desde, v.hasta);
+      if (!coste) return res.status(400).json({ ok: false, error: "Todavía no tienes un contrato con horas en el sistema. Díselo a tu encargado." });
+      const saldo = await ficSaldoDe(yo.id);
+      if (coste > saldo) return res.status(400).json({ ok: false,
+        error: `Esos días son ${enHorasBolsa(coste)} y en tu bolsa tienes ${enHorasBolsa(saldo)}. Pide menos días.` });
+    }
 
     // Pedir las mismas fechas dos veces no es un error del sistema, es un despiste: se dice.
     const suyas = await dbAll(`SELECT id, desde, hasta, estado, tipo FROM hor_ausencias WHERE worker_id = ?`, [yo.id]);

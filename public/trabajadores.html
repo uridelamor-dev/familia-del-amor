@@ -2,230 +2,264 @@
 <html lang="es">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Mi espacio · Familia del Amor</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Mi app · Familia del Amor</title>
+    <!-- Instalable en el móvil como app: «Añadir a pantalla de inicio». -->
+    <link rel="manifest" href="/mi-app.webmanifest" />
+    <meta name="theme-color" content="#2c4a3e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Mi app" />
+    <link rel="apple-touch-icon" href="/assets/fichar/apple-touch-icon.png" />
     <link rel="stylesheet" href="/css/base.css" />
     <link rel="stylesheet" href="styles.css?v=20261218-rrhh" />
-  <link rel="stylesheet" href="/calendar.css">
-<link rel="stylesheet" href="/css/documentos.css">
-</head>
-  <body class="panel">
+    <link rel="stylesheet" href="/calendar.css">
+    <link rel="stylesheet" href="/css/documentos.css">
+    <link rel="stylesheet" href="/css/mi-app.css?v=20261220" />
+  </head>
+  <body class="panel mi-app">
     <header class="top">
       <div class="logo">
         <img src="assets/logos/Copia de Logo_proposta_DEL AMOR (1000 x 1000 px) (1920 x 1080 px).png" alt="Familia del Amor" />
       </div>
       <div class="user-bar">
-        <span id="userBar"></span>
+        <!-- Solo para quien además tiene un rol de gestión: lo pone trabajadores.js. -->
+        <a class="btn ghost salir-claro hidden" id="irPanel" href="/panel/">Panel</a>
         <button class="btn ghost salir-claro" id="logoutBtn">Salir</button>
       </div>
     </header>
+
+    <!-- Arriba del todo, fuera de las pestañas: el nombre y dónde trabaja. -->
+    <div class="app-hola">
+      <h1 id="miNombre">Hola</h1>
+      <p id="miSub"></p>
+    </div>
+
+    <!-- Las pestañas en el ordenador van aquí arriba; en el móvil, abajo (ver mi-app.css). -->
+    <nav class="tabbar" id="tabbar" aria-label="Secciones">
+      <button type="button" data-tab="inicio" aria-label="Inicio">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg><span>Inicio</span><i class="tab-n" id="nInicio"></i></button>
+      <button type="button" data-tab="horario" aria-label="Horario">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Horario</span><i class="tab-n" id="nHorario"></i></button>
+      <button type="button" data-tab="ausencias" aria-label="Ausencias">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8zM12 11v9M9 20h6"/></svg><span>Ausencias</span><i class="tab-n" id="nAusencias"></i></button>
+      <button type="button" data-tab="horas" aria-label="Horas">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span>Horas</span><i class="tab-n" id="nHoras"></i></button>
+      <button type="button" data-tab="yo" aria-label="Yo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg><span>Yo</span><i class="tab-n" id="nYo"></i></button>
+    </nav>
+
     <main>
-      <div class="panel-head">
-        <span class="eyebrow">Mi espacio</span>
-        <h1 id="miNombre">Hola</h1>
-        <p id="miSub">Tus datos y los avisos del equipo.</p>
-      </div>
+      <!-- ═══════════════════════════ INICIO ═══════════════════════════ -->
+      <section class="tab-panel" data-panel="inicio">
+        <!-- El PIN provisional se trae aquí (trabajadores.js): es lo primero que hay que hacer. -->
+        <div id="inicioUrgente"></div>
 
-      <!-- Aviso mientras falte el teléfono: es lo que nos permite escribirle -->
-      <section class="block hidden" id="avisoTelefono">
-        <div class="cards">
-          <article class="card card--warn">
-            <h3>Nos falta tu teléfono</h3>
-            <p>Es el número con el que nos pondremos en contacto contigo. Rellénalo aquí abajo, tardas diez segundos.</p>
-          </article>
-        </div>
-      </section>
+        <div class="aviso-ini hidden" id="avisoTelefono"><span>Nos falta tu teléfono para poder avisarte.</span>
+          <button class="btn btn-sm" type="button" data-ir="yo">Ponerlo</button></div>
 
-      <!-- Los cambios de horario van ANTES que el propio horario: si alguien le ha movido el
-           turno del jueves, eso es lo primero que tiene que saber, no lo tercero. -->
-      <section class="block hidden" id="cambiosBloque">
-        <div class="section-head">
-          <h2 id="cambiosTitulo">Tu horario ha cambiado</h2>
-          <p id="cambiosSub"></p>
-        </div>
-        <div id="cambiosLista"></div>
-        <p class="form-note" id="cambiosMsg" role="status" aria-live="polite"></p>
-        <button class="btn" type="button" id="cambiosOk">Entendido</button>
-      </section>
-
-      <!-- Su cuadrante y su registro van ARRIBA del todo: es a lo que entra la gente,
-           no a rellenar el perfil. Solo aparecen si tiene local asignado. -->
-      <section class="block hidden" id="cuadranteBloque">
-        <div class="section-head">
-          <h2>Mi horario</h2>
-          <p id="cuadranteSub">La semana que viene, tal y como está publicada.</p>
-        </div>
-        <div class="semana-nav">
-          <button class="btn ghost" type="button" id="semAnt" aria-label="Semana anterior">‹ Anterior</button>
-          <span id="semRango"></span>
-          <button class="btn ghost" type="button" id="semSig" aria-label="Semana siguiente">Siguiente ›</button>
-        </div>
-        <div id="cuadranteLista"></div>
-      </section>
-
-      <!-- Pedir unas vacaciones y decir cuándo se puede trabajar. Las dos cosas por las que
-           hasta ahora había que mandar un WhatsApp que se perdía en el grupo. -->
-      <section class="block hidden" id="ausenciasBloque">
-        <div class="section-head">
-          <h2>Mis ausencias</h2>
-          <p>Vacaciones, permisos y días de asuntos propios. Las aprueba Dirección
-            y aquí verás si te las aprueban y cuántos días te quedan.</p>
-        </div>
-        <div id="ausAviso" class="form-note" role="status" aria-live="polite"></div>
-        <div id="ausLista"></div>
-        <button class="btn" type="button" id="ausNueva">Solicitar ausencia</button>
-
-        <form id="ausForm" class="form hidden">
-          <div class="form-row">
-            <label>
-              <span>Tipo</span>
-              <select id="ausTipo" required></select>
-            </label>
+        <!-- Los cambios de horario van lo primero: si alguien le ha movido el turno del jueves,
+             es lo primero que tiene que saber. -->
+        <section class="block hidden" id="cambiosBloque">
+          <div class="section-head">
+            <h2 id="cambiosTitulo">Tu horario ha cambiado</h2>
+            <p id="cambiosSub"></p>
           </div>
-          <div class="form-row">
-            <label>
-              <span>Desde</span>
-              <input type="text" id="ausDesdeDisplay" data-date-input="ausDesde" placeholder="dd/mm/aaaa" readonly />
-              <input type="hidden" id="ausDesdeValue" />
-            </label>
-            <label>
-              <span>Hasta</span>
-              <input type="text" id="ausHastaDisplay" data-date-input="ausHasta" placeholder="dd/mm/aaaa" readonly />
-              <input type="hidden" id="ausHastaValue" />
-            </label>
-          </div>
-          <div class="form-row">
-            <label>
-              <span>Comentario <small>(opcional)</small></span>
-              <input type="text" id="ausComentario" maxlength="300" placeholder="Si quieres explicar algo" />
-            </label>
-          </div>
-          <p class="form-note" id="ausMsg" role="status" aria-live="polite"></p>
-          <div class="form-acciones">
-            <button class="btn ghost" type="button" id="ausCancelar">Cancelar</button>
-            <button class="btn" type="submit">Enviar solicitud</button>
-          </div>
-        </form>
-      </section>
+          <div id="cambiosLista"></div>
+          <p class="form-note" id="cambiosMsg" role="status" aria-live="polite"></p>
+          <button class="btn" type="button" id="cambiosOk">Entendido</button>
+        </section>
 
-      <section class="block hidden" id="dispBloque">
-        <div class="section-head">
-          <h2>Mi disponibilidad</h2>
-          <!-- Este párrafo existe para que nadie ponga «no disponible toda la semana» creyendo
-               que ha pedido vacaciones. -->
-          <p>Dile a tu responsable <b>cuándo NO puedes</b> trabajar. Lo que no marques se entiende que te va bien,
-            así que solo hace falta apuntar tus pegas. <b>No son vacaciones</b>: para eso usa
-            «Solicitar ausencia», aquí arriba.</p>
+        <div class="res-grid" id="inicioResumen">
+          <button type="button" class="res res-ancho" data-ir="horario" id="resTurno">
+            <small>Próximo turno</small><b>…</b><span></span></button>
+          <button type="button" class="res" data-ir="horas" id="resBolsa">
+            <small>Bolsa de horas</small><b>…</b><span></span></button>
+          <button type="button" class="res" data-ir="ausencias" id="resVac">
+            <small>Vacaciones</small><b>…</b><span></span></button>
         </div>
-        <div id="dispDias"></div>
-        <p class="form-note" id="dispMsg" role="status" aria-live="polite"></p>
-        <button class="btn" type="button" id="dispGuardar">Guardar mi disponibilidad</button>
-      </section>
+        <div id="inicioAvisos"></div>
 
-      <section class="block hidden" id="registroBloque">
-        <div class="section-head">
-          <h2>Mi registro de jornada</h2>
-          <p>Lo que marca el reloj. Si algo no cuadra, díselo a tu encargado: se corrige
-            escribiendo la hora real y queda constancia de quién lo hizo y por qué.</p>
-        </div>
-        <div class="cards" id="registroResumen"></div>
-        <div id="registroLista"></div>
-        <button class="btn ghost" type="button" id="registroCsv">Descargar mi registro</button>
-      </section>
-
-      <section class="block">
-        <div class="section-head">
-          <h2>Mis datos</h2>
-          <p>Esto lo rellenas tú y puedes cambiarlo cuando quieras.</p>
-        </div>
-        <form id="perfilForm" class="form">
-          <div class="form-row">
-            <label>
-              <span>Teléfono móvil</span>
-              <input type="tel" name="telefono" id="pfTelefono" autocomplete="tel" placeholder="600 11 22 33" />
-            </label>
-            <label>
-              <span>Correo electrónico</span>
-              <input type="email" name="email" id="pfEmail" autocomplete="email" placeholder="tucorreo@example.com" />
-            </label>
-          </div>
-          <label>
-            <span>Fecha de nacimiento</span>
-            <input type="text" id="pfNacDisplay" data-date-input="pfNac" data-date-mode="birth" placeholder="dd/mm/aaaa" readonly />
-            <input type="hidden" id="pfNacValue" name="fecha_nac" />
-          </label>
-          <button class="btn" type="submit">Guardar mis datos</button>
-          <p class="form-note" id="perfilMsg" role="status" aria-live="polite"></p>
-        </form>
-      </section>
-
-      <!-- El PIN del kiosco. Solo aparece si ya tiene uno: si no lo tiene, no le sirve
-           de nada y lo único que haría es preocuparle. -->
-      <section class="block hidden" id="pinBloque">
-        <div class="section-head">
-          <h2>Mi PIN para fichar</h2>
-          <p id="pinSub">Es el que tecleas en la tablet del local.</p>
-          <p class="form-note" style="margin-top:6px">No uses el mismo PIN que el de tu tarjeta del banco o el de tu móvil: la tablet lo guarda para poder fichar aunque se vaya internet.</p>
-        </div>
-        <form id="pinForm" class="form">
-          <div class="form-row">
-            <label id="pinActualCampo">
-              <span>PIN actual</span>
-              <input type="password" inputmode="numeric" maxlength="6" id="pinActual" autocomplete="off" />
-            </label>
-            <label>
-              <span>PIN nuevo <small>(4 a 6 números)</small></span>
-              <input type="password" inputmode="numeric" maxlength="6" id="pinNuevo" autocomplete="new-password" />
-            </label>
-          </div>
-          <button class="btn" type="submit">Cambiar mi PIN</button>
-          <p class="form-note" id="pinMsg" role="status" aria-live="polite"></p>
-        </form>
-      </section>
-
-      <section class="block">
-        <div class="section-head">
-          <h2>Mi ficha</h2>
-          <p>Esto lo lleva la empresa. Si algo no cuadra, díselo a tu encargado.</p>
-        </div>
-        <div class="cards" id="fichaLista"></div>
-      </section>
-
-      <section class="block"><div class="section-head"><h2>Mis documentos</h2><p>Revisa y firma los documentos que te ha enviado RR. HH.</p></div><div class="card" id="misDocumentos">Cargando documentos…</div></section>
-
-      <!-- Enlace del pulso: solo aparece si tiene uno pendiente este mes -->
-      <section class="block hidden" id="pulsoBloque">
-        <div class="section-head">
-          <h2>La encuesta del mes</h2>
-          <p>Anónima. Sabemos que has contestado, no qué has contestado.</p>
-        </div>
-        <div class="cards">
+        <!-- Enlace del pulso: solo aparece si tiene uno pendiente este mes -->
+        <section class="block hidden" id="pulsoBloque">
           <article class="card">
-            <p id="pulsoTxt">Todavía no has contestado la de este mes.</p>
+            <h3>La encuesta del mes</h3>
+            <p id="pulsoTxt">Anónima. Sabemos que has contestado, no qué has contestado.</p>
             <a class="btn" id="pulsoLink" href="#" target="_blank" rel="noopener">Contestar ahora</a>
           </article>
-        </div>
+        </section>
       </section>
 
-      <section class="block">
-        <div class="section-head">
-          <h2>Comunicados</h2>
-          <p>Novedades y avisos del equipo.</p>
-        </div>
-        <div class="cards" id="annList"></div>
+      <!-- ═══════════════════════════ HORARIO ═══════════════════════════ -->
+      <section class="tab-panel" data-panel="horario" hidden>
+        <section class="block hidden" id="cuadranteBloque">
+          <div class="section-head">
+            <h2>Mi horario</h2>
+            <p id="cuadranteSub">Tal y como está publicado.</p>
+          </div>
+          <div class="semana-nav">
+            <button class="btn ghost" type="button" id="semAnt" aria-label="Semana anterior">‹ Anterior</button>
+            <span id="semRango"></span>
+            <button class="btn ghost" type="button" id="semSig" aria-label="Semana siguiente">Siguiente ›</button>
+          </div>
+          <div id="cuadranteLista"></div>
+        </section>
+        <p class="mut hidden" id="horarioSinLocal">Todavía no tienes un local asignado. Cuando lo tengas, aquí verás tu horario.</p>
+
+        <!-- Se toca poco: plegada. -->
+        <details class="plegable hidden" id="dispBloque">
+          <summary><b>Mi disponibilidad</b><span>Los días que no puedes trabajar</span></summary>
+          <p class="mut">Dile a tu responsable <b>cuándo NO puedes</b> trabajar. Lo que no marques se entiende que te va bien.
+            <b>No son vacaciones</b>: para eso usa «Solicitar ausencia», en la pestaña Ausencias.</p>
+          <div id="dispDias"></div>
+          <p class="form-note" id="dispMsg" role="status" aria-live="polite"></p>
+          <button class="btn" type="button" id="dispGuardar">Guardar mi disponibilidad</button>
+        </details>
+      </section>
+
+      <!-- ═══════════════════════════ AUSENCIAS ═══════════════════════════ -->
+      <section class="tab-panel" data-panel="ausencias" hidden>
+        <section class="block hidden" id="ausenciasBloque">
+          <div class="section-head">
+            <h2>Mis ausencias</h2>
+            <p>Vacaciones, permisos, asuntos propios y días libres de tu bolsa de horas. Los aprueba Dirección.</p>
+          </div>
+          <div id="ausAviso" class="form-note" role="status" aria-live="polite"></div>
+          <button class="btn" type="button" id="ausNueva">Solicitar ausencia</button>
+
+          <form id="ausForm" class="form hidden">
+            <div class="form-row">
+              <label>
+                <span>Tipo</span>
+                <select id="ausTipo" required></select>
+              </label>
+            </div>
+            <p class="form-note hidden" id="ausTipoNota"></p>
+            <div class="form-row">
+              <label>
+                <span>Desde</span>
+                <input type="text" id="ausDesdeDisplay" data-date-input="ausDesde" placeholder="dd/mm/aaaa" readonly />
+                <input type="hidden" id="ausDesdeValue" />
+              </label>
+              <label>
+                <span>Hasta</span>
+                <input type="text" id="ausHastaDisplay" data-date-input="ausHasta" placeholder="dd/mm/aaaa" readonly />
+                <input type="hidden" id="ausHastaValue" />
+              </label>
+            </div>
+            <div class="form-row">
+              <label>
+                <span>Comentario <small>(opcional)</small></span>
+                <input type="text" id="ausComentario" maxlength="300" placeholder="Si quieres explicar algo" />
+              </label>
+            </div>
+            <p class="form-note" id="ausMsg" role="status" aria-live="polite"></p>
+            <div class="form-acciones">
+              <button class="btn ghost" type="button" id="ausCancelar">Cancelar</button>
+              <button class="btn" type="submit">Enviar solicitud</button>
+            </div>
+          </form>
+          <div id="ausLista"></div>
+        </section>
+      </section>
+
+      <!-- ═══════════════════════════ HORAS ═══════════════════════════ -->
+      <section class="tab-panel" data-panel="horas" hidden>
+        <section class="block" id="bolsaBloque">
+          <div class="section-head">
+            <h2>Mi bolsa de horas</h2>
+            <p>Lo que has trabajado de más o de menos frente a tu contrato, semana a semana.</p>
+          </div>
+          <div id="bolsaDetalle"><p class="mut">Cargando…</p></div>
+        </section>
+
+        <section class="block hidden" id="registroBloque">
+          <div class="section-head">
+            <h2>Mis fichajes</h2>
+            <p>Lo que marca el reloj. Si algo no cuadra, díselo a tu encargado: se corrige
+              escribiendo la hora real y queda constancia de quién lo hizo y por qué.</p>
+          </div>
+          <div class="cards" id="registroResumen"></div>
+          <div id="registroLista"></div>
+          <button class="btn ghost" type="button" id="registroCsv">Descargar mi registro</button>
+        </section>
+      </section>
+
+      <!-- ═══════════════════════════ YO ═══════════════════════════ -->
+      <section class="tab-panel" data-panel="yo" hidden>
+        <section class="block"><div class="section-head"><h2>Mis documentos</h2><p>Revisa y firma los documentos que te ha enviado RR. HH.</p></div><div class="card" id="misDocumentos">Cargando documentos…</div></section>
+
+        <section class="block">
+          <div class="section-head">
+            <h2>Comunicados</h2>
+            <p>Novedades y avisos del equipo.</p>
+          </div>
+          <div class="cards" id="annList"></div>
+        </section>
+
+        <!-- El PIN del kiosco. Solo aparece si ya tiene uno. Si es provisional, se sube a Inicio. -->
+        <section class="block hidden" id="pinBloque">
+          <div class="section-head">
+            <h2>Mi PIN para fichar</h2>
+            <p id="pinSub">Es el que tecleas en la tablet del local.</p>
+            <p class="form-note" style="margin-top:6px">No uses el mismo PIN que el de tu tarjeta del banco o el de tu móvil: la tablet lo guarda para poder fichar aunque se vaya internet.</p>
+          </div>
+          <form id="pinForm" class="form">
+            <div class="form-row">
+              <label id="pinActualCampo">
+                <span>PIN actual</span>
+                <input type="password" inputmode="numeric" maxlength="6" id="pinActual" autocomplete="off" />
+              </label>
+              <label>
+                <span>PIN nuevo <small>(4 a 6 números)</small></span>
+                <input type="password" inputmode="numeric" maxlength="6" id="pinNuevo" autocomplete="new-password" />
+              </label>
+            </div>
+            <button class="btn" type="submit">Cambiar mi PIN</button>
+            <p class="form-note" id="pinMsg" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+
+        <section class="block" id="datosBloque">
+          <div class="section-head">
+            <h2>Mis datos</h2>
+            <p>Esto lo rellenas tú y puedes cambiarlo cuando quieras.</p>
+          </div>
+          <form id="perfilForm" class="form">
+            <div class="form-row">
+              <label>
+                <span>Teléfono móvil</span>
+                <input type="tel" name="telefono" id="pfTelefono" autocomplete="tel" placeholder="600 11 22 33" />
+              </label>
+              <label>
+                <span>Correo electrónico</span>
+                <input type="email" name="email" id="pfEmail" autocomplete="email" placeholder="tucorreo@example.com" />
+              </label>
+            </div>
+            <label>
+              <span>Fecha de nacimiento</span>
+              <input type="text" id="pfNacDisplay" data-date-input="pfNac" data-date-mode="birth" placeholder="dd/mm/aaaa" readonly />
+              <input type="hidden" id="pfNacValue" name="fecha_nac" />
+            </label>
+            <button class="btn" type="submit">Guardar mis datos</button>
+            <p class="form-note" id="perfilMsg" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+
+        <section class="block">
+          <div class="section-head">
+            <h2>Mi ficha</h2>
+            <p>Esto lo lleva la empresa. Si algo no cuadra, díselo a tu encargado.</p>
+          </div>
+          <div class="ficha-lista" id="fichaLista"></div>
+        </section>
       </section>
     </main>
-    <footer class="panel-footer">
-      <div class="panel-footer-inner">
-        <span>Familia del Amor · Panel interno</span>
-        <a href="/">Ir al inicio →</a>
-      </div>
-    </footer>
+
     <script src="ojo.js"></script>
     <script src="auth.js"></script>
     <script src="datepicker.js"></script>
-    <script src="trabajadores.js?v=20261218-rrhh"></script>
-    <script src="documentos-trabajador.js"></script>
-  <script src="/calendar.js"></script>
-</body>
+    <script src="trabajadores.js?v=20261220"></script>
+    <script src="documentos-trabajador.js?v=20261220"></script>
+    <script src="/calendar.js"></script>
+  </body>
 </html>

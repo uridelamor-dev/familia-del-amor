@@ -582,7 +582,10 @@ function shell(active, bodyHtml) {
         <span id="waPill" class="gstat"><span class="sdot st-off"></span>WhatsApp…</span>
         <button class="iconbtn bell" data-act="avisos-abrir" aria-label="Alertas">${ic("bell")}${AVISOS_SESION===token()&&AVISOS_RR.length ? `<span class="n">${AVISOS_RR.length}</span>` : ""}</button>
         <button class="iconbtn" id="themeBtn" data-act="theme" aria-label="Cambiar tema">${ic(isDark() ? "moon" : "sun")}</button>
-        <span class="avatar" title="${esc(uname)}">${esc(initials)}</span>
+        ${/* Cada persona, también quien gestiona, tiene su Mi app con su horario, sus horas y sus
+              vacaciones. Un usuario por persona: aquí solo se cambia de espacio. */""}
+        <a class="btn sm hidesm" href="/trabajadores.html" title="Mi horario, mis horas y mis vacaciones">Mi app</a>
+        <a class="avatar" href="/trabajadores.html" title="${esc(uname)} · Mi app" aria-label="Mi app" style="text-decoration:none">${esc(initials)}</a>
         <button class="iconbtn" data-act="logout" title="Cerrar sesión" aria-label="Cerrar sesión">${ic("exit")}</button>
       </header>
       ${grupo ? `<div class="mobile-period"><span>Periodo${active === "dashboard" ? " de actividad" : ""}</span><button class="btn" data-act="period-custom" aria-label="Elegir periodo">${ic("cal")}<span data-mobile-period-label>${esc(grupo === "dashboard" ? DASH_RANGE.label || "Hoy" : per.p === "todo" ? "Todo" : per.from ? fechaCorta(per.from) + " – " + fechaCorta(per.to) : "Elegir fechas")}</span><span aria-hidden="true">▾</span></button></div>` : ""}

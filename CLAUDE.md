@@ -108,6 +108,13 @@ Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos
 porque no se pueden añadir dependencias; y el generador (`solver.js`) **propone un borrador**,
 no publica.
 
+## Mi app (área de cada persona) y panel
+**Un usuario por persona.** Todos los que trabajan, también encargados, oficina y Dirección,
+tienen **Mi app** (`/trabajadores.html`, instalable con `/mi-app.webmanifest`): cinco pestañas
+—Inicio, Horario, Ausencias, Horas, Yo— y solo lo suyo (`/api/mi-*`, `/api/mis-*`). Quien
+además tiene rol de gestión ve «Panel» en Mi app y «Mi app» en el panel; lo que ve en el
+panel depende de su rol. No crear segundas fichas para la misma persona.
+
 ## Vales impresos (cupones anónimos)
 Papeles con QR que se reparten en mano y canjea quien los traiga, sin datos. Un vale es un cupón
 de `pro_qr` **sin teléfono** — el esquema ya lo tenía previsto (`idx_pro_canje_cliente` excluye
