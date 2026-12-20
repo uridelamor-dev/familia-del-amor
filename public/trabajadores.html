@@ -139,18 +139,11 @@
               </label>
             </div>
             <p class="form-note hidden" id="ausTipoNota"></p>
-            <div class="form-row">
-              <label>
-                <span>Desde</span>
-                <input type="text" id="ausDesdeDisplay" data-date-input="ausDesde" placeholder="dd/mm/aaaa" readonly />
-                <input type="hidden" id="ausDesdeValue" />
-              </label>
-              <label>
-                <span>Hasta</span>
-                <input type="text" id="ausHastaDisplay" data-date-input="ausHasta" placeholder="dd/mm/aaaa" readonly />
-                <input type="hidden" id="ausHastaValue" />
-              </label>
-            </div>
+            <!-- Como en el panel: se tocan los días en el calendario (trabajadores.js, pintarCalVac). -->
+            <p class="vac-ayuda">Toca los días que quieres pedir. Si tocas uno ya elegido, se quita.</p>
+            <div class="vac-cal" id="ausCal"></div>
+            <div class="vac-leyenda" aria-hidden="true"><span><i class="l-sel"></i>Elegidos</span><span><i class="l-pend"></i>Ya pedidos</span><span><i class="l-ok"></i>Aprobados</span></div>
+            <p class="vac-sel" id="ausSel" role="status" aria-live="polite"></p>
             <div class="form-row">
               <label>
                 <span>Comentario <small>(opcional)</small></span>

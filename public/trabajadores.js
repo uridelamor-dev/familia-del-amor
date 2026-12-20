@@ -327,6 +327,8 @@ async function loadAusencias() {
     if (!data.ok) { lista.innerHTML = `<p class="mut">${escapeHtml(data.error || "No se han podido cargar tus ausencias. Vuelve a abrir la app en un momento.")}</p>`; bloque.classList.remove("hidden"); return; }
   } catch { lista.innerHTML = `<p class="mut">Sin conexión: no se han podido cargar tus ausencias.</p>`; bloque.classList.remove("hidden"); return; }
   bloque.classList.remove("hidden");
+  AUS_DATOS = data.data || [];
+  pintarCalVac();
   pintarContadores(cont);
 
   // El selector de tipo lo manda el servidor: la baja médica NO está, y no puede estarlo.
@@ -401,41 +403,113 @@ document.getElementById("ausTipo")?.addEventListener("change", () => {
     : "Se paga con horas de tu bolsa.";
 });
 
+// ── Pedir vacaciones tocando los días, como en el panel ──────────────────────
+// Un mes a la vista. Se tocan días (y se vuelven a tocar para quitarlos). Los días seguidos
+// forman un bloque y cada bloque es una solicitud. Lo ya pedido o aprobado sale marcado y no
+// se puede volver a pedir; lo pasado, apagado.
+let AUS_DATOS = [], AUS_SEL = new Set(), AUS_MES = "";
+const MESES_L = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+const mesMas = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1, 12)); return d.toISOString().slice(0, 7); };
+function estadoDiaVac(dia) {
+  const a = AUS_DATOS.find((x) => (x.estado === "aprobada" || x.estado === "pendiente") && x.desde <= dia && x.hasta >= dia);
+  return a ? a.estado : "";
+}
+// [["2027-05-03","2027-05-07"], ["2027-05-12","2027-05-12"]]
+function bloquesVac() {
+  const dias = [...AUS_SEL].sort(), out = [];
+  for (const d of dias) {
+    const u = out[out.length - 1];
+    if (u && sumaDiasISO(u[1], 1) === d) u[1] = d; else out.push([d, d]);
+  }
+  return out;
+}
+function pintarCalVac() {
+  const caja = document.getElementById("ausCal"); if (!caja) return;
+  const hoy = hoyMadrid(), primerMes = hoy.slice(0, 7);
+  if (!AUS_MES || AUS_MES < primerMes) AUS_MES = primerMes;
+  const [y, m] = AUS_MES.split("-").map(Number);
+  const primero = new Date(Date.UTC(y, m - 1, 1, 12)), diasMes = new Date(Date.UTC(y, m, 0, 12)).getUTCDate();
+  const hueco = (primero.getUTCDay() + 6) % 7;
+  let celdas = "";
+  for (let i = 0; i < hueco; i++) celdas += `<span class="vc-vacio"></span>`;
+  for (let d = 1; d <= diasMes; d++) {
+    const iso = `${AUS_MES}-${String(d).padStart(2, "0")}`, est = estadoDiaVac(iso), pasado = iso < hoy;
+    const cls = ["vc-dia", pasado ? "pasado" : "", est === "aprobada" ? "ok" : est === "pendiente" ? "pend" : "", AUS_SEL.has(iso) ? "sel" : "", iso === hoy ? "hoy" : ""].filter(Boolean).join(" ");
+    const etiqueta = `${d} de ${MESES_L[m - 1]}${est === "aprobada" ? ", ya aprobado" : est === "pendiente" ? ", ya pedido" : ""}`;
+    celdas += `<button type="button" class="${cls}" data-vdia="${iso}" aria-pressed="${AUS_SEL.has(iso)}" aria-label="${etiqueta}" ${pasado || est ? "disabled" : ""}>${d}</button>`;
+  }
+  caja.innerHTML = `<div class="vc-cab">
+      <button type="button" class="vc-nav" data-vmes="-1" aria-label="Mes anterior" ${AUS_MES <= primerMes ? "disabled" : ""}>‹</button>
+      <b>${MESES_L[m - 1].charAt(0).toUpperCase() + MESES_L[m - 1].slice(1)} ${y}</b>
+      <button type="button" class="vc-nav" data-vmes="1" aria-label="Mes siguiente" ${AUS_MES >= mesMas(primerMes, 17) ? "disabled" : ""}>›</button></div>
+    <div class="vc-sem">${["L", "M", "X", "J", "V", "S", "D"].map((x) => `<span>${x}</span>`).join("")}</div>
+    <div class="vc-grid">${celdas}</div>`;
+  const sel = document.getElementById("ausSel");
+  if (sel) {
+    const b = bloquesVac(), n = AUS_SEL.size;
+    sel.innerHTML = n
+      ? `<b>${n} día${n > 1 ? "s" : ""}</b>: ${b.map(([d, h]) => escapeHtml(rangoCorto(d, h))).join(", ")}${b.length > 1 ? ` <small>(irán ${b.length} solicitudes, una por cada tramo)</small>` : ""}`
+      : "Todavía no has elegido ningún día.";
+  }
+}
+document.getElementById("ausCal")?.addEventListener("click", (e) => {
+  const nav = e.target.closest("[data-vmes]");
+  if (nav && !nav.disabled) { AUS_MES = mesMas(AUS_MES, Number(nav.dataset.vmes)); return pintarCalVac(); }
+  const b = e.target.closest("[data-vdia]");
+  if (!b || b.disabled) return;
+  const d = b.dataset.vdia;
+  if (AUS_SEL.has(d)) AUS_SEL.delete(d); else AUS_SEL.add(d);
+  const msg = document.getElementById("ausMsg"); if (msg) msg.textContent = "";
+  pintarCalVac();
+});
+
 document.getElementById("ausNueva")?.addEventListener("click", () => {
   document.getElementById("ausForm")?.classList.remove("hidden");
   document.getElementById("ausNueva")?.classList.add("hidden");
+  pintarCalVac();
 });
 document.getElementById("ausCancelar")?.addEventListener("click", () => {
   document.getElementById("ausForm")?.classList.add("hidden");
   document.getElementById("ausNueva")?.classList.remove("hidden");
+  AUS_SEL.clear(); AUS_MES = ""; pintarCalVac();
   const msg = document.getElementById("ausMsg"); if (msg) msg.textContent = "";
 });
 
 document.getElementById("ausForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = document.getElementById("ausMsg");
-  const cuerpo = {
-    tipo: document.getElementById("ausTipo").value,
-    desde: document.getElementById("ausDesdeValue").value,
-    hasta: document.getElementById("ausHastaValue").value || document.getElementById("ausDesdeValue").value,
-    comentario: document.getElementById("ausComentario").value,
-  };
-  if (!cuerpo.desde) { if (msg) msg.textContent = "Elige al menos la fecha de inicio."; return; }
+  const bloques = bloquesVac();
+  if (!bloques.length) { if (msg) msg.textContent = "Toca en el calendario los días que quieres pedir."; return; }
+  const boton = e.target.querySelector('button[type="submit"]'); if (boton) boton.disabled = true;
   if (msg) msg.textContent = "Enviando…";
+  const tipo = document.getElementById("ausTipo").value, comentario = document.getElementById("ausComentario").value;
+  const fallos = [];
   try {
-    const res = await authFetch("/api/mis-ausencias", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo),
-    });
-    const data = await res.json();
-    if (!data.ok) { if (msg) msg.textContent = data.error || "No se pudo enviar"; return; }
-    document.getElementById("ausForm").reset();
-    document.getElementById("ausDesdeValue").value = "";
-    document.getElementById("ausHastaValue").value = "";
-    document.getElementById("ausCancelar").click();
-    const aviso = document.getElementById("ausAviso");
-    if (aviso) aviso.textContent = data.mensaje || "Solicitud enviada.";
+    // Una solicitud por tramo, una detrás de otra: si alguna falla, las demás ya quedan pedidas
+    // y se dice cuál no.
+    for (const [desde, hasta] of bloques) {
+      const res = await authFetch("/api/mis-ausencias", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tipo, desde, hasta, comentario }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.ok) { for (let d = desde; d <= hasta; d = sumaDiasISO(d, 1)) AUS_SEL.delete(d); }
+      else fallos.push(`${rangoCorto(desde, hasta)}: ${data.error || "no se pudo enviar"}`);
+    }
+  } catch { fallos.push("Error de conexión"); }
+  if (boton) boton.disabled = false;
+  const enviadas = bloques.length - fallos.length;
+  if (fallos.length) {
+    if (msg) msg.textContent = (enviadas ? `Enviadas ${enviadas}. ` : "") + "No se han enviado: " + fallos.join(" · ");
     loadAusencias();
-  } catch { if (msg) msg.textContent = "Error de conexión"; }
+    return;
+  }
+  document.getElementById("ausForm").reset();
+  document.getElementById("ausCancelar").click();
+  const aviso = document.getElementById("ausAviso");
+  if (aviso) aviso.textContent = enviadas > 1 ? `${enviadas} solicitudes enviadas. Dirección las revisará; aquí verás si te las aprueban.` : "Solicitud enviada. Dirección la revisará; aquí verás si te la aprueban.";
+  loadAusencias();
 });
 
 document.getElementById("ausLista")?.addEventListener("click", async (e) => {

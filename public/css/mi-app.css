@@ -220,3 +220,30 @@
 .mi-app #ausForm{background:#fff;border:1px solid var(--borde);border-top:4px solid var(--acento);border-radius:16px;padding:16px;margin:0 0 14px;box-shadow:var(--sombra);max-width:none}
 .mi-app #ausForm .form-acciones{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
 .mi-app #ausForm .form-note:empty{display:none}
+/* Calendario para pedir vacaciones tocando los días */
+.vac-ayuda{margin:0 0 10px;font-size:13.5px;color:var(--suave)}
+.vac-cal{box-sizing:border-box;width:100%;max-width:100%;border:1px solid var(--borde);border-radius:14px;padding:8px;background:#fff}
+.vc-cab{display:flex;align-items:center;justify-content:space-between;margin:0 0 6px}
+.vc-cab b{font-size:16px}
+.vc-nav{width:40px;height:40px;border-radius:12px;border:0;background:var(--acento-s);color:var(--acento);font-size:22px;line-height:1;cursor:pointer}
+.vc-nav:disabled{opacity:.35;cursor:default}
+.vc-sem,.vc-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.vc-sem span{text-align:center;font-size:11.5px;font-weight:700;color:var(--suave);padding:4px 0}
+.vc-dia{box-sizing:border-box;width:100%;padding:0;aspect-ratio:1;min-height:38px;border-radius:11px;border:1px solid transparent;background:#f7f5f0;color:var(--tinta);
+  font:inherit;font-size:15px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums;transition:background .1s,transform .1s}
+@media (hover:hover){.vc-dia:hover:not(:disabled):not(.sel){background:var(--acento-s)}}
+.vc-dia:active:not(:disabled){transform:scale(.94)}
+.vc-dia.hoy{border-color:var(--acento)}
+.vc-dia.sel,.vc-dia.sel:hover{background:var(--acento);color:#fff}
+.vc-dia.pasado{background:transparent;color:#c4c2bb;cursor:default}
+.vc-dia.pend{background:repeating-linear-gradient(45deg,#fbefdc 0 5px,#f6dfb8 5px 10px);color:#8a5208;cursor:default}
+.vc-dia.ok{background:#e3f2e7;color:#1f6b3a;cursor:default}
+.vac-leyenda{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 2px 0;font-size:12.5px;color:var(--suave)}
+.vac-leyenda i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.vac-leyenda .l-sel{background:var(--acento)}
+.vac-leyenda .l-pend{background:#f6dfb8}
+.vac-leyenda .l-ok{background:#bfe3c9}
+.vac-sel{margin:10px 0 12px;padding:10px 12px;border-radius:12px;background:var(--acento-s);font-size:14px;color:var(--tinta)}
+.vac-sel small{color:var(--suave)}
+@media (min-width:600px){.vc-dia{min-height:44px;aspect-ratio:auto;height:46px}}
+.mi-app #ausForm .form-row,.mi-app #ausForm label{display:block;max-width:none;width:100%}
