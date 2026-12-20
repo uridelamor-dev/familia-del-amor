@@ -42,6 +42,6 @@ test("server.js: comprueba la sesión antes del rol y firma tv en login, cambio 
   const src = readFileSync(new URL("../../server.js", import.meta.url), "utf8");
   assert.match(src, /const revocada = sesiones\.comprobar\(payload, req\.path\);/);
   // 4: login, cambio de contraseña, /me y el pase de 15 min para cambiar la de ejemplo (dic 2026).
-  assert.equal((src.match(/tv: versionToken\(/g) || []).length, 4);
+  assert.equal((src.match(/tv: versionToken\(/g) || []).length, 5);
   assert.match(src, /payload\.solo_cambiar && req\.originalUrl/);
 });

@@ -12,9 +12,9 @@ const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const T0 = Date.UTC(2026, 7, 8, 10, 0, 0);
 
 describe("acceso — la contraseña inicial", () => {
-  test("es el propio nombre de usuario", () => {
-    assert.equal(passwordInicial("ana.blanes"), "ana.blanes");
-    assert.equal(passwordInicial("  ana.blanes  "), "ana.blanes");
+  test("es el nombre de usuario seguido del año (dic 2026)", () => {
+    assert.equal(passwordInicial("ana.blanes", "2026"), "ana.blanes2026");
+    assert.equal(passwordInicial("  ana.blanes  ", "2027"), "ana.blanes2027");
   });
 });
 

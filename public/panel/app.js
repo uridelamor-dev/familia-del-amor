@@ -6350,7 +6350,7 @@ function renderUsuarios(list) {
       <div class="user-actions"><button class="btn sm" data-act="user-edit" data-id="${esc(u.id)}" aria-label="Editar ${esc(u.nombre||u.username)}">Editar</button><details class="user-more"><summary aria-label="Más opciones de ${esc(u.username)}">•••</summary><div><button class="linkbtn" data-act="user-pass" data-id="${esc(u.id)}" data-nombre="${esc(u.username)}">Restablecer contraseña</button><button class="linkbtn user-delete" data-act="user-del" data-id="${esc(u.id)}" data-nombre="${esc(u.username)}">Eliminar cuenta</button></div></details></div>
     </article>`;
   }).join("");
-  return `<div class="ph"><div><h1>Usuarios</h1><div class="sub">Gestiona quién puede entrar, a qué locales y con qué permisos.</div></div><div class="acts"><button class="btn primary" data-act="user-nuevo">+ Nuevo usuario</button></div></div>
+  return `<div class="ph ph-users"><div><h1>Usuarios</h1><div class="sub">Gestiona quién puede entrar, a qué locales y con qué permisos.</div></div><div class="acts"><button class="btn" data-act="user-arranque">Contraseñas de arranque</button><button class="btn primary" data-act="user-nuevo">+ Nuevo usuario</button></div></div>
   <div class="users-toolbar"><label class="field"><span>Buscar usuario</span><input id="usersSearch" type="search" placeholder="Nombre, usuario o establecimiento" value="${esc(USERS_QUERY)}"></label><label class="field"><span>Rol</span><select id="usersRole"><option value="">Todos los roles</option>${ROLES_USUARIO.map(r=>`<option value="${r}" ${USERS_ROLE===r?'selected':''}>${USER_ROLE_LABELS[r]}</option>`).join('')}</select></label><span class="mut" id="usersCount" aria-live="polite"></span></div>
   ${loc?`<p class="mut users-scope-note">Mostrando cuentas asignadas a ${esc(nombreCortoLocal(loc))}. Para ver también las cuentas globales, selecciona todos los establecimientos arriba.</p>`:''}
   <div class="card users-list">${cards}<div id="usersEmpty" class="users-empty" ${rows.length?'hidden':''}><b>${rows.length?'No hay coincidencias':'No hay usuarios en este ámbito'}</b><p class="mut">${rows.length?'Prueba otro nombre o cambia el filtro de rol.':'Cambia el establecimiento seleccionado o crea una cuenta.'}</p></div></div>`;
@@ -6359,6 +6359,51 @@ function wireUsuariosList() {
   const search=document.getElementById('usersSearch'), role=document.getElementById('usersRole');
   const filter=()=>{USERS_QUERY=search.value;USERS_ROLE=role.value;const q=USERS_QUERY.trim().toLocaleLowerCase('es');let count=0;document.querySelectorAll('.user-row').forEach(row=>{row.hidden=!!((USERS_ROLE&&row.dataset.userRole!==USERS_ROLE)||(q&&!row.dataset.userSearch.includes(q)));if(!row.hidden)count++;});document.getElementById('usersCount').textContent=`${count} cuenta${count===1?'':'s'}`;document.getElementById('usersEmpty').hidden=count>0;};
   search.addEventListener('input',filter);role.addEventListener('change',filter);filter();
+}
+// Contraseñas de arranque: a quien todavía no ha elegido la suya se le pone una provisional
+// (trabajadores, usuario + año; encargados y oficina, al azar), caduca en 7 días, y sale la
+// lista por local para repartirla. A quien ya tiene la suya no se le toca.
+async function openArranque() {
+  const ov = modal("Contraseñas de arranque", `<div id="arrB" class="mut">Cargando…</div>`);
+  const caja = ov.querySelector("#arrB");
+  let info;
+  try {
+    const l = await api("/api/users/arranque");
+    info = { pendientes: l.filter((u) => u.pendiente).length, conLaSuya: l.filter((u) => !u.pendiente).length };
+  } catch (e) { caja.textContent = e.message; return; }
+  const anio = new Date().getFullYear();
+  caja.innerHTML = `<p style="margin:0 0 12px;line-height:1.6">Se pone una contraseña provisional a las <b>${info.pendientes}</b> personas que todavía no han elegido la suya.
+      Las <b>${info.conLaSuya}</b> que ya la tienen no se tocan.</p>
+    <ul style="margin:0 0 14px;padding-left:18px;line-height:1.7">
+      <li><b>Trabajadores:</b> su usuario seguido del año. Ejemplo: <code>kevin.a${anio}</code>.</li>
+      <li><b>Encargados y oficina:</b> una al azar, porque su cuenta abre el panel.</li>
+      <li>Al entrar con ella les pide <b>elegir la suya</b> en ese momento.</li>
+      <li>Si no la usan en <b>7 días</b>, caduca y hay que generar otra.</li>
+    </ul>
+    <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap"><button class="btn" data-close>Cancelar</button>
+      <button class="btn primary" id="arrGo" ${info.pendientes ? "" : "disabled"}>Generar ${info.pendientes}</button></div>`;
+  caja.querySelector("#arrGo")?.addEventListener("click", async (e) => {
+    e.target.disabled = true; e.target.textContent = "Generando…";
+    try {
+      const r = await apiSend("POST", "/api/users/arranque", {});
+      const porLocal = new Map();
+      for (const u of r.data) { if (!porLocal.has(u.local)) porLocal.set(u.local, []); porLocal.get(u.local).push(u); }
+      const tablas = [...porLocal.entries()].map(([loc, l]) => `<h3 style="margin:16px 0 6px;font-size:15px">${esc(loc)}</h3>
+        <table class="arr-t"><thead><tr><th>Nombre</th><th>Usuario</th><th>Contraseña</th></tr></thead><tbody>
+        ${l.map((u) => `<tr><td>${esc(u.nombre || "")}</td><td><code>${esc(u.username)}</code></td><td><code>${esc(u.password)}</code></td></tr>`).join("")}</tbody></table>`).join("");
+      const hasta = new Date(r.caducan).toLocaleDateString("es-ES", { day: "numeric", month: "long" });
+      caja.innerHTML = `<p style="margin:0 0 6px">Hechas: <b>${r.data.length}</b>. Sirven hasta el <b>${esc(hasta)}</b>. Entran en <code>familiadelamor.org/mi/</code>.</p>
+        <p class="mut" style="margin:0 0 8px">Imprímela o guárdala ahora. Si se pierde, cada una se puede volver a ver en su usuario mientras no la haya cambiado.</p>
+        <div id="arrLista">${tablas || '<p class="mut">No había nadie pendiente.</p>'}</div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap"><button class="btn" id="arrPrint">Imprimir</button><button class="btn primary" data-close>Hecho</button></div>`;
+      caja.querySelector("#arrPrint").addEventListener("click", () => {
+        const w = window.open("", "_blank"); if (!w) { toast("El navegador ha bloqueado la ventana de imprimir"); return; }
+        w.document.write(`<!doctype html><meta charset="utf-8"><title>Accesos Mi app</title><style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse;width:100%;margin-bottom:8px}th,td{border:1px solid #bbb;padding:6px 8px;text-align:left}code{font:14px ui-monospace,monospace}h3{margin:18px 0 6px}</style>
+          <h2>Accesos a Mi app · familiadelamor.org/mi/</h2><p>Al entrar la primera vez te pedirá elegir tu contraseña. Sirve hasta el ${esc(hasta)}.</p>${caja.querySelector("#arrLista").innerHTML}`);
+        w.document.close(); w.focus(); w.print();
+      });
+    } catch (err) { e.target.disabled = false; e.target.textContent = "Reintentar"; toast(err.message); }
+  });
 }
 async function loadUsuarios() { const view = document.getElementById("view"); view.innerHTML = skeleton(); try { USERS = await api("/api/users"); view.innerHTML = renderUsuarios(USERS); wireUsuariosList(); } catch (e) { if (e.message !== "noauth") view.innerHTML = errorCard(e.message); } }
 
@@ -23371,6 +23416,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-preg-mesload") rrPregMesLoad();
   else if (act === "rr-preg-save") rrPregSave();
   else if (act === "user-nuevo") openNuevoUsuario();
+  else if (act === "user-arranque") openArranque();
   else if (act === "user-edit") openEditarUsuario(t.getAttribute("data-id"));
   else if (act === "user-pass") userPass(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
   else if (act === "user-del") userDel(t.getAttribute("data-id"), t.getAttribute("data-nombre"));

@@ -127,8 +127,8 @@ describe("avisa, pero deja trabajar", () => {
 });
 
 describe("qué contraseña se acepta", () => {
-  test("la inicial es el propio usuario", () => {
-    assert.equal(passwordInicial("marta"), "marta");
+  test("la inicial es el usuario seguido del año", () => {
+    assert.equal(passwordInicial("marta", "2027"), "marta2027");
   });
   test("y justo esa no vale como nueva", () => {
     assert.equal(validarPassword("marta", { username: "marta" }).ok, false);

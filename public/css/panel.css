@@ -2793,3 +2793,11 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .nominas-cabecera .acts .btn { grid-column: 1 / -1; }
 }
 @media (max-width: 600px) { .nominas-cabecera .acts select { font-size: 14px; padding-right: 28px; text-overflow: ellipsis; } }
+
+/* Contraseñas de arranque */
+.arr-t{width:100%;border-collapse:collapse;font-size:13px}
+.arr-t th,.arr-t td{border-bottom:1px solid var(--border);padding:6px 6px;text-align:left;vertical-align:top}
+.arr-t th{font-weight:600;color:var(--muted,inherit)}
+.arr-t code{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}
+@media (max-width:520px){.arr-t{font-size:12px}.arr-t th,.arr-t td{padding:5px 4px}}
+@media (max-width:640px){.ph.ph-users{flex-wrap:wrap}.ph.ph-users>div:first-child{flex:1 1 100%}.ph.ph-users .acts{width:100%;display:flex;gap:8px}.ph.ph-users .acts .btn{flex:1}}

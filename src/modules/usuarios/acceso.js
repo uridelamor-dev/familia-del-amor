@@ -1,15 +1,15 @@
 // Usuarios — acceso: contraseña inicial y freno a los intentos de login. PURO.
 //
 // ┌──────────────────────────────────────────────────────────────────────────────┐
-// │  LA CONTRASEÑA INICIAL ES EL NOMBRE DE USUARIO, Y ESO SOLO VALE PORQUE SE     │
-// │  OBLIGA A CAMBIARLA AL ENTRAR.                                               │
+// │  LA CONTRASEÑA INICIAL DE UN TRABAJADOR ES SU USUARIO + EL AÑO, Y ESO SOLO   │
+// │  VALE PORQUE: SOLO SIRVE PARA ELEGIR OTRA EN EL MISMO LOGIN, CADUCA A LOS 7  │
+// │  DÍAS Y NO LA LLEVA NADIE CUYA CUENTA ABRA EL PANEL (encargados, oficina).   │
 // │                                                                              │
-// │  Entre que se crea la cuenta y la persona entra por primera vez, cualquiera   │
-// │  que sepa el nombre de usuario puede entrar. Es una ventana real y corta, y   │
-// │  es el precio de que dar de alta a cuarenta personas sea posible sin ir       │
-// │  repartiendo contraseñas de una en una. Lo que NO se puede es dejar de        │
-// │  forzar el cambio: sin eso, cuarenta cuentas se quedan con la contraseña      │
-// │  igual al usuario para siempre.                                              │
+// │  Entre que se pone y la persona entra por primera vez, cualquiera que sepa   │
+// │  su usuario puede entrar. Es una ventana real y corta, y es el precio de     │
+// │  poder repartir accesos a cuarenta personas sin ir de una en una (decisión   │
+// │  de Uriel, dic 2026). Lo que NO se puede es quitar ninguna de las tres       │
+// │  condiciones: sin ellas, esas cuentas quedan abiertas para siempre.          │
 // └──────────────────────────────────────────────────────────────────────────────┘
 //
 // El freno al login funciona en dos capas, y son distintas a propósito:
@@ -21,9 +21,35 @@
 
 export const MIN_PASSWORD = 6;
 
-// Contraseña inicial. Se devuelve para poder decírsela a la persona, y la cuenta queda
-// marcada como «tiene que cambiarla».
-export const passwordInicial = (username) => String(username || "").trim();
+// Contraseña inicial (dic 2026, decisión de Uriel): el usuario seguido del año, «kevin.a2026».
+// Se devuelve para poder decírsela a la persona, y la cuenta queda marcada como «tiene que
+// cambiarla». Al ser adivinable, tres cosas la acotan:
+//   · solo la llevan los TRABAJADORES. Encargados y oficina abren el panel con datos de todo
+//     el equipo y llevan una al azar (`llevaPasswordPredecible`);
+//   · quien entra con ella tiene que elegir otra en ese mismo momento (`esPasswordPredecible`);
+//   · caduca a los DIAS_PROVISIONAL días si nadie la ha usado (`provisionalCaducada`).
+export const DIAS_PROVISIONAL = 7;
+export const passwordInicial = (username, anio) => `${String(username || "").trim()}${anio}`;
+
+export function llevaPasswordPredecible({ rol, local } = {}) {
+  return rol === "trabajador" && String(local || "").trim() !== "Oficina";
+}
+
+// ¿Es de las adivinables? El usuario tal cual (la inicial antigua) o el usuario + un año.
+export function esPasswordPredecible(password, username) {
+  const u = String(username || "").trim().toLowerCase();
+  const p = String(password || "").toLowerCase();
+  if (!u) return false;
+  return p === u || (p.length === u.length + 4 && p.startsWith(u) && /^\d{4}$/.test(p.slice(u.length)));
+}
+
+export const caducidadProvisional = (ahoraMs = Date.now()) => new Date(ahoraMs + DIAS_PROVISIONAL * 864e5).toISOString();
+
+export function provisionalCaducada(usuario = {}, ahoraMs = Date.now()) {
+  if (!usuario.pass_temporal || !usuario.pass_prov_caduca) return false;
+  const t = Date.parse(usuario.pass_prov_caduca);
+  return Number.isFinite(t) && t < ahoraMs;
+}
 
 // ¿Vale como contraseña nueva? Deliberadamente laxo en composición y estricto en las dos
 // cosas que importan: que tenga cuerpo y que no sea la que traía puesta.
@@ -37,6 +63,9 @@ export function validarPassword(nueva, { username = "" } = {}) {
   if (p.length < MIN_PASSWORD) return { ok: false, error: `La contraseña necesita al menos ${MIN_PASSWORD} caracteres.` };
   if (p.toLowerCase() === String(username || "").trim().toLowerCase()) {
     return { ok: false, error: "No puede ser igual que tu usuario: esa es justo la que hay que cambiar." };
+  }
+  if (esPasswordPredecible(p, username)) {
+    return { ok: false, error: "No puede ser tu usuario con un año: así es la provisional y cualquiera la adivina." };
   }
   if (/^\s+$/.test(p)) return { ok: false, error: "La contraseña no puede ser solo espacios." };
   return { ok: true };

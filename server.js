@@ -447,7 +447,8 @@ import { pixelValido as metaPixelValido, pixelEfectivo as metaPixelEfectivo,
          VERSION_CONSENTIMIENTO as META_VERSION_CONSENT } from "./src/modules/marketing/meta.js";
 import { sanearHecho, agruparHechos, resumenHechos, ETIQUETAS, conversacionesParaLeer, hechosNuevos } from "./src/modules/clientes/hechos.js";
 import { comprimir } from "./src/http/comprimir.js";
-import { passwordInicial, validarPassword, estadoFreno, trasFalloLogin, trasLoginCorrecto, PASSWORD_EJEMPLO } from "./src/modules/usuarios/acceso.js";
+import { passwordInicial, validarPassword, estadoFreno, trasFalloLogin, trasLoginCorrecto, PASSWORD_EJEMPLO,
+         llevaPasswordPredecible, esPasswordPredecible, caducidadProvisional, provisionalCaducada, DIAS_PROVISIONAL } from "./src/modules/usuarios/acceso.js";
 import { emparejaOperadores, rendimientoDeEmpleado } from "./src/modules/rrhh/matching.js";
 import { formatTelefonoES, aplicarVariables, pideCupon, filtrarEnviablesWA, dividirPorTope, delayConJitter, esTelefonoInterno, clave9 } from "./src/modules/messaging/queue.js";
 
@@ -837,6 +838,20 @@ const DOMINIO_PASS_PROV = "password-provisional-v1";
 async function guardarPassProvisional(id, plano) {
   const enc = LLAVERO.puedeCifrar ? secCifrar(String(plano), LLAVERO, DOMINIO_PASS_PROV) : null;
   await dbRun("UPDATE users SET password_prov_enc = ? WHERE id = ?", [enc, id]).catch(() => {});
+}
+
+// La provisional que le toca a cada uno: trabajadores, usuario + año (fácil de repartir);
+// encargados, oficina y el resto, una al azar. Ver `src/modules/usuarios/acceso.js`.
+function provisionalPara(u) {
+  return llevaPasswordPredecible(u) ? passwordInicial(u.username, hoyISO().slice(0, 4)) : passwordTemporal();
+}
+
+// Pone una provisional: la deja visible para dirección, obliga a cambiarla y caduca en 7 días.
+async function aplicarProvisional(id, plano) {
+  await dbRun(`UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE, pass_prov_caduca = ?,
+                 login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?`,
+    [await bcrypt.hash(plano, 10), caducidadProvisional(), id]);
+  await guardarPassProvisional(id, plano);
 }
 
 /** Lo que se enseña en el panel: si la clave está, cuál es (por su kid) y qué no se ha podido leer. */
@@ -1689,7 +1704,9 @@ async function initDB() {
     for (const col of ["telefono TEXT", "email TEXT", "dni TEXT", "puesto TEXT", "fecha_nac TEXT", "fecha_alta TEXT", "fecha_baja TEXT", "foto_url TEXT", "agora_username TEXT", "activo INTEGER DEFAULT 1",
       "pass_temporal BOOLEAN DEFAULT FALSE", "pass_cambiada_en TEXT", "login_intentos INTEGER DEFAULT 0", "login_bloqueado_hasta TEXT",
       // La contraseña PROVISIONAL que pone dirección, cifrada, solo hasta que su dueño la cambia.
-      "password_prov_enc TEXT"]) {
+      "password_prov_enc TEXT",
+      // Hasta cuándo sirve la provisional (7 días). Pasado eso hay que generar otra.
+      "pass_prov_caduca TEXT"]) {
       try { await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`); } catch (e) { console.error("[DB] alter users " + col + ":", e.message); }
     }
     // Enlace 1:1 con el operador de Ágora (ignora NULL): un UserName no puede colgar de dos perfiles.
@@ -6178,6 +6195,17 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(403).json({ ok: false, error: "Esta cuenta ya no está activa. Habla con tu responsable." });
     }
 
+    // La provisional caduca: una que nadie ha usado en 7 días no puede quedarse abierta.
+    if (provisionalCaducada(user, ahora)) {
+      return res.status(403).json({ ok: false, error: `Tu contraseña provisional ha caducado (duraba ${DIAS_PROVISIONAL} días). Pide otra a tu encargado o a Dirección.` });
+    }
+    // La provisional adivinable (usuario + año) solo sirve para elegir otra, en ese momento.
+    if (user.pass_temporal && esPasswordPredecible(password, user.username)) {
+      const pase = jwt.sign({ id: user.id, username: user.username, rol: user.rol, solo_cambiar: true, tv: versionToken(user) }, JWT_SECRET, { expiresIn: "15m" });
+      return res.json({ ok: false, cambiarPassword: true, pase,
+        error: "Es tu primera vez: elige tu contraseña para entrar." });
+    }
+
     const ok = trasLoginCorrecto();
     await dbRun("UPDATE users SET login_intentos = ?, login_bloqueado_hasta = ? WHERE id = ?",
       [ok.login_intentos, ok.login_bloqueado_hasta, user.id]).catch(() => {});
@@ -6216,7 +6244,7 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
     // que alguien elige en privado, para él solo, quedaba guardada en una forma que dirección
     // podía leer desde el panel.
     await dbRun(
-      "UPDATE users SET password_hash = ?, password_enc = NULL, password_prov_enc = NULL, pass_temporal = FALSE, pass_cambiada_en = ? WHERE id = ?",
+      "UPDATE users SET password_hash = ?, password_enc = NULL, password_prov_enc = NULL, pass_temporal = FALSE, pass_prov_caduca = NULL, pass_cambiada_en = ? WHERE id = ?",
       [await bcrypt.hash(nueva, 10), isoConOffset(Date.now()), u.id]);
 
     // Token nuevo sin la marca: si no, seguiría bloqueado hasta volver a entrar.
@@ -6348,7 +6376,10 @@ app.post("/api/users", requireAuth(["direccion"]), async (req, res) => {
       [username, hash, rol, nombre || "", local || "", mods ? JSON.stringify(mods) : null,
        (() => { const x = sanearLocalesExtra(local, req.body.locales_extra, INV_LOCALES); return x ? JSON.stringify(x) : null; })(), creado_en]
     );
-    if (row?.id) await guardarPassProvisional(row.id, password);
+    if (row?.id) {
+      await guardarPassProvisional(row.id, password);
+      await dbRun("UPDATE users SET pass_prov_caduca = ? WHERE id = ?", [caducidadProvisional(), row.id]).catch(() => {});
+    }
     invalidarInternos();
     res.json({ ok: true, id: row.id });
   } catch (err) {
@@ -6409,15 +6440,47 @@ app.get("/api/users/:id/password-provisional", requireAuth(["direccion"]), async
   res.json({ ok: true, password: plano });
 });
 
+// ── Contraseñas de arranque (dic 2026) ────────────────────────────────────────────────
+// Para repartir los accesos de golpe: a todo el personal activo que TODAVÍA no ha elegido su
+// contraseña se le pone una provisional nueva (trabajadores, usuario + año; encargados y
+// oficina, al azar) con caducidad de 7 días, y se devuelve la lista para dársela.
+// A quien ya tiene la suya NO se le toca: le dejaría fuera. Tampoco a «direccion».
+async function arranqueCandidatos() {
+  const hoy = hoyISO();
+  const filas = await dbAll(`SELECT id, username, nombre, rol, local, activo, fecha_baja, pass_temporal, pass_prov_caduca
+                               FROM users WHERE username <> 'direccion' ORDER BY local, nombre`);
+  return filas.filter((u) => marcadoActivo(u) && !bajaEfectiva(u, hoy) && !/\(duplicada/i.test(u.nombre || ""))
+    .map((u) => ({ id: u.id, nombre: u.nombre, username: u.username, rol: u.rol, local: u.local || "Sin local",
+                   pendiente: !!u.pass_temporal, predecible: llevaPasswordPredecible(u) }));
+}
+app.get("/api/users/arranque", requireAuth(["direccion"]), async (req, res) => {
+  try {
+    const l = await arranqueCandidatos();
+    res.json({ ok: true, pendientes: l.filter((u) => u.pendiente).length, conLaSuya: l.filter((u) => !u.pendiente).length, data: l });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+app.post("/api/users/arranque", requireAuth(["direccion"]), async (req, res) => {
+  try {
+    const pedidos = Array.isArray(req.body?.ids) ? new Set(req.body.ids.map(Number)) : null;
+    const objetivo = (await arranqueCandidatos()).filter((u) => u.pendiente && (!pedidos || pedidos.has(Number(u.id))));
+    const hechos = [];
+    for (const u of objetivo) {
+      const plano = provisionalPara(u);
+      await aplicarProvisional(u.id, plano);
+      hechos.push({ ...u, password: plano });
+    }
+    await ficAuditar("usuario", 0, "contrasenas_arranque", req.user.username, { detalle: { personas: hechos.length } }).catch(() => {});
+    res.json({ ok: true, caducan: caducidadProvisional(), dias: DIAS_PROVISIONAL, data: hechos });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
 // Restablecer: genera una temporal, la enseña UNA vez y obliga a cambiarla al entrar.
 app.post("/api/users/:id/reset-password", requireAuth(["direccion"]), async (req, res) => {
   try {
-    const u = await dbGet("SELECT id, username, nombre, local FROM users WHERE id = ?", [Number(req.params.id) || 0]);
+    const u = await dbGet("SELECT id, username, nombre, local, rol FROM users WHERE id = ?", [Number(req.params.id) || 0]);
     if (!u) return res.status(404).json({ ok: false, error: "Usuario no encontrado" });
-    const nueva = passwordTemporal();
-    await dbRun("UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?",
-      [await bcrypt.hash(nueva, 10), u.id]);
-    await guardarPassProvisional(u.id, nueva);
+    const nueva = provisionalPara(u);
+    await aplicarProvisional(u.id, nueva);
     await ficAuditar("usuario", u.id, "reset_password", req.user.username, { local: u.local, workerId: u.id }).catch(() => {});
     res.json({ ok: true, password: nueva, mensaje: `${u.nombre || u.username} entra con esta contraseña. Al entrar le pedirá cambiarla.` });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo restablecer" }); }
@@ -12625,7 +12688,7 @@ async function rrhhCrearTrabajador({ req, datos, client, extras = {}, auditar = 
   // La contraseña inicial es el propio usuario y la cuenta nace OBLIGADA a cambiarla: hasta
   // que su dueño lo haga, no puede hacer nada más en el panel. Cuarenta altas sin esto son
   // cuarenta cuentas cuya contraseña sabe media empresa.
-  const inicial = extras.password || passwordInicial(d.username);
+  const inicial = extras.password || provisionalPara({ username: d.username, rol: d.rol, local: d.local });
   const hash = await bcrypt.hash(inicial, 10);
 
   let id;
@@ -12647,6 +12710,9 @@ async function rrhhCrearTrabajador({ req, datos, client, extras = {}, auditar = 
   const presentes = permitidos.filter(k => admin.datos[k] !== undefined);
   if (presentes.length) await q(`UPDATE users SET ${presentes.map(k => `${k} = ?`).join(', ')} WHERE id = ?`, [...presentes.map(k => admin.datos[k]), id]);
   if (puedeVerPrivado(req.user.rol)) await q(`INSERT INTO rrhh_datos_alta (worker_id, ${CAMPOS_PRIVADOS.join(', ')}) VALUES (?,${CAMPOS_PRIVADOS.map(()=>'?').join(',')})`, [id, ...CAMPOS_PRIVADOS.map(k => admin.datos[k] ?? null)]);
+  // La provisional, visible para dirección y con caducidad, en la misma transacción del alta.
+  await q(`UPDATE users SET pass_prov_caduca = ?, password_prov_enc = ? WHERE id = ?`,
+    [caducidadProvisional(), LLAVERO.puedeCifrar ? secCifrar(String(inicial), LLAVERO, DOMINIO_PASS_PROV) : null, id]);
   if (pin) await q(`UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_temporal = ?, pin_actualizado_en = ?, pin_len = 4, pin_busqueda = ? WHERE id = ?`, [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), pinAutomatico, ahora, await ficPinBusqueda(pin), id]);
 
   // El PRIMER periodo laboral. Se abre aquí, con el alta, porque un trabajador sin periodo
@@ -12844,9 +12910,11 @@ app.post("/api/rrhh/trabajador", requireAuth(RRHH_ROLES), async (req, res) => {
 const procesarAccesosRRHH=crearEnvioAccesos({
  pool,listo:isReady,enviar:sendMensajeLibre,
  credenciales:async id=>{
-  const {rows:[w]}=await pool.query('SELECT nombre,username,telefono,activo,pass_temporal,pin_temporal,pin_visible_enc,password_hash FROM users WHERE id=$1',[id]);
+  const {rows:[w]}=await pool.query('SELECT nombre,username,telefono,activo,pass_temporal,pin_temporal,pin_visible_enc,password_hash,password_prov_enc FROM users WHERE id=$1',[id]);
   if(!w||!w.activo||!w.pass_temporal||!w.pin_temporal)return null;
-  const password=passwordInicial(w.username);
+  // La provisional guardada (usuario + año, o al azar); si no se guardó, no se puede mandar.
+  const password=w.password_prov_enc?leerSecreto(w.password_prov_enc,DOMINIO_PASS_PROV,'accesos-rrhh'):null;
+  if(!password)return null;
   if(!await bcrypt.compare(password,w.password_hash))return null;
   const pin=leerPinVisible(w.pin_visible_enc,LLAVERO,'rrhh');
   return {nombre:w.nombre,username:w.username,telefono:w.telefono,password,pin};
@@ -12879,14 +12947,12 @@ registrarConfirmaciones(app, {
 // vez en «tiene que cambiarla», así que la ventana vuelve a ser corta.
 app.post("/api/rrhh/trabajador/:id/reset-password", requireAuth(RRHH_ROLES), async (req, res) => {
   try {
-    const w = await dbGet("SELECT id, username, nombre, local FROM users WHERE id = ?", [Number(req.params.id)]);
+    const w = await dbGet("SELECT id, username, nombre, local, rol FROM users WHERE id = ?", [Number(req.params.id)]);
     if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "No encontrado" });
-    const inicial = passwordInicial(w.username);
-    // `password_enc = NULL`: si quedaba una copia reversible de la contraseña vieja, se va con
-    // ella. Dejarla ahí sería cerrar la puerta y olvidarse la llave puesta.
-    await dbRun("UPDATE users SET password_hash = ?, password_enc = NULL, pass_temporal = TRUE, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?",
-      [await bcrypt.hash(inicial, 10), w.id]);
-    await guardarPassProvisional(w.id, inicial);
+    const inicial = provisionalPara(w);
+    // `password_enc = NULL` (dentro de aplicarProvisional): si quedaba una copia reversible de
+    // la contraseña vieja, se va con ella.
+    await aplicarProvisional(w.id, inicial);
     await ficAuditar("usuario", w.id, "reset_password", req.user.username, { local: w.local, workerId: w.id });
     res.json({ ok: true, mensaje: `${w.nombre} vuelve a entrar con «${inicial}» y tendrá que cambiarla.` });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo restablecer" }); }

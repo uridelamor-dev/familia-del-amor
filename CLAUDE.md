@@ -48,6 +48,12 @@ Ya está configurado global `pull.rebase=true` + `rebase.autoStash=true`, así q
   `direccion`**, que puede seguir con ella por decisión de Uriel (conoce el riesgo) (en local se permite con
   `PERMITIR_PASSWORD_EJEMPLO=1`). Sin helmet (no hay dependencias nuevas), pero cabeceras a mano
   en todas las respuestas (nosniff, Referrer-Policy, HSTS y no enmarcar lo interno).
+- **Contraseña provisional (dic 2026):** trabajadores, **usuario + año** (`kevin.a2026`); encargados,
+  oficina y el resto, al azar. Quien entra con la adivinable tiene que elegir otra en ese mismo
+  login (pase `solo_cambiar`), y toda provisional **caduca a los 7 días** (`users.pass_prov_caduca`).
+  Panel → Usuarios → **Contraseñas de arranque** se la pone a todo el personal activo que aún no
+  ha elegido la suya y saca la lista por local. A quien ya tiene la suya no se le toca. Puro en
+  `src/modules/usuarios/acceso.js`; test `tests/password-arranque.test.js`.
 - No commitear credenciales reales; el `.env` no va al repo.
 
 ## Cifrado de secretos en reposo (`DATA_ENC_KEY`)
