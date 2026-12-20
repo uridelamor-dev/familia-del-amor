@@ -383,7 +383,7 @@ import { REWARDS_FASE_1, IDEM_V as FID_IDEM_V, MAX_CUERPO as FID_MAX_CUERPO,
          caducidadDesde as fidCaducidad, respuestaMiembro as fidRespuestaMiembro, carnetUtilizable as fidCarnetUtilizable,
          extraerFactura as fidExtraerFactura, procesarFactura as fidProcesarFactura, respuestaFactura as fidRespuestaFactura,
          MiembroDesconocido as FidMiembroDesconocido, basePublica as fidBasePublica,
-         resolverMiembro as fidResolverMiembro, crearTransaccion as fidCrearTransaccion,
+         resolverMiembro as fidResolverMiembro, carnetPorId as fidCarnetCompleto, crearTransaccion as fidCrearTransaccion,
          leerSecuencias as fidLeerSecuencias,
          esquemaDe as fidEsquemaDe, cabecerasSeguras as fidCabeceras, urlsDeIntegracion as fidUrls }
   from "./src/modules/fidelizacion/agora.js";
@@ -29945,8 +29945,7 @@ app.get("/api/fidelizacion/socio", requireAuth(PROMOS_ROLES), async (req, res) =
   try {
     // Consulta interna autenticada por id: no expone el token de canje al panel.
     const carnetId = String(req.query.carnet_id || "");
-    const interno = /^[1-9]\d*$/.test(carnetId)
-      ? await dbGet("SELECT * FROM pro_qr WHERE id = ? AND clase = 'carnet'", [carnetId]) : null;
+    const interno = await fidCarnetCompleto({ get: dbGet }, carnetId);
     const entrada = String(interno?.token || req.query.token || "").trim();
     if (!entrada) return res.status(400).json({ ok: false, error: "Falta el carnet" });
     const ahora = isoConOffset(Date.now());

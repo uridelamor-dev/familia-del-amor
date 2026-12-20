@@ -104,8 +104,9 @@ describe("el nombre que viene puesto también pide su usuario", () => {
     // Sin esto el campo de usuario se quedaba vacío y, como es obligatorio, el formulario no
     // llegaba a enviarse: el botón «Crear ficha» abría el alta y ahí se quedaba todo.
     const alta = app.slice(app.indexOf("function rrWorkerAdd(pre = {})"), app.indexOf("// ── Dar de baja"));
-    assert.match(alta, /if \(pre\.nombre\) proponerUsuario\(\);/);
-    assert.ok(alta.indexOf("const proponerUsuario = async") < alta.indexOf("if (pre.nombre) proponerUsuario();"),
+    // Si se está recuperando un borrador, el usuario ya viene en él y no se propone otro encima.
+    assert.match(alta, /if \(pre\.nombre && !draft\) proponerUsuario\(\);/);
+    assert.ok(alta.indexOf("const proponerUsuario = async") < alta.indexOf("if (pre.nombre && !draft) proponerUsuario();"),
       "se llama antes de definirla");
   });
 });

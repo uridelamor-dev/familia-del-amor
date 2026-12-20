@@ -255,6 +255,16 @@ export function respuestaMiembro(qr, { visitas = 0, rewards = null } = {}) {
 }
 
 /**
+ * El carnet por su número INTERNO, para el panel (la ficha de un socio). No resuelve nada que
+ * escriba nadie en una barra: es un id que el propio panel ya tenía. Vive aquí para que todas
+ * las consultas de fidelización a `pro_qr` sigan en este módulo.
+ */
+export async function carnetPorId(x, id) {
+  if (!/^[1-9]\d*$/.test(String(id || ""))) return null;
+  return (await x.get("SELECT * FROM pro_qr WHERE id = ? AND clase = 'carnet'", [Number(id)])) || null;
+}
+
+/**
  * LA ÚNICA FUNCIÓN QUE RESUELVE UN PARTICIPANTE. La usan la ruta de Ágora y «Buscar socio».
  *
  * EL FALLO QUE ORIGINA ESTO: había dos caminos. La ruta de Ágora consultaba `WHERE token = ?` y

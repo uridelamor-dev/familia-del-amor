@@ -3847,7 +3847,7 @@ function renderReviews() {
 const revPuedeResponder = () => ["direccion", "marketing"].includes(USER.rol);
 
 function reviewTranslation(r) {
-  return r.translation ? `<details style="margin:10px 0;font-size:13px;overflow-wrap:anywhere"><summary style="cursor:pointer;color:var(--mut)">Ver traducción de Google</summary><p style="white-space:pre-wrap;line-height:1.5">${esc(r.translation)}</p></details>` : "";
+  return r.translation ? `<details style="margin:10px 0;font-size:13px;overflow-wrap:anywhere"><summary style="cursor:pointer;color:var(--ink3)">Ver traducción de Google</summary><p style="white-space:pre-wrap;line-height:1.5">${esc(r.translation)}</p></details>` : "";
 }
 
 function reviewCard(r) {
@@ -9086,7 +9086,7 @@ async function ficPintarBolsa() {
         <tbody>${conSaldo.map((p) => `<tr>
           <td><b>${esc(p.nombre)}</b>
             <div class="mut" style="font-size:11.5px">${p.contrato ? `${num(p.contrato.horas_semana)} h/sem · día = ${esc(ficHoras(p.contrato.jornada_media))}` : "Sin contrato con horas"}</div>
-            ${(p.avisos || []).map((a) => `<div style="font-size:11.5px;margin-top:3px;color:${a.tipo === "negativo" ? "var(--danger)" : "var(--warn, #9a6400)"}">${esc(a.texto)}</div>`).join("")}
+            ${(p.avisos || []).map((a) => `<div style="font-size:11.5px;margin-top:3px;color:${a.tipo === "negativo" ? "var(--danger)" : "var(--warning, #9a6400)"}">${esc(a.texto)}</div>`).join("")}
             ${p.pendientes ? `<span class="fic-tag aviso" style="margin-top:3px">${p.pendientes} pendiente${p.pendientes > 1 ? "s" : ""} de Dirección</span>` : ""}</td>
           <td style="text-align:right" class="mut bl-ancho">${esc(ficSigno(p.arrastre))}</td>
           <td style="text-align:right" class="bl-ancho">${esc(ficSigno(p.periodo))}</td>
@@ -16831,7 +16831,7 @@ async function configurarLocal(local) {
     <div id="lsEditor" hidden><div class="form-grid">
       <div class="field full"><label>Empresa titular<select id="lsEmpresa">${empresas.map((r,i)=>`<option value="${i}" ${clave(r)===clave(actual)?'selected':''}>${esc(r.empresa)}</option>`).join('')}<option value="new" ${!actual.empresa?'selected':''}>Añadir empresa</option></select></label></div>
       <div class="field"><label>Razón social<input id="lsNombre"></label></div><div class="field"><label>NIF / CIF<input id="lsCif"></label></div>
-      <div class="field full"><label>Local contable<select id="lsCont"><option value="">Este mismo local</option>${LOCALES.map(l=>`<option value="${esc(l)}" ${actual.local_contable===l?'selected':''}>${esc(l)}</option>`).join('')}</select></label></div>
+      <div class="field full"><label>Local contable<select id="lsCont"><option value="">Este mismo local</option>${[...new Set([...visiblesFE(null, LOCALES),...(actual.local_contable?[actual.local_contable]:[])])].map(l=>`<option value="${esc(l)}" ${actual.local_contable===l?'selected':''}>${esc(l)}</option>`).join('')}</select></label></div>
     </div><p id="lsShared" class="mut"></p></div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:20px"><button class="btn" data-close>Cerrar</button><button class="btn primary" id="lsEdit">Editar</button><button class="btn primary" id="lsSave" hidden>Guardar cambios</button></div>`);
   ov.querySelector('.modal').classList.add('proveedor-modal');

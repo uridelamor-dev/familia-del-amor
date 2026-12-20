@@ -44,7 +44,9 @@ test('lista, exportación y envíos pasan por la misma selección',()=>{
   assert.match(server.slice(start,start+1800),/await contactosGeograficos\(/,route);
  }
  const panel=readFileSync(new URL('../../public/panel/app.js',import.meta.url),'utf8');
- assert.match(panel,/const HEREDABLES = \["cerca_de", "radio_km"/);
+ // Lo que hereda una campaña del filtro de Clientes tiene que llevar la zona (cerca_de + radio).
+ const heredables=(panel.match(/const HEREDABLES = \[([^\]]*)\]/)||[])[1]||'';
+ assert.match(heredables,/"cerca_de", "radio_km"/);
 });
 
 test('Tordera municipio prima sobre el alias de Cervera e incluye Blanes a 10 km', () => {

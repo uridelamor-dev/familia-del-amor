@@ -13,7 +13,7 @@ function bloque(inicio, fin) {
   return panel.slice(a, b);
 }
 function entornoDashboard() {
-  const view = { innerHTML: '' };
+  const view = { innerHTML: '', dataset: {}, querySelector: () => null, querySelectorAll: () => [] };
   const ctx = vm.createContext({
     document: { getElementById: () => view }, CURRENT: 'dashboard', PERIOD: 'semana',
     DASH_RANGE: { from: '2026-09-21', to: '2026-09-22', label: 'Esta semana' },
@@ -24,9 +24,24 @@ function entornoDashboard() {
     fijarPendientes: () => {}, nombreCorto: String, nombreCortoLocal: String,
     saludoHora: () => 'Hola', fechaLarga: String, fechaCorta: String, fechaMini: String,
     esc: (s) => String(s ?? '').replaceAll('<', '&lt;'), num: String, eur: (n) => `${n} €`,
-    dec1: String, ic: () => '', deltaMismoDiaSemana: () => null,
+    dec1: String, eur2: (n) => `${n} €`, ic: () => '', deltaMismoDiaSemana: () => null,
     deltaEl: () => '', kpi: () => '', area: () => '', attRow: (c) => c.titulo,
     todayStr: () => '2026-09-22',
+    // Lo que el Dashboard ha ganado desde el rediseño de octubre: el bloque «Locales ahora», la
+    // memoria de qué local ya se ha visto y la lista de locales de la barra.
+    renderLocalesAhora: () => 'LOCALES-AHORA', DASH_VISTOS: new Map(), localesBase: () => ['Blanes', 'Girona'],
+    nombreCorto: String, rangoPreset: () => ({}), localesDelAmbito: () => [], sinPublico: () => false,
+    clearTimeout: () => {}, setTimeout: () => 0, seleccionarPestañaDashboard: () => {},
+    // apiDashboard es apiOptional con tope de tiempo: en el test, la misma que ponga cada caso.
+    apiDashboard: (...a) => ctx.apiOptional(...a),
+    dashCategoriasEntrega: () => '',
+    DASH_GASTOS_ESTADO: "cargando",
+    DASH_GASTOS: null,
+    DASH_AVANCE: [],
+    graficoVentasDashboard: () => '',
+    DASH_COMPARACION_ERROR: false,
+    DASH_COMPARANDO: false,
+    DASH_COMPARAR: null,
   });
   vm.runInContext(bloque('function renderDashboard(d) {', 'async function loadDashboard() {') +
     bloque('async function loadDashboard() {', '// Rango personalizado'), ctx);
@@ -46,16 +61,24 @@ test('inicio: esperar o fallar nunca se muestra como cero reservas', () => {
   html = ctx.renderDashboard(datos);
   assert.match(html, /No se han podido cargar/);
   assert.doesNotMatch(html, /al conectar Ágora/);
+  // Mientras carga o si falla, la tarjeta de Reservas dice «—», nunca 0.
+  assert.match(html, /Reservas<\/div>\s*<div class="dash-metric-value tnum">—/);
+  // Y un cero COMPROBADO sí se enseña como cero.
   ctx.DASH_PERIODO = periodo(0);
   ctx.DASH_PERIODO_ESTADO = 'listo';
-  assert.match(ctx.renderDashboard(datos), /Sin reservas en este periodo/);
+  html = ctx.renderDashboard(datos);
+  assert.match(html, /Reservas<\/div>\s*<div class="dash-metric-value tnum">0</);
+  assert.doesNotMatch(html, /Cargando datos del periodo/);
 });
 
 test('inicio: una respuesta del local anterior no sobrescribe el filtro nuevo', async () => {
   const { ctx, view } = entornoDashboard();
   const p1 = diferido(), p2 = diferido(), d1 = diferido(), d2 = diferido();
   const ps = [p1, p2], ds = [d1, d2];
-  ctx.apiOptional = (path) => path.startsWith('/api/dashboard/hoy') ? Promise.resolve(null) : ps.shift().promise;
+  // Solo la petición principal del periodo es la que se retrasa; el resto (locales ahora,
+  // ventas de hoy, gastos, comparación) contesta vacío.
+  const principal = (path) => path.startsWith('/api/dashboard/periodo?') && path.includes('&preset=') && !/comparar=|esperar=/.test(path);
+  ctx.apiOptional = (path) => principal(path) ? ps.shift().promise : Promise.resolve(null);
   ctx.api = () => ds.shift().promise;
   ctx.local = 'Blanes'; const l1 = ctx.loadDashboard();
   ctx.local = 'Girona'; const l2 = ctx.loadDashboard();
@@ -83,11 +106,16 @@ test('inicio: fallo del periodo deja el resumen visible con un aviso', async () 
   assert.match(view.innerHTML, /No se han podido cargar/);
 });
 
-test('las alertas críticas aparecen abiertas antes de los gráficos', () => {
+test('las alertas críticas no se pierden: van a la campana, no a una tarjeta del Dashboard', () => {
+  // Desde el rediseño de octubre de 2026 el Dashboard no pinta «Necesita tu atención»: las
+  // críticas salen en la campana de arriba (en todas las pantallas) y WhatsApp en su propio
+  // indicador. Lo que no puede pasar es que una crítica no llegue a ningún sitio.
+  const fuentes = readFileSync(new URL('../src/modules/avisos/fuentes.js', import.meta.url), 'utf8');
+  assert.match(fuentes, /fuente==='riesgos'[\s\S]{0,900}a\.sev==='crit'/);
+  assert.match(fuentes, /fuente==='whatsapp'\)return whatsappConnected\?\[\]:\[\{id:'whatsapp:conexion',sev:'crit'/);
   const { ctx } = entornoDashboard();
   const html = ctx.renderDashboard({ ...datos, preocupaciones: [{ sev: 'crit', titulo: 'Revisar conexión' }] });
-  assert.match(html, /class="card fold c7 p0" open/);
-  assert.ok(html.indexOf('Necesita tu atención') < html.indexOf('Actividad ·'));
+  assert.doesNotMatch(html, /Necesita tu atención/);
 });
 
 test('resultado: datos ausentes no son cero, pero un cero comprobado sí es válido', () => {
@@ -112,7 +140,7 @@ test('mezclar kg y unidades impide una comparación de precios engañosa', () =>
   const r = fusionarGrupos([[{ clave: 'aceite', unidad: 'kg', proveedores: [] }], [{ clave: 'aceite', unidad: 'ud', proveedores: [] }]]);
   assert.equal(r[0].unidad, null);
   const ctx = vm.createContext({ eur2: String, esc: String, signed2: String });
-  vm.runInContext(bloque('function compChipPrecio(g) {', 'function compCategoriasHtml(g)'), ctx);
+  vm.runInContext(bloque('function compPrecioUnidad(precio, unidad) {', '\n}\n') + '\n}\n' + bloque('function compChipPrecio(g) {', 'function compCategoriasHtml(g)'), ctx);
   assert.match(ctx.compChipPrecio({ precioNormal: 169, ultimoPrecio: 0.03, unidad: null }), /Revisar/);
   assert.match(ctx.compChipPrecio({ precioNormal: 169, ultimoPrecio: 0.03, unidad: 'kg', dudosas: 1 }), /Revisar/);
   assert.doesNotMatch(ctx.compChipPrecio({ precioNormal: 10, ultimoPrecio: 8, unidad: 'kg', dudosas: 0 }), /Revisar/);
@@ -135,17 +163,24 @@ test('el día del panel coincide con Madrid al cruzar medianoche en verano e inv
   }
 });
 
-test('inicio: sin comensales solo se oculta esa tarjeta, incluido cero de ventas válido', () => {
-  const {ctx}=entornoDashboard(); ctx.kpi=({lab,val})=>`<div>${lab}: ${val}</div>`;
-  const html=ctx.renderDashboard({...datos,diario:{hoy:datos.fecha,anterior:'2026-09-15',actual:{ventas:0,tickets:2,ticketMedio:0,comensales:null},variacion:-100}});
-  assert.match(html,/Facturación hoy: 0 €/); assert.match(html,/Ticket medio: 0 €/);
-  assert.match(html,/Vs. semana pasada/); assert.doesNotMatch(html,/Comensales hoy/);
+test('inicio: sin comensales solo se oculta esa nota, incluido cero de ventas válido', () => {
+  const {ctx}=entornoDashboard();
+  ctx.DASH_PERIODO={...periodo(3),reservas:{total:3,personas:null,serie:[]},ventas:{disponible:true,total:0,tickets:2,ticket_medio:0}};
+  ctx.DASH_PERIODO_ESTADO='listo';
+  const html=ctx.renderDashboard(datos);
+  assert.match(html,/Facturación<\/div>\s*<div class="dash-metric-value tnum">0 €/);
+  assert.match(html,/Ticket medio<\/div>\s*<div class="dash-metric-value tnum">0 €/);
+  assert.match(html,/Reservas<\/div>\s*<div class="dash-metric-value tnum">3/);
+  assert.doesNotMatch(html,/comensales/);
 });
 test('inicio: un fallo del resumen no elimina las ventas que sí llegan', async () => {
-  const {ctx,view}=entornoDashboard(); ctx.kpi=({lab,val})=>`<div>${lab}: ${val}</div>`;
+  // Las ventas de ahora viven en «Locales ahora» y las del periodo en «Actividad»: si el
+  // resumen secundario (reseñas, equipo, estado por local) falla, esas dos se quedan.
+  const {ctx,view}=entornoDashboard();
   ctx.api=async()=>{throw new Error('Failed to fetch')};
-  ctx.apiOptional=async(path)=>path.startsWith('/api/dashboard/hoy')?{hoy:datos.fecha,actual:{ventas:123,tickets:3,ticketMedio:41}}:null;
-  await ctx.loadDashboard();await turno();
-  assert.match(view.innerHTML,/Facturación hoy: 123 €/);
-  assert.match(view.innerHTML,/No se ha podido cargar el resto/);
+  ctx.apiOptional=async()=>null;
+  ctx.local='Blanes';
+  await ctx.loadDashboard();await turno();await turno();
+  assert.match(view.innerHTML,/LOCALES-AHORA/);
+  assert.match(view.innerHTML,/Actividad del periodo/);
 });

@@ -264,9 +264,13 @@ describe("cada sección lleva lo que se pidió", () => {
 
   test("Campañas reúne formularios, consentimientos y comunicaciones", () => {
     const camp = fn("renderCampFidelizacion");
-    for (const s of ["formulario", "consentimiento", "comunicaci"]) {
+    for (const s of ["formulario", "consentimiento"]) {
       assert.match(camp.toLowerCase(), new RegExp(s), `a Campañas le falta ${s}`);
     }
+    // Las comunicaciones (los envíos) tienen su propia pestaña de Campañas desde dic 2026, y esta
+    // sección remite a ella.
+    assert.match(camp, /pestaña Envíos/);
+    assert.match(app, /\[\["envios","Envíos"\]/);
   });
 
   test("Clientes enseña saldo, movimientos y promociones usadas", () => {

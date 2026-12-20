@@ -163,8 +163,14 @@ describe("ver varios locales juntos, sin tocar el filtrado", () => {
   });
 
   test("y no se ofrece «todos los establecimientos» a quien tiene locales asignados", () => {
-    // Sería un ámbito que el servidor no le va a dar.
-    assert.match(panel, /const todos = mios\.length \? ""/);
+    // Sería un ámbito que el servidor no le va a dar. Desde dic 2026 el botón «Todos» se le
+    // enseña también, pero para quien tiene locales significa «todos LOS SUYOS»: selecciona su
+    // lista, nunca el ámbito global (DASH_LOCAL = "") que es solo de dirección.
+    const i = panel.indexOf("function seleccionarTodosEstablecimientos(");
+    const fn = panel.slice(i, panel.indexOf("\n}\n", i));
+    assert.match(fn, /SELECCION = misLocales\(\)\.length \? locales : \[\]/);
+    assert.match(fn, /DASH_LOCAL = misLocales\(\)\.length \? \(locales\.length > 1 \? VARIOS : locales\[0\]\) : ""/);
+    assert.match(panel, /Solo los establecimientos a los que tienes acceso/);
   });
 
   test("se entra por UN establecimiento, no por «todos»", () => {
@@ -196,7 +202,7 @@ describe("ver varios locales juntos, sin tocar el filtrado", () => {
   test("con varios locales NO se pide el resumen ANUAL del servidor", () => {
     // Es de UN local: enseñarlo junto a una tabla con dos sería un número que parece el total
     // y no lo es. (Los gráficos que sí lo usan dicen «(año)» en su título.)
-    assert.match(panel, /viendoVarios\(\) \? Promise\.resolve\(null\)/);
+    assert.match(panel, /viendoVarios\(\)[^?]{0,120}\)\s*\?\s*Promise\.resolve\(null\)\s*:\s*apiOptional\("\/api\/facturas\/stats"/);
   });
 
   test("las cifras de arriba se suman de los agregados de cada local", () => {
@@ -268,6 +274,12 @@ describe("el token tiene que seguir llevando la lista", () => {
     // un solo local y las pantallas de los demás se quedan vacías sin explicación.
     const firmas = [...server.matchAll(/jwt\.sign\(\s*\{[\s\S]{0,400}?\}/g)].map((m) => m[0]);
     assert.ok(firmas.length >= 2, `esperaba al menos dos jwt.sign, hay ${firmas.length}`);
-    for (const f of firmas) assert.match(f, /locales: localesDe\(/);
+    for (const f of firmas) {
+      // El pase de 15 minutos para cambiar la contraseña no lleva locales: solo sirve para eso.
+      if (/solo_cambiar: true/.test(f)) continue;
+      // /api/auth/me firma el objeto `user` que acaba de montar, y ese lleva los locales.
+      if (/\{\s*\.\.\.user,/.test(f)) { assert.match(server, /locales: localesDe\(u\), pass_temporal/); continue; }
+      assert.match(f, /locales: localesDe\(/);
+    }
   });
 });

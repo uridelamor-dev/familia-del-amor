@@ -26,8 +26,9 @@ describe("el periodo de la barra", () => {
 
   test("es de CADA pantalla: «esta semana» en el Dashboard no acota las compras", () => {
     // Son dos preguntas distintas. Compartir un solo periodo obligaba a que una mintiera.
-    assert.match(panel, /const GRUPO_PERIODO = \{ dashboard: "dashboard", facturas: "compras", productos: "compras" \}/);
-    assert.match(panel, /let PERIODO_VISTA = \{ facturas: "todo", productos: "todo" \}/);
+    // Proveedores se sumó a Compras en dic 2026: es la misma pregunta (cuánto y a quién se compra).
+    assert.match(panel, /const GRUPO_PERIODO = \{ dashboard: "dashboard", facturas: "compras", productos: "compras", proveedores: "compras" \}/);
+    assert.match(panel, /let PERIODO_VISTA = \{ facturas: "todo", productos: "todo", proveedores: "todo" \}/);
   });
 
   test("en Compras y Productos se entra por «Todo», sin filtro de fechas", () => {

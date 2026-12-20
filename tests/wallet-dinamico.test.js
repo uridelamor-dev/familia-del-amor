@@ -1518,9 +1518,15 @@ describe("el trabajo posterior al COMMIT", () => {
 describe("la política v2, ni más ni menos", () => {
   const CA = readFileSync(new URL("../public/privacitat.html", import.meta.url), "utf8");
   const ES = readFileSync(new URL("../public/privacidad.html", import.meta.url), "utf8");
+  // Desde el rediseño de la web (nov 2026) es un apartado <h3> dentro de su empresa. Se corta en
+  // el siguiente título, sea del nivel que sea, y si no aparece el test falla en vez de leer
+  // el documento entero.
   const seccion = (t, id) => {
-    const i = t.indexOf(`<h2 id="${id}">`);
-    return t.slice(i, t.indexOf("<h2 ", i + 10)).replace(/\s+/g, " ");
+    const m = new RegExp(`<h([23]) id="${id}"[^>]*>`).exec(t);
+    assert.ok(m, `no está la sección #${id}`);
+    const resto = t.slice(m.index + m[0].length);
+    const fin = resto.search(/<h[23][ >]/);
+    return (m[0] + (fin < 0 ? resto : resto.slice(0, fin))).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   };
 
   test("nombra las DOS cosas que de verdad se guardan", () => {

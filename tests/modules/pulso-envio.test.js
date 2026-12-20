@@ -48,7 +48,9 @@ describe("pulso — cableado del envío (lectura del código)", () => {
   test("los DOS caminos de envío cuentan para el tope", () => {
     // Si solo contara el pulso, una campaña de 300 mensajes no movería el contador y el
     // tope sería decorativo.
-    const enLote = /async function enviarLoteWA[\s\S]*?\n}/.exec(server);
+    // enviarLoteWA es ahora el cerrojo (una campaña, un envío a la vez) y el bucle que manda
+    // vive en enviarLoteWAInterno: es ese el que tiene que contar.
+    const enLote = /async function enviarLoteWAInterno[\s\S]*?\n}/.exec(server);
     assert.ok(enLote && enLote[0].includes("contarEnvioWA"),
       "enviarLoteWA (campañas) debe contar sus envíos");
     const enPulso = /async function enviarPulsoLote[\s\S]*?\n}/.exec(server);

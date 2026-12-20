@@ -181,13 +181,16 @@ describe("UN SOLO VOCABULARIO DE ESTADO", () => {
 });
 
 describe("«Necesita atención» y la navegación", () => {
-  test("los asuntos salen ARRIBA de la ficha, antes que nada", () => {
-    const lab = app.slice(app.indexOf("function renderRRLaboral"), app.indexOf("async function rrRecontratar"));
-    // Lo que importa es el orden en que se PINTA. `asuntos` se declara al final porque
-    // necesita el resto calculado, pero sale el primero en la plantilla.
-    assert.match(lab, /return `\$\{asuntos\}/);
-    const salida = lab.slice(lab.indexOf("return `${asuntos}"));
-    assert.ok(salida.indexOf("${asuntos}") < salida.indexOf("Situación laboral"), "los asuntos no salen los primeros");
+  test("los asuntos se ven sin buscarlos: en la pestaña que se abre y con su número en la suya", () => {
+    // Desde que la ficha va por pestañas (dic 2026) los asuntos salen en «Datos personales», que
+    // es la que se abre por defecto, y la pestaña «Situación laboral» lleva su número.
+    const i = app.indexOf("function rrDatosPendientes()");
+    const fn = app.slice(i, app.indexOf("\n}\n", i));
+    assert.match(fn, /const asuntos=RRSEG\.lab\?\.asuntos\|\|\[\]/);
+    assert.match(app, /\$\{rrAreasEnDatos\(\)\}\$\{rrDatosPendientes\(\)\}<\/div>`;/);
+    assert.match(app, /\['datos','Datos personales',datos\+renderRRPin\(\)/);
+    assert.match(app, /\['laboral','Situación laboral',renderRRLaboral\(\),RRSEG\.lab\?\.asuntos\?\.length\|\|0\]/);
+    assert.match(app, /const activa=pestañas\.some\(\(\[k\]\)=>k===RRSEG\.fichaTab\)\?RRSEG\.fichaTab:'datos'/);
   });
   test("y solo si hay alguno", () => {
     assert.match(app, /\(f\.asuntos \|\| \[\]\)\.length \?/);
@@ -249,8 +252,9 @@ describe("responsive y accesibilidad", () => {
   test("y los campos de los formularios nuevos llevan etiqueta", () => {
     const rec = app.slice(app.indexOf("async function rrRecontratar"), app.indexOf("// Cambiar contrato"));
     for (const id of ["recFecha", "recLocal", "recHoras", "recPuesto"]) {
-      // Entre el texto de la etiqueta y el campo cabe un <span> con la aclaración.
-      assert.ok(new RegExp(`<label[^>]*>[^<]{2,}(<span[^>]*>[^<]*</span>)?\\s*<[a-z]+[^>]*id="${id}"`).test(rec.replace(/\n\s*/g, "")), `${id} sin etiqueta`);
+      // Entre el texto de la etiqueta y el campo cabe un <span> con la aclaración. La categoría
+      // la pinta rrCategoriaSelect(), que recibe el id: también va dentro de su <label>.
+      assert.ok(new RegExp(`<label[^>]*>[^<]{2,}(<span[^>]*>[^<]*</span>)?\\s*(<[a-z]+[^>]*id="${id}"|\\$\\{rrCategoriaSelect\\([^)]*'id="${id}"'\\)\\})`).test(rec.replace(/\n\s*/g, "")), `${id} sin etiqueta`);
     }
   });
 });

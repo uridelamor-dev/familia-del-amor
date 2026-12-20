@@ -19,7 +19,13 @@ test('documento de un segundo local autorizado es accesible sin seleccionar ese 
 test('consulta, guardado y líneas comprueban permisos y no el filtro del listado',()=>{
  for(const [route,check] of [['app.patch("/api/facturas/:id",','puedeAccederFactura(req,antes.local)'],['app.get("/api/facturas/documento/:id",','puedeAccederFactura(req,row.local)'],['app.get("/api/facturas/:id/lineas",','puedeAccederLocal(req, f.local)']]){
   const start=s.indexOf(route);assert.ok(start>=0);
-  assert.ok(s.slice(start,start+3000).includes(check),route);
+  // El permiso tiene que mirarse ANTES de la primera escritura, sea cual sea el largo de la ruta
+  // (el PATCH ha crecido con validaciones que van delante, y eso está bien: no escriben).
+  const cuerpo=s.slice(start,s.indexOf('\n});',start));
+  const permiso=cuerpo.indexOf(check);
+  assert.ok(permiso>=0,route);
+  const escritura=cuerpo.search(/dbRun\(|client\.query\(|\bq\(/);
+  assert.ok(escritura<0||permiso<escritura,`${route}: escribe antes de comprobar el permiso`);
  }
 });
 

@@ -46,8 +46,10 @@ describe("las reservas del día en la pantalla previa al PIN", () => {
 });
 
 describe("la pantalla", () => {
-  test("el bloque va dentro del paso «¿Quién eres?», no después del PIN", () => {
-    const paso = html.slice(html.indexOf('id="ficPasoQuien"'), html.indexOf('id="ficPasoPin"'));
+  // Desde el rediseño tipo Skello (dic 2026) la pantalla de inicio es reloj + Llegada/Salida,
+  // sin rejilla de nombres: el PIN dice quién eres. El bloque del día sigue en esa pantalla.
+  test("el bloque va en la pantalla de inicio, no después del PIN", () => {
+    const paso = html.slice(html.indexOf('id="ficPasoInicio"'), html.indexOf('id="ficPasoPin"'));
     assert.match(paso, /id="ficDia"/);
     assert.match(paso, /id="ficDiaTurnos"/);
   });
@@ -55,9 +57,9 @@ describe("la pantalla", () => {
   test("ocupa poco: va DESPUÉS de los botones de fichar, nunca antes", () => {
     // Es una chuleta al lado de los botones, no la pantalla de reservas. Si se colara por
     // encima de la rejilla de personas, empujaría fuera lo único que la tablet debe hacer bien.
-    const paso = html.slice(html.indexOf('id="ficPasoQuien"'), html.indexOf('id="ficPasoPin"'));
-    assert.ok(paso.indexOf('id="ficEquipo"') < paso.indexOf('id="ficDia"'),
-      "el bloque del día tiene que ir debajo de la rejilla del equipo");
+    const paso = html.slice(html.indexOf('id="ficPasoInicio"'), html.indexOf('id="ficPasoPin"'));
+    assert.ok(paso.indexOf('id="ficSalida"') > 0 && paso.indexOf('id="ficSalida"') < paso.indexOf('id="ficDia"'),
+      "el bloque del día tiene que ir debajo de los botones de Llegada y Salida");
     // Y las mesas se reparten en columnas: veinte apiladas empujan la pantalla hacia abajo.
     assert.match(css, /#ficDiaTurnos \{[^}]*grid-template-columns: repeat\(auto-fill/);
   });
@@ -70,7 +72,7 @@ describe("la pantalla", () => {
 
   test("nace plegado y se pinta al cargar el equipo", () => {
     assert.match(html, /class="fic-dia hidden" id="ficDia"/);
-    assert.match(kiosco, /pintarEquipo\(\);\s*\n\s*pintarDia\(r\.datos\.reservas\);/);
+    assert.match(kiosco, /pintarReloj\(\); pintarFecha\(\);\s*\n\s*pintarDia\(r\.datos\.reservas\);/);
   });
 
   test("el nombre del cliente se escribe con textContent, nunca con innerHTML", () => {

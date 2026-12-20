@@ -20,29 +20,30 @@ describe("el menú plegable no puede esconder nada de forma irrecuperable", () =
     return panel.slice(i, panel.indexOf("\n}", i));
   })();
 
+  // Desde dic 2026 el menú es un acordeón: un único departamento abierto (NAV_ABIERTO), que al
+  // cambiar de pantalla pasa a ser el de la pantalla actual. Ya no se guarda en localStorage.
   test("el grupo de la pantalla actual se abre siempre", () => {
     // Un menú que no enseña dónde estás no es un menú.
-    assert.match(fn, /items\.some\(\(\[id\]\) => id === active\)\) return true/);
+    const i = panel.indexOf("function shell(active, bodyHtml)");
+    const sh = panel.slice(i, i + 1500);
+    assert.match(sh, /if \(NAV_VISTA !== navActive\) \{[\s\S]{0,120}NAV_ABIERTO = NAV\.find\(\(grp\) => grp\.items\.some\(\(\[id\]\) => id === navActive\)\)\?\.g/);
   });
 
   test("en modo icono se abren todos: ahí no hay rótulo que pulsar", () => {
-    assert.match(fn, /if \(COLLAPSED\) return true/);
+    assert.match(fn, /return COLLAPSED \|\| NAV_ABIERTO === nombre/);
     // Y el CSS lo respalda, por si el estado se quedara en `off`.
     assert.match(css, /\.app\.collapsed \.ngrp \.nitems\{display:block\}/);
   });
 
-  test("dirección arranca plegado y el resto de roles, abierto", () => {
-    const i = panel.indexOf("function navEstado()");
-    assert.notEqual(i, -1);
+  test("un solo departamento abierto: abrir uno cierra el otro, y pulsar el abierto lo cierra", () => {
+    const i = panel.indexOf("function navToggleGrupo(");
     const bloque = panel.slice(i, panel.indexOf("\n}\n", i));
-    assert.match(bloque, /USER\.rol === "direccion" \? \[\] : NAV\.map/);
+    assert.match(bloque, /NAV_ABIERTO = NAV_ABIERTO === nombre \? null : nombre/);
   });
 
-  test("un localStorage corrupto no deja el menú en blanco", () => {
-    const i = panel.indexOf("function navEstado()");
-    const bloque = panel.slice(i, panel.indexOf("\n}\n", i));
-    assert.match(bloque, /catch/, "el JSON.parse tiene que ir protegido");
-    assert.match(bloque, /Array\.isArray\(g\)/, "un valor que no sea lista se descarta");
+  test("no depende de nada guardado en el navegador que pueda dejarlo en blanco", () => {
+    assert.doesNotMatch(fn, /localStorage/);
+    assert.equal(panel.indexOf("function navEstado()"), -1);
   });
 
   test("plegar un grupo no repinta la vista: se perderían sus listeners", () => {

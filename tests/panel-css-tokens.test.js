@@ -103,9 +103,12 @@ describe("los colores del panel salen de tokens que existen", () => {
 
   test("no se usa ninguna variable que nadie declara (ni en el CSS ni en el JS)", () => {
     const huerfanas = [];
+    // Un componente puede declarar las suyas dentro de su propio bloque (`.dash-live{--dash-live-
+    // lines:…}`): esas existen aunque no estén en :root. Se aceptan solo si se declaran en el CSS.
+    const locales = new Set([...CSS_PANEL.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/[{;]\s*(--[\w-]+)\s*:/g)].map((m) => m[1]));
     for (const [fichero, texto] of [["index.html", html], ["app.js", app]]) {
       for (const { nombre } of tokensUsados(texto)) {
-        if (!declarados.has(nombre)) huerfanas.push(`${fichero}: var(${nombre})`);
+        if (!declarados.has(nombre) && !locales.has(nombre)) huerfanas.push(`${fichero}: var(${nombre})`);
       }
     }
     assert.deepEqual(huerfanas, [], "variables CSS que no existen (el navegador las ignora en silencio)");

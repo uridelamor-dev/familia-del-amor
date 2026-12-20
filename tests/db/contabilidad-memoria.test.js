@@ -9,11 +9,11 @@ import {vencimientoManualValido} from '../../src/modules/facturas/vencimiento.js
 import {ajustesFiscales} from '../../src/modules/facturas/ajustes-fiscales.js';
 import {contabilidadGlobal} from '../../src/modules/usuarios/contabilidad-global.js';
 const locales=[{local:'Uno',empresa:'Empresa A'},{local:'Dos',empresa:'Empresa A'},{local:'Tres',empresa:'Empresa B'}];
-const factura={id:1,proveedor:'Proveedor',nif:'B12345678',empresa:'Empresa A',local:'Dos',tipo:'factura',fecha:'2026-10-01',numero_factura:'F1',base_imponible:100,cuota_iva:21,porcentaje_iva:21,total:122};
+const factura={id:1,proveedor:'Proveedor',nif:'B12345674',empresa:'Empresa A',local:'Dos',tipo:'factura',fecha:'2026-10-01',numero_factura:'F1',base_imponible:100,cuota_iva:21,porcentaje_iva:21,total:122};
 test('Una regla solo se aplica al CIF y empresa confirmados, y se puede desactivar',()=>{
  const r=prepararReglaLocal(factura,locales,'Silvia');
- assert.equal(aplicarReglaLocal({nif_proveedor:'B-12345678'},'Empresa A',[r],locales),'Dos');
- assert.equal(aplicarReglaLocal({nif_proveedor:'B12345678'},'Empresa B',[r],locales),null);
+ assert.equal(aplicarReglaLocal({nif_proveedor:'B-12345674'},'Empresa A',[r],locales),'Dos');
+ assert.equal(aplicarReglaLocal({nif_proveedor:'B12345674'},'Empresa B',[r],locales),null);
  assert.equal(aplicarReglaLocal({nif_proveedor:'B87654321'},'Empresa A',[r],locales),null);
  assert.equal(aplicarReglaLocal({nif_proveedor:r.nif},r.empresa,[{...r,activo:false}],locales),null);
  assert.equal(aplicarReglaLocal({nif_proveedor:r.nif},r.empresa,[r,r],locales),null);
@@ -64,7 +64,7 @@ test('PATCH real guarda factura y regla juntas; no reabre revisiones por formato
  CREATE TABLE facturas(id INT PRIMARY KEY,proveedor TEXT,nif TEXT,empresa TEXT,local TEXT,tipo TEXT,fecha TEXT,numero_factura TEXT,concepto TEXT,base_imponible NUMERIC(12,2),cuota_iva NUMERIC(12,2),porcentaje_iva NUMERIC,total NUMERIC(12,2),revisar TEXT,sheet_synced INT,iva_estado TEXT,iva_aviso TEXT);
  CREATE TABLE facturas_locales(local TEXT,empresa TEXT,local_contable TEXT);
  CREATE TABLE facturas_repaso_documentos(origen TEXT,documento_id INT,revision_humana JSONB,estado TEXT,resultado JSONB);
- INSERT INTO facturas VALUES(1,'Proveedor','B12345678','Empresa A','Dos','factura','2026-10-01','F1',NULL,100,21,21,122,'["Comprobar"]',1,NULL,NULL);
+ INSERT INTO facturas VALUES(1,'Proveedor','B12345674','Empresa A','Dos','factura','2026-10-01','F1',NULL,100,21,21,122,'["Comprobar"]',1,NULL,NULL);
  INSERT INTO facturas_locales VALUES('Dos','Empresa A',NULL),('Uno','Empresa A',NULL);
  INSERT INTO facturas_repaso_documentos VALUES('factura',1,'{"autor":"Silvia"}','revisar',NULL);`);
  const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
@@ -122,13 +122,13 @@ test('Regla de proveedor: una edición concurrente no se sobrescribe aunque cons
  await db.raw(`CREATE TABLE facturas(proveedor TEXT);
  CREATE TABLE facturas_proveedor_alias(clave TEXT PRIMARY KEY,nif TEXT,proveedor TEXT,autor TEXT,creado_en TEXT);
  INSERT INTO facturas VALUES('Destino');
- INSERT INTO facturas_proveedor_alias VALUES('origen','B12345678','Origen','Silvia','2026-10-01');`);
+ INSERT INTO facturas_proveedor_alias VALUES('origen','B12345674','Origen','Silvia','2026-10-01');`);
  const handlers={};let intercalar=false;
  registrarMemoria({get(){},put:(p,a,h)=>handlers[p]=h},{auth:()=>{},dbAll:db.all,dbGet:db.get,dbRun:async(s,p)=>{
   if(intercalar){intercalar=false;await db.run("UPDATE facturas_proveedor_alias SET autor='Otra persona' WHERE clave='origen'");}
   return db.run(s,p);
  },global:()=>true,locales:async()=>[]});
- const call=async revision=>{let status=200;await handlers['/api/facturas/memoria/proveedor']({body:{clave:'origen',proveedor:'Destino',nif:'B12345678',revision},user:{nombre:'Silvia'}},{status:n=>{status=n;return{json(){}};},json(){}});return status;};
+ const call=async revision=>{let status=200;await handlers['/api/facturas/memoria/proveedor']({body:{clave:'origen',proveedor:'Destino',nif:'B12345674',revision},user:{nombre:'Silvia'}},{status:n=>{status=n;return{json(){}};},json(){}});return status;};
  const revision=()=>db.get('SELECT clave,nif,proveedor,autor,creado_en FROM facturas_proveedor_alias');
  intercalar=true;assert.equal(await call(JSON.stringify(await revision())),409);
  assert.equal((await revision()).autor,'Otra persona');

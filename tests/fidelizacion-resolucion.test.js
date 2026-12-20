@@ -260,8 +260,10 @@ describe("no se modifica ni un QR existente", () => {
 
 describe("el censo de carnets y cupones", () => {
   const panel = readFileSync(new URL("../public/panel/app.js", import.meta.url), "utf8");
-  const resumen = server.slice(server.indexOf('app.get("/api/tarjeta/resumen"'),
-                               server.indexOf('app.get("/api/tarjeta/:token"'));
+  // Solo la ruta del resumen: hasta su cierre. Después vienen rutas públicas de la tarjeta que
+  // SÍ van detrás del interruptor, y medir hasta `/api/tarjeta/:token` las metía aquí.
+  const _ini = server.indexOf('app.get("/api/tarjeta/resumen"');
+  const resumen = server.slice(_ini, server.indexOf("\n});\n", _ini) + 4);
 
   test("cuenta carnets totales, utilizables y cupones", () => {
     // Sin esto, la primera prueba del piloto dio 404 en todo y no había forma de saber si era un

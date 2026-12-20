@@ -11,10 +11,32 @@ describe("los desplegables empiezan cerrados", () => {
     // Ojo con las formas condicionales: `${x ? "open" : ""}` es exactamente lo mismo, y era
     // lo que tenían la mitad de ellos.
     const abiertos = [...panel.matchAll(/<details[^>]*\bopen\b[^>]*>/g)].map((m) => m[0]);
-    // La única excepción legítima: conservar lo que el usuario YA había abierto al repintar.
-    const salvo = abiertos.filter((d) => !/\$\{estaba \? "open" : ""\}/.test(d)
-      && !d.includes("data-priority-review open")
-      && !d.includes('class="card fold c7 p0"${nCritC ? " open" : ""}'));
+    // Las excepciones, una a una y con su porqué. Un desplegable NUEVO que venga abierto no
+    // está en esta lista y hace fallar el test: hay que decidir si de verdad lo merece.
+    const PERMITIDOS = [
+      // Conservar lo que el usuario YA había abierto al repintar.
+      (d) => /\$\{estaba \? "open" : ""\}/.test(d),
+      (d) => d.includes("${abiertos.has(local.local)?'open':''}"),
+      (d) => d.includes("data-priority-review open"),
+      // Avisos: se abren porque hay algo que mirar, y solo entonces.
+      (d) => d.includes("${googleAtencion ? \"open\" : \"\"}"),
+      (d) => d.includes('class="fac-review-reasons" open'),          // por qué hay que revisar un documento
+      (d) => d.includes("<details open><summary>Faltan extractos"),   // y solo si faltan
+      (d) => d.includes("${p.incoherente || p.estado !== \"activo\" ? \" open\" : \"\"}"),
+      (d) => d.includes("${preseleccion.size || avisos.length ? \"open\" : \"\"}"),
+      // Lo que se acaba de pedir: el informe que se pulsa calcular y la bandeja de avisos.
+      (d) => d === "<details open>",                                  // «IVA desglosado» del informe recién pedido
+      (d) => d.includes('class="avisos-grupo" open'),                // dentro de la bandeja que se acaba de abrir
+      // Lo que ya tiene datos o es el sitio donde se trabaja.
+      (d) => d.includes("${cargosGuardados.length?'open':''}"),
+      (d) => d.includes('id="ficLineas" open'),                      // las líneas de la factura que se está editando
+      // Estado vacío: si no hay nada que ver, se enseña directamente el formulario o la lista.
+      (d) => d.includes('${hayNotas ? "" : "open"}'),
+      (d) => d.includes("${d.parejas.length?'':'open'}"),
+      // El primer paso de un asistente.
+      (d) => d.includes('class="promo-step" open'),
+    ];
+    const salvo = abiertos.filter((d) => !PERMITIDOS.some((ok) => ok(d)));
     assert.deepEqual(salvo, [], "hay desplegables que se abren solos");
   });
 
@@ -22,8 +44,12 @@ describe("los desplegables empiezan cerrados", () => {
     assert.doesNotMatch(panel, /setAttribute\("open"/);
     // Solo hay UN sitio que abra un desplegable desde el código, y solo para devolver a su
     // sitio lo que ya estaba abierto. Si aparece otro, este test lo caza.
+    // El resto de aperturas por código responden a algo que el usuario ACABA de pulsar: el botón
+    // de opciones de Contabilidad, «Siguiente» en un asistente, el resultado de una simulación,
+    // un campo obligatorio vacío al guardar o «ver las que esperan». Se cuentan para que una
+    // nueva no se cuele sin que alguien la mire.
     const aperturas = [...panel.matchAll(/\.open = true/g)].length;
-    assert.equal(aperturas, 1, "alguien abre desplegables por su cuenta");
+    assert.equal(aperturas, 12, "alguien abre desplegables por su cuenta: revisa si responde a un toque");
     assert.match(panel, /if \(x\.clave && abiertos\.has\(x\.clave\)\) x\.d\.open = true;/);
   });
 
@@ -64,7 +90,20 @@ describe("las llamadas a la API usan la función que toca", () => {
     // Se le pasó `{ method: "POST", body }` y los ignoró: la petición salió como GET, cayó en
     // la ruta `/api/campanas/:id` y lo que se vio en pantalla fue «invalid input syntax for
     // type integer: "redactar"». Para mandar algo está `apiSend(metodo, ruta, cuerpo)`.
-    const malas = [...panel.matchAll(/apiRaw\([^)]*,\s*\{/g)].map((m) => m[0]);
+    // Se mira el SEGUNDO argumento de apiRaw al primer nivel: `apiRaw(seguimientoUrl("/x", {…}))`
+    // pasa un objeto a seguimientoUrl, no a apiRaw, y eso está bien.
+    const malas = [];
+    for (const m of panel.matchAll(/apiRaw\(/g)) {
+      let nivel = 0, i = m.index + 7, comilla = null;
+      for (; i < panel.length; i++) {
+        const c = panel[i];
+        if (comilla) { if (c === "\\") i++; else if (c === comilla) comilla = null; continue; }
+        if (c === '"' || c === "'" || c === "`") { comilla = c; continue; }
+        if ("([{".includes(c)) nivel++;
+        else if (")]}".includes(c)) { if (nivel === 0) break; nivel--; }
+        else if (c === "," && nivel === 0) { malas.push(panel.slice(m.index, i + 20)); break; }
+      }
+    }
     assert.deepEqual(malas, [], "apiRaw no acepta opciones; usa apiSend");
   });
 });
@@ -78,9 +117,13 @@ describe("los bloques que ocupaban sin aportar", () => {
     assert.doesNotMatch(panel.slice(i, i + 4000), /class="card hero"/);
   });
 
-  test("atención se abre solo con críticas; el detalle por establecimiento queda plegado", () => {
-    assert.ok(panel.includes('<details class="card fold c7 p0"${nCritC ? " open" : ""}>'));
-    assert.match(panel, /<details class="card fold c5 p0">/);
+  test("el Dashboard no abre nada solo; el estado por establecimiento queda plegado", () => {
+    // Desde octubre de 2026 «Necesita tu atención» ya no está en el Dashboard: las críticas van a
+    // la campana. El estado de cada establecimiento sigue plegado.
+    const i = panel.indexOf("function renderDashboard(d) {");
+    const fn = panel.slice(i, panel.indexOf("async function loadDashboard() {", i));
+    assert.doesNotMatch(fn, /<details[^>]*\bopen\b/);
+    assert.match(fn, /<details class="card fold c12 p0" data-dash-detail="establecimientos">/);
   });
 
   test("RR. HH. ya no pinta una tarjeta por local", () => {
@@ -91,8 +134,10 @@ describe("los bloques que ocupaban sin aportar", () => {
     assert.match(panel, /function renderRRResumen\(\) \{\s*\n\s*return renderRRSinTelefono\(\);/);
   });
 
-  test("los cuatro bloques de Configuración de Compras están plegados", () => {
-    for (const t of ["Empresa y CIF por local", "Reglas de email → local", "Grupos de WhatsApp para facturas", "Modelo 303"]) {
+  test("los bloques de Configuración de Compras están plegados", () => {
+    // «Empresa y CIF por local» pasó a la configuración de cada establecimiento (⚙︎ en la barra)
+    // y el «Modelo 303» se llama ahora «IVA soportado del trimestre».
+    for (const t of ["Reglas de email → local", "Grupos de WhatsApp para facturas", "IVA soportado del trimestre"]) {
       assert.match(panel, new RegExp(`<details class="card fold p0"><summary[^>]*><h3>${t.replace(/[()]/g, "\\$&")}`), t);
     }
   });

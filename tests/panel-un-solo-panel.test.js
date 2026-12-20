@@ -69,15 +69,21 @@ describe("quien tiene local asignado no ve un ámbito que no tiene", () => {
   test("la barra enseña SU local, no «Todos los establecimientos»", () => {
     // El servidor ya le devolvía solo los suyos; el rótulo prometía más de lo que había.
     // Con varios locales asignados enseña el que se está mirando, nunca «todos».
-    assert.match(panel, /const estabLbl = fijado \? nombreCortoLocal\(fijado\)/);
+    // «Todos» solo cuando de verdad están todos los SUYOS seleccionados (con uno solo, nunca).
+    assert.match(panel, /const estabLbl = todosEstablecimientosSeleccionados\(\) \? "Todos los establecimientos" : fijado \? nombreCortoLocal\(fijado\)/);
+    assert.match(panel, /function todosEstablecimientosSeleccionados\(\) \{\s*\n\s*if \(!misLocales\(\)\.length\) return DASH_LOCAL === "";\s*\n\s*const locales = localesElegibles\(\);\s*\n\s*return locales\.length > 1/);
     assert.match(panel, /: actual \? nombreCortoLocal\(actual\) : "Todos los establecimientos"/);
     assert.match(panel, /function localActualFE\(\)/, "el local en curso sale de sus locales, no de DASH_LOCAL a pelo");
   });
 
-  test("y no puede cambiarlo: se lo puso dirección", () => {
+  test("y no puede cambiarlo: el menú solo le ofrece los suyos", () => {
+    // Desde dic 2026 el menú se abre para todos, pero lo que ofrece sale de localesElegibles(),
+    // que parte de misLocales(): con un solo local, solo puede elegir ese.
     const i = panel.indexOf("function openEstabMenu()");
     assert.notEqual(i, -1);
-    assert.match(panel.slice(i, i + 400), /if \(fijado\) return;/);
+    assert.match(panel.slice(i, i + 400), /const elegibles = localesElegibles\(\);/);
+    const j = panel.indexOf("function localesBase()");
+    assert.match(panel.slice(j, j + 200), /const m = misLocales\(\);\s*\n\s*const visibles = visiblesFE\(ambitoDeVista\(\), m\.length \? m : LOCALES\)/);
   });
 });
 
@@ -93,7 +99,7 @@ describe("los permisos por usuario recortan, nunca amplían", () => {
   test("y la pantalla lo explica, en vez de dejar buscar un módulo que no está", () => {
     const i = panel.indexOf("function modsCheckboxesHtml(");
     const bloque = panel.slice(i, panel.indexOf("\n}\n", i));
-    assert.match(bloque, /se quita acceso, nunca se da/);
-    assert.match(bloque, /hay que cambiarle el rol/);
+    assert.match(bloque, /Desmarcar limita el acceso/);
+    assert.match(bloque, /para habilitar herramientas de otro departamento, cambia el rol/);
   });
 });

@@ -526,10 +526,10 @@ describe("un cliente sin derecho no recibe la promoción", () => {
 // ── EL PANEL ─────────────────────────────────────────────────────────────────────────────────
 
 describe("el panel separa las dos puestas en producción", () => {
-  test("la tarjeta de promociones existe y dice que no es la de puntos", () => {
-    assert.match(panel, /Promociones de Ágora · puesta en producción/);
-    assert.match(panel, /<b>No es el programa de puntos<\/b>/);
-    assert.match(panel, /Encender esto <b>no enciende los puntos<\/b>/);
+  test("la tarjeta de promociones existe y es la suya, no la de puntos", () => {
+    // Desde la simplificación de dic 2026 se llama «Servicio de promociones en caja» y ya no lleva
+    // el cartel; la distinción la hace la confirmación (ver «pide la confirmación propia»).
+    assert.match(panel, /<h3>Servicio de promociones en caja<\/h3><\/div>\s*\$\{renderFidgPuertaPromos\(\)\}/);
   });
 
   test("tiene sus propios estados, distintos de los de puntos", () => {
