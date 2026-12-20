@@ -91,6 +91,18 @@ persona, una **huella PBKDF2 del PIN** que crea la primera vez que esa persona f
 `MOTIVO_PIN_TABLET`: la jornada sale en revisión (incidencia `pin_en_tablet`). La huella se tira
 sola cuando cambia el PIN (`pinVer` de la lista del kiosco) o la persona deja de estar.
 
+**Bolsa contra contrato, por semanas (dic 2026).** El libro diario sigue apuntando
+validado − planificado; además, cada semana acabada (desde `BOLSA_SEMANAL_DESDE`, 2027-01-01)
+apunta `semana` = Σ planificado validado − lo que tocaba por contrato, así que el saldo es
+fichado − contrato. Cada día de ausencia aprobada descuenta una jornada media (horas ÷ días),
+nunca más que la semana. Semanas con jornadas sin validar o en periodo cerrado se dejan.
+Resolver saldo: **día libre** = ausencia tipo `compensacion` (el encargado propone, Dirección
+aprueba; `ficSincronizarLibres` mete y deshace la salida de la bolsa), **a vacaciones** =
+`fic_bolsa_vacaciones` + `rrhh_vacaciones_ajustes`, **pago** solo Dirección. Todo lo nuevo
+escribe por `ficEscribirMovimientoBolsa` (la 6.ª y última puerta; hay test que las cuenta).
+Pura en `src/modules/fichajes/bolsa-semanal.js`. Tiempo parcial: de momento igual que completo
+(decisión de Uriel); legalmente sus horas de más son complementarias y se pagan cada mes.
+
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)
 porque no se pueden añadir dependencias; y el generador (`solver.js`) **propone un borrador**,

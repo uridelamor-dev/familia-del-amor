@@ -234,6 +234,8 @@ import { instanteANegocio, lunesDe, diasSemana, isoConOffset, aMinutos, deMinuto
 import { detectarConflictos, resumirConflictos, contratosSolapados, contratoVigente } from "./src/modules/horarios/conflictos.js";
 import { planRepetir, resumenPlan } from "./src/modules/horarios/repetir.js";
 import { puedeQuitar, restos as restosAusencia } from "./src/modules/horarios/recortar-ausencia.js";
+import { esperadoSemana, movimientosSemana, lunesDeIso, masDias as masDiasIso, contratoEn, jornadaMediaMin,
+  avisosPersona, diasDeMinutos, horas as enHorasBolsa, TIPO_DIA_LIBRE } from "./src/modules/fichajes/bolsa-semanal.js";
 import { configLegible, motivoNoGuardar, AVISO_NO_RETROACTIVO, PARAMETROS } from "./src/modules/horarios/config.js";
 import { validarPublicacion, construirSnapshot, cambiosPorTrabajador } from "./src/modules/horarios/versiones.js";
 import { serializarCanonico } from "./src/core/canonico.js";
@@ -14258,12 +14260,15 @@ app.post("/api/horarios/contrato", requireAuth(["direccion", "rrhh"]), async (re
   }
 });
 
+// Lo que solo aprueba Dirección. Si lo mete el encargado, nace pendiente.
+const AUS_APRUEBA_DIRECCION = ["vacaciones", "permiso", "asuntos_propios", TIPO_DIA_LIBRE];
+
 app.post("/api/horarios/ausencia", requireAuth(HORARIOS_ROLES), async (req, res) => {
   try {
     const w = await dbGet(`SELECT id, nombre, local FROM users WHERE id = ?`, [Number(req.body?.worker_id || 0)]);
     if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "Trabajador no encontrado" });
     const { tipo, desde, hasta } = { tipo: String(req.body?.tipo || ""), desde: String(req.body?.desde || ""), hasta: String(req.body?.hasta || "") };
-    if (!["vacaciones", "baja", "permiso", "asuntos_propios"].includes(tipo)) return res.status(400).json({ ok: false, error: "Tipo no válido" });
+    if (!["vacaciones", "baja", "permiso", "asuntos_propios", TIPO_DIA_LIBRE].includes(tipo)) return res.status(400).json({ ok: false, error: "Tipo no válido" });
     if (!fechaIsoValida(desde) || !fechaIsoValida(hasta)) return res.status(400).json({ ok: false, error: "Alguna fecha no existe (por ejemplo, 30 de febrero). No se ha guardado nada." });
     if (hasta < desde) return res.status(400).json({ ok: false, error: "La fecha de fin es anterior a la de inicio" });
 
@@ -14272,7 +14277,7 @@ app.post("/api/horarios/ausencia", requireAuth(HORARIOS_ROLES), async (req, res)
     // EXCEPTO vacaciones, permisos y asuntos propios: los aprueba SOLO Dirección (decisión de
     // Uriel). Si los mete el encargado, nacen pendientes de Dirección.
     const ahora = isoConOffset(Date.now());
-    const apruebaDireccion = ["vacaciones", "permiso", "asuntos_propios"].includes(tipo);
+    const apruebaDireccion = AUS_APRUEBA_DIRECCION.includes(tipo);
     const puedeAprobar = ["direccion", "rrhh"].includes(req.user.rol) || !apruebaDireccion;
     let estado = ["pendiente", "aprobada"].includes(String(req.body?.estado)) ? String(req.body.estado) : "aprobada";
     if (estado === "aprobada" && !puedeAprobar) estado = "pendiente";
@@ -14285,6 +14290,7 @@ app.post("/api/horarios/ausencia", requireAuth(HORARIOS_ROLES), async (req, res)
        estado === "aprobada" ? req.user.username : null, estado === "aprobada" ? ahora : null, ahora]);
     await ficAuditar("ausencia", fila.id, "adjudicar", req.user.username,
       { local: w.local, workerId: w.id, detalle: { tipo, desde, hasta, estado } });
+    if (tipo === TIPO_DIA_LIBRE) await ficSincronizarLibres(w.id);
 
     // Si ya tenía turnos dentro, se DICE. No se borra ninguno: ver el comentario de resolver.
     const aviso = await horTurnosEnAusencia(w.id, desde, hasta);
@@ -14319,6 +14325,7 @@ app.delete("/api/horarios/ausencia/:id", requireAuth(HORARIOS_ROLES), async (req
       [req.user.username, isoConOffset(Date.now()), a.id]);
     await ficAuditar("ausencia", a.id, "cancelar", req.user.username,
       { local: a.local, workerId: a.worker_id, detalle: { estadoAnterior: a.estado } });
+    if (a.tipo === TIPO_DIA_LIBRE) await ficSincronizarLibres(a.worker_id);
     res.json({ ok: true, mensaje: "Ausencia cancelada. Se conserva en el histórico." });
   } catch (e) { responderErrorPanel(req, res, e); }
 });
@@ -14353,6 +14360,7 @@ app.post("/api/horarios/ausencia/:id/quitar", requireAuth(HORARIOS_ROLES), async
     await client.query("COMMIT");
     await ficAuditar("ausencia", a.id, "quitar_dias", req.user.username,
       { local: a.local_worker, workerId: a.worker_id, detalle: { quitados: { desde, hasta }, estado: a.estado, quedan: nuevos } });
+    if (a.tipo === TIPO_DIA_LIBRE) await ficSincronizarLibres(a.worker_id);
     res.json({ ok: true, quedan: nuevos, mensaje: "Días quitados. El resto se queda como estaba." });
   } catch (e) { await client.query("ROLLBACK").catch(() => {}); responderErrorPanel(req, res, e); }
   finally { client.release(); }
@@ -14422,8 +14430,8 @@ app.post("/api/horarios/ausencia/:id/resolver", requireAuth(HORARIOS_ROLES), asy
     }
     // Vacaciones, permisos y asuntos propios los aprueba o rechaza SOLO Dirección (decisión
     // de Uriel, dic 2026). El encargado los ve para organizar el cuadrante.
-    if (["vacaciones", "permiso", "asuntos_propios"].includes(a.tipo) && !["direccion", "rrhh"].includes(req.user.rol)) {
-      return res.status(403).json({ ok: false, error: "Las vacaciones, permisos y asuntos propios los aprueba Dirección. No se ha cambiado nada.", accion: "Si hay un problema con el cuadrante, coméntaselo a Dirección." });
+    if (AUS_APRUEBA_DIRECCION.includes(a.tipo) && !["direccion", "rrhh"].includes(req.user.rol)) {
+      return res.status(403).json({ ok: false, error: "Las vacaciones, permisos, asuntos propios y días libres de la bolsa los aprueba Dirección. No se ha cambiado nada.", accion: "Si hay un problema con el cuadrante, coméntaselo a Dirección." });
     }
 
     const accion = String(req.body?.accion || "");
@@ -14445,6 +14453,7 @@ app.post("/api/horarios/ausencia/:id/resolver", requireAuth(HORARIOS_ROLES), asy
     await ficAuditar("ausencia", a.id, accion, req.user.username, {
       local: a.local_worker, workerId: a.worker_id,
       detalle: { tipo: a.tipo, desde: a.desde, hasta: a.hasta, respuesta } });
+    if (a.tipo === TIPO_DIA_LIBRE) await ficSincronizarLibres(a.worker_id);
 
     // Al aprobar se mira si le quedan turnos dentro. Se AVISA; no se toca ninguno.
     const aviso = t.estado === "aprobada" ? await horTurnosEnAusencia(a.worker_id, a.desde, a.hasta) : { total: 0 };
@@ -21255,6 +21264,8 @@ app.get("/api/fichajes/bolsa", requireAuth(FICHAJES_ROLES), async (req, res) => 
   try {
     const local = horLocal(req, req.query.local);
     if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    // Las semanas ya acabadas se apuntan al entrar. Si falla, se enseña lo que hay igualmente.
+    await ficApuntarSemanas(local).catch((e) => console.error("[bolsa] semanas:", e.message));
     const cfg = await dbGet(`SELECT dia_inicio_periodo, corte_dia_min FROM hor_config WHERE local = ?`, [local]);
     const hoy = instanteANegocio(Date.now(), { corteMin: cfg?.corte_dia_min ?? 360 });
     const p = periodoDe(/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.dia || "")) ? String(req.query.dia) : hoy.diaNegocio,
@@ -21292,12 +21303,33 @@ app.get("/api/fichajes/bolsa", requireAuth(FICHAJES_ROLES), async (req, res) => 
     }
     const arrastre = new Map(anteriores.map((r) => [r.worker_id, Number(r.min) || 0]));
 
+    const ids = gente.map((w) => Number(w.id));
+    const anio = hoy.diaNegocio.slice(0, 4);
+    const [contratos, pagadas, libresPend, propuestas] = await Promise.all([
+      dbAll(`SELECT id, worker_id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ANY(?)`, [ids]),
+      dbAll(`SELECT m.worker_id, -SUM(m.minutos)::int AS min FROM fic_bolsa_movimientos m
+              WHERE m.worker_id = ANY(?) AND m.concepto = 'pago' AND m.dia LIKE ?
+                AND NOT EXISTS (SELECT 1 FROM fic_bolsa_movimientos r WHERE r.concepto = 'reversion' AND r.referencia_id = m.id)
+              GROUP BY m.worker_id`, [ids, `${anio}-%`]),
+      dbAll(`SELECT id, worker_id, desde, hasta FROM hor_ausencias WHERE worker_id = ANY(?) AND tipo = ? AND estado = 'pendiente'`, [ids, TIPO_DIA_LIBRE]),
+      dbAll(`SELECT id, worker_id, minutos, dias, estado, nota, propuesto_por, propuesto_en, resuelto_por, resuelto_en
+               FROM fic_bolsa_vacaciones WHERE worker_id = ANY(?) AND (estado = 'pendiente' OR resuelto_en >= ?) ORDER BY id DESC`,
+        [ids, `${anio}-01-01`]),
+    ]);
+    const pagadasDe = new Map(pagadas.map((r) => [Number(r.worker_id), Number(r.min) || 0]));
     const personas = gente.map((w) => {
       const movs = porPersona.get(w.id) || [];
       const delMes = saldoDe(movs);
       const antes = arrastre.get(w.id) || 0;
-      return { id: w.id, nombre: w.nombre, arrastre: antes, periodo: delMes, saldo: antes + delMes, movimientos: movs.length };
+      const c = contratoEn(contratos.filter((x) => Number(x.worker_id) === Number(w.id)), hoy.diaNegocio);
+      const saldo = antes + delMes, pagadasAnio = pagadasDe.get(Number(w.id)) || 0;
+      return { id: w.id, nombre: w.nombre, arrastre: antes, periodo: delMes, saldo, movimientos: movs.length,
+        contrato: c ? { horas_semana: Number(c.horas_semana), dias_semana: Number(c.dias_semana) || 5, jornada_media: jornadaMediaMin(c) } : null,
+        pagadasAnio, avisos: avisosPersona({ saldo, pagadasAnio }),
+        pendientes: libresPend.filter((a) => Number(a.worker_id) === Number(w.id)).length
+          + propuestas.filter((x) => Number(x.worker_id) === Number(w.id) && x.estado === "pendiente").length };
     });
+    const nombreDe = new Map(gente.map((w) => [Number(w.id), w.nombre]));
 
     // Jornadas del periodo todavía sin validar: sus horas NO están en ningún saldo, y hay
     // que decirlo o el número de arriba parece completo cuando no lo es.
@@ -21307,6 +21339,9 @@ app.get("/api/fichajes/bolsa", requireAuth(FICHAJES_ROLES), async (req, res) => 
 
     res.json({
       ok: true, local, periodo: p, personas,
+      bolsaSemanalDesde: BOLSA_SEMANAL_DESDE,
+      aVacaciones: propuestas.map((x) => ({ ...x, nombre: nombreDe.get(Number(x.worker_id)) })),
+      libresPendientes: libresPend.map((x) => ({ ...x, nombre: nombreDe.get(Number(x.worker_id)) })),
       sinValidar: pend?.n || 0,
       cerrado: estaCerrado(cierres, local, p.hasta),
       cierre: cierres.find((c) => c.etiqueta === p.etiqueta && !c.reabierto_en) || null,
@@ -21322,6 +21357,10 @@ app.get("/api/fichajes/bolsa/:workerId", requireAuth(FICHAJES_ROLES), async (req
   try {
     const w = await dbGet(`SELECT id, nombre, local, fecha_baja FROM users WHERE id = ?`, [Number(req.params.workerId)]);
     if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "No encontrado" });
+    if (w.local) await ficApuntarSemanas(w.local).catch((e) => console.error("[bolsa] semanas:", e.message));
+    const contratoHoy = contratoEn(await dbAll(`SELECT id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ?`, [w.id]), hoyISO());
+    const aVac = await dbAll(`SELECT id, minutos, dias, estado, nota, propuesto_por, propuesto_en, resuelto_por, resuelto_en
+                                FROM fic_bolsa_vacaciones WHERE worker_id = ? ORDER BY id DESC LIMIT 50`, [w.id]);
     // DOS consultas a propósito. El saldo es `SUM(minutos)` de TODAS las filas y no admite
     // recortes; la lista que se pinta sí, porque nadie lee dos mil movimientos. Antes se
     // calculaba el saldo sobre las 500 últimas, así que el modal podía decir un número y la
@@ -21347,6 +21386,9 @@ app.get("/api/fichajes/bolsa/:workerId", requireAuth(FICHAJES_ROLES), async (req
       // Quién ve los botones lo decide el servidor, no el navegador. El endpoint vuelve a
       // comprobarlo igualmente: esto solo evita enseñar un botón que va a dar 403.
       puedeLiquidar: LIQ_ROLES.includes(req.user.rol),
+      contrato: contratoHoy ? { horas_semana: Number(contratoHoy.horas_semana), dias_semana: Number(contratoHoy.dias_semana) || 5,
+        jornada_media: jornadaMediaMin(contratoHoy) } : null,
+      aVacaciones: aVac,
       // Se dice cuántos se han dejado fuera: una lista recortada en silencio hace dudar del
       // saldo, que es justo el número que no se puede poner en duda.
       recortado: (Number(total?.n) || 0) > movs.length,
@@ -21513,8 +21555,15 @@ app.post("/api/fichajes/bolsa/revertir", requireAuth(LIQ_ROLES), async (req, res
     const id = Number(req.body?.movimiento_id) || 0;
     const nota = String(req.body?.nota || "").trim();
     const orig = await dbGet(
-      `SELECT id, worker_id, local, concepto, minutos FROM fic_bolsa_movimientos WHERE id = ?`, [id]);
+      `SELECT id, worker_id, local, concepto, minutos, clave_idem FROM fic_bolsa_movimientos WHERE id = ?`, [id]);
     if (!orig) return res.status(404).json({ ok: false, error: "Ese movimiento no existe" });
+    // Un día libre o unas horas pasadas a vacaciones se deshacen desde su origen, para que las
+    // dos patas (la ausencia o el ajuste de vacaciones, y la bolsa) vayan siempre juntas.
+    if (/^(libre|vac)-/.test(String(orig.clave_idem || ""))) {
+      return res.status(409).json({ ok: false, error: String(orig.clave_idem).startsWith("libre-")
+        ? "Esto es un día libre: para deshacerlo, quita el día libre en Horarios → Ausencias. Las horas vuelven solas."
+        : "Esto son horas pasadas a vacaciones: se deshace desde la bolsa, en «Pasadas a vacaciones»." });
+    }
     const w = await ficBolsaWorker(req, orig.worker_id);
     if (!w) return res.status(404).json({ ok: false, error: "No encontrado" });
     if (nota.length < MOTIVO_MIN) return res.status(400).json({ ok: false, error: "Explica por qué se deshace: es lo único que quedará dentro de un año" });
@@ -21621,8 +21670,6 @@ app.post("/api/fichajes/cerrar", requireAuth(["direccion", "rrhh"]), async (req,
   }
 });
 
-// Reabrir. Se puede, pero con motivo y dejando la fila anterior intacta: el cierre no se
-// borra, se marca como reabierto. Así queda para siempre que ese mes se tocó después.
 app.post("/api/fichajes/reabrir", requireAuth(["direccion"]), async (req, res) => {
   try {
     const local = horLocal(req, req.body?.local);
@@ -21639,6 +21686,237 @@ app.post("/api/fichajes/reabrir", requireAuth(["direccion"]), async (req, res) =
     res.json({ ok: true, mensaje: `Periodo ${c.etiqueta} reabierto. Queda constancia.` });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo reabrir" }); }
 });
+
+// LA PUERTA de la bolsa semanal, los días libres y el paso a vacaciones (dic 2026). Todo lo
+// de ese bloque escribe por aquí: append-only, con su clave, y ON CONFLICT DO NOTHING para
+// que dos recálculos a la vez no dupliquen. Ninguno apunta jornadas: eso sigue siendo cosa de
+// `movimientosParaJornada`.
+async function ficEscribirMovimientoBolsa(m, q = null) {
+  const sql = `INSERT INTO fic_bolsa_movimientos (worker_id, local, dia, periodo, concepto, minutos, clave_idem, referencia_id, nota, autor, creado_en, fecha_efectiva)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (clave_idem) DO NOTHING RETURNING id`;
+  const p = [m.worker_id, m.local, m.dia, m.periodo, m.concepto, m.minutos, m.clave_idem, m.referencia_id ?? null, m.nota ?? null,
+             m.autor, m.creado_en || isoConOffset(Date.now()), m.fecha_efectiva ?? null];
+  if (q) return (await q(sql, p)).rows[0] || null;
+  return await dbGet(sql, p);
+}
+
+// ── Bolsa contra contrato, por semanas (decisión de Uriel, dic 2026) ────────────────
+// Ver src/modules/fichajes/bolsa-semanal.js. Desde cuándo cuenta: el arranque en los locales.
+const BOLSA_SEMANAL_DESDE = /^\d{4}-\d{2}-\d{2}$/.test(process.env.BOLSA_SEMANAL_DESDE || "") ? process.env.BOLSA_SEMANAL_DESDE : "2027-01-01";
+
+/**
+ * Apunta (o recalcula) el movimiento semanal de cada persona del local para las semanas YA
+ * ACABADAS desde BOLSA_SEMANAL_DESDE. Idempotente: llamarlo dos veces no escribe nada nuevo.
+ * Una semana con jornadas sin validar se deja para luego: escribirla daría un saldo a medias.
+ * Tampoco toca semanas de un periodo cerrado.
+ */
+async function ficApuntarSemanas(local) {
+  const cfg = await dbGet(`SELECT dia_inicio_periodo, corte_dia_min FROM hor_config WHERE local = ?`, [local]);
+  const hoy = instanteANegocio(Date.now(), { corteMin: cfg?.corte_dia_min ?? 360 }).diaNegocio;
+  const primerLunes = lunesDeIso(BOLSA_SEMANAL_DESDE);
+  const ultimoLunes = masDiasIso(lunesDeIso(hoy), -7);
+  if (ultimoLunes < primerLunes) return { semanas: 0, insertados: 0 };
+  const desde = primerLunes, hasta = masDiasIso(ultimoLunes, 6);
+
+  const gente = await dbAll(`SELECT id, fecha_alta, fecha_baja FROM users
+      WHERE local = ANY(?) AND rol IN ('trabajador','encargado') AND ${SQL_ESTUVO_ENTRE}`, [personasDe(local), hasta, desde]);
+  if (!gente.length) return { semanas: 0, insertados: 0 };
+  const ids = gente.map((g) => Number(g.id));
+  const [contratos, ausencias, jornadas, existentes, cierres] = await Promise.all([
+    dbAll(`SELECT id, worker_id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ANY(?)`, [ids]),
+    dbAll(`SELECT worker_id, tipo, desde, hasta FROM hor_ausencias WHERE worker_id = ANY(?) AND estado = 'aprobada' AND hasta >= ? AND desde <= ?`, [ids, desde, hasta]),
+    dbAll(`SELECT worker_id, dia_negocio, min_planificado, min_validado FROM fic_jornadas WHERE worker_id = ANY(?) AND dia_negocio BETWEEN ? AND ?`, [ids, desde, hasta]),
+    dbAll(`SELECT id, worker_id, dia, concepto, minutos, referencia_id, clave_idem FROM fic_bolsa_movimientos
+            WHERE worker_id = ANY(?) AND dia BETWEEN ? AND ? AND (concepto = 'semana' OR clave_idem LIKE 'semcontra-%')`, [ids, desde, hasta]),
+    ficCierresDe(local),
+  ]);
+  const filas = [];
+  for (const g of gente) {
+    const suyos = contratos.filter((c) => Number(c.worker_id) === Number(g.id));
+    if (!suyos.length) continue; // sin contrato no hay con qué comparar: se dice en la pantalla
+    for (let lunes = primerLunes; lunes <= ultimoLunes; lunes = masDiasIso(lunes, 7)) {
+      const domingo = masDiasIso(lunes, 6);
+      if (estaCerrado(cierres, local, domingo)) continue;
+      const js = jornadas.filter((j) => Number(j.worker_id) === Number(g.id) && j.dia_negocio >= lunes && j.dia_negocio <= domingo);
+      if (js.some((j) => j.min_validado == null)) continue;
+      const planMin = js.reduce((t, j) => t + Number(j.min_planificado || 0), 0);
+      const esperadoMin = esperadoSemana({ lunes, contratos: suyos, alta: g.fecha_alta, baja: g.fecha_baja, desde: BOLSA_SEMANAL_DESDE,
+        ausencias: ausencias.filter((a) => Number(a.worker_id) === Number(g.id)) });
+      const { insertar } = movimientosSemana({
+        workerId: g.id, local, lunes, periodo: periodoDe(domingo, { diaInicio: cfg?.dia_inicio_periodo ?? 1 }).etiqueta,
+        planMin, esperadoMin, existentes: existentes.filter((m) => Number(m.worker_id) === Number(g.id) && m.dia === domingo) });
+      filas.push(...insertar);
+    }
+  }
+  const ahora = isoConOffset(Date.now());
+  for (const m of filas) await ficEscribirMovimientoBolsa({ ...m, creado_en: ahora });
+  return { insertados: filas.length };
+}
+
+// Además de al abrir la bolsa, cada 6 horas para todos los locales: así el saldo que ve el
+// trabajador en su área está al día aunque nadie abra el panel. Idempotente.
+async function ficApuntarSemanasTodos() {
+  const locales = await dbAll(`SELECT local FROM hor_config`).catch(() => []);
+  for (const l of locales) await ficApuntarSemanas(l.local).catch((e) => console.error("[bolsa] semanas", l.local, e.message));
+}
+if (!process.env.SOLO_ESQUEMA) {
+  setTimeout(() => ficApuntarSemanasTodos(), 90 * 1000).unref?.();
+  setInterval(() => ficApuntarSemanasTodos(), 6 * 3600 * 1000).unref?.();
+}
+
+/** Valor en minutos de un día libre de la bolsa: una jornada media por día, con su contrato de ese día. */
+function ficValorDiasLibres(contratos, desde, hasta) {
+  let min = 0;
+  for (let d = desde; d <= hasta; d = masDiasIso(d, 1)) min += jornadaMediaMin(contratoEn(contratos, d));
+  return min;
+}
+
+/**
+ * Mantiene la bolsa al día con los días libres (`compensacion`) de una persona: cada uno
+ * APROBADO tiene su salida de la bolsa, y si deja de estarlo (se cancela, se recorta) la salida
+ * se deshace con su reversión. Idempotente: se puede llamar tras cualquier cambio.
+ */
+async function ficSincronizarLibres(workerId) {
+  const [aus, movs, contratos, w] = await Promise.all([
+    dbAll(`SELECT id, desde, hasta, estado FROM hor_ausencias WHERE worker_id = ? AND tipo = ?`, [workerId, TIPO_DIA_LIBRE]),
+    dbAll(`SELECT id, minutos, clave_idem FROM fic_bolsa_movimientos WHERE worker_id = ? AND clave_idem LIKE 'libre-%'`, [workerId]),
+    dbAll(`SELECT id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ?`, [workerId]),
+    dbGet(`SELECT id, local FROM users WHERE id = ?`, [workerId]),
+  ]);
+  const revertidos = new Set((await dbAll(`SELECT referencia_id FROM fic_bolsa_movimientos WHERE worker_id = ? AND concepto = 'reversion'`, [workerId]))
+    .map((r) => Number(r.referencia_id)));
+  const ahora = isoConOffset(Date.now());
+  for (const a of aus) {
+    if (a.estado !== "aprobada" || movs.some((m) => m.clave_idem === `libre-${a.id}`)) continue;
+    const minutos = ficValorDiasLibres(contratos, a.desde, a.hasta);
+    if (!minutos) continue;
+    const p = await ficPeriodoDe(w.local, a.desde);
+    const n = Math.round((Date.parse(a.hasta) - Date.parse(a.desde)) / 86400000) + 1;
+    await ficEscribirMovimientoBolsa({ worker_id: workerId, local: w.local, dia: a.desde, periodo: p.etiqueta, concepto: "compensacion",
+      minutos: -minutos, clave_idem: `libre-${a.id}`, autor: "sistema", creado_en: ahora, fecha_efectiva: a.desde,
+      nota: `Día${n > 1 ? "s" : ""} libre${n > 1 ? "s" : ""} del ${ddmmaaaa(a.desde)}${n > 1 ? ` al ${ddmmaaaa(a.hasta)}` : ""} (${n} × jornada media)` });
+  }
+  for (const m of movs) {
+    const id = Number(String(m.clave_idem).slice(6));
+    const a = aus.find((x) => Number(x.id) === id);
+    if ((a && a.estado === "aprobada") || revertidos.has(Number(m.id))) continue;
+    const { dia, periodo } = await ficHoyYPeriodo(w.local);
+    await ficEscribirMovimientoBolsa({ worker_id: workerId, local: w.local, dia, periodo: periodo.etiqueta, concepto: "reversion",
+      minutos: -Number(m.minutos), clave_idem: `librerev-${m.id}`, referencia_id: m.id, nota: "Día libre quitado: vuelven las horas",
+      autor: "sistema", creado_en: ahora });
+  }
+}
+
+// ── Pasar horas de la bolsa a días de vacaciones ───────────────────────────────
+const diasTxt = (d) => { const n = Number(d); return `${String(n).replace(".", ",")} día${n === 1 ? "" : "s"}`; };
+// El encargado propone; Dirección (o RR. HH.) aprueba. Si lo hace Dirección, se aplica ya.
+async function ficAplicarAVacaciones(q, prop, autor) {
+  const { dia, periodo } = await ficHoyYPeriodo(prop.local);
+  const ahora = isoConOffset(Date.now());
+  const mov = await ficEscribirMovimientoBolsa({ worker_id: prop.worker_id, local: prop.local, dia, periodo: periodo.etiqueta,
+    concepto: "compensacion", minutos: -Number(prop.minutos), clave_idem: `vac-${prop.id}`,
+    nota: `Pasadas a vacaciones: ${diasTxt(prop.dias)}`, autor, creado_en: ahora, fecha_efectiva: dia }, q);
+  if (!mov) throw new Error("Ese paso a vacaciones ya estaba apuntado en la bolsa");
+  const aj = await q(`INSERT INTO rrhh_vacaciones_ajustes (worker_id, anio, tipo, dias, motivo, autor, creado_en)
+      VALUES (?,?,'vacaciones',?,?,?,?) RETURNING id`,
+    [prop.worker_id, prop.anio, prop.dias, `Horas de la bolsa (${enHorasBolsa(prop.minutos)})${prop.nota ? " · " + prop.nota : ""}`, autor, ahora]);
+  await q(`UPDATE fic_bolsa_vacaciones SET estado = 'aprobada', resuelto_por = ?, resuelto_en = ?, movimiento_id = ?, ajuste_id = ? WHERE id = ?`,
+    [autor, ahora, mov.id, aj.rows[0].id, prop.id]);
+}
+
+app.post("/api/fichajes/bolsa/a-vacaciones", requireAuth(FICHAJES_ROLES), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const w = await ficBolsaWorker(req, req.body?.worker_id);
+    if (!w) { client.release(); return res.status(404).json({ ok: false, error: "No encontrado" }); }
+    const minutos = Math.round(Number(req.body?.horas) * 60);
+    if (!(minutos > 0)) { client.release(); return res.status(400).json({ ok: false, error: "Di cuántas horas pasan a vacaciones." }); }
+    const contratos = await dbAll(`SELECT id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ?`, [w.id]);
+    const media = jornadaMediaMin(contratoEn(contratos, hoyISO()));
+    if (!media) { client.release(); return res.status(400).json({ ok: false, error: `${w.nombre} no tiene contrato con horas: no se puede saber cuánto vale un día.` }); }
+    const dias = diasDeMinutos(minutos, media);
+    if (!(dias > 0)) { client.release(); return res.status(400).json({ ok: false, error: `Con ${enHorasBolsa(minutos)} no llega a una décima de día (un día son ${enHorasBolsa(media)}).` }); }
+    const directo = ["direccion", "rrhh"].includes(req.user.rol);
+    await client.query("BEGIN");
+    const q = (sql, p = []) => client.query(toPositional(sql), p);
+    await q(`SELECT id FROM users WHERE id = ? FOR UPDATE`, [w.id]);
+    const saldo = Number((await q(`SELECT COALESCE(SUM(minutos),0)::int AS s FROM fic_bolsa_movimientos WHERE worker_id = ?`, [w.id])).rows[0]?.s) || 0;
+    if (minutos > saldo) { await client.query("ROLLBACK"); client.release(); return res.status(400).json({ ok: false, error: `Solo tiene ${conSigno(saldo)} a favor. No se ha cambiado nada.` }); }
+    const prop = (await q(`INSERT INTO fic_bolsa_vacaciones (worker_id, local, anio, minutos, dias, nota, propuesto_por, propuesto_en)
+        VALUES (?,?,?,?,?,?,?,?) RETURNING *`,
+      [w.id, w.local, Number(hoyISO().slice(0, 4)), minutos, dias, String(req.body?.nota || "").trim().slice(0, 200) || null,
+       req.user.username, isoConOffset(Date.now())])).rows[0];
+    if (directo) await ficAplicarAVacaciones(q, prop, req.user.username);
+    await client.query("COMMIT");
+    await ficAuditar("bolsa", w.id, directo ? "a_vacaciones" : "proponer_a_vacaciones", req.user.username,
+      { local: w.local, workerId: w.id, detalle: { minutos, dias } });
+    res.json({ ok: true, mensaje: directo
+      ? `${enHorasBolsa(minutos)} de ${w.nombre} pasadas a ${diasTxt(dias)} de vacaciones.`
+      : `Propuesto: ${enHorasBolsa(minutos)} de ${w.nombre} a ${diasTxt(dias)} de vacaciones. Lo aprueba Dirección.` });
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); responderErrorPanel(req, res, e); }
+  finally { try { client.release(); } catch { /* ya soltado */ } }
+});
+
+app.post("/api/fichajes/bolsa/a-vacaciones/:id/:accion", requireAuth(LIQ_ROLES), async (req, res) => {
+  const accion = req.params.accion;
+  if (!["aprobar", "rechazar", "deshacer"].includes(accion)) return res.status(400).json({ ok: false, error: "Acción no válida" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const q = (sql, p = []) => client.query(toPositional(sql), p);
+    const prop = (await q(`SELECT * FROM fic_bolsa_vacaciones WHERE id = ? FOR UPDATE`, [Number(req.params.id) || 0])).rows[0];
+    const w = prop && await ficBolsaWorker(req, prop.worker_id);
+    if (!w) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "No encontrado" }); }
+    const ahora = isoConOffset(Date.now());
+    if (accion === "aprobar" || accion === "rechazar") {
+      if (prop.estado !== "pendiente") { await client.query("ROLLBACK"); return res.status(409).json({ ok: false, error: `Ya está ${prop.estado}.` }); }
+      if (accion === "rechazar") await q(`UPDATE fic_bolsa_vacaciones SET estado = 'rechazada', resuelto_por = ?, resuelto_en = ? WHERE id = ?`, [req.user.username, ahora, prop.id]);
+      else {
+        const saldo = Number((await q(`SELECT COALESCE(SUM(minutos),0)::int AS s FROM fic_bolsa_movimientos WHERE worker_id = ?`, [prop.worker_id])).rows[0]?.s) || 0;
+        if (Number(prop.minutos) > saldo) { await client.query("ROLLBACK"); return res.status(409).json({ ok: false, error: `Ahora solo tiene ${conSigno(saldo)} a favor. No se ha aprobado.` }); }
+        await ficAplicarAVacaciones(q, prop, req.user.username);
+      }
+    } else {
+      if (prop.estado !== "aprobada") { await client.query("ROLLBACK"); return res.status(409).json({ ok: false, error: "Solo se deshace lo aprobado." }); }
+      const { dia, periodo } = await ficHoyYPeriodo(prop.local);
+      await ficEscribirMovimientoBolsa({ worker_id: prop.worker_id, local: prop.local, dia, periodo: periodo.etiqueta, concepto: "reversion",
+        minutos: Number(prop.minutos), clave_idem: `vacrev-${prop.id}`, referencia_id: prop.movimiento_id,
+        nota: "Se deshace el paso a vacaciones: vuelven las horas", autor: req.user.username, creado_en: ahora }, q);
+      await q(`INSERT INTO rrhh_vacaciones_ajustes (worker_id, anio, tipo, dias, motivo, autor, creado_en) VALUES (?,?,'vacaciones',?,?,?,?)`,
+        [prop.worker_id, prop.anio, -Number(prop.dias), `Deshecho el paso de horas a vacaciones (${diasTxt(prop.dias)})`, req.user.username, ahora]);
+      await q(`UPDATE fic_bolsa_vacaciones SET estado = 'deshecha', resuelto_por = ?, resuelto_en = ? WHERE id = ?`, [req.user.username, ahora, prop.id]);
+    }
+    await client.query("COMMIT");
+    await ficAuditar("bolsa", prop.worker_id, `a_vacaciones_${accion}`, req.user.username, { local: prop.local, workerId: prop.worker_id, detalle: { id: prop.id } });
+    res.json({ ok: true, mensaje: { aprobar: `Aprobado: ${diasTxt(prop.dias)} más de vacaciones para ${w.nombre}.`,
+      rechazar: "Rechazado. No se ha tocado la bolsa.", deshacer: "Deshecho: vuelven las horas y se quitan los días." }[accion] });
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); responderErrorPanel(req, res, e); }
+  finally { client.release(); }
+});
+
+// Horas pagadas del periodo, para la gestoría. Solo los pagos vigentes (no deshechos).
+app.get("/api/fichajes/bolsa-pagos.csv", requireAuth(LIQ_ROLES), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const cfg = await dbGet(`SELECT dia_inicio_periodo FROM hor_config WHERE local = ?`, [local]);
+    const p = periodoDe(/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.dia || "")) ? String(req.query.dia) : hoyISO(), { diaInicio: cfg?.dia_inicio_periodo ?? 1 });
+    const filas = await dbAll(`SELECT m.id, m.dia, m.minutos, m.nota, m.autor, u.nombre, u.dni FROM fic_bolsa_movimientos m JOIN users u ON u.id = m.worker_id
+        WHERE m.local = ? AND m.periodo = ? AND m.concepto = 'pago'
+          AND NOT EXISTS (SELECT 1 FROM fic_bolsa_movimientos r WHERE r.concepto = 'reversion' AND r.referencia_id = m.id)
+        ORDER BY u.nombre, m.dia`, [local, p.etiqueta]);
+    const csv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lineas = [["Persona", "DNI", "Fecha", "Horas", "Nota", "Registrado por"].map(csv).join(";"),
+      ...filas.map((f) => [f.nombre, f.dni, ddmmaaaa(f.dia), (-Number(f.minutos) / 60).toFixed(2).replace(".", ","), f.nota, f.autor].map(csv).join(";"))];
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="horas-pagadas-${p.etiqueta}.csv"`);
+    res.send("\ufeff" + lineas.join("\r\n"));
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
+
+// Reabrir. Se puede, pero con motivo y dejando la fila anterior intacta: el cierre no se
+// borra, se marca como reabierto. Así queda para siempre que ese mes se tocó después.
 
 app.get("/api/fichajes/cierres", requireAuth(FICHAJES_ROLES), async (req, res) => {
   try {

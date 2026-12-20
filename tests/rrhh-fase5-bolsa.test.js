@@ -61,7 +61,11 @@ describe("UNA SOLA PUERTA para apuntar jornadas", () => {
     // si le pasan minutos hechos a mano. Esta versión protege eso, que es la invariante de
     // verdad, y no el número de funciones, que es una consecuencia.
     const inserts = servidorCodigo.match(/INSERT INTO fic_bolsa_movimientos/g) || [];
-    assert.equal(inserts.length, 5, "jornada, jornada en lote, ajuste, liquidación y reversión: ni uno más");
+    // La sexta (dic 2026) es `ficEscribirMovimientoBolsa`: semana frente a contrato, días
+    // libres y paso a vacaciones, todo por la misma puerta. No apunta jornadas.
+    assert.equal(inserts.length, 6, "jornada, jornada en lote, ajuste, liquidación, reversión y la bolsa semanal: ni uno más");
+    const puerta = server.slice(server.indexOf("async function ficEscribirMovimientoBolsa("));
+    assert.ok(!/movimientosParaJornada|min_validado/.test(puerta.slice(0, puerta.indexOf("\n}\n"))), "la puerta semanal no apunta jornadas");
 
     // Los dos que escriben CONCEPTO VARIABLE —es decir, los que apuntan jornadas— salen los
     // dos de una llamada a `movimientosParaJornada`.

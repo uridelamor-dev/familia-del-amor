@@ -220,7 +220,7 @@ async function loadRegistro() {
           <p>${escapeHtml(enHoras(data.totalFichado))} fichados</p></div>
         <div class="card"><small>Validado por la empresa</small>
           <p>${data.totalValidado ? escapeHtml(enHoras(data.totalValidado)) : "Todavía nada"}</p></div>
-        <div class="card"><small>Tu bolsa de horas</small>
+        <div class="card"><small>Tu bolsa de horas · frente a tu contrato</small>
           <p>${escapeHtml((data.saldoBolsa > 0 ? "+" : "") + enHoras(data.saldoBolsa))}</p></div>`;
     }
 

@@ -29,6 +29,7 @@ export const TIPOS_SOLICITABLES = ["vacaciones", "permiso", "asuntos_propios"];
 export const ETIQUETA_TIPO = {
   vacaciones: "Vacaciones", baja: "Baja médica",
   permiso: "Permiso", asuntos_propios: "Asuntos propios",
+  compensacion: "Día libre (bolsa de horas)",
 };
 export const ETIQUETA_ESTADO = {
   pendiente: "Pendiente de aprobación", aprobada: "Aprobada",

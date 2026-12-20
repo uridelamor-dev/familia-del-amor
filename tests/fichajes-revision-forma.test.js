@@ -233,7 +233,9 @@ describe("los invariantes siguen en pie", () => {
   test("la bolsa sigue siendo append-only y sin puertas nuevas", () => {
     assert.ok(!/UPDATE fic_bolsa_movimientos|DELETE FROM fic_bolsa_movimientos/.test(server));
     const sinComentarios = server.split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*")).join("\n");
-    assert.equal((sinComentarios.match(/INSERT INTO fic_bolsa_movimientos/g) || []).length, 5,
+    // 6: la sexta es `ficEscribirMovimientoBolsa`, la puerta única de la bolsa semanal, los
+    // días libres y el paso a vacaciones (dic 2026). Ninguna de ellas apunta jornadas.
+    assert.equal((sinComentarios.match(/INSERT INTO fic_bolsa_movimientos/g) || []).length, 6,
       "validar desde la fila tiene que reusar el camino de siempre, no abrir uno nuevo");
   });
 

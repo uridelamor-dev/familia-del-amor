@@ -254,7 +254,25 @@ export async function ensureSchemaFichajes(x) {
       LOOP EXECUTE format('ALTER TABLE fic_bolsa_movimientos DROP CONSTRAINT %I', c); END LOOP;
     END $$`);
   await x.run(`ALTER TABLE fic_bolsa_movimientos ADD CONSTRAINT fic_bolsa_conceptos
-    CHECK (concepto IN ('jornada','ajuste','contra','liquidacion','arrastre','pago','compensacion','reversion'))`);
+    CHECK (concepto IN ('jornada','ajuste','contra','liquidacion','arrastre','pago','compensacion','reversion','semana'))`);
+
+  // Horas de la bolsa pasadas a días de vacaciones. El encargado PROPONE y Dirección aprueba;
+  // al aprobar se escriben las dos patas (salida de la bolsa y ajuste de vacaciones) y sus ids
+  // quedan aquí, para poder deshacerlo exactamente.
+  await x.run(`CREATE TABLE IF NOT EXISTS fic_bolsa_vacaciones (
+    id SERIAL PRIMARY KEY,
+    worker_id INTEGER NOT NULL,
+    local TEXT,
+    anio INTEGER NOT NULL,
+    minutos INTEGER NOT NULL CHECK (minutos > 0),
+    dias NUMERIC(5,1) NOT NULL CHECK (dias > 0),
+    estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente','aprobada','rechazada','deshecha')),
+    nota TEXT,
+    propuesto_por TEXT NOT NULL, propuesto_en TEXT NOT NULL,
+    resuelto_por TEXT, resuelto_en TEXT,
+    movimiento_id INTEGER, ajuste_id INTEGER
+  )`);
+  await x.run(`CREATE INDEX IF NOT EXISTS idx_fic_bolsa_vac ON fic_bolsa_vacaciones (worker_id, estado)`);
 
   // Un movimiento no puede deshacerse dos veces. El índice lo garantiza en la base, no solo
   // en el código: dos pestañas pulsando «deshacer» a la vez pasan las dos la comprobación

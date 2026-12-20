@@ -7038,7 +7038,9 @@ function horFueraDia(dia) {
   if (!fuera.length) return "";
   return `<div class="hord-fuera">${fuera.map((a) => `<span class="hc-vac">${esc(horNombre(a.worker_id))} · ${esc((HOR_TIPO_AUS[a.tipo] || "Ausente").toLowerCase())}</span>`).join("")}</div>`;
 }
-const HOR_TIPO_AUS = { vacaciones: "Vacaciones", baja: "Baja", permiso: "Permiso", asuntos_propios: "Asuntos propios" };
+const HOR_TIPO_AUS = { vacaciones: "Vacaciones", baja: "Baja", permiso: "Permiso", asuntos_propios: "Asuntos propios", compensacion: "Día libre (bolsa)" };
+// Hoy en hora de Madrid, como el servidor: comparar con la fecha UTC fallaba de 0 a 1 h.
+function hoyIsoPanel() { return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(new Date()); }
 // Los tres estados de disponibilidad, en el orden en que se van pulsando.
 const HOR_PREF = {
   disponible: { txt: "·", sig: "prefiere" },
@@ -7355,7 +7357,7 @@ function horCfgBandeja(d) {
         ${horVacQuedan(d, a)}
         ${a.comentario ? `<div class="mut" style="font-size:11.5px;margin-top:3px">«${esc(a.comentario)}»</div>` : ""}
       </div>
-      ${["direccion","rrhh"].includes(USER.rol) || !["vacaciones","permiso","asuntos_propios"].includes(a.tipo)
+      ${["direccion","rrhh"].includes(USER.rol) || !["vacaciones","permiso","asuntos_propios","compensacion"].includes(a.tipo)
         ? `<button class="btn sm" data-horcfg="aus-rechazar" data-id="${a.id}">Rechazar</button>
       <button class="btn sm primary" data-horcfg="aus-aprobar" data-id="${a.id}">Aprobar</button>`
         : `<span class="pill">La aprueba Dirección</span>`}
@@ -7434,7 +7436,9 @@ function horCfgAusencias(d) {
           ${a.origen === "solicitada" ? '<span class="fic-tag">la pidió</span>' : ""}</div></td>
         <td class="mut">${esc(fechaDia(a.desde))}${a.hasta !== a.desde ? ` → ${esc(fechaDia(a.hasta))}` : ""}</td>
         <td style="text-align:right">${a.estado === "cancelada" ? '<span class="mut">—</span>'
-          : (!dir && a.estado === "aprobada" && ["vacaciones","permiso","asuntos_propios"].includes(a.tipo)) ? '<span class="mut t2">Solo Dirección</span>'
+          // El encargado puede quitar ausencias aprobadas mientras no hayan empezado (dic 2026).
+          // Las ya empezadas se recortan desde la pantalla de Vacaciones; lo pasado, Dirección.
+          : (!dir && a.estado === "aprobada" && a.desde < hoyIsoPanel()) ? '<span class="mut t2">Ya empezada · recórtala en Vacaciones</span>'
           : `<button class="btn sm danger" data-horcfg="ausencia-del" data-id="${a.id}">Quitar</button>`}</td>
       </tr>`).join("")}</tbody></table></div>`
     : `<p class="mut" style="margin:0">Nada apuntado. Se ven las de los últimos 30 días en adelante.</p>`}`;
@@ -8991,6 +8995,7 @@ const FIC_CONCEPTO = {
   jornada: "Jornada", ajuste: "Ajuste manual", contra: "Anulación del anterior",
   liquidacion: "Pagado o disfrutado", arrastre: "Viene del periodo anterior",
   pago: "Pago de horas", compensacion: "Compensación con descanso", reversion: "Movimiento deshecho",
+  semana: "Semana frente a contrato",
 };
 // Los que se pueden deshacer desde el libro. Es el espejo de CONCEPTOS_REVERSIBLES del
 // servidor, que es quien manda: aquí solo se decide si se pinta el botón.
@@ -9008,8 +9013,9 @@ async function ficPintarBolsa() {
   cont.innerHTML = `
     <div class="card">
       <div class="ch"><h3>${esc(mesNombre(j.periodo.etiqueta))} <span class="mut" style="font-weight:500">· del ${esc(fechaDia(j.periodo.desde))} al ${esc(fechaDia(j.periodo.hasta))}</span></h3>
-        <div style="display:flex;gap:8px;align-items:center">
+        <div class="bl-cabbtn">
           <button class="btn sm" id="ficExport" data-dia="${esc(j.periodo.hasta)}">Descargar registro</button>
+          ${puedeCerrar ? `<button class="btn sm" id="ficPagosCsv" data-dia="${esc(j.periodo.hasta)}">Horas pagadas</button>` : ""}
           ${j.cerrado ? '<span class="fic-tag">periodo cerrado</span>'
             : puedeCerrar ? `<button class="btn sm primary" id="ficCerrar">Cerrar periodo</button>` : ""}
         </div></div>
@@ -9021,15 +9027,20 @@ async function ficPintarBolsa() {
           : `Las valida dirección o RR. HH. <button class="linkbtn" id="ficIrRevision" style="color:var(--brand);font-weight:600">Ver cuáles son</button>`}</p>` : ""}
       ${j.cerrado && j.cierre ? `<p class="fic-nota">Cerrado el ${esc(String(j.cierre.cerrado_en).slice(0, 10))} por ${esc(j.cierre.cerrado_por)}. Para corregir algo de estas fechas hay que reabrirlo, y queda constancia.</p>` : ""}
       ${j.llegadosTrasCerrar ? `<p class="fic-nota" style="border-color:var(--danger)"><b>${num(j.llegadosTrasCerrar)}</b> ${j.llegadosTrasCerrar === 1 ? "fichaje ha llegado" : "fichajes han llegado"} de estas fechas <b>después</b> de cerrar el periodo (una tablet que subió su cola tarde). Están registrados y <b>no han cambiado el saldo</b>: para incorporarlos hay que reabrir el periodo.</p>` : ""}
-      ${conSaldo.length ? `<div class="tw"><table class="tbl">
-        <thead><tr><th>Persona</th><th style="text-align:right">Venía de antes</th><th style="text-align:right">Este periodo</th>
+      <p class="mut" style="margin:0 0 12px;font-size:12.5px;line-height:1.55">Desde el ${esc(fechaDia(j.bolsaSemanalDesde))} la bolsa compara lo fichado con el <b>contrato</b>, semana a semana. Las horas a favor se resuelven con días libres, pasándolas a vacaciones o pagándolas.</p>
+      ${ficPendientesBolsa(j)}
+      ${conSaldo.length ? `<div class="tw"><table class="tbl bl-tabla">
+        <thead><tr><th>Persona</th><th class="bl-ancho" style="text-align:right">Venía de antes</th><th class="bl-ancho" style="text-align:right">Este periodo</th>
         <th style="text-align:right">Saldo</th><th></th></tr></thead>
         <tbody>${conSaldo.map((p) => `<tr>
-          <td><b>${esc(p.nombre)}</b></td>
-          <td style="text-align:right" class="mut">${esc(ficSigno(p.arrastre))}</td>
-          <td style="text-align:right">${esc(ficSigno(p.periodo))}</td>
-          <td style="text-align:right"><b>${esc(ficSigno(p.saldo))}</b></td>
-          <td style="text-align:right"><button class="btn sm" data-ficlibro="${p.id}">Ver el libro</button></td>
+          <td><b>${esc(p.nombre)}</b>
+            <div class="mut" style="font-size:11.5px">${p.contrato ? `${num(p.contrato.horas_semana)} h/sem · día = ${esc(ficHoras(p.contrato.jornada_media))}` : "Sin contrato con horas"}</div>
+            ${(p.avisos || []).map((a) => `<div style="font-size:11.5px;margin-top:3px;color:${a.tipo === "negativo" ? "var(--danger)" : "var(--warn, #9a6400)"}">${esc(a.texto)}</div>`).join("")}
+            ${p.pendientes ? `<span class="fic-tag aviso" style="margin-top:3px">${p.pendientes} pendiente${p.pendientes > 1 ? "s" : ""} de Dirección</span>` : ""}</td>
+          <td style="text-align:right" class="mut bl-ancho">${esc(ficSigno(p.arrastre))}</td>
+          <td style="text-align:right" class="bl-ancho">${esc(ficSigno(p.periodo))}</td>
+          <td style="text-align:right"><b style="color:${p.saldo < 0 ? "var(--danger)" : "inherit"}">${esc(ficSigno(p.saldo))}</b></td>
+          <td class="bl-acciones" style="text-align:right;white-space:nowrap">${p.saldo > 0 && p.contrato ? `<button class="btn sm primary" data-ficresolver="${p.id}">Resolver</button> ` : ""}<button class="btn sm" data-ficlibro="${p.id}">Libro</button></td>
         </tr>`).join("")}</tbody></table></div>`
       : `<p class="mut" style="margin:0;line-height:1.6">Nadie tiene horas a favor ni en contra en este periodo. Aparecerán aquí a medida que se validen jornadas que se desvíen del cuadrante.</p>`}
     </div>`;
@@ -9038,6 +9049,12 @@ async function ficPintarBolsa() {
   card.addEventListener("click", async (e) => {
     const libro = e.target.closest("[data-ficlibro]");
     if (libro) return ficAbrirLibro(Number(libro.getAttribute("data-ficlibro")));
+    const resolver = e.target.closest("[data-ficresolver]");
+    if (resolver) return ficResolverSaldo(j.personas.find((p) => +p.id === +resolver.getAttribute("data-ficresolver")));
+    const pend = e.target.closest("[data-ficpend]");
+    if (pend) return ficResolverPendiente(pend.getAttribute("data-ficpend"), pend.getAttribute("data-id"), pend.getAttribute("data-accion"));
+    const csv = e.target.closest("#ficPagosCsv");
+    if (csv) return ficDescargarCsv(`/api/fichajes/bolsa-pagos.csv?local=${encodeURIComponent(FIC.local)}&dia=${encodeURIComponent(csv.getAttribute("data-dia"))}`, "horas-pagadas.csv");
     if (e.target.closest("#ficIrRevision")) {
       FIC.tab = "revision"; FIC.q = "";
       if (j.periodo) { FIC.desde = j.periodo.desde; FIC.hasta = j.periodo.hasta; }
@@ -9047,6 +9064,103 @@ async function ficPintarBolsa() {
     const exp = e.target.closest("#ficExport");
     if (exp) return ficDescargarRegistro(exp.getAttribute("data-dia"));
   });
+}
+
+// ── Resolver el saldo de la bolsa (dic 2026) ──────────────────────────────────
+// Lo que espera a Dirección: días libres y horas pasadas a vacaciones que propuso un encargado.
+function ficPendientesBolsa(j) {
+  const dir = USER.rol === "direccion" || USER.rol === "rrhh";
+  const libres = j.libresPendientes || [], vac = (j.aVacaciones || []).filter((v) => v.estado === "pendiente");
+  if (!libres.length && !vac.length) return "";
+  const fila = (txt, sub, tipo, id) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap">
+      <div class="grow" style="min-width:180px">${txt}<div class="mut" style="font-size:11.5px">${sub}</div></div>
+      ${dir ? `<button class="btn sm" data-ficpend="${tipo}" data-id="${id}" data-accion="rechazar">Rechazar</button>
+        <button class="btn sm primary" data-ficpend="${tipo}" data-id="${id}" data-accion="aprobar">Aprobar</button>` : '<span class="pill">La aprueba Dirección</span>'}</div>`;
+  return `<div class="fic-nota" style="margin-bottom:14px"><b>Pendiente de aprobar</b>
+    ${libres.map((a) => fila(`<b>${esc(a.nombre)}</b> · día libre`, `${esc(fechaDia(a.desde))}${a.hasta !== a.desde ? " → " + esc(fechaDia(a.hasta)) : ""}`, "libre", a.id)).join("")}
+    ${vac.map((v) => fila(`<b>${esc(v.nombre)}</b> · ${esc(ficSigno(v.minutos))} a vacaciones`, `${esc(ficDiasTxt(v.dias))} · lo propuso ${esc(v.propuesto_por)}`, "vac", v.id)).join("")}</div>`;
+}
+
+const ficDiasTxt = (d) => { const n = Number(d); return `${String(n).replace(".", ",")} día${n === 1 ? "" : "s"}`; };
+
+async function ficResolverPendiente(tipo, id, accion) {
+  try {
+    const r = tipo === "libre"
+      ? await apiSend("POST", `/api/horarios/ausencia/${id}/resolver`, { accion })
+      : await apiSend("POST", `/api/fichajes/bolsa/a-vacaciones/${id}/${accion}`, {});
+    toast(r.mensaje || "Hecho ✅");
+  } catch (e) { toast(e.message); }
+  ficPintarBolsa();
+}
+
+function ficResolverSaldo(p) {
+  if (!p || !p.contrato) return toast("Sin contrato con horas no se puede calcular cuánto vale un día.");
+  const dir = USER.rol === "direccion" || USER.rol === "rrhh";
+  const media = p.contrato.jornada_media;
+  const ov = modal(`Resolver horas · ${p.nombre}`, `
+    <p style="margin:0 0 4px">Tiene <b>${esc(ficSigno(p.saldo))}</b> a favor.</p>
+    <p class="mut" style="margin:0 0 16px;font-size:12.5px">Un día equivale a su jornada media: <b>${esc(ficHoras(media))}</b> (${num(p.contrato.horas_semana)} h ÷ ${num(p.contrato.dias_semana)} días).</p>
+    <div class="card" style="padding:12px 14px;margin:0 0 10px">
+      <b>Días libres</b>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">
+        <input type="date" class="inp" id="rsDesde" style="width:auto"> <span class="mut">a</span> <input type="date" class="inp" id="rsHasta" style="width:auto">
+        <button class="btn primary" id="rsLibre">${dir ? "Dar días libres" : "Proponer"}</button></div>
+      <div class="mut" id="rsLibreCalc" style="font-size:12px;margin-top:6px">Elige los días.</div>
+    </div>
+    <div class="card" style="padding:12px 14px;margin:0 0 10px">
+      <b>Pasar a vacaciones</b>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">
+        <input class="inp" id="rsHoras" inputmode="decimal" placeholder="horas" style="width:90px"> <span class="mut">horas</span>
+        <button class="btn primary" id="rsVac">${dir ? "Pasar a vacaciones" : "Proponer"}</button></div>
+      <div class="mut" id="rsVacCalc" style="font-size:12px;margin-top:6px"></div>
+    </div>
+    ${dir ? `<div class="card" style="padding:12px 14px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div><b>Pagar</b><div class="mut" style="font-size:12px">Sale en «Horas pagadas» para la gestoría.</div></div>
+      <button class="btn" id="rsPagar">Pagar horas…</button></div>`
+      : `<p class="mut" style="font-size:12px;margin:0">Lo que propongas lo aprueba Dirección. Pagar horas también lo decide Dirección.</p>`}
+    <p id="rsMsg" style="margin:8px 0 0;min-height:16px;color:var(--danger);font-weight:550"></p>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn" data-close>Cerrar</button></div>`);
+  const $ = (id) => ov.querySelector(id);
+  const dias = (a, b) => (a && b && b >= a) ? Math.round((Date.parse(b) - Date.parse(a)) / 86400000) + 1 : 0;
+  const calcLibre = () => {
+    if (!$("#rsHasta").value && $("#rsDesde").value) $("#rsHasta").value = $("#rsDesde").value;
+    const n = dias($("#rsDesde").value, $("#rsHasta").value);
+    $("#rsLibreCalc").textContent = n ? `${n} día${n > 1 ? "s" : ""} = ${ficHoras(n * media)} · le quedarían ${ficSigno(p.saldo - n * media)}` : "Elige los días.";
+  };
+  $("#rsDesde").addEventListener("change", calcLibre); $("#rsHasta").addEventListener("change", calcLibre);
+  const calcVac = () => {
+    const h = Number(String($("#rsHoras").value).replace(",", "."));
+    $("#rsVacCalc").textContent = h > 0 ? `${ficHoras(Math.round(h * 60))} = ${(Math.floor(h * 60 / media * 10) / 10).toString().replace(".", ",")} días de vacaciones · le quedarían ${ficSigno(p.saldo - Math.round(h * 60))}` : `Todo su saldo serían ${(Math.floor(p.saldo / media * 10) / 10).toString().replace(".", ",")} días.`;
+  };
+  $("#rsHoras").addEventListener("input", calcVac); calcVac();
+  $("#rsLibre").addEventListener("click", async () => {
+    if (!dias($("#rsDesde").value, $("#rsHasta").value)) return ($("#rsMsg").textContent = "Elige los días libres.");
+    try {
+      const r = await apiSend("POST", "/api/horarios/ausencia", { worker_id: p.id, tipo: "compensacion", desde: $("#rsDesde").value, hasta: $("#rsHasta").value });
+      ov.remove(); toast(r.mensaje || "Hecho ✅"); ficPintarBolsa();
+    } catch (e) { $("#rsMsg").textContent = e.message; }
+  });
+  $("#rsVac").addEventListener("click", async () => {
+    const h = Number(String($("#rsHoras").value).replace(",", "."));
+    if (!(h > 0)) return ($("#rsMsg").textContent = "Pon cuántas horas pasan a vacaciones.");
+    try {
+      const r = await apiSend("POST", "/api/fichajes/bolsa/a-vacaciones", { worker_id: p.id, horas: h });
+      ov.remove(); toast(r.mensaje || "Hecho ✅"); ficPintarBolsa();
+    } catch (e) { $("#rsMsg").textContent = e.message; }
+  });
+  $("#rsPagar")?.addEventListener("click", async () => {
+    try { const j = await apiRaw("/api/fichajes/bolsa/" + p.id); ov.remove(); ficLiquidar(j, "pago"); } catch (e) { $("#rsMsg").textContent = e.message; }
+  });
+}
+
+async function ficDescargarCsv(url, nombrePorDefecto) {
+  try {
+    const r = await fetch(url, { headers: { Authorization: "Bearer " + token() } });
+    if (!r.ok) { let m = "No se pudo descargar"; try { m = (await r.json()).error || m; } catch { /* no json */ } return toast(m); }
+    const nombre = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || nombrePorDefecto;
+    const u = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = u; a.download = nombre; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(u);
+  } catch { toast("No se pudo descargar"); }
 }
 
 // El export va por fetch con el token, no por un <a href>: un enlace directo no lleva la
@@ -9113,11 +9227,16 @@ async function ficAbrirLibro(workerId) {
       </div>
       ${puedeAjustar && aFavor ? `<div class="bl-acc">
         <button class="btn primary" data-liq="pago">Pagar horas</button>
-        <button class="btn" data-liq="compensacion">Compensar con descanso</button>
+        <button class="btn" data-libro-resolver>Días libres o vacaciones</button>
       </div>` : ""}
     </div>
     ${j.trabajador.de_baja && aFavor ? `<p class="fic-nota">Está dado de baja y sigue teniendo horas a favor. Se le liquidan igual: la baja no borra lo que se le debe.</p>` : ""}
     ${j.saldo < 0 && puedeAjustar ? `<p class="fic-nota">El saldo es negativo. Aquí no hay nada que pagar ni que compensar: qué se hace con esas horas se decide fuera, y si hay que corregirlo es un ajuste manual con su motivo.</p>` : ""}
+    ${(j.aVacaciones || []).length ? `<div class="ch" style="margin-top:6px"><h3 style="margin:0;font-size:13px">Pasadas a vacaciones</h3></div>
+      ${j.aVacaciones.map((v) => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--border)">
+        <div class="grow">${esc(ficSigno(v.minutos))} → ${esc(ficDiasTxt(v.dias))} <span class="fic-tag ${v.estado === "pendiente" ? "aviso" : ""}">${esc(v.estado)}</span>
+          <div class="mut" style="font-size:11.5px">Propuesto por ${esc(v.propuesto_por)}${v.resuelto_por ? ` · ${esc(v.estado)} por ${esc(v.resuelto_por)}` : ""}</div></div>
+        ${puedeAjustar && v.estado === "aprobada" ? `<button class="btn sm" data-vacdeshacer="${v.id}">Deshacer</button>` : ""}</div>`).join("")}` : ""}
     ${j.data.length ? `<div class="tw bl-lista"><table class="tbl">
       <thead><tr><th>Día</th><th>Concepto</th><th style="text-align:right">Minutos</th><th>Quién</th><th></th></tr></thead>
       <tbody>${j.data.map((m) => ficFilaLibro(m, puedeAjustar)).join("")}</tbody></table></div>`
@@ -9130,12 +9249,22 @@ async function ficAbrirLibro(workerId) {
         <button class="btn" id="ficAjOk">Anotar</button>
       </div>
       <p id="ficAjMsg" style="margin:8px 0 0;min-height:16px;color:var(--danger);font-weight:550"></p>` : ""}
-    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button class="btn" data-close>Cerrar</button></div>`);
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      ${!puedeAjustar && aFavor && j.contrato ? `<button class="btn primary" data-libro-resolver>Proponer días libres o vacaciones</button>` : ""}
+      <button class="btn" data-close>Cerrar</button></div>`);
 
-  if (!puedeAjustar) return;
+  if (!puedeAjustar) {
+    ov.addEventListener("click", (e) => {
+      if (e.target.closest("[data-libro-resolver]")) { ov.remove(); ficResolverSaldo({ id: workerId, nombre: j.trabajador.nombre, saldo: j.saldo, contrato: j.contrato }); }
+    });
+    return;
+  }
   ov.addEventListener("click", async (e) => {
     const liq = e.target.closest("[data-liq]");
     if (liq) { ov.remove(); return ficLiquidar(j, liq.getAttribute("data-liq")); }
+    if (e.target.closest("[data-libro-resolver]")) { ov.remove(); return ficResolverSaldo({ id: workerId, nombre: j.trabajador.nombre, saldo: j.saldo, contrato: j.contrato }); }
+    const dv = e.target.closest("[data-vacdeshacer]");
+    if (dv) { ov.remove(); return ficResolverPendiente("vac", dv.getAttribute("data-vacdeshacer"), "deshacer"); }
     const rev = e.target.closest("[data-rev]");
     if (rev) { ov.remove(); return ficRevertir(workerId, j.data.find((m) => String(m.id) === rev.getAttribute("data-rev"))); }
   });

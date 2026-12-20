@@ -354,6 +354,9 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}a{colo
 .fic-evs li:last-child{border-bottom:none}
 /* Anulado NO se oculta: la fila sigue ahí, tachada, porque el registro no se borra. */
 .fic-evs li.anulado>span:first-child{text-decoration:line-through;color:var(--ink3)}
+/* Bolsa: en móvil se quedan persona, saldo y botones; las columnas de detalle sobran. */
+.bl-cabbtn{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media (max-width:640px){.bl-ancho{display:none}.bl-tabla td,.bl-tabla th{padding-left:6px;padding-right:6px}.bl-acciones{white-space:normal!important}.bl-acciones .btn{margin:2px 0}}
 .fic-nota{margin:0 0 14px;padding:10px 12px;border-radius:8px;background:var(--surface2);border:1px solid var(--border);font-size:12.5px;line-height:1.5;color:var(--ink2)}
 /* Revisión: moverse por las fechas y filtrar. La barra va ARRIBA del todo porque lo primero
    que hay que saber es de qué periodo se está hablando: los números de debajo no significan

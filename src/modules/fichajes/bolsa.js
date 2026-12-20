@@ -25,6 +25,7 @@ export const CONCEPTOS = {
   pago:         "Horas pendientes liquidadas mediante pago",
   compensacion: "Horas pendientes devueltas con descanso",
   reversion:    "Deshace una liquidación registrada por error",
+  semana:       "Semana: cuadrante frente a contrato",
 };
 
 // Los que consumen saldo a favor. `liquidacion` es el nombre antiguo y genérico: no lo

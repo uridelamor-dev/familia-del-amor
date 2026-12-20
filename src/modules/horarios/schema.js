@@ -263,6 +263,21 @@ export async function ensureSchemaHorarios(x) {
     CHECK (hasta >= desde)
   )`);
   await x.run(`CREATE INDEX IF NOT EXISTS idx_hor_aus ON hor_ausencias (worker_id, desde, hasta)`);
+  // Día libre que se paga con horas de la bolsa (`compensacion`). El CHECK se rehace con la
+  // lista AMPLIADA: las filas que ya hay cumplían una lista que es subconjunto de la nueva.
+  await x.run(`DO $$
+    DECLARE c text;
+    BEGIN
+      FOR c IN SELECT conname FROM pg_constraint
+                WHERE conrelid = 'hor_ausencias'::regclass AND contype = 'c'
+                  AND pg_get_constraintdef(oid) LIKE '%tipo%' AND pg_get_constraintdef(oid) NOT LIKE '%compensacion%'
+      LOOP EXECUTE format('ALTER TABLE hor_ausencias DROP CONSTRAINT %I', c); END LOOP;
+    END $$`);
+  await x.run(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'hor_ausencias'::regclass AND conname = 'hor_ausencias_tipo_ck') THEN
+        ALTER TABLE hor_ausencias ADD CONSTRAINT hor_ausencias_tipo_ck
+          CHECK (tipo IN ('vacaciones','baja','permiso','asuntos_propios','compensacion'));
+      END IF; END $$`);
 
   // ── El circuito humano de una ausencia ─────────────────────────────────────
   // La tabla ya servía para lo que hace Horarios —bloquear la planificación— porque los tres
