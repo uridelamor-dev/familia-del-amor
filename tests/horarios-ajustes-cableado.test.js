@@ -12,7 +12,9 @@ test("el panel carga Ajustes", () => assert.match(html, /\/panel\/horarios-ajust
 test("solo endpoints de horarios ya existentes", () => {
   const usados = new Set([...js.matchAll(/["'`](\/api\/[a-z0-9/_-]+)/gi)].map((m) => m[1]));
   const permitidos = new Set(["/api/horarios/plantilla", "/api/horarios/capacidades", "/api/horarios/capacidades/",
-    "/api/horarios/facturacion", "/api/horarios/necesidades", "/api/horarios/areas", "/api/horarios/tramos", "/api/horarios/contrato"]);
+    "/api/horarios/facturacion", "/api/horarios/necesidades", "/api/horarios/areas", "/api/horarios/tramos", "/api/horarios/contrato",
+    // Dic 2026: bloque 5, festivos locales (los añade Dirección; solo se enseñan en el cuadrante).
+    "/api/horarios/festivos", "/api/horarios/festivos/"]);
   for (const u of usados) assert.ok(permitidos.has(u), `endpoint inesperado: ${u}`);
 });
 
