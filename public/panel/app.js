@@ -20151,7 +20151,7 @@ function analCsv() {
 
 // ════════════════════════ VISTA: CAMPAÑAS ════════════════════════
 let CAMP = { list: [], plantillas: [], audiencias: [], cfg: { cumple_auto: false, cumple_plantilla: "" } };
-const CAMP_EST = { borrador: "", programada: "info", enviando: "warn", enviada: "ok" };
+const CAMP_EST = { borrador: "", programada: "info", enviando: "warn", enviada: "ok", parada: "bad" };
 // Plantillas de arranque por objetivo (insertables; no se guardan hasta que el usuario quiera).
 const CAMP_OBJETIVOS = [
   { obj: "Promo", txt: "¡Hola {nombre}! Este finde en {local} tenemos una promo especial 🍤 Te esperamos." },
@@ -20863,6 +20863,11 @@ async function campEnviar(id) {
   return campEditar(id, true);
 }
 
+async function campParar(id) {
+  if (!(await confirmModal("¿Parar esta campaña? No se enviará a nadie más. Lo que ya ha salido se queda en su historial.", { ok: "Parar", danger: true }))) return;
+  try { await apiSend("POST", "/api/campanas/" + id + "/parar", {}); toast("Campaña parada ✅"); loadCampanas(); }
+  catch (e) { toast("Error: " + e.message); }
+}
 async function campDel(id) {
   if (!(await confirmModal("¿Eliminar esta campaña?", { ok: "Eliminar", danger: true }))) return;
   try { await apiSend("DELETE", "/api/campanas/" + id); toast("Campaña eliminada ✅"); loadCampanas(); }
@@ -23656,6 +23661,7 @@ document.addEventListener("click", (e) => {
   else if (act === "camp-dup") campDuplicar(t.getAttribute("data-id"));
   else if (act === "camp-enviar") campEnviar(t.getAttribute("data-id"));
   else if (act === "camp-del") campDel(t.getAttribute("data-id"));
+  else if (act === "camp-parar") campParar(t.getAttribute("data-id"));
   else if (act === "camp-plant-add") campPlantAdd();
   else if (act === "camp-plant-del") campPlantDel(t.getAttribute("data-id"));
   else if (act === "camp-cumple-save") campCumpleSave();

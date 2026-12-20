@@ -132,3 +132,21 @@ export function delayConJitter(minMs = 6000, maxMs = 15000, rnd = Math.random) {
   const lo = Math.min(minMs, maxMs), hi = Math.max(minMs, maxMs);
   return Math.round(lo + rnd() * (hi - lo));
 }
+
+/**
+ * A quién se escribe al RETOMAR una campaña (dic 2026).
+ *
+ * Antes se recalculaba la audiencia con el filtro y entraba todo cliente nuevo, y los que
+ * habían fallado contaban siempre como pendientes: la campaña no terminaba nunca y seguía
+ * escribiendo a cada alta. Ahora:
+ *   · con destinatarios fijados → solo esos, menos los ya enviados o intentados;
+ *   · sin fijar y sin haber empezado → se fijan los de hoy (es su primera salida);
+ *   · sin fijar y ya empezada (campañas de antes de esto) → se cierra: no se sabe a quién iba.
+ * `aptosHoy` ya viene filtrado por bajas y permisos: quien se dio de baja después, no la recibe.
+ */
+export function pendientesCampana({ aptosHoy = [], fijados = null, yaHechos = new Set(), empezada = false }) {
+  if (!fijados && empezada) return { accion: "cerrar", pendientes: [] };
+  const base = fijados ? aptosHoy.filter((c) => fijados.has(clave9(c.telefono))) : aptosHoy;
+  const pendientes = base.filter((c) => !yaHechos.has(clave9(c.telefono)));
+  return { accion: fijados ? "seguir" : "fijar", pendientes };
+}

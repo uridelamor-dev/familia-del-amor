@@ -6,11 +6,12 @@ function campFilas(datos){
  const emails=(datos.correos||[]).map(c=>({...c,nombre:c.asunto,origen:'correo',canal:'email',enviados:null,errores:c.error?1:0,total:Number(c.destinatarios||0)}));
  return [...wa,...permisos,...emails].sort((a,b)=>Date.parse(b.creado_en||0)-Date.parse(a.creado_en||0));
 }
-function campGrupo(c){if(c.errores>0||c.estado==='error')return 'errores';if(['enviada','terminada','enviado'].includes(c.estado))return 'terminados';if(c.estado==='programada')return 'programados';if(['borrador','pendiente','preparado','aprobada'].includes(c.estado))return 'borradores';return 'curso';}
-function campEstadoTexto(c){return ({borrador:'Borrador',programada:'Programada',enviando:'En curso',enviada:'Terminada',terminada:'Terminada',pausada:'Pausada',aprobada:'Pendiente de encolar',pendiente:'En preparación',preparado:'Listo para revisar',enviado:'Enviado al proveedor',error:'Con errores',preparando:'Preparando correo'})[c.estado]||c.estado||'Sin estado';}
+function campGrupo(c){if(c.errores>0||c.estado==='error')return 'errores';if(['enviada','terminada','enviado','parada'].includes(c.estado))return 'terminados';if(c.estado==='programada')return 'programados';if(['borrador','pendiente','preparado','aprobada'].includes(c.estado))return 'borradores';return 'curso';}
+function campEstadoTexto(c){return ({borrador:'Borrador',programada:'Programada',enviando:'En curso',enviada:'Terminada',terminada:'Terminada',parada:'Parada',pausada:'Pausada',aprobada:'Pendiente de encolar',pendiente:'En preparación',preparado:'Listo para revisar',enviado:'Enviado al proveedor',error:'Con errores',preparando:'Preparando correo'})[c.estado]||c.estado||'Sin estado';}
 function campEspera(c,ctx={}){
  if(c.estado==='programada')return 'Programada para '+campFecha(c.programada_para);
  if(c.estado==='pausada')return 'Pausada manualmente';
+ if(c.estado==='parada')return 'Parada a mano: no sale nada más';
  if(c.estado==='borrador'||c.estado==='preparado')return 'Pendiente de revisión';
  if(c.estado==='aprobada')return 'Aprobada; falta encolar';
  if(c.estado!=='enviando')return c.error||'';
@@ -39,7 +40,7 @@ function campAccionesBase(c){
  const acciones=c.estado==='borrador'?[['aprobar','Revisar y aprobar']]:c.estado==='aprobada'?[['encolar','Encolar']]:c.estado==='enviando'?[['pausar','Pausar'],['cancelar','Cancelar pendientes']]:c.estado==='pausada'?[['reanudar','Reanudar'],['cancelar','Cancelar pendientes']]:[];
  return `<button class="btn sm" data-act="camp-permiso-detalle" data-id="${id}">Detalle</button>`+acciones.map(([a,t])=>`<button class="btn sm" data-act="fidg-com" data-id="${id}" data-a="${a}">${t}</button>`).join('');
  }
- return `<button class="btn sm" data-act="camp-detalle" data-id="${id}">Detalle</button>${['borrador','programada'].includes(c.estado)?`<button class="btn sm" data-act="camp-editar" data-id="${id}">Editar</button><button class="btn sm" data-act="camp-enviar" data-id="${id}">Revisar envío</button>`:''}<button class="btn sm" data-act="camp-dup" data-id="${id}">Duplicar</button>${c.estado!=='enviando'?`<button class="btn sm" data-act="camp-del" data-id="${id}">Eliminar</button>`:''}`;
+ return `<button class="btn sm" data-act="camp-detalle" data-id="${id}">Detalle</button>${['borrador','programada'].includes(c.estado)?`<button class="btn sm" data-act="camp-editar" data-id="${id}">Editar</button><button class="btn sm" data-act="camp-enviar" data-id="${id}">Revisar envío</button>`:''}${['enviando','programada'].includes(c.estado)?`<button class="btn sm danger" data-act="camp-parar" data-id="${id}">Parar</button>`:''}<button class="btn sm" data-act="camp-dup" data-id="${id}">Duplicar</button>${c.estado!=='enviando'?`<button class="btn sm" data-act="camp-del" data-id="${id}">Eliminar</button>`:''}`;
 }
 function campRenderLista(datos){
  const todas=campFilas(datos),f=CAMP_FILTROS;

@@ -180,9 +180,12 @@ describe("el tope diario también vale para las campañas", () => {
 describe("nadie recibe el mismo mensaje dos veces", () => {
   const fn = server.slice(server.indexOf("async function dispatchCampana"), server.indexOf("app.post(\"/api/contactos/mensaje-masivo\""));
 
-  test("al despachar se salta a quien ya lo recibió", () => {
-    assert.match(fn, /FROM campana_envios WHERE campana_id = \? AND estado = 'enviado'/);
-    assert.match(fn, /aptos\.filter\(\(c\) => !yaEnviados\.has\(clave9\(c\.telefono\)\)\)/);
+  test("al despachar se salta a quien ya lo recibió (o se intentó)", () => {
+    // Desde dic 2026 también a quien falló o ya se intentó, y solo dentro de la lista fijada el
+    // día que salió (ver tests/campana-destinatarios-fijados.test.js).
+    assert.match(fn, /SELECT telefono FROM campana_envios WHERE campana_id = \?`/);
+    assert.match(fn, /SELECT tel9 FROM campana_reservas WHERE campana_id = \?`/);
+    assert.match(fn, /pendientesCampana\(\{ aptosHoy, fijados: await destinatariosFijados\(campanaId\),\s*yaHechos/);
   });
 
   test("si ya no queda nadie, la campaña se cierra en vez de repetirse", () => {
