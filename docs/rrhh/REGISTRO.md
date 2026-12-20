@@ -48,7 +48,7 @@ Invariantes que no se tocan (CLAUDE.md): `fic_eventos` inmutable, nunca copiar
 | R-P6 | Arrastre de vacaciones «sin tope» frente al art. 38 ET | **Validar con la gestoría** (se aplica lo decidido por Dirección) |
 | R-P7 | Validar + bolsa + auditoría, y ajuste de vacaciones + auditoría, no van en una sola transacción | Pendiente (medio) |
 | R-P1 | Corte del día a las 06:00: una entrada a las 05:45 cuenta para el día anterior | **Pendiente**: configurar el corte por local (Ajustes → Cómo cuenta las horas) si algún local abre antes de las 6 |
-| R-P2 | Puesta en marcha cuenta 8 locales y la meta son 6 | **Pregunta para Uriel** |
+| R-P2 | Puesta en marcha cuenta 8 locales y la meta son 6 | Resuelto (20 dic): son 6 locales de cara al público, pero la Botiga d'en Mateu y la Oficina también tienen personal que ficha. Se quedan los 8 centros. |
 | R-P3 | PIN legible por Dirección (`pin_visible_enc`) | **Decisión de Uriel** (comodidad frente a valor probatorio) |
 | R-P4 | Tabla de Nóminas ancha en el móvil; 193 avisos al encargado; `rrhh.js` sin uso; sin helmet | Pendiente (bajo) |
 | R-P5 | Sin trigger en la base que impida UPDATE/DELETE de `fic_eventos` (lo protegen tests) | Pendiente: añadir trigger (aditivo) tras validar en staging |
