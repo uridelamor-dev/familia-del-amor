@@ -6407,6 +6407,15 @@ app.put("/api/users/:id", requireAuth(["direccion"]), async (req, res) => {
     // Los locales extra se sanean contra el catálogo y contra el principal: nunca se guarda
     // uno inventado ni el suyo repetido.
     const extra = sanearLocalesExtra(local, req.body.locales_extra, INV_LOCALES);
+    // Cambiar el nombre de usuario (con el que se entra). Opcional; el login no distingue
+    // mayúsculas, así que tampoco se admite uno que solo cambie en eso respecto a otro.
+    if (req.body.username != null) {
+      const nuevo = String(req.body.username).trim();
+      if (!/^[A-Za-z0-9._-]{2,40}$/.test(nuevo)) return res.status(400).json({ ok: false, error: "El usuario solo puede llevar letras sin acentos, números, punto, guion y guion bajo (2 a 40)." });
+      const ya = await dbGet("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?", [nuevo, Number(req.params.id)]);
+      if (ya) return res.status(409).json({ ok: false, error: `El usuario «${nuevo}» ya lo tiene otra cuenta.` });
+      await dbRun("UPDATE users SET username = ? WHERE id = ?", [nuevo, req.params.id]);
+    }
     await dbRun(
       "UPDATE users SET rol = ?, nombre = ?, local = ?, modulos = ?, locales_extra = ? WHERE id = ?",
       [rol, nombre || "", local || "", mods ? JSON.stringify(mods) : null, extra ? JSON.stringify(extra) : null, req.params.id]
@@ -12375,7 +12384,9 @@ app.get("/api/rrhh/nominas/repetidas", requireAuth(["direccion"]), async (req, r
 // Lo que la ficha repetida puede llevarse a la de siempre (turnos, puestos, contrato, ausencias…).
 // Si tiene algo de otra tabla (fichajes, documentos, nóminas firmadas…), no se junta: se avisa.
 const FUSION_MOVIBLES = ["hor_asignaciones", "hor_worker_areas", "hor_contratos", "hor_disponibilidad", "hor_ausencias", "hor_plantilla_lineas"];
-async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
+// Lo que es «el acceso» de una cuenta: con qué usuario y contraseña entra y qué permisos tiene.
+const FUSION_ACCESO = ["username", "password_hash", "password_enc", "password_prov_enc", "pass_temporal", "pass_prov_caduca", "pass_cambiada_en", "rol", "modulos", "locales_extra"];
+async function juntarFichas(q, originalId, duplicadaId, hechoPor, { accesoDeLaOtra = false } = {}) {
   const antes = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [originalId])).rows[0];
   const user = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [duplicadaId])).rows[0];
   if (!antes || !user || antes.id === user.id) return { error: "no existe" };
@@ -12420,25 +12431,36 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor) {
       if (oficial) nombre = oficial;
     } catch (e) { console.error("[nominas] nombre oficial al juntar:", e.message); }
   }
+  // Dic 2026: la gente de oficina tenía una cuenta para el panel y otra ficha de trabajadora.
+  // Se queda la ficha (contrato, vacaciones…) pero con el ACCESO de la otra: su usuario, su
+  // contraseña y su permiso, para que siga entrando como siempre. Se guarda el acceso que tenía
+  // la ficha para poder deshacerlo.
+  const accesoAntes = accesoDeLaOtra ? Object.fromEntries(FUSION_ACCESO.filter((c) => c in antes).map((c) => [c, antes[c]])) : null;
   await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
-    [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni }), JSON.stringify({ user, periodos, datos, movidos, areasDescartadas, areasSinPrincipal }), isoConOffset(Date.now()), hechoPor]);
+    [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni, ...(accesoAntes ? { acceso: accesoAntes } : {}) }), JSON.stringify({ user, periodos, datos, movidos, areasDescartadas, areasSinPrincipal }), isoConOffset(Date.now()), hechoPor]);
   await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicadaId]);
   await q("DELETE FROM rrhh_periodos WHERE worker_id = ?", [duplicadaId]);
   await q("DELETE FROM announcement_reads WHERE user_id = ?", [duplicadaId]).catch(() => {});
   await q("DELETE FROM users WHERE id = ?", [duplicadaId]);
   await q("UPDATE users SET dni = ?, nombre = ? WHERE id = ?", [dniD || antes.dni || null, nombre, originalId]);
-  return { ok: true, nombre, antes, movidos };
+  if (accesoDeLaOtra) {
+    // La otra ya está borrada: su usuario queda libre para la ficha que se queda.
+    const cols = FUSION_ACCESO.filter((c) => c in user);
+    await q(`UPDATE users SET ${cols.map((c) => `"${c}" = ?`).join(", ")}, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?`,
+      [...cols.map((c) => user[c]), originalId]);
+  }
+  return { ok: true, nombre, antes, movidos, acceso: accesoDeLaOtra ? user.username : null };
 }
-async function juntarYAuditar(req, originalId, duplicadaId) {
+async function juntarYAuditar(req, originalId, duplicadaId, opciones = {}) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const q = (sql, p = []) => client.query(toPositional(sql), p);
-    const r = await juntarFichas(q, originalId, duplicadaId, req.user.username || String(req.user.id));
+    const r = await juntarFichas(q, originalId, duplicadaId, req.user.username || String(req.user.id), opciones);
     if (r.error) { await client.query("ROLLBACK"); return r; }
     await client.query("COMMIT");
     await ficAuditar("usuario", originalId, "juntar_ficha", req.user.username || "direccion",
-      { local: r.antes.local, workerId: originalId, detalle: { duplicada: duplicadaId, nombre_antes: r.antes.nombre, nombre: r.nombre, movidos: r.movidos } }).catch(() => {});
+      { local: r.antes.local, workerId: originalId, detalle: { duplicada: duplicadaId, nombre_antes: r.antes.nombre, nombre: r.nombre, movidos: r.movidos, acceso_de: r.acceso } }).catch(() => {});
     return r;
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
@@ -12475,10 +12497,10 @@ app.post("/api/rrhh/nominas/repetidas/juntar-a-mano", requireAuth(["direccion"])
   const o = await dbGet("SELECT id, local FROM users WHERE id = ?", [Number(req.body?.original) || 0]);
   const d = await dbGet("SELECT id, local FROM users WHERE id = ?", [Number(req.body?.duplicada) || 0]);
   if (!o || !d || o.id === d.id || !rrhhPuedeLocal(req, o.local) || !rrhhPuedeLocal(req, d.local)) return res.status(400).json({ ok: false, error: "Elige dos fichas distintas." });
-  const r = await juntarYAuditar(req, o.id, d.id);
+  const r = await juntarYAuditar(req, o.id, d.id, { accesoDeLaOtra: req.body?.acceso_de_la_otra === true });
   if (r.error) return res.status(400).json({ ok: false, error: "No se han juntado: " + r.error + "." });
   invalidarInternos();
-  res.json({ ok: true, nombre: r.nombre });
+  res.json({ ok: true, nombre: r.nombre, acceso: r.acceso });
 });
 app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]), async (req, res) => {
   const client = await pool.connect();
@@ -12489,6 +12511,11 @@ app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]),
     if (!f) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "No existe o ya se deshizo." }); }
     const ins = async (tabla, fila) => { const k = Object.keys(fila); await q(`INSERT INTO ${tabla} (${k.map((c) => `"${c}"`).join(",")}) VALUES (${k.map(() => "?").join(",")})`, k.map((c) => fila[c])); };
     await q("UPDATE users SET nombre = ?, dni = ? WHERE id = ?", [f.original_antes.nombre, f.original_antes.dni, f.original_id]);
+    // Si se le pasó el acceso de la otra, vuelve el suyo (antes de devolver la otra, que reclama ese usuario).
+    if (f.original_antes.acceso) {
+      const a = f.original_antes.acceso, cols = Object.keys(a);
+      await q(`UPDATE users SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`, [...cols.map((c) => a[c]), f.original_id]);
+    }
     await ins("users", f.duplicada.user);
     for (const p of f.duplicada.periodos || []) await ins("rrhh_periodos", p);
     for (const d of f.duplicada.datos || []) await ins("rrhh_datos_alta", d);

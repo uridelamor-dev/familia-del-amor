@@ -6037,6 +6037,7 @@ function rrJuntarFicha(id) {
     <div class="field"><label>¿Qué ficha se queda?</label>
       <label style="display:flex;gap:8px;align-items:center;font-size:13.5px"><input type="radio" name="queda" value="yo" checked style="width:auto"> La de <b>${esc(yo.nombre)}</b> (la que tienes abierta)</label>
       <label style="display:flex;gap:8px;align-items:center;font-size:13.5px"><input type="radio" name="queda" value="otro" style="width:auto"> <span id="jOtroNom">La otra</span></label></div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13.5px;line-height:1.45"><input type="checkbox" name="acceso" style="width:auto;margin-top:3px"> <span><b>Quedarse con el usuario y la contraseña de la que desaparece</b><br><span class="mut">Para quien tenía una cuenta solo para el panel: sigue entrando como siempre, con su permiso, y la ficha que se queda conserva su contrato.</span></span></label>
     <p class="mut" style="margin:0;line-height:1.5">La que se queda conserva sus fichajes, documentos y nóminas, y recibe los turnos y el contrato de la otra. Si la que desaparece ya ha fichado o tiene documentos, el panel no deja: prueba a quedarte con esa. Se puede deshacer desde la revisión de nóminas («Juntadas»).</p>
     <div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Juntar</button></div></form>`);
   const f = ov.querySelector("#fJuntar");
@@ -6055,9 +6056,9 @@ function rrJuntarFicha(id) {
     if (!await confirmModal(`Se queda la ficha de «${original.nombre}» y desaparece la de «${duplicada.nombre}», que le pasa sus turnos y su contrato. ¿Son la misma persona?`, { ok: "Sí, juntar" })) return;
     const btn = f.querySelector("button[type=submit]"); btn.disabled = true;
     try {
-      const r = await apiSend("POST", "/api/rrhh/nominas/repetidas/juntar-a-mano", { original: original.id, duplicada: duplicada.id });
+      const r = await apiSend("POST", "/api/rrhh/nominas/repetidas/juntar-a-mano", { original: original.id, duplicada: duplicada.id, acceso_de_la_otra: !!f.acceso.checked });
       ov.remove();
-      toast(`Juntadas: queda «${r.nombre || original.nombre}»`);
+      toast(`Juntadas: queda «${r.nombre || original.nombre}»${r.acceso ? ` y entra con el usuario «${r.acceso}»` : ""}`);
       await loadRRHH(); rrSelWorker(original.id);
     } catch (err) { btn.disabled = false; toast(err.message); }
   });
