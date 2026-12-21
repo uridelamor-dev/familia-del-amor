@@ -22147,6 +22147,8 @@ const BOLSA_SEMANAL_DESDE = /^\d{4}-\d{2}-\d{2}$/.test(process.env.BOLSA_SEMANAL
  * Una semana con jornadas sin validar se deja para luego: escribirla daría un saldo a medias.
  * Tampoco toca semanas de un periodo cerrado.
  */
+// Dónde un festivo es descanso pagado que rebaja lo que toca por contrato. Los locales abren.
+const FESTIVOS_CUENTAN_EN = ["Oficina"];
 async function ficApuntarSemanas(local) {
   const cfg = await dbGet(`SELECT dia_inicio_periodo, corte_dia_min FROM hor_config WHERE local = ?`, [local]);
   const hoy = instanteANegocio(Date.now(), { corteMin: cfg?.corte_dia_min ?? 360 }).diaNegocio;
@@ -22160,13 +22162,17 @@ async function ficApuntarSemanas(local) {
   if (!gente.length) return { semanas: 0, insertados: 0 };
   const ids = gente.map((g) => Number(g.id));
   const [contratos, ausencias, jornadas, existentes, cierres] = await Promise.all([
-    dbAll(`SELECT id, worker_id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ANY(?)`, [ids]),
+    dbAll(`SELECT id, worker_id, desde, hasta, horas_semana, dias_semana, dias_trabajo FROM hor_contratos WHERE worker_id = ANY(?)`, [ids]),
     dbAll(`SELECT worker_id, tipo, desde, hasta FROM hor_ausencias WHERE worker_id = ANY(?) AND estado = 'aprobada' AND hasta >= ? AND desde <= ?`, [ids, desde, hasta]),
     dbAll(`SELECT worker_id, dia_negocio, min_planificado, min_validado FROM fic_jornadas WHERE worker_id = ANY(?) AND dia_negocio BETWEEN ? AND ?`, [ids, desde, hasta]),
     dbAll(`SELECT id, worker_id, dia, concepto, minutos, referencia_id, clave_idem FROM fic_bolsa_movimientos
             WHERE worker_id = ANY(?) AND dia BETWEEN ? AND ? AND (concepto = 'semana' OR clave_idem LIKE 'semcontra-%')`, [ids, desde, hasta]),
     ficCierresDe(local),
   ]);
+  // Festivos: solo la oficina, y de momento solo los generales (decisión de Uriel, dic 2026).
+  const festivos = FESTIVOS_CUENTAN_EN.includes(local)
+    ? (await dbAll(`SELECT dia FROM hor_festivos WHERE COALESCE(municipio, '') = '' AND dia BETWEEN ? AND ?`, [desde, hasta]).catch(() => [])).map((f) => f.dia)
+    : [];
   const filas = [];
   for (const g of gente) {
     const suyos = contratos.filter((c) => Number(c.worker_id) === Number(g.id));
@@ -22178,7 +22184,7 @@ async function ficApuntarSemanas(local) {
       if (js.some((j) => j.min_validado == null)) continue;
       const planMin = js.reduce((t, j) => t + Number(j.min_planificado || 0), 0);
       const esperadoMin = esperadoSemana({ lunes, contratos: suyos, alta: g.fecha_alta, baja: g.fecha_baja, desde: BOLSA_SEMANAL_DESDE,
-        ausencias: ausencias.filter((a) => Number(a.worker_id) === Number(g.id)) });
+        ausencias: ausencias.filter((a) => Number(a.worker_id) === Number(g.id)), festivos });
       const { insertar } = movimientosSemana({
         workerId: g.id, local, lunes, periodo: periodoDe(domingo, { diaInicio: cfg?.dia_inicio_periodo ?? 1 }).etiqueta,
         planMin, esperadoMin, existentes: existentes.filter((m) => Number(m.worker_id) === Number(g.id) && m.dia === domingo) });
@@ -22629,7 +22635,7 @@ app.post("/api/mi-horario/cambios/:id/entendido", requireAuth(), async (req, res
 // los ajustes de Dirección cada vez.
 async function vacContadores(workerIds, anio) {
   if (!workerIds.length) return new Map();
-  const [personas, aus, ajustes, contratos] = await Promise.all([
+  const [personas, aus, ajustes, contratos, festivosVac] = await Promise.all([
     dbAll(`SELECT u.id, u.nombre, u.local, u.fecha_alta, u.fecha_baja, d.vacaciones_modalidad
              FROM users u LEFT JOIN rrhh_datos_alta d ON d.worker_id = u.id WHERE u.id = ANY(?)`, [workerIds]),
     dbAll(`SELECT worker_id, tipo, desde, hasta, estado FROM hor_ausencias
@@ -22638,6 +22644,8 @@ async function vacContadores(workerIds, anio) {
     dbAll(`SELECT worker_id, anio, tipo, dias, motivo, autor, creado_en FROM rrhh_vacaciones_ajustes WHERE worker_id = ANY(?) ORDER BY id`, [workerIds]),
     // Los días que trabaja cada semana: en la oficina, de ellos salen los días que le tocan.
     dbAll(`SELECT worker_id, desde, hasta, dias_trabajo FROM hor_contratos WHERE worker_id = ANY(?)`, [workerIds]),
+    // Festivos generales: en la oficina no gastan día de vacaciones (dic 2026).
+    dbAll(`SELECT dia FROM hor_festivos WHERE COALESCE(municipio, '') = '' AND dia >= ?`, [`${VAC_PRIMER_ANIO}-01-01`]).catch(() => []),
   ]);
   const salida = new Map();
   for (const p of personas) {
@@ -22647,8 +22655,11 @@ async function vacContadores(workerIds, anio) {
       ...contadorVacaciones({ anio, modalidad, fechaAlta: p.fecha_alta, fechaBaja: p.fecha_baja,
         ausencias: aus.filter((x) => Number(x.worker_id) === Number(p.id)),
         ajustes: ajustes.filter((x) => Number(x.worker_id) === Number(p.id)),
-        contratos: contratos.filter((x) => Number(x.worker_id) === Number(p.id)) }),
+        contratos: contratos.filter((x) => Number(x.worker_id) === Number(p.id)),
+        festivos: festivosVac.map((f) => f.dia) }),
       ajustesLista: ajustes.filter((x) => Number(x.worker_id) === Number(p.id) && Number(x.anio) === anio),
+      // Para que Mi app marque «no cuenta» en el calendario igual que aquí (solo en la oficina).
+      festivos: modalidad === "oficina" ? festivosVac.map((f) => f.dia) : [],
     });
   }
   return salida;

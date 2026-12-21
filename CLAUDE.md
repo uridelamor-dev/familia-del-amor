@@ -123,6 +123,10 @@ Resolver saldo: **día libre** = ausencia tipo `compensacion` (el encargado prop
 aprueba; `ficSincronizarLibres` mete y deshace la salida de la bolsa), **a vacaciones** =
 `fic_bolsa_vacaciones` + `rrhh_vacaciones_ajustes`, **pago** solo Dirección. Todo lo nuevo
 escribe por `ficEscribirMovimientoBolsa` (la 6.ª y última puerta; hay test que las cuenta).
+**Festivos (dic 2026):** en los locales no tocan nada. En la **Oficina** (`FESTIVOS_CUENTAN_EN`),
+los generales (`hor_festivos` sin municipio) que caen en un día que esa persona trabaja descuentan
+una jornada media de lo que toca por contrato y no gastan día de vacaciones; los locales de la
+oficina todavía no (Uriel irá avisando). Test `tests/festivos-oficina.test.js`.
 Pura en `src/modules/fichajes/bolsa-semanal.js`. Tiempo parcial: de momento igual que completo
 (decisión de Uriel); legalmente sus horas de más son complementarias y se pagan cada mes.
 

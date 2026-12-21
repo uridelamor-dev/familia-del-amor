@@ -1,7 +1,9 @@
 // Festivos en Horarios. PURO.
 //
-// Decisión de Uriel (dic 2026): los festivos NO tocan la bolsa de horas. Solo se ENSEÑAN en el
-// cuadrante, en rojo, para que quien hace los horarios prevea si habrá más o menos faena.
+// Decisión de Uriel (dic 2026): en los LOCALES los festivos NO tocan la bolsa de horas. Solo se
+// ENSEÑAN en el cuadrante, en rojo, para que quien hace los horarios prevea si habrá más o menos
+// faena. En la OFICINA, los generales son descanso pagado: rebajan lo que toca por contrato y no
+// gastan vacaciones (ver bolsa-semanal.js y vacaciones.js). Los locales de la oficina, más adelante.
 //
 // Un festivo es general (municipio '' = toda Cataluña) o local de un municipio. El municipio de
 // un local es lo que va detrás del guion: «La Tapeta - Lloret» → «Lloret».

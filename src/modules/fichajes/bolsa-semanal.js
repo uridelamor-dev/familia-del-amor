@@ -53,8 +53,22 @@ export function jornadaMediaMin(contrato) {
  *   `desde`: primer día que cuenta la bolsa semanal (antes, como si no estuviera de alta).
  *   `ausencias`: solo las APROBADAS, con { tipo, desde, hasta }.
  */
-export function esperadoSemana({ lunes, contratos, alta, baja, desde, ausencias = [] }) {
+// Festivos (dic 2026, decisión de Uriel): SOLO en la oficina, y de momento solo los generales.
+// Un festivo que cae en un día que esa persona trabaja (sus días del contrato; si no los dice,
+// de lunes a viernes) es descanso pagado: descuenta una jornada media, como una ausencia. Si ese
+// día ya tenía una ausencia, no descuenta dos veces. En los locales los festivos no tocan nada.
+const diasDelContrato = (c) => {
+  const n = String(c?.dias_trabajo ?? "").split(/[,\s]+/).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6);
+  return n.length ? n : [1, 2, 3, 4, 5];
+};
+export const diaSemanaIso = (iso) => new Date(iso + "T00:00:00Z").getUTCDay();
+
+/**
+ * @param festivos  días festivos (ISO) que cuentan para ESTA persona. Vacío fuera de la oficina.
+ */
+export function esperadoSemana({ lunes, contratos, alta, baja, desde, ausencias = [], festivos = [] }) {
   let base = 0, descuento = 0;
+  const fest = new Set(festivos);
   for (let i = 0; i < 7; i++) {
     const dia = masDias(lunes, i);
     const c = contratoEn(contratos, dia);
@@ -62,6 +76,7 @@ export function esperadoSemana({ lunes, contratos, alta, baja, desde, ausencias 
     if ((alta && dia < alta) || (baja && dia > baja) || (desde && dia < desde)) continue;
     base += (Number(c.horas_semana) || 0) * 60 / 7;
     if (ausencias.some((a) => a.desde <= dia && a.hasta >= dia)) descuento += jornadaMediaMin(c);
+    else if (fest.has(dia) && diasDelContrato(c).includes(diaSemanaIso(dia))) descuento += jornadaMediaMin(c);
   }
   return Math.max(0, Math.round(base - descuento));
 }

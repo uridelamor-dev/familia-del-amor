@@ -18,9 +18,9 @@
 //   · El prorrateo de quien entra o sale a mitad de año: se aplica la parte proporcional de los
 //     días del año en alta, redondeada a medio día hacia arriba. Es la práctica habitual, pero
 //     el convenio puede decir otra cosa.
-//   · Los festivos de la oficina: «laborables» aquí es de lunes a viernes. Los festivos no se
-//     descuentan porque el panel no tiene el calendario laboral; si una solicitud de la oficina
-//     cae en festivo, Dirección lo corrige con un ajuste.
+//   · Los festivos de la oficina: desde dic 2026 los GENERALES (hor_festivos sin municipio) no
+//     gastan día de vacaciones en la oficina. Los locales todavía no: si una solicitud cae en
+//     uno, Dirección lo corrige con un ajuste.
 //   · Si los asuntos propios se cuentan en naturales o laborables: se cuentan los días de la
 //     solicitud tal cual (lo normal es pedir un día suelto).
 //
@@ -70,13 +70,16 @@ export function modalidadDe({ local = "", modalidad = null } = {}) {
  * Días de [desde, hasta] dentro del año, en naturales o laborables. «Laborables» son los días
  * que esa persona trabaja según su contrato de cada fecha (sin contratos: de lunes a viernes).
  */
-export function diasEnAnio(desde, hasta, anio, unidad = "naturales", contratos = null) {
+// `festivos` (días ISO): en la oficina («laborables») un festivo no gasta día de vacaciones
+// (dic 2026; de momento solo los generales). En los locales («naturales») no cambia nada.
+export function diasEnAnio(desde, hasta, anio, unidad = "naturales", contratos = null, festivos = null) {
   const ini = String(desde) > `${anio}-01-01` ? String(desde) : `${anio}-01-01`;
   const fin = String(hasta) < `${anio}-12-31` ? String(hasta) : `${anio}-12-31`;
   if (fin < ini) return 0;
   let n = 0;
   for (let d = dia(ini); iso(d) <= fin; d.setUTCDate(d.getUTCDate() + 1)) {
     if (unidad === "laborables" && !(contratos ? diasTrabajoEn(contratos, iso(d)) : LUNES_A_VIERNES).includes(d.getUTCDay())) continue;
+    if (unidad === "laborables" && festivos && festivos.has(iso(d))) continue;
     n++;
   }
   return n;
@@ -120,14 +123,15 @@ export function derechoAnual({ anio, modalidad, fechaAlta = null, fechaBaja = nu
  * @param ajustes filas de rrhh_vacaciones_ajustes de la persona
  * Devuelve, por tipo: derecho, arrastre (del año anterior), ajustes, disfrutados, pendientes y quedan.
  */
-export function contador({ anio, modalidad, fechaAlta = null, fechaBaja = null, ausencias = [], ajustes = [], contratos = null }) {
+export function contador({ anio, modalidad, fechaAlta = null, fechaBaja = null, ausencias = [], ajustes = [], contratos = null, festivos = null }) {
+  const fest = festivos ? new Set(festivos) : null;
   const unidad = (REGLAS[modalidad] || REGLAS.local).unidad;
   const uno = (a) => {
     const der = derechoAnual({ anio: a, modalidad, fechaAlta, fechaBaja, contratos });
     const r = {};
     for (const t of TIPOS_CONTADOS) {
       const contar = (estado) => ausencias.filter((x) => x.tipo === t && x.estado === estado)
-        .reduce((s, x) => s + diasEnAnio(x.desde, x.hasta, a, t === "vacaciones" ? unidad : "naturales", contratos), 0);
+        .reduce((s, x) => s + diasEnAnio(x.desde, x.hasta, a, t === "vacaciones" ? unidad : "naturales", contratos, fest), 0);
       const aj = ajustes.filter((x) => Number(x.anio) === a && x.tipo === t).reduce((s, x) => s + Number(x.dias || 0), 0);
       r[t] = { derecho: der[t], ajustes: aj, disfrutados: contar("aprobada"), pendientes: contar("pendiente") };
     }
@@ -161,11 +165,12 @@ export function contador({ anio, modalidad, fechaAlta = null, fechaBaja = null, 
 }
 
 /** Lo que cuesta una solicitud en el contador de su año (para avisar antes de aprobar). */
-export function costeSolicitud({ tipo, desde, hasta, modalidad, contratos = null }) {
+export function costeSolicitud({ tipo, desde, hasta, modalidad, contratos = null, festivos = null }) {
+  const fest = festivos ? new Set(festivos) : null;
   const unidad = tipo === "vacaciones" ? (REGLAS[modalidad] || REGLAS.local).unidad : "naturales";
   const a1 = Number(String(desde).slice(0, 4)), a2 = Number(String(hasta).slice(0, 4));
   const porAnio = {};
-  for (let a = a1; a <= a2; a++) porAnio[a] = diasEnAnio(desde, hasta, a, unidad, contratos);
+  for (let a = a1; a <= a2; a++) porAnio[a] = diasEnAnio(desde, hasta, a, unidad, contratos, fest);
   return { unidad, porAnio, total: Object.values(porAnio).reduce((s, n) => s + n, 0) };
 }
 

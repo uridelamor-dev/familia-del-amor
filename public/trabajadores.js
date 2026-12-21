@@ -330,6 +330,7 @@ async function loadAusencias() {
   AUS_DATOS = data.data || [];
   // En la oficina solo cuentan los días que trabaja (contrato); en los locales, todos.
   AUS_DIAS_TRAB = cont && cont !== "error" && cont.unidad === "laborables" && Array.isArray(cont.diasTrabajo) ? cont.diasTrabajo : null;
+  AUS_FESTIVOS = new Set(AUS_DIAS_TRAB && Array.isArray(cont.festivos) ? cont.festivos : []);
   document.getElementById("vacLeyNc")?.classList.toggle("hidden", !AUS_DIAS_TRAB || AUS_DIAS_TRAB.length >= 7);
   pintarContadores(cont);
   pintarCalVac();
@@ -433,8 +434,10 @@ const mesMas = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = 
 let AUS_DIAS_TRAB = null;   // [1,2,4,5] = trabaja L-M-J-V; null = cuentan todos los días
 const DIAS_NOMBRE = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 /** ¿Gasta vacaciones ese día? Solo los que trabaja, si su contrato los dice. */
+let AUS_FESTIVOS = new Set(); // en la oficina, los festivos generales no gastan vacaciones
 function cuentaDiaVac(iso) {
   if (!AUS_DIAS_TRAB) return true;
+  if (AUS_FESTIVOS.has(iso)) return false;
   return AUS_DIAS_TRAB.includes(new Date(iso + "T12:00:00Z").getUTCDay());
 }
 function estadoDiaVac(dia) {
