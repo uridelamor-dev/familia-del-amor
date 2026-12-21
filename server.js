@@ -6239,7 +6239,7 @@ app.post("/api/auth/login", async (req, res) => {
 // cambiarla cuando a uno le apetezca.
 app.put("/api/mi-password", requireAuth(), async (req, res) => {
   try {
-    const u = await dbGet("SELECT id, username, password_hash, pass_temporal FROM users WHERE id = ?", [req.user.id]);
+    const u = await dbGet("SELECT id, username, rol, password_hash, pass_temporal FROM users WHERE id = ?", [req.user.id]);
     if (!u) return res.status(404).json({ ok: false, error: "Usuario no encontrado" });
 
     const actual = String(req.body?.actual || "");
@@ -6247,7 +6247,7 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
     if (!(await bcrypt.compare(actual, u.password_hash))) {
       return res.status(401).json({ ok: false, error: "La contraseña actual no es correcta." });
     }
-    const v = validarPassword(nueva, { username: u.username });
+    const v = validarPassword(nueva, { username: u.username, libre: u.rol === "trabajador" });
     if (!v.ok) return res.status(400).json({ ok: false, error: v.error });
 
     // `password_enc = NULL` y no una copia nueva. Era el caso más feo de todos: la contraseña

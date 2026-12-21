@@ -199,9 +199,9 @@
           <label><span>Contraseña actual</span>
             <input type="password" name="actual" required autocomplete="current-password"></label>
           <label><span>Nueva</span>
-            <input type="password" name="nueva" required autocomplete="new-password" minlength="6"></label>
+            <input type="password" name="nueva" required autocomplete="new-password"></label>
           <label><span>Repite la nueva</span>
-            <input type="password" name="repite" required autocomplete="new-password" minlength="6"></label>
+            <input type="password" name="repite" required autocomplete="new-password"></label>
           <div id="passErr" class="pass-err"></div>
           <div class="pass-acts">
             <button type="button" class="pass-btn" id="passLuego">Ahora no</button>

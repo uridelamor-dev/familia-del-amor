@@ -102,8 +102,8 @@ function pedirPasswordNueva(data, actual) {
   caja.className = form.className;
   caja.addEventListener("submit", (e) => { e.preventDefault(); caja.querySelector("#pnOk").click(); });
   caja.innerHTML = `<p style="margin:0 0 12px;font-size:14px;line-height:1.5">${data.error}</p>
-    <label><span>Contraseña nueva</span><input type="password" id="pnNueva" autocomplete="new-password" minlength="6" required></label>
-    <label><span>Repítela</span><input type="password" id="pnRepite" autocomplete="new-password" minlength="6" required></label>
+    <label><span>Contraseña nueva</span><input type="password" id="pnNueva" autocomplete="new-password" required></label>
+    <label><span>Repítela</span><input type="password" id="pnRepite" autocomplete="new-password" required></label>
     <div id="pnErr" style="display:none;margin:4px 0 10px;padding:9px 11px;border-radius:9px;background:#fdeaea;color:#a32020;font-size:13px"></div>
     <button type="button" class="btn" id="pnOk" style="width:100%">Guardar y entrar</button>`;
   form.replaceWith(caja);

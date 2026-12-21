@@ -57,10 +57,17 @@ export function provisionalCaducada(usuario = {}, ahoraMs = Date.now()) {
 // deja entrar a nadie; quien la use tiene que elegir otra en el mismo login (dic 2026).
 export const PASSWORD_EJEMPLO = "tapeta2024";
 
-export function validarPassword(nueva, { username = "" } = {}) {
+/**
+ * `libre` (trabajadores, dic 2026, decisión de Uriel): sin mínimo de largo ni de símbolos, para
+ * que puedan poner lo que quieran, también el mismo número que el PIN. Solo se les impide lo que
+ * anularía el cambio: dejarla vacía o volver a poner la provisional que conoce todo el mundo
+ * (su usuario, usuario + año o la de ejemplo). Encargados, oficina y Dirección siguen con mínimo.
+ */
+export function validarPassword(nueva, { username = "", libre = false } = {}) {
   const p = String(nueva || "");
+  if (!p.trim()) return { ok: false, error: "Escribe una contraseña." };
   if (p === PASSWORD_EJEMPLO) return { ok: false, error: "Esa es la contraseña de ejemplo: elige otra." };
-  if (p.length < MIN_PASSWORD) return { ok: false, error: `La contraseña necesita al menos ${MIN_PASSWORD} caracteres.` };
+  if (!libre && p.length < MIN_PASSWORD) return { ok: false, error: `La contraseña necesita al menos ${MIN_PASSWORD} caracteres.` };
   if (p.toLowerCase() === String(username || "").trim().toLowerCase()) {
     return { ok: false, error: "No puede ser igual que tu usuario: esa es justo la que hay que cambiar." };
   }

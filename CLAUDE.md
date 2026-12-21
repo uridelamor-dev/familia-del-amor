@@ -52,7 +52,10 @@ Ya está configurado global `pull.rebase=true` + `rebase.autoStash=true`, así q
   oficina y el resto, al azar. Quien entra con la adivinable tiene que elegir otra en ese mismo
   login (pase `solo_cambiar`), y toda provisional **caduca a los 7 días** (`users.pass_prov_caduca`).
   Panel → Usuarios → **Contraseñas de arranque** se la pone a todo el personal activo que aún no
-  ha elegido la suya y saca la lista por local. A quien ya tiene la suya no se le toca. Puro en
+  ha elegido la suya y saca la lista por local. A quien ya tiene la suya no se le toca.
+  **Al elegir la suya, los trabajadores no tienen mínimos** (largo, símbolos…): pueden poner
+  hasta su PIN (decisión de Uriel). Solo se les impide dejarla vacía o repetir la provisional.
+  Encargados, oficina y Dirección siguen con mínimo de 6. Puro en
   `src/modules/usuarios/acceso.js`; test `tests/password-arranque.test.js`.
 - No commitear credenciales reales; el `.env` no va al repo.
 

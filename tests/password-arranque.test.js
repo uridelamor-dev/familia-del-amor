@@ -51,3 +51,12 @@ test("las contraseñas de arranque no tocan a quien ya tiene la suya ni a «dire
   assert.match(b, /username <> 'direccion'/);
   assert.match(b, /u\.pendiente &&/);
 });
+
+test("trabajadores: sin mínimos, pueden poner su PIN como contraseña", () => {
+  assert.equal(validarPassword("1234", { username: "kevin.a", libre: true }).ok, true);
+  assert.equal(validarPassword("a", { username: "kevin.a", libre: true }).ok, true);
+  assert.equal(validarPassword("   ", { username: "kevin.a", libre: true }).ok, false);
+  assert.equal(validarPassword("kevin.a2027", { username: "kevin.a", libre: true }).ok, false, "la provisional no");
+  assert.equal(validarPassword("kevin.a", { username: "kevin.a", libre: true }).ok, false);
+  assert.equal(validarPassword("1234", { username: "encargado" }).ok, false, "gestión sigue con mínimo");
+});
