@@ -8763,7 +8763,10 @@ function ficPintarRevisionDatos(cont, j) {
     if (e.target.closest(".rev-fila") && !e.target.closest(".rev-c-quien, .rev-abrir")) return;
     const fila = e.target.closest("[data-ficjor]"); if (!fila) return;
     const [w, dia] = fila.getAttribute("data-ficjor").split("|");
-    ficAbrirJornada(Number(w), dia);
+    // Desde la revisión, si las horas se pueden elegir en la línea, la ventana se queda solo
+    // en los fichajes (lo que no se puede hacer en la línea): más corta y sin repetir cifras.
+    const fr = (j.data || []).find((x) => String(x.worker_id) === w && x.dia === dia);
+    ficAbrirJornada(Number(w), dia, { simple: !!(fr && ficRevOpciones(fr)) });
   };
   // Hora escrita a mano en «Retribuido».
   cont.onchange = (e) => {
@@ -9238,7 +9241,7 @@ function ficTramosElegibles(j) {
   }).join("");
 }
 
-async function ficAbrirJornada(workerId, dia) {
+async function ficAbrirJornada(workerId, dia, { simple = false } = {}) {
   // Corregir un fichaje que falta lo puede hacer el encargado —es quien sabe que alguien se
   // olvidó de fichar—. Decidir cuántas horas cuentan, no: de ahí salen el saldo y la nómina.
   const validador = ficPuedeValidar();
@@ -9254,19 +9257,24 @@ async function ficAbrirJornada(workerId, dia) {
     const planTxt = j.plan.length
       ? j.plan.map((p) => `${esc(ficReloj(p.inicio))}–${esc(ficReloj(p.fin))}${p.abierto ? " (cierre)" : ""}`).join(" · ")
       : "<span class='mut'>Sin turno en el cuadrante publicado</span>";
-    const evs = j.eventos.length ? `<ul class="fic-evs">${j.eventos.map((e) => `<li class="${e.anulado ? "anulado" : ""}">
+    // Los fichajes anulados no se borran nunca, pero estorban al leer: van plegados abajo.
+    const filaEv = (e) => `<li class="${e.anulado ? "anulado" : ""}">
         <span><b>${esc(FIC_EV_TXT[e.tipo] || e.tipo)}</b> ${esc(e.hora)}
           <span class="mut">· ${esc(FIC_EV_ORIGEN[e.origen] || e.origen)}${e.autor ? " por " + esc(e.autor) : ""}</span>
           ${e.motivo ? `<div class="mut" style="font-size:11.5px">${esc(e.motivo)}</div>` : ""}</span>
         ${e.anulado ? '<span class="fic-tag">anulado</span>' : `<button class="btn sm" data-ficanul="${e.id}">Anular</button>`}
-      </li>`).join("")}</ul>` : `<p class="mut" style="margin:0">Ningún fichaje registrado este día.</p>`;
+      </li>`;
+    const evVivos = j.eventos.filter((e) => !e.anulado), evAnulados = j.eventos.filter((e) => e.anulado);
+    const evs = (evVivos.length ? `<ul class="fic-evs">${evVivos.map(filaEv).join("")}</ul>` : `<p class="mut" style="margin:0">Ningún fichaje registrado este día.</p>`)
+      + (evAnulados.length ? `<details class="fic-anulados"><summary class="mut">Ver ${evAnulados.length} ${evAnulados.length === 1 ? "fichaje anulado" : "fichajes anulados"}</summary><ul class="fic-evs">${evAnulados.map(filaEv).join("")}</ul></details>` : "");
 
     ov.querySelector(".modal-b").innerHTML = `
       <div id="ficJorBody">
-        <div class="ch" style="margin-top:0"><h3 style="margin:0">${esc(j.trabajador.nombre)} · ${esc(diaTxt)}</h3></div>
+        ${ya ? "" : `<div class="ch" style="margin-top:0"><h3 style="margin:0">${esc(j.trabajador.nombre)} · ${esc(diaTxt)}</h3></div>`}
         ${/* La comparación, en una sola línea de lectura: qué tocaba, qué pasó y en qué se
               diferencian. Antes había que deducirlo de tres cifras sueltas. */""}
-        <div class="fic-comp">
+        ${simple ? ficJornadaFrase(j) : ""}
+        <div class="fic-comp ${simple ? "hidden" : ""}">
           <div><div class="t2">Cuadrante</div><div class="t1">${planTxt}</div><div class="mut">${esc(ficHoras(j.minPlanificado))}</div></div>
           <div><div class="t2">Fichado</div><div class="t1">${esc(ficTramos(j.fichado.map((t) => ({ inicio: t.inicio, fin: t.fin }))))}</div><div class="mut">${esc(ficHoras(j.minFichado))}</div></div>
           <div><div class="t2">Pausas</div><div class="t1">${j.minPausa ? esc(ficHoras(j.minPausa)) : "—"}</div></div>
@@ -9275,6 +9283,7 @@ async function ficAbrirJornada(workerId, dia) {
         </div>
         ${j.incidencias.length ? `<div style="margin-bottom:14px">${j.incidencias.map((i) => `<span class="fic-tag ${i.nivel === "revisar" ? "aviso" : ""}">${esc(i.texto)}${i.minutos ? " · " + esc(ficHoras(i.minutos)) : ""}</span>`).join("")}</div>` : ""}
         ${j.validacion ? `<p class="mut" style="margin:0 0 14px">Validado ${esc(ficHoras(j.validacion.minutos))} por ${esc(j.validacion.por)} el ${esc(String(j.validacion.en).slice(0, 10))}${j.validacion.caducada ? " — <b>pero el registro ha cambiado desde entonces</b>" : ""}${j.validacion.nota ? `<br>«${esc(j.validacion.nota)}»` : ""}</p>` : ""}
+        ${simple ? `<div class="t2" style="margin:4px 0 6px">Fichajes de este día</div>` : ""}
         ${evs}
         ${/* Plegado: añadir un fichaje que falta hace falta de vez en cuando, pero ocupaba
               cuatro campos y un párrafo SIEMPRE, empujando hacia abajo la decisión que sí
@@ -9305,18 +9314,22 @@ async function ficAbrirJornada(workerId, dia) {
               Esto NO toca los fichajes. Sigue decidiéndose una sola cosa —cuántos minutos
               cuentan— y lo que hace la pantalla es ayudar a llegar a esa cifra sin
               calcularla de cabeza. */""}
+        ${validador && simple ? `<div class="fic-simple-nota">Las horas que cuentan se eligen en la línea de la revisión.
+          <button type="button" class="fic-novino" id="ficNoVino">¿No trabajó este día? No contarlo</button></div>` : ""}
         ${validador ? `
+        <div class="${simple ? "hidden" : ""}" id="ficBloqueHoras">
         <div class="ch" style="margin-top:18px"><h3 style="margin:0;font-size:13px">¿Qué horas cuentan?</h3></div>
         <div class="fic-horas" id="ficHoras">${ficTramosElegibles(j)}</div>
         <div class="fic-total" id="ficTotal"></div>
         <label class="fic-nocuenta"><input type="checkbox" id="ficNoCuenta"> No contar este día</label>
+        </div>
         <div id="ficMotivoCaja" class="hidden" style="margin-top:10px">
           <input class="inp" id="ficValMotivo" placeholder="Por qué no se cuentan las horas fichadas (obligatorio)" style="width:100%">
         </div>` : `
         <p class="fic-nota" style="margin-top:18px">Corregir un fichaje que falta sí, aquí arriba. <b>Decidir cuántas horas cuentan</b> —lo que va al saldo y a la nómina— lo hacen dirección y RR. HH.</p>`}
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
           <button class="btn" data-close>Cerrar</button>
-          ${validador ? `<button class="btn primary" id="ficValidar">Validar ${esc(ficHoras(j.minRetribuido ?? j.minEfectivo))}</button>` : ""}
+          ${validador ? `<button class="btn primary ${simple ? "hidden" : ""}" id="ficValidar">Validar ${esc(ficHoras(j.minRetribuido ?? j.minEfectivo))}</button>` : ""}
         </div>
       </div>`;
 
@@ -9401,6 +9414,15 @@ async function ficAbrirJornada(workerId, dia) {
       refrescarPie();
     }));
     if (validador) ov.querySelector("#ficNoCuenta").addEventListener("change", refrescarPie);
+    // Ventana simple: «No trabajó» enseña solo el motivo y el botón de validar en cero.
+    ov.querySelector("#ficNoVino")?.addEventListener("click", () => {
+      ov.querySelector("#ficNoCuenta").checked = true;
+      refrescarPie();
+      ov.querySelector("#ficNoVino").closest(".fic-simple-nota").classList.add("hidden");
+      ov.querySelector("#ficMotivoCaja").classList.remove("hidden");
+      ov.querySelector("#ficValidar").classList.remove("hidden");
+      ov.querySelector("#ficValMotivo").focus();
+    });
     if (validador) refrescarPie();
 
     if (validador) ov.querySelector("#ficValidar").addEventListener("click", async () => {
@@ -9437,6 +9459,19 @@ async function ficAbrirJornada(workerId, dia) {
   };
   await pintar();
 }
+/** Qué tocaba y qué fichó, en una frase («Tenía turno de 08:00 a 16:00. Fichó la entrada a las 07:57 y no fichó la salida.»). */
+function ficJornadaFrase(j) {
+  const plan = j.plan.length
+    ? `Tenía turno ${j.plan.map((p) => `de ${ficReloj(p.inicio)} a ${p.abierto ? "cierre" : ficReloj(p.fin)}`).join(" y ")}.`
+    : "No tenía turno en el cuadrante.";
+  const vivos = (j.eventos || []).filter((e) => !e.anulado);
+  const ent = vivos.filter((e) => e.tipo === "entrada"), sal = vivos.filter((e) => e.tipo === "salida");
+  const fich = !vivos.length ? "No fichó nada."
+    : `Fichó ${ent.length ? `la entrada a las ${ent.map((e) => e.hora).join(" y ")}` : "sin entrada"}${sal.length ? ` y la salida a las ${sal.map((e) => e.hora).join(" y ")}` : " y no fichó la salida"}.`;
+  const consejo = !vivos.length || !ent.length || !sal.length ? `<div class="mut" style="margin-top:4px">Si sabes la hora real, añádela con «Añadir un fichaje que falta».</div>` : "";
+  return `<div class="fic-frase">${esc(plan)} <b>${esc(fich)}</b>${consejo}</div>`;
+}
+
 // El minuto local pasa de 1440 en la madrugada; en pantalla se enseña el reloj de pared.
 function ficReloj(min) {
   const b = ((Math.round(min) % 1440) + 1440) % 1440;

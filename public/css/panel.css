@@ -3131,3 +3131,10 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr);grid-template-areas:"est quien" "movil movil"}
   .rev-main .rev-tabla .rev-fila>span.rev-c-plan,.rev-main .rev-tabla .rev-fila>span.rev-c-fich,.rev-main .rev-tabla .rev-fila>span.rev-c-ret,.rev-main .rev-tabla .rev-fila>span.rev-c-dur,.rev-main .rev-tabla .rev-fila>span.rev-c-acc{display:none}
 }
+.fic-frase{padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.035);font-size:14.5px;line-height:1.5;margin-bottom:12px}
+.fic-simple-nota{margin-top:16px;font-size:13px;color:var(--ink3);display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.fic-novino{border:0;background:none;padding:0;font:inherit;color:var(--danger);text-decoration:underline;cursor:pointer}
+.fic-anulados{margin:6px 0 4px}.fic-anulados summary{cursor:pointer;font-size:12.5px}
+.fic-comp.hidden{display:none}
+/* En el panel no había regla .hidden: dentro de las ventanas, lo marcado así no se ve. */
+.modal-b .hidden{display:none!important}

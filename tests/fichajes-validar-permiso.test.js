@@ -54,8 +54,9 @@ describe("el panel no ofrece lo que el servidor va a rechazar", () => {
     // cifra que se va a guardar. Dejarlo puesto sin poder guardar es trabajo tirado.
     const fn = app.slice(app.indexOf("async function ficAbrirJornada("), app.indexOf("function ficReloj(min)"));
     assert.match(fn, /const validador = ficPuedeValidar\(\)/);
-    assert.match(fn, /\$\{validador \? `\s*\n\s*<div class="ch"[^>]*><h3[^>]*>¿Qué horas cuentan\?/);
-    assert.match(fn, /\$\{validador \? `<button class="btn primary" id="ficValidar"/);
+    // Dic 2026: el bloque va dentro de #ficBloqueHoras (escondido en la ventana sencilla).
+    assert.match(fn, /\$\{validador \? `\s*\n\s*<div class="\$\{simple \? "hidden" : ""\}" id="ficBloqueHoras">\s*\n\s*<div class="ch"[^>]*><h3[^>]*>¿Qué horas cuentan\?/);
+    assert.match(fn, /\$\{validador \? `<button class="btn primary \$\{simple \? "hidden" : ""\}" id="ficValidar"/);
   });
 
   test("los listeners de ese bloque no se enganchan si el bloque no está", () => {

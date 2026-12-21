@@ -224,7 +224,8 @@ describe("la pantalla", () => {
     assert.match(app, /Cuadrante <b>\$\{esc\(ficTramos\(f\.plan\)\)\}<\/b> · Fichado <b>\$\{esc\(ficTramos\(f\.fichado\)\)\}<\/b>/);
   });
   test("y el detalle enseña plan, fichado, pausas, efectivo y diferencia", () => {
-    const i = app.indexOf('<div class="fic-comp">');
+    // Dic 2026: desde la revisión tipo Skello va escondido (`simple`) y lo sustituye una frase.
+    const i = app.indexOf('<div class="fic-comp ${simple ? "hidden" : ""}">');
     assert.ok(i > 0, "falta el bloque de comparación");
     const b = app.slice(i, i + 1200);
     for (const t of ["Cuadrante", "Fichado", "Pausas", "Efectivo", "Contra el plan"]) {
