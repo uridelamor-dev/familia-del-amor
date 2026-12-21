@@ -8688,6 +8688,7 @@ function ficPintarRevisionDatos(cont, j) {
   // Las vistas de antes (tarjetas por estado) se quedan por si se vuelven a querer; ahora
   // manda la de dos paneles, como Skello.
   void seccionFija; void seccionPlegada;
+  FIC.revDatos = j.data || [];
   cont.innerHTML = visibles.length
     ? `${cabecera}${ficRevisionPaneles(visibles, puedoValidar)}`
     : `${cabecera}${vacio}`;
@@ -8757,6 +8758,9 @@ function ficPintarRevisionDatos(cont, j) {
     const ok = e.target.closest("[data-ficok]");
     if (ok) { e.stopPropagation(); return ficValidarUna(ok); }
     if (e.target.closest("input")) return;
+    // En la vista tipo Skello la ventana de la jornada solo se abre desde el nombre o «Revisar»:
+    // tocar cualquier hueco de la línea la abría sin querer.
+    if (e.target.closest(".rev-fila") && !e.target.closest(".rev-c-quien, .rev-abrir")) return;
     const fila = e.target.closest("[data-ficjor]"); if (!fila) return;
     const [w, dia] = fila.getAttribute("data-ficjor").split("|");
     ficAbrirJornada(Number(w), dia);
@@ -8856,7 +8860,7 @@ function ficRevMovil(f, el, cuenta, puedoValidar) {
     ? `<span class="rev-m-hecho">✓ Validada${f.validadoPor ? " por " + esc(f.validadoPor) : ""}</span>`
     : !puedoValidar ? ""
     : el ? `${el.min != null ? `<button class="btn sm primary" data-revok="${k}">✓ Validar</button>` : ""}<button class="btn sm" data-revcambiar="${k}">Cambiar horas</button>`
-    : `<button class="btn sm">Revisar</button>`;
+    : `<button class="btn sm rev-abrir">Revisar</button>`;
   return `<span class="rev-movil">
     <span class="rev-m-comp"><span><small>Cuadrante</small>${esc(ficRevTxt(f.plan))}</span><span><small>Fichado</small>${esc(ficRevTxt(f.fichado))}</span></span>
     <span class="rev-m-cuenta"><span><small>${validada ? "Validado" : "Cuenta"}</small>${tramo ? `<b>${esc(tramo)}</b>` : ""}</span><b class="rev-m-h">${esc(ficHoras(horas))}</b></span>
@@ -9009,19 +9013,23 @@ function ficRevisionPaneles(visibles, puedoValidar) {
     // Elegir horas solo tiene sentido en lo que aún no está validado y para quien valida.
     const el = f.estado !== "validada" && puedoValidar ? ficRevEleccion(f) : null;
     const difR = el && el.min != null ? el.min - Number(f.minPlanificado || 0) : Number(f.minDesviacion || 0);
-    const est = f.estado === "validada" ? `<span class="rev-ico ok" title="Validada${f.validadoPor ? " por " + esc(f.validadoPor) : ""}">✓</span>`
-      : FIC_DECIDIR.includes(f.estado) ? `<span class="rev-ico bad" title="Pide una decisión">!</span>`
-      : `<span class="rev-ico" title="Falta validar"></span>`;
+    // Los avisos no ocupan sitio en el ordenador: salen al pasar por encima (o al tocar) del icono.
+    const textos = [...(f.incidencias || []).map((i) => i.texto), f.validacionCaducada ? "Cambió después de validarla" : ""].filter(Boolean);
+    const base = f.estado === "validada" ? `Validada${f.validadoPor ? " por " + f.validadoPor : ""}`
+      : FIC_DECIDIR.includes(f.estado) ? "Pide una decisión" : "Falta validar";
+    const tip = [base, ...textos].join("\n");
+    const clsIco = f.estado === "validada" ? "ok" : FIC_DECIDIR.includes(f.estado) ? "bad" : "";
+    const est = `<span class="rev-ico ${clsIco} rev-tip ${textos.length ? "con-aviso" : ""}" tabindex="0" role="img" aria-label="${esc(tip.replace(/\n/g, ". "))}" data-tip="${esc(tip)}">${f.estado === "validada" ? "✓" : FIC_DECIDIR.includes(f.estado) ? "!" : ""}</span>`;
     const quien = modo === "dia" ? `<b>${esc(f.nombre)}</b>` : (() => { const t = ficRevDiaLargo(f.dia); return `<b>${esc(t.dia)}</b><small>${esc(t.fecha)}</small>`; })();
     const avisos = [...(f.incidencias || []).map((i) => `<span class="fic-tag ${i.nivel === "revisar" ? "aviso" : ""}">${esc(i.texto)}</span>`),
       f.validacionCaducada ? `<span class="fic-tag aviso">cambió tras validar</span>` : "", ficEtiquetaAusencia(f)].join("");
     const accion = f.estado === "validada" ? `<span class="mut rev-hecho">${f.validadoPor ? "por " + esc(f.validadoPor) : "validada"}</span>`
       : el && el.min != null ? `<button class="btn sm primary" data-revok="${f.worker_id}|${esc(f.dia)}" title="Validar ${esc(ficHoras(el.min))}">✓ Validar</button>`
       : f.unClic && puedoValidar ? `<button class="btn sm primary" data-ficok="${f.worker_id}|${esc(f.dia)}" title="Validar ${esc(ficHoras(cuenta))}">✓ Validar</button>`
-      : `<button class="btn sm">Revisar</button>`;
+      : `<button class="btn sm rev-abrir">Revisar</button>`;
     return `<div class="rev-fila ${FIC_DECIDIR.includes(f.estado) ? "bad" : ""}" data-ficjor="${f.worker_id}|${esc(f.dia)}">
       <span class="rev-c-est">${est}</span>
-      <span class="rev-c-quien">${quien}${avisos.trim() ? `<span class="rev-avisos">${avisos}</span>` : ""}</span>
+      <span class="rev-c-quien" title="Ver los fichajes de este día">${quien}${avisos.trim() ? `<span class="rev-avisos">${avisos}</span>` : ""}</span>
       <span class="rev-c-plan"><small class="rev-lbl">Cuadrante</small>${el ? ficRevBotones(f, el, "plan") : ficRevPlan(f)}</span>
       <span class="rev-c-fich"><small class="rev-lbl">Fichado</small>${el ? ficRevBotones(f, el, "fich") : ficRevTramos(f)}</span>
       <span class="rev-c-pausa"><small class="rev-lbl">Pausa</small>${f.minPausa ? esc(String(f.minPausa)) + " min" : "0"}</span>
@@ -9234,7 +9242,10 @@ async function ficAbrirJornada(workerId, dia) {
   // Corregir un fichaje que falta lo puede hacer el encargado —es quien sabe que alguien se
   // olvidó de fichar—. Decidir cuántas horas cuentan, no: de ahí salen el saldo y la nómina.
   const validador = ficPuedeValidar();
-  const ov = modal("Jornada", '<p class="mut" id="ficJorBody">Cargando…</p>');
+  // Se abre al momento con quién y qué día; los fichajes llegan después.
+  const ya = (FIC.revDatos || []).find((x) => String(x.worker_id) === String(workerId) && x.dia === dia);
+  const diaTxt = (() => { const t = ficRevDiaLargo(dia); return `${t.dia} ${t.fecha}`; })();
+  const ov = modal(ya ? `${ya.nombre} · ${diaTxt}` : `Jornada · ${diaTxt}`, '<p class="mut" id="ficJorBody">Cargando los fichajes…</p>');
   const pintar = async () => {
     let j;
     try { j = await apiRaw(`/api/fichajes/jornada?local=${encodeURIComponent(FIC.local)}&worker=${workerId}&dia=${dia}`); }
@@ -9252,7 +9263,7 @@ async function ficAbrirJornada(workerId, dia) {
 
     ov.querySelector(".modal-b").innerHTML = `
       <div id="ficJorBody">
-        <div class="ch" style="margin-top:0"><h3 style="margin:0">${esc(j.trabajador.nombre)} · ${esc(dia)}</h3></div>
+        <div class="ch" style="margin-top:0"><h3 style="margin:0">${esc(j.trabajador.nombre)} · ${esc(diaTxt)}</h3></div>
         ${/* La comparación, en una sola línea de lectura: qué tocaba, qué pasó y en qué se
               diferencian. Antes había que deducirlo de tres cifras sueltas. */""}
         <div class="fic-comp">

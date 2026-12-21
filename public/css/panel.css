@@ -3051,3 +3051,83 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 /* El bloque del móvil NO sale en el ordenador (la regla de las celdas lo ponía en flex). */
 .rev-tabla .rev-fila>span.rev-movil{display:none}
 @media (max-width:760px){.rev-tabla .rev-fila>span.rev-movil{display:flex}}
+
+/* ── Revisión v3: avisos en el icono (al pasar por encima) y columnas que se reparten
+   el ancho de la tarjeta, no el de la pantalla (container queries). ───────────────── */
+.rev-main{container-type:inline-size}
+.rev-tabla{overflow:visible}
+.rev-tabla .rev-cab{border-radius:12px 12px 0 0}
+.rev-tabla .rev-fila>span{min-width:0}
+.rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(96px,1.05fr) minmax(118px,1fr) minmax(118px,1fr) 52px minmax(116px,1fr) minmax(92px,.8fr) minmax(74px,.65fr) minmax(92px,auto)}
+@media (min-width:761px){
+  .rev-main .rev-avisos{display:none}
+  .rev-tabla .rev-c-quien b,.rev-tabla .rev-c-quien small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+.rev-tabla .rev-fila>span.rev-c-dur b,.rev-tabla .rev-fila>span.rev-c-dif{white-space:nowrap}
+.rev-tabla .rev-c-dif{font-variant-numeric:tabular-nums}
+.rev-tabla .rev-c-acc .mut{font-size:11.5px;white-space:normal;text-align:right}
+/* El aviso del icono */
+.rev-tip{position:relative;cursor:help;outline:none}
+.rev-tip.con-aviso::before{content:"";position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;background:var(--warning);border:2px solid var(--surface)}
+.rev-tip:hover::after,.rev-tip:focus::after{content:attr(data-tip);position:absolute;left:32px;top:50%;transform:translateY(-50%);z-index:40;white-space:pre-line;width:max-content;max-width:280px;padding:8px 11px;border-radius:9px;background:#1f2a24;color:#fff;font-size:12.5px;font-weight:500;line-height:1.45;text-align:left;box-shadow:0 6px 18px rgba(0,0,0,.18);pointer-events:none}
+@container (max-width:860px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(92px,1fr) minmax(114px,1fr) minmax(114px,1fr) minmax(112px,1fr) minmax(88px,.8fr) minmax(70px,.6fr) minmax(88px,auto)}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-pausa{display:none}
+}
+@container (max-width:720px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(88px,1fr) minmax(112px,1fr) minmax(112px,1fr) minmax(110px,1fr) minmax(84px,.8fr) minmax(86px,auto)}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-dif{display:none}
+}
+/* Que las reglas viejas por ancho de pantalla no peleen con las del contenedor (ordenador). */
+@media (min-width:761px) and (max-width:1250px){
+  .rev-main .rev-tabla .rev-fila>span.rev-c-pausa{display:flex}
+}
+@media (min-width:761px) and (max-width:980px){
+  .rev-main .rev-tabla .rev-fila>span.rev-c-dif{display:flex}
+}
+@media (max-width:760px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr)}
+  .rev-tip:hover::after,.rev-tip:focus::after{display:none}
+  .rev-tip.con-aviso::before{display:none}
+}
+/* (repetidas aquí para que ganen a las de arriba por orden) */
+@container (max-width:860px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(92px,1fr) minmax(114px,1fr) minmax(114px,1fr) minmax(112px,1fr) minmax(88px,.8fr) minmax(70px,.6fr) minmax(88px,auto)}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-pausa{display:none}
+}
+@container (max-width:720px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(88px,1fr) minmax(112px,1fr) minmax(112px,1fr) minmax(110px,1fr) minmax(84px,.8fr) minmax(86px,auto)}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-dif{display:none}
+}
+@media (max-width:760px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr)}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-pausa,.rev-main .rev-tabla .rev-fila>span.rev-c-dif{display:none}
+}
+/* Nombre: abre la jornada */
+.rev-tabla .rev-fila:not(.rev-cab){cursor:default}
+.rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-quien{cursor:pointer}
+.rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-quien:hover b{text-decoration:underline}
+/* Tarjeta estrecha (portátil, tablet): cuadrante y fichado uno encima del otro, en la
+   misma columna, para que quepan los botones de hora. */
+@container (max-width:760px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(70px,1fr) 150px 120px 92px minmax(84px,auto);grid-template-areas:"est quien plan ret dur acc" "est quien fich ret dur acc"}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-est{grid-area:est}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-quien{grid-area:quien}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-plan{grid-area:plan;flex-direction:row;align-items:center;gap:6px;padding-bottom:4px}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-fich{grid-area:fich;border-left:1px solid var(--border);flex-direction:row;align-items:center;gap:6px;padding-top:4px}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-ret{grid-area:ret}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-dur{grid-area:dur}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-acc{grid-area:acc}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-pausa,.rev-main .rev-tabla .rev-fila>span.rev-c-dif{display:none}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl,.rev-main .rev-tabla .rev-fila>span.rev-c-fich .rev-lbl{display:inline-block;width:14px;font-size:10px;font-weight:700;color:var(--ink3);margin:0}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl{font-size:0}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl::after{content:"C";font-size:10px}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-fich .rev-lbl{font-size:0}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-fich .rev-lbl::after{content:"F";font-size:10px}
+  .rev-main .rev-tabla .rev-cab>span.rev-c-plan::after{content:" / fichado"}
+  .rev-main .rev-tabla .rev-cab>span.rev-c-fich{display:none}
+}
+@media (max-width:760px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr);grid-template-areas:"est quien" "movil movil"}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-plan,.rev-main .rev-tabla .rev-fila>span.rev-c-fich,.rev-main .rev-tabla .rev-fila>span.rev-c-ret,.rev-main .rev-tabla .rev-fila>span.rev-c-dur,.rev-main .rev-tabla .rev-fila>span.rev-c-acc{display:none}
+}
