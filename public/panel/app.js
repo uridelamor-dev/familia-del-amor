@@ -8588,7 +8588,9 @@ function ficPintarRevisionDatos(cont, j) {
     : `<button class="btn sm" disabled title="Hacia delante solo hay días que aún no han terminado">${txt}</button>`;
   const barra = nav ? `<div class="fic-nav">
       ${salto(nav.anterior, "‹", nav.anterior ? "Ir a: " + nav.anterior.titulo : "")}
-      <span class="fic-rango"><b>${esc(nav.titulo)}</b><span class="mut fic-sep"> · </span><span class="mut fic-fechas">${esc(fechaCorta(j.desde) || j.desde)} – ${esc(fechaCorta(j.hasta) || j.hasta)}</span></span>
+      <span class="fic-rango">${nav.modo === "semana"
+        ? `<b class="fic-semana">${esc(ficRangoSemana(j.desde, j.hasta))}</b>`
+        : `<b>${esc(nav.titulo)}</b><span class="mut fic-sep"> · </span><span class="mut fic-fechas">${esc(fechaCorta(j.desde) || j.desde)} – ${esc(fechaCorta(j.hasta) || j.hasta)}</span>`}</span>
       ${salto(nav.siguiente, "›", nav.siguiente ? "Ir a: " + nav.siguiente.titulo : "")}
       <label class="btn sm fic-irsem" title="Ir a la semana de un día">📅 Elegir semana<input type="date" id="ficIrSemana" value="${esc(j.desde)}" aria-label="Elegir semana"></label>
       <span class="seg fic-modos">
@@ -8780,6 +8782,14 @@ function ficPintarRevisionDatos(cont, j) {
     FIC.revElec[k] = { ...(FIC.revElec[k] || {}), [lado === "inicio" ? "iniMan" : "finMan"]: m ? Number(m[1]) * 60 + Number(m[2] || 0) : null };
     ficPintarRevisionDatos(cont, j);
   };
+}
+
+/** «14-20 dic», o «30 nov-6 dic» si la semana cambia de mes (como lo pidió Uriel). */
+function ficRangoSemana(desde, hasta) {
+  const M = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const [, m1, d1] = String(desde).split("-").map(Number), [, m2, d2] = String(hasta).split("-").map(Number);
+  if (!m1 || !m2) return `${desde} – ${hasta}`;
+  return m1 === m2 ? `${d1}-${d2} ${M[m2 - 1]}` : `${d1} ${M[m1 - 1]}-${d2} ${M[m2 - 1]}`;
 }
 
 // ── Revisión tipo Skello ──────────────────────────────────────────────────────────────
