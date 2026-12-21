@@ -8590,6 +8590,7 @@ function ficPintarRevisionDatos(cont, j) {
       ${salto(nav.anterior, "‹", nav.anterior ? "Ir a: " + nav.anterior.titulo : "")}
       <span class="fic-rango"><b>${esc(nav.titulo)}</b><span class="mut fic-sep"> · </span><span class="mut fic-fechas">${esc(fechaCorta(j.desde) || j.desde)} – ${esc(fechaCorta(j.hasta) || j.hasta)}</span></span>
       ${salto(nav.siguiente, "›", nav.siguiente ? "Ir a: " + nav.siguiente.titulo : "")}
+      <label class="btn sm fic-irsem" title="Ir a la semana de un día">📅 Elegir semana<input type="date" id="ficIrSemana" value="${esc(j.desde)}" aria-label="Elegir semana"></label>
       <span class="seg fic-modos">
         ${salto(nav.periodo, "Periodo", "La nómina entera", nav.modo === "periodo" ? " on" : "")}
         ${salto(nav.semana, "Semana", "Solo esa semana", nav.modo === "semana" ? " on" : "")}
@@ -8724,6 +8725,13 @@ function ficPintarRevisionDatos(cont, j) {
       FIC.revElec[k] = { ...(FIC.revElec[k] || {}), [lado]: origen, [lado === "inicio" ? "iniMan" : "finMan"]: null };
       return ficPintarRevisionDatos(cont, j);
     }
+    const cam = e.target.closest("[data-revcambiar]");
+    if (cam) {
+      e.stopPropagation();
+      const [w, dia] = cam.getAttribute("data-revcambiar").split("|");
+      const f = (j.data || []).find((x) => String(x.worker_id) === w && x.dia === dia);
+      return f ? ficRevHoja(f, () => ficPintarRevisionDatos(cont, j)) : undefined;
+    }
     const rok = e.target.closest("[data-revok]");
     if (rok) {
       e.stopPropagation();
@@ -8738,6 +8746,8 @@ function ficPintarRevisionDatos(cont, j) {
       return ficValidarLote(j, lista);
     }
     if (e.target.closest("#ficQx")) { FIC.q = ""; return ficPintarRevisionDatos(cont, j); }
+    const irs = e.target.closest(".fic-irsem input");
+    if (irs && irs.showPicker) { try { irs.showPicker(); } catch {} }
     const ir = e.target.closest("[data-ficrango]");
     if (ir) { const [d, h] = ir.getAttribute("data-ficrango").split("|"); FIC.desde = d; FIC.hasta = h; return ficPintarRevision(); }
     // El atajo va ANTES de abrir la jornada y corta el clic: si no, validar abriría además
@@ -8751,6 +8761,14 @@ function ficPintarRevisionDatos(cont, j) {
   };
   // Hora escrita a mano en «Retribuido».
   cont.onchange = (e) => {
+    // Saltar a la semana (lunes a domingo) del día que se elija en el calendario.
+    if (e.target.id === "ficIrSemana" && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+      const d = new Date(e.target.value + "T12:00:00Z"), lun = new Date(d);
+      lun.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+      const dom = new Date(lun); dom.setUTCDate(lun.getUTCDate() + 6);
+      FIC.desde = lun.toISOString().slice(0, 10); FIC.hasta = dom.toISOString().slice(0, 10); FIC.revSel = null;
+      return ficPintarRevision();
+    }
     const inp = e.target.closest("[data-revin]"); if (!inp) return;
     const [w, dia, lado] = inp.getAttribute("data-revin").split("|");
     // Vale «17», «1700», «17:00» o «17.30»: lo que se escribe rápido en el móvil.
@@ -8815,6 +8833,69 @@ function ficRevTramos(f) {
     return `<span class="rev-tramo">${ini}<i>–</i>${fin}</span>`;
   }).join("");
 }
+// ── Móvil: una línea por persona y una hoja para cambiar las horas ─────────────────────
+// En el teléfono no caben siete columnas: se enseña lo que cuenta y se valida de un toque;
+// elegir otras horas se hace en una hoja que sube desde abajo, con botones grandes.
+const ficRevTxt = (ts) => (ts || []).map((t) => `${ficHora(t.inicio)}–${t.abierto ? "cierre" : t.fin == null ? "falta" : ficFin(t.fin)}`).join(" · ") || "—";
+function ficRevMovil(f, el, cuenta, puedoValidar) {
+  const k = `${f.worker_id}|${f.dia}`;
+  const validada = f.estado === "validada";
+  const horas = validada ? (f.validado != null ? f.validado : cuenta) : el && el.min != null ? el.min : cuenta;
+  const tramo = el && !validada && el.ini != null && el.fin != null ? `${ficHora(el.ini)}–${ficFin(el.fin)}` : "";
+  const botones = validada
+    ? `<span class="rev-m-hecho">✓ Validada${f.validadoPor ? " por " + esc(f.validadoPor) : ""}</span>`
+    : !puedoValidar ? ""
+    : el ? `${el.min != null ? `<button class="btn sm primary" data-revok="${k}">✓ Validar</button>` : ""}<button class="btn sm" data-revcambiar="${k}">Cambiar horas</button>`
+    : `<button class="btn sm">Revisar</button>`;
+  return `<span class="rev-movil">
+    <span class="rev-m-comp"><span><small>Cuadrante</small>${esc(ficRevTxt(f.plan))}</span><span><small>Fichado</small>${esc(ficRevTxt(f.fichado))}</span></span>
+    <span class="rev-m-cuenta"><span><small>${validada ? "Validado" : "Cuenta"}</small>${tramo ? `<b>${esc(tramo)}</b>` : ""}</span><b class="rev-m-h">${esc(ficHoras(horas))}</b></span>
+    ${botones ? `<span class="rev-m-acc">${botones}</span>` : ""}
+  </span>`;
+}
+
+/** La hoja de «Cambiar horas»: entrada y salida, del cuadrante, fichada o a mano. */
+function ficRevHoja(f, alCambiar) {
+  const ov = modal(`${f.nombre} · ${fechaCorta(f.dia) || f.dia}`, `<div id="revHoja"></div>`);
+  ov.classList.add("rev-hoja-ov");
+  const caja = ov.querySelector("#revHoja");
+  const k = `${f.worker_id}|${f.dia}`;
+  const pintar = () => {
+    const el = ficRevEleccion(f); if (!el) { ov.remove(); return; }
+    const fila = (lado, tit) => {
+      const opc = (origen, txt) => {
+        const v = el.o[lado][origen];
+        if (v == null) return `<button type="button" class="rev-hb" disabled><b>${origen === "fich" && lado === "fin" ? "falta" : "—"}</b><small>${txt}</small></button>`;
+        const on = (lado === "inicio" ? el.ei : el.ef) === origen;
+        return `<button type="button" class="rev-hb ${on ? "on" : ""}" data-hl="${lado}" data-ho="${origen}"><b>${esc(lado === "fin" ? ficFin(v) : ficHora(v))}</b><small>${txt}</small></button>`;
+      };
+      const mano = (lado === "inicio" ? el.ei : el.ef) === "mano";
+      const vm = mano ? (lado === "fin" ? ficFin(el.fin) : ficHora(el.ini)).replace("24:00", "00:00") : "";
+      return `<div class="rev-hf"><span class="rev-ht">${tit}</span>
+        ${opc("plan", "cuadrante")}${opc("fich", "fichada")}
+        <label class="rev-hb rev-hm ${mano ? "on" : ""}"><input inputmode="numeric" maxlength="5" placeholder="--:--" value="${esc(vm)}" data-hm="${lado}"><small>a mano</small></label></div>`;
+    };
+    caja.innerHTML = `${fila("inicio", "Entrada")}${fila("fin", "Salida")}
+      <div class="rev-htot">${el.min != null ? `Cuenta <b>${esc(ficHoras(el.min))}</b>${el.pausa ? ` <span class="mut">· ${el.pausa} min de pausa ya descontados</span>` : ""}` : `<span class="mut">Falta la hora de salida.</span>`}</div>
+      <div class="rev-hacc"><button class="btn" data-close>Cerrar</button>${el.min != null ? `<button class="btn primary" id="revHojaOk">✓ Validar ${esc(ficHoras(el.min))}</button>` : ""}</div>`;
+  };
+  const guardar = (cambio) => { FIC.revElec = FIC.revElec || {}; FIC.revElec[k] = { ...(FIC.revElec[k] || {}), ...cambio }; pintar(); alCambiar(); };
+  caja.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ho]");
+    if (b) { const lado = b.dataset.hl; return guardar({ [lado]: b.dataset.ho, [lado === "inicio" ? "iniMan" : "finMan"]: null }); }
+    const ok = e.target.closest("#revHojaOk");
+    if (ok) { ficRevValidarElegida(ok, f).then(() => ov.remove()); }
+  });
+  caja.addEventListener("change", (e) => {
+    const inp = e.target.closest("[data-hm]"); if (!inp) return;
+    const t = String(inp.value || "").trim().replace(".", ":");
+    const m = /^(\d{1,2}):?(\d{2})?$/.exec(t.length === 4 && !t.includes(":") ? t.slice(0, 2) + ":" + t.slice(2) : t);
+    if (!m || Number(m[1]) > 23 || Number(m[2] || 0) > 59) { toast("Esa hora no existe."); return pintar(); }
+    guardar({ [inp.dataset.hm === "inicio" ? "iniMan" : "finMan"]: Number(m[1]) * 60 + Number(m[2] || 0) });
+  });
+  pintar();
+}
+
 /** Hora retribuida editable (cada 5 min). Al cambiarla se escribe a mano y manda sobre los botones. */
 function ficRevInput(f, lado, v, aMano) {
   const val = v == null ? "" : (lado === "fin" ? ficFin(v) : ficHora(v)).replace("24:00", "00:00");
@@ -8942,6 +9023,7 @@ function ficRevisionPaneles(visibles, puedoValidar) {
         : el && el.min != null ? esc(ficHoras(el.min)) : el ? '<span class="mut">—</span>' : esc(ficHoras(cuenta))}</b></span>
       <span class="rev-c-dif ${difR < 0 ? "neg" : difR > 0 ? "pos" : ""}"><small class="rev-lbl">Dif.</small>${esc(ficSigno(difR))}</span>
       <span class="rev-c-acc">${accion}</span>
+      ${ficRevMovil(f, el, cuenta, puedoValidar)}
     </div>`;
   };
 
