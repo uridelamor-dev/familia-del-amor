@@ -137,6 +137,10 @@ export function construirJornada({
     minPausa += t.pausa || 0;
   }
 
+  // Descanso pagado del convenio (art. 28 hostelería Cataluña): en jornadas de más de 5 h, los
+  // primeros 20 min de descanso cuentan como trabajados. Solo se resta lo que pase de ahí.
+  const minPausaDescontada = pausaQueSeResta(minFichado, minPausa);
+
   const inc = [];
   const anota = (tipo, extra = {}) => inc.push({ tipo, nivel: TIPOS[tipo].nivel, texto: TIPOS[tipo].texto, ...extra });
 
@@ -170,16 +174,29 @@ export function construirJornada({
     minPlanificado,
     minFichado,
     minPausa,
-    minEfectivo: Math.max(0, minFichado - minPausa),
+    minPausaDescontada,
+    minEfectivo: Math.max(0, minFichado - minPausaDescontada),
     // Lo que se propone pagar si nadie toca nada (regla de Uriel, dic 2026, como Skello).
-    minRetribuido: minutosRetribuidos({ parejas, fichadoSinPlan, minPausa }),
+    minRetribuido: minutosRetribuidos({ parejas, fichadoSinPlan, minPausa: minPausaDescontada }),
     // La desviación es el número que interesa mirar. Se guarda derivado, nunca sustituye
     // a ninguno de los dos.
-    minDesviacion: (minFichado - minPausa) - minPlanificado,
+    minDesviacion: (minFichado - minPausaDescontada) - minPlanificado,
     plan, fichado, parejas,
     incidencias: inc.sort((a, b) => (a.nivel === b.nivel ? 0 : a.nivel === REVISAR ? -1 : 1)),
     requiereRevision: inc.some((i) => i.nivel === REVISAR),
   };
+}
+
+/** Descanso pagado por convenio: 20 min en jornadas de más de 5 h (hostelería Cataluña, art. 28). */
+export const DESCANSO_PAGADO_MIN = 20;
+export const DESCANSO_PAGADO_DESDE_MIN = 5 * 60;
+/**
+ * Los minutos de descanso que SÍ se restan. Jornada de más de 5 h: lo que pase de 20 min
+ * (un descanso de 30 resta 10). Jornada de 5 h o menos: el descanso entero.
+ */
+export function pausaQueSeResta(minJornada, minPausa) {
+  const p = Math.max(0, Number(minPausa) || 0);
+  return Number(minJornada) > DESCANSO_PAGADO_DESDE_MIN ? Math.max(0, p - DESCANSO_PAGADO_MIN) : p;
 }
 
 /**

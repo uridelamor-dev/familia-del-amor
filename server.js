@@ -20854,7 +20854,7 @@ async function ficCalcularPeriodo(local, desde, hasta, { cfg = null, soloWorker 
       unClic: c.unClic, motivoUnClic: c.motivoUnClic,
       minPlanificado: j.minPlanificado, minFichado: j.minFichado,
       minPausa: j.minPausa, minEfectivo: j.minEfectivo, minDesviacion: j.minDesviacion,
-      minRetribuido: j.minRetribuido,
+      minPausaDescontada: j.minPausaDescontada, minRetribuido: j.minRetribuido,
       minRetribuido: j.minRetribuido,
       incidencias: j.incidencias,
     });
@@ -20972,7 +20972,7 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
             unClic: f.unClic, motivoUnClic: f.motivoUnClic,
             minPlanificado: f.minPlanificado, minFichado: f.minFichado,
             minPausa: f.minPausa, minEfectivo: f.minEfectivo, minDesviacion: f.minDesviacion,
-            minRetribuido: f.minRetribuido,
+            minPausaDescontada: f.minPausaDescontada, minRetribuido: f.minRetribuido,
             minCuenta: cuenta.minutos, cuentaOrigen: cuenta.origen,
             // Lo que se había validado antes de que el registro cambiara. Solo tiene valor en
             // una caducada, y es con lo que se compara: sin la cifra vieja, «se validó y luego

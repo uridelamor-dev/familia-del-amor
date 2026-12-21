@@ -178,8 +178,11 @@ describe("jornadas — la jornada entera", () => {
     });
     assert.equal(j.minFichado, 360);
     assert.equal(j.minPausa, 30);
-    assert.equal(j.minEfectivo, 330);
-    assert.equal(j.minDesviacion, -30);
+    // Dic 2026, convenio de hostelería: en jornadas de más de 5 h los primeros 20 min de
+    // descanso se pagan; de 30 min solo se restan 10.
+    assert.equal(j.minPausaDescontada, 10);
+    assert.equal(j.minEfectivo, 350);
+    assert.equal(j.minDesviacion, -10);
     assert.deepEqual(j.incidencias, [], "hacer la pausa que toca no es ninguna incidencia");
   });
 

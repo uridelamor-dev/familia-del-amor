@@ -33,3 +33,12 @@ test("validar una, validar todas y la propuesta salen de lo retribuido", () => {
   const r = fs.readFileSync(new URL("../src/modules/fichajes/revision.js", import.meta.url), "utf8");
   assert.match(r, /jornada\?\.minRetribuido \?\? jornada\?\.minEfectivo/);
 });
+
+import { pausaQueSeResta } from "../src/modules/fichajes/jornadas.js";
+test("descanso del convenio: 20 min pagados en jornadas de más de 5 h", () => {
+  assert.equal(pausaQueSeResta(480, 20), 0, "8 h con 20 min: no se resta nada");
+  assert.equal(pausaQueSeResta(480, 30), 10, "8 h con 30 min: se restan 10");
+  assert.equal(pausaQueSeResta(300, 20), 20, "5 h justas: se resta entero");
+  assert.equal(pausaQueSeResta(240, 15), 15);
+  assert.equal(minutosRetribuidos({ parejas: [{ plan, fichado: { inicio: H(8), fin: H(16) } }], minPausa: pausaQueSeResta(480, 20) }), 480);
+});

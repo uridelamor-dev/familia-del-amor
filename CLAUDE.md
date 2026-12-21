@@ -131,6 +131,10 @@ salida más temprana entre cuadrante y reloj (llegar antes o quedarse más no su
 `horasRetribuidas`/`minRetribuido` en `src/modules/fichajes/jornadas.js`. Es lo que propone la
 validación de una, la del lote y la «cuenta» de la revisión; `minEfectivo` (lo fichado) sigue
 siendo la desviación y no se toca. Validar otra cifra guarda como motivo lo elegido.
+**Descanso pagado (convenio hostelería Cataluña, art. 28):** en jornadas de más de 5 h, los
+primeros 20 min de descanso fichado cuentan como trabajados; solo se resta lo que pase de 20
+(`pausaQueSeResta` → `minPausaDescontada`). `minPausa` sigue siendo el descanso real fichado.
+«No vino» en la revisión valida el día a 0 con su motivo, sin abrir la ventana.
 
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)

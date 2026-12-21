@@ -9018,7 +9018,8 @@ function ficRevEleccion(f) {
   let fin = ef === "mano" ? guardada.finMan : ef ? o.fin[ef] : null;
   // Un turno de noche: salir a las 01:00 es salir al día siguiente.
   if (ef === "mano" && ini != null && fin != null && fin <= ini) fin += 1440;
-  const pausa = Number(f.minPausa || 0);
+  // Solo se resta el descanso que pasa de los 20 min pagados por convenio (lo calcula el servidor).
+  const pausa = Number(f.minPausaDescontada ?? f.minPausa ?? 0);
   // «No vino»: el día se valida a cero sin abrir ninguna ventana.
   if (guardada.novino) return { o, ei, ef, ini, fin, pausa, min: 0, novino: true };
   const min = ini != null && fin != null && fin > ini ? Math.max(0, fin - ini - pausa) : null;
@@ -9080,7 +9081,7 @@ function ficRevisionPaneles(visibles, puedoValidar) {
       <span class="rev-c-quien" title="Ver los fichajes de este día">${quien}${avisos.trim() ? `<span class="rev-avisos">${avisos}</span>` : ""}</span>
       <span class="rev-c-plan"><small class="rev-lbl">Cuadrante</small>${el ? ficRevBotones(f, el, "plan") : ficRevPlan(f)}</span>
       <span class="rev-c-fich"><small class="rev-lbl">Fichado</small>${el ? ficRevBotones(f, el, "fich") : ficRevTramos(f)}</span>
-      <span class="rev-c-pausa"><small class="rev-lbl">Pausa</small>${f.minPausa ? esc(String(f.minPausa)) + " min" : "0"}</span>
+      <span class="rev-c-pausa" title="${f.minPausa ? (Number(f.minPausaDescontada ?? f.minPausa) ? `Se restan ${Number(f.minPausaDescontada ?? f.minPausa)} min` : "Descanso pagado por convenio: no se resta") : ""}"><small class="rev-lbl">Pausa</small>${f.minPausa ? esc(String(f.minPausa)) + " min" : "0"}</span>
       <span class="rev-c-ret"><small class="rev-lbl">Retribuido</small>${f.estado === "validada"
         ? `<span class="rev-ok">✓ validada</span>`
         : el && el.novino ? `<span class="rev-novino">No vino</span>`
@@ -9413,7 +9414,8 @@ async function ficAbrirJornada(workerId, dia, { simple = false } = {}) {
       }
       // Las pausas registradas se restan igual que al calcular lo fichado: son tiempo que
       // no se trabajó, elija quien elija las horas de los extremos.
-      return { min: Math.max(0, total - (j.minPausa || 0)), pausa: j.minPausa || 0 };
+      const resta = Number(j.minPausaDescontada ?? j.minPausa ?? 0);
+      return { min: Math.max(0, total - resta), pausa: resta };
     }
 
     function refrescarPie() {
