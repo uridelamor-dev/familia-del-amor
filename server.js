@@ -12388,6 +12388,32 @@ app.get("/api/rrhh/nominas/repetidas", requireAuth(["direccion"]), async (req, r
 const FUSION_MOVIBLES = ["hor_asignaciones", "hor_worker_areas", "hor_contratos", "hor_disponibilidad", "hor_ausencias", "hor_plantilla_lineas"];
 // Lo que es «el acceso» de una cuenta: con qué usuario y contraseña entra y qué permisos tiene.
 const FUSION_ACCESO = ["username", "password_hash", "password_enc", "password_prov_enc", "pass_temporal", "pass_prov_caduca", "pass_cambiada_en", "rol", "modulos", "locales_extra"];
+// La otra cuenta tiene datos que no se mueven (fichajes): se queda archivada y apagada, y su
+// acceso pasa a la ficha viva. Todo lo que se le cambia se guarda para «Deshacer».
+const FUSION_ARCHIVO = [...FUSION_ACCESO, "activo", "token_version", "pin_hash", "pin_busqueda", "pin_visible_enc", "pin_len", "pin_temporal", "pin_actualizado_en"];
+async function archivarYPasarAcceso(q, queda, otra, hechoPor) {
+  const pick = (u, cols) => Object.fromEntries(cols.filter((c) => c in u).map((c) => [c, u[c]]));
+  const accesoAntes = pick(queda, FUSION_ACCESO);
+  const archivada = pick(otra, FUSION_ARCHIVO);
+  const huecos = rellenoDeFusion(queda, otra);
+  // Usuario libre para la archivada: «laura.antigua», «laura.antigua2»…
+  let nuevoUser = `${otra.username}.antigua`;
+  for (let n = 2; (await q("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", [nuevoUser])).rowCount; n++) nuevoUser = `${otra.username}.antigua${n}`;
+  const bloqueo = await bcrypt.hash(crypto.randomBytes(24).toString("base64"), 10); // nadie la conoce
+  const sinPin = "pin_hash" in huecos.nuevo; // el PIN se va con la ficha viva; primero se libera
+  await q(`UPDATE users SET username = ?, password_hash = ?, password_enc = NULL, password_prov_enc = NULL, pass_temporal = FALSE,
+             modulos = NULL, locales_extra = NULL, activo = 0, token_version = COALESCE(token_version,0) + 1
+             ${sinPin ? ", pin_hash = NULL, pin_busqueda = NULL, pin_visible_enc = NULL, pin_len = NULL" : ""} WHERE id = ?`,
+    [nuevoUser, bloqueo, otra.id]);
+  const cols = FUSION_ACCESO.filter((c) => c in otra);
+  const pon = { ...Object.fromEntries(cols.map((c) => [c, otra[c]])), ...huecos.nuevo };
+  const k = Object.keys(pon);
+  await q(`UPDATE users SET ${k.map((c) => `"${c}" = ?`).join(", ")}, login_intentos = 0, login_bloqueado_hasta = NULL WHERE id = ?`, [...k.map((c) => pon[c]), queda.id]);
+  await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
+    [queda.id, otra.id, JSON.stringify({ nombre: queda.nombre, dni: queda.dni, acceso: accesoAntes, ...(Object.keys(huecos.antes).length ? { rellenado: huecos.antes } : {}) }),
+     JSON.stringify({ archivada, movidos: {} }), isoConOffset(Date.now()), hechoPor]);
+  return { ok: true, nombre: queda.nombre, antes: queda, movidos: {}, acceso: otra.username, archivada: nuevoUser };
+}
 async function juntarFichas(q, originalId, duplicadaId, hechoPor, { accesoDeLaOtra = false } = {}) {
   const antes = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [originalId])).rows[0];
   const user = (await q("SELECT * FROM users WHERE id = ? FOR UPDATE", [duplicadaId])).rows[0];
@@ -12395,6 +12421,11 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor, { accesoDeLaOt
   const dniA = String(antes.dni || "").toUpperCase().replace(/[\s.-]/g, ""), dniD = String(user.dni || "").toUpperCase().replace(/[\s.-]/g, "");
   if (dniA && dniD && dniA !== dniD) return { error: "las dos fichas tienen DNI distinto" };
   const usadas = (await referenciasDe(q, duplicadaId)).filter((t) => !FUSION_MOVIBLES.includes(t));
+  // Dic 2026: la cuenta del panel de alguien de oficina puede tener fichajes (de prueba o no) y
+  // esos no se mueven ni se borran nunca. Si lo que se pide es quedarse con su ACCESO, no hace
+  // falta borrarla: se archiva apagada, con sus fichajes dentro, y su usuario, contraseña y
+  // permiso pasan a la ficha que se queda. Una sola ficha viva por persona.
+  if (usadas.length && accesoDeLaOtra) return archivarYPasarAcceso(q, antes, user, hechoPor);
   if (usadas.length) {
     // En palabras, no nombres de tabla: y con lo que suele resolverlo.
     const QUE = { fic_eventos: "fichajes", fic_jornadas: "fichajes", fic_correcciones: "fichajes", fic_bolsa_movimientos: "bolsa de horas",
@@ -12518,7 +12549,7 @@ app.post("/api/rrhh/nominas/repetidas/juntar-a-mano", requireAuth(["direccion"])
   const r = await juntarYAuditar(req, o.id, d.id, { accesoDeLaOtra: req.body?.acceso_de_la_otra === true });
   if (r.error) return res.status(400).json({ ok: false, error: "No se han juntado: " + r.error + "." });
   invalidarInternos();
-  res.json({ ok: true, nombre: r.nombre, acceso: r.acceso });
+  res.json({ ok: true, nombre: r.nombre, acceso: r.acceso, archivada: r.archivada || null });
 });
 app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]), async (req, res) => {
   const client = await pool.connect();
@@ -12539,6 +12570,16 @@ app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]),
     if (f.original_antes.rellenado) {
       const a = f.original_antes.rellenado, cols = Object.keys(a);
       if (cols.length) await q(`UPDATE users SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`, [...cols.map((c) => a[c]), f.original_id]);
+    }
+    // Si la otra no se borró sino que se archivó, vuelve a como estaba (usuario, contraseña,
+    // permiso, PIN y encendida) y ya está: no hay nada que reinsertar.
+    if (f.duplicada.archivada) {
+      const a = f.duplicada.archivada, cols = Object.keys(a);
+      await q(`UPDATE users SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`, [...cols.map((c) => a[c]), f.duplicada_id]);
+      await q("UPDATE nominas_fusiones SET deshecho_en = ? WHERE id = ?", [isoConOffset(Date.now()), f.id]);
+      await client.query("COMMIT");
+      invalidarInternos();
+      return res.json({ ok: true });
     }
     // Lo trasladado se quita de la ficha que se quedó: vuelve con la otra, con sus mismos ids.
     const tr = f.duplicada.trasladados || {};

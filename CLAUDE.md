@@ -154,7 +154,10 @@ Filtro único `SQL_PLANTILLA = plantillaSQL()` (`src/modules/usuarios/plantilla.
 `rol IN ('trabajador','encargado')` a mano (test `tests/una-ficha-por-persona.test.js`).
 Juntar fichas también va «al revés»: se queda la cuenta del panel (con sus fichajes, que no se
 mueven) y de la otra se traen contrato, datos de alta, periodos, PIN y teléfono **solo si faltan**
-(`src/modules/rrhh/fusion-relleno.js`); «Deshacer» lo devuelve todo.
+(`src/modules/rrhh/fusion-relleno.js`); «Deshacer» lo devuelve todo. Si la cuenta del panel tiene
+fichajes y se pide su acceso, no se borra: se **archiva apagada** (`<usuario>.antigua`, contraseña
+que nadie sabe, `activo = 0`) y su usuario, contraseña y permiso pasan a la ficha viva
+(`archivarYPasarAcceso`).
 **Entrada propia de Mi app: `/mi/`** (no enlazada desde la web, `noindex`): lleva a
 `login.html?app=mi`, que con el mismo usuario y contraseña entra SIEMPRE a Mi app, también
 encargados y oficina; es la que se instala en el móvil (`start_url` del manifest). El panel
