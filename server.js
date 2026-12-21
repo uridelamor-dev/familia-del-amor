@@ -20981,7 +20981,7 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
             // Se mandan las horas de plan y de reloj para poder enseñar la comparación sin
             // tener que abrir la jornada.
             plan: f.jornada.plan.map((t) => ({ inicio: t.inicio, fin: t.fin, abierto: !!t.abierto })),
-            fichado: f.jornada.fichado.map((t) => ({ inicio: t.inicio, fin: t.fin, pausa: t.pausa || 0 })),
+            fichado: f.jornada.fichado.map((t) => ({ inicio: t.inicio, fin: t.fin, pausa: t.pausa || 0, idInicio: t.idInicio ?? null, idFin: t.idFin ?? null })),
             requiereRevision: f.jornada.requiereRevision,
             validado: f.validacion ? f.validacion.minutos : null,
             validadoPor: f.validacion ? f.validacion.por : null,

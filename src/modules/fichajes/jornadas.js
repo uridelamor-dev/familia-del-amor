@@ -64,20 +64,21 @@ export function tramosFichados(eventos = []) {
     .sort((a, b) => Number(a.epoch_ms) - Number(b.epoch_ms) || Number(a.id) - Number(b.id));
 
   const tramos = [];
-  let abierto = null, pausaIni = null, pausa = 0;
+  // `idInicio`/`idFin`: el fichaje de cada extremo, para poder anularlo desde la revisión.
+  let abierto = null, abiertoId = null, pausaIni = null, pausa = 0;
   for (const e of vivos) {
     const m = Number(e.minuto_local);
-    if (e.tipo === "entrada") { abierto = m; pausa = 0; pausaIni = null; }
+    if (e.tipo === "entrada") { abierto = m; abiertoId = e.id ?? null; pausa = 0; pausaIni = null; }
     else if (e.tipo === "pausa_inicio") { if (abierto != null) pausaIni = m; }
     else if (e.tipo === "pausa_fin") { if (pausaIni != null) { pausa += m - pausaIni; pausaIni = null; } }
     else if (e.tipo === "salida") {
-      if (abierto == null) { tramos.push({ inicio: null, fin: m, pausa: 0, sinEntrada: true }); continue; }
+      if (abierto == null) { tramos.push({ inicio: null, fin: m, pausa: 0, sinEntrada: true, idInicio: null, idFin: e.id ?? null }); continue; }
       if (pausaIni != null) { pausa += m - pausaIni; pausaIni = null; }
-      tramos.push({ inicio: abierto, fin: m, pausa });
-      abierto = null; pausa = 0;
+      tramos.push({ inicio: abierto, fin: m, pausa, idInicio: abiertoId, idFin: e.id ?? null });
+      abierto = null; abiertoId = null; pausa = 0;
     }
   }
-  if (abierto != null) tramos.push({ inicio: abierto, fin: null, pausa, sinSalida: true });
+  if (abierto != null) tramos.push({ inicio: abierto, fin: null, pausa, sinSalida: true, idInicio: abiertoId, idFin: null });
   return tramos;
 }
 

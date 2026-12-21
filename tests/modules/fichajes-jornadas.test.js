@@ -30,8 +30,10 @@ describe("jornadas — lo planificado", () => {
 
 describe("jornadas — lo fichado", () => {
   test("una entrada y una salida son un tramo", () => {
-    assert.deepEqual(tramosFichados([ev("entrada", 720), ev("salida", 960)]),
-      [{ inicio: 720, fin: 960, pausa: 0 }]);
+    // Dic 2026: cada extremo lleva el id de su fichaje, para anularlo desde la revisión.
+    const [a, b] = [ev("entrada", 720), ev("salida", 960)];
+    assert.deepEqual(tramosFichados([a, b]),
+      [{ inicio: 720, fin: 960, pausa: 0, idInicio: a.id, idFin: b.id }]);
   });
   test("LA PAUSA NO PARTE EL TRAMO: quien para a media tarde no ha hecho dos turnos", () => {
     const t = tramosFichados([ev("entrada", 720), ev("pausa_inicio", 800), ev("pausa_fin", 830), ev("salida", 960)]);
@@ -47,8 +49,10 @@ describe("jornadas — lo fichado", () => {
     assert.equal(tramosFichados([ev("salida", 1560)])[0].sinEntrada, true);
   });
   test("los eventos anulados no cuentan", () => {
-    const t = tramosFichados([ev("entrada", 720), ev("salida", 800, { anulado_por: 9 }), ev("salida", 960)]);
-    assert.deepEqual(t, [{ inicio: 720, fin: 960, pausa: 0 }]);
+    const [a, x, b] = [ev("entrada", 720), ev("salida", 800, { anulado_por: 9 }), ev("salida", 960)];
+    const t = tramosFichados([a, x, b]);
+    assert.deepEqual(t.map(({ inicio, fin, pausa }) => ({ inicio, fin, pausa })), [{ inicio: 720, fin: 960, pausa: 0 }]);
+    assert.equal(t[0].idFin, b.id, "la salida anulada no es la que se ofrece para anular");
   });
 });
 

@@ -8728,6 +8728,11 @@ function ficPintarRevisionDatos(cont, j) {
       FIC.revElec[k] = { ...(FIC.revElec[k] || {}), [lado]: origen, [lado === "inicio" ? "iniMan" : "finMan"]: null };
       return ficPintarRevisionDatos(cont, j);
     }
+    const anul = e.target.closest("[data-revanul]");
+    if (anul) {
+      e.stopPropagation();
+      return ficRevAnular(anul.getAttribute("data-revanul"), anul.getAttribute("data-revlado"));
+    }
     const cam = e.target.closest("[data-revcambiar]");
     if (cam) {
       e.stopPropagation();
@@ -8884,7 +8889,9 @@ function ficRevHoja(f, alCambiar) {
         const v = el.o[lado][origen];
         if (v == null) return `<button type="button" class="rev-hb" disabled><b>${origen === "fich" && lado === "fin" ? "falta" : "—"}</b><small>${txt}</small></button>`;
         const on = (lado === "inicio" ? el.ei : el.ef) === origen;
-        return `<button type="button" class="rev-hb ${on ? "on" : ""}" data-hl="${lado}" data-ho="${origen}"><b>${esc(lado === "fin" ? ficFin(v) : ficHora(v))}</b><small>${txt}</small></button>`;
+        const b = `<button type="button" class="rev-hb ${on ? "on" : ""}" data-hl="${lado}" data-ho="${origen}"><b>${esc(lado === "fin" ? ficFin(v) : ficHora(v))}</b><small>${txt}</small></button>`;
+        const id = origen === "fich" ? el.o[lado].idFich : null;
+        return id ? `<span class="rev-hx rev-hx-hoja">${b}<button type="button" class="rev-x" data-hojaanul="${id}" data-revlado="${lado}" aria-label="Anular este fichaje">×</button></span>` : b;
       };
       const mano = (lado === "inicio" ? el.ei : el.ef) === "mano";
       const vm = mano ? (lado === "fin" ? ficFin(el.fin) : ficHora(el.ini)).replace("24:00", "00:00") : "";
@@ -8900,6 +8907,8 @@ function ficRevHoja(f, alCambiar) {
   caja.addEventListener("click", (e) => {
     const b = e.target.closest("[data-ho]");
     if (b) { const lado = b.dataset.hl; return guardar({ [lado]: b.dataset.ho, [lado === "inicio" ? "iniMan" : "finMan"]: null }); }
+    const an = e.target.closest("[data-hojaanul]");
+    if (an) { ov.remove(); return ficRevAnular(an.dataset.hojaanul, an.dataset.revlado); }
     const ok = e.target.closest("#revHojaOk");
     if (ok) { ficRevValidarElegida(ok, f).then(() => ov.remove()); }
   });
@@ -8911,6 +8920,17 @@ function ficRevHoja(f, alCambiar) {
     guardar({ [inp.dataset.hm === "inicio" ? "iniMan" : "finMan"]: Number(m[1]) * 60 + Number(m[2] || 0) });
   });
   pintar();
+}
+
+/** Anular un fichaje desde la línea: se pide el motivo (lo exige la ley) y no se borra nada. */
+async function ficRevAnular(id, lado) {
+  const motivo = await promptModal(`¿Por qué se anula esta ${lado === "fin" ? "salida" : "entrada"}?`, { placeholder: "Se fichó por error / fichó otra persona…", ok: "Anular" });
+  if (!motivo) return;
+  try {
+    await apiSend("POST", `/api/fichajes/evento/${id}/anular`, { motivo });
+    toast("Fichaje anulado. Queda en el registro, tachado.");
+    ficPintarRevision();
+  } catch (err) { toast(err.message); }
 }
 
 /** Hora retribuida editable (cada 5 min). Al cambiarla se escribe a mano y manda sobre los botones. */
@@ -8927,7 +8947,10 @@ function ficRevBotones(f, el, origen) {
     if (v == null) return `<span class="rev-h vacia">${origen === "fich" && lado === "fin" ? "falta" : "—"}</span>`;
     const on = (lado === "inicio" ? el.ei : el.ef) === origen;
     const p = el.o[lado].plan, raro = origen === "fich" && p != null && Math.abs(v - p) > 5;
-    return `<button type="button" class="rev-h ${on ? "on" : ""} ${raro ? "raro" : ""}" data-revh="${k}|${lado}|${origen}" aria-pressed="${on}" title="${lado === "inicio" ? "Entrada" : "Salida"} ${origen === "plan" ? "del cuadrante" : "fichada"}">${esc(lado === "fin" ? ficFin(v) : ficHora(v))}</button>`;
+    const btn = `<button type="button" class="rev-h ${on ? "on" : ""} ${raro ? "raro" : ""}" data-revh="${k}|${lado}|${origen}" aria-pressed="${on}" title="${lado === "inicio" ? "Entrada" : "Salida"} ${origen === "plan" ? "del cuadrante" : "fichada"}">${esc(lado === "fin" ? ficFin(v) : ficHora(v))}</button>`;
+    // La fichada lleva una crucecita para anular ese fichaje (con motivo; nunca se borra).
+    const id = origen === "fich" ? el.o[lado].idFich : null;
+    return id ? `<span class="rev-hx">${btn}<button type="button" class="rev-x" data-revanul="${id}" data-revlado="${lado}" title="Anular este fichaje" aria-label="Anular ${lado === "inicio" ? "la entrada" : "la salida"} fichada">×</button></span>` : btn;
   };
   return `<span class="rev-tramo">${b("inicio")}<i>–</i>${b("fin")}</span>`;
 }
@@ -8948,7 +8971,8 @@ function ficRevOpciones(f) {
   if ((f.plan || []).length > 1 || (f.fichado || []).length > 1) return null;
   const p = (f.plan || [])[0] || null, fi = (f.fichado || [])[0] || null;
   if (!p && !fi) return null;
-  const op = (lado) => ({ plan: p && !p.abierto && p[lado] != null ? p[lado] : (p && lado === "inicio" ? p.inicio : null), fich: fi ? fi[lado] ?? null : null });
+  const op = (lado) => ({ plan: p && !p.abierto && p[lado] != null ? p[lado] : (p && lado === "inicio" ? p.inicio : null), fich: fi ? fi[lado] ?? null : null,
+    idFich: fi ? (lado === "inicio" ? fi.idInicio : fi.idFin) ?? null : null });
   return { inicio: op("inicio"), fin: op("fin") };
 }
 function ficRevEleccion(f) {
