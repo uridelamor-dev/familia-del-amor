@@ -23,7 +23,7 @@ export function crearEnvioAccesos({pool,listo,credenciales,enviar}){
    try{
     const d=await credenciales(r.worker_id);
     if(d&&d.username===r.datos.username&&d.telefono===r.datos.telefono&&d.password&&d.pin){
-     await enviar(d.telefono,mensajeAccesoInicial(d),{tipoMensaje:'rrhh_acceso_inicial'});
+     await enviar(d.telefono,mensajeAccesoInicial(d),{tipoMensaje:'rrhh_acceso_inicial',interno:true});
      estado='enviado';
     }
    }catch{} // No registrar excepciones que puedan contener el mensaje o sus credenciales.

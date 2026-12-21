@@ -25,7 +25,7 @@ export function registrarConfirmaciones(app,{auth,pool,validar,crear,enviar,list
   const token=randomBytes(32).toString('hex');
   const {rows:[fila]}=await pool.query('INSERT INTO rrhh_confirmaciones(token_hash,datos,autor_id) VALUES($1,$2,$3) RETURNING id',[hashToken(token),JSON.stringify(datos),req.user.id]);
   let enviado=false;
-  try {await enviar(datos.telefono,`Hola ${datos.nombre} 👋\n\n*Tu incorporación a Familia del Amor*\n\nHemos preparado tu ficha para ${datos.local}. Abre el enlace, revisa tus datos y elige *«Sí, mis datos son correctos»* o *«Necesito corregir algo»*.\n\nhttps://familiadelamor.org/confirmar-alta.html#${token}\n\nEl enlace es personal y válido durante 7 días.\n¡Gracias!`);enviado=true;}catch{}
+  try {await enviar(datos.telefono,`Hola ${datos.nombre} 👋\n\n*Tu incorporación a Familia del Amor*\n\nHemos preparado tu ficha para ${datos.local}. Abre el enlace, revisa tus datos y elige *«Sí, mis datos son correctos»* o *«Necesito corregir algo»*.\n\nhttps://familiadelamor.org/confirmar-alta.html#${token}\n\nEl enlace es personal y válido durante 7 días.\n¡Gracias!`,{interno:true,tipoMensaje:'rrhh_confirmacion_alta'});enviado=true;}catch{}
   await pool.query('UPDATE rrhh_confirmaciones SET envio=$1 WHERE id=$2',[enviado?'enviado':'revisar',fila.id]);
   res.json({ok:true,id:fila.id,mensaje:enviado?'WhatsApp enviado. Ficha pendiente de confirmación.':'Solicitud guardada, pero no se pudo confirmar el envío. Revísala en Confirmaciones antes de volver a enviar.'});
  }));
