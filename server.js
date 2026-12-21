@@ -21489,6 +21489,25 @@ app.get("/api/fichajes/bolsa", requireAuth(FICHAJES_ROLES), async (req, res) => 
     });
     const nombreDe = new Map(gente.map((w) => [Number(w.id), w.nombre]));
 
+    // Lo que se va a dar por revisado: la tabla enseña el saldo HASTA ese domingo (el elegido en
+    // el selector, o el ya revisado, o el último acabado), y aparte lo que vino después.
+    const revisionLocal = revisionVigente(await dbAll(`SELECT id, hasta, revisado_en, revisado_por FROM fic_bolsa_revision WHERE local = ?`, [local]));
+    const corteHasta = validarHastaRevision(req.query.hasta, hoyISO()).ok ? String(req.query.hasta)
+      : (revisionLocal?.hasta || domingosRecientes(hoyISO(), 1)[0]);
+    const tras = await dbAll(`SELECT worker_id, SUM(minutos)::int AS total,
+        SUM(CASE WHEN periodo = ? THEN minutos ELSE 0 END)::int AS del_periodo
+        FROM fic_bolsa_movimientos WHERE local = ? AND dia > ? GROUP BY worker_id`, [p.etiqueta, local, corteHasta]);
+    const trasDe = new Map(tras.map((r) => [Number(r.worker_id), r]));
+    for (const x of personas) {
+      const t = trasDe.get(Number(x.id));
+      x.despues = Number(t?.total) || 0;
+      x.despuesPeriodo = Number(t?.del_periodo) || 0;
+      // El saldo de la tabla es el de este periodo (lo de periodos futuros no entra en él), así
+      // que solo se aparta lo de después del corte que cae DENTRO del periodo.
+      x.despues = x.despuesPeriodo;
+      x.saldoCorte = x.saldo - x.despuesPeriodo;
+    }
+
     // Jornadas del periodo todavía sin validar: sus horas NO están en ningún saldo, y hay
     // que decirlo o el número de arriba parece completo cuando no lo es.
     const pend = await dbGet(
@@ -21500,7 +21519,7 @@ app.get("/api/fichajes/bolsa", requireAuth(FICHAJES_ROLES), async (req, res) => 
       ok: true, local, periodo: p, personas,
       bolsaSemanalDesde: BOLSA_SEMANAL_DESDE,
       // Lo que ve el trabajador en Mi app: la bolsa hasta este domingo, no más.
-      revision, domingos: domingosRecientes(hoyISO(), 8),
+      revision, domingos: domingosRecientes(hoyISO(), 8), corteHasta,
       aVacaciones: propuestas.map((x) => ({ ...x, nombre: nombreDe.get(Number(x.worker_id)) })),
       libresPendientes: libresPend.map((x) => ({ ...x, nombre: nombreDe.get(Number(x.worker_id)) })),
       sinValidar: pend?.n || 0,

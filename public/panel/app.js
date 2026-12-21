@@ -9553,7 +9553,7 @@ function ficRevisionBolsa(j, puede) {
   return `<div class="fic-revision ${pendiente ? "pend" : ""}">
     <div class="grow">${estado}${pendiente && ultima ? `<div class="mut" style="font-size:12px;margin-top:2px">Revisa las jornadas y, cuando esté bien, márcala: lo de después no lo ven hasta que lo marques.</div>` : ""}</div>
     ${puede ? `<div class="fic-revision-acc">
-      <select class="inp" id="ficRevHasta" aria-label="Revisada hasta">${(j.domingos || []).map((d) => `<option value="${d}" ${r && r.hasta === d ? "selected" : ""}>Hasta el ${esc(dd(d))}</option>`).join("")}</select>
+      <select class="inp" id="ficRevHasta" aria-label="Revisada hasta">${(j.domingos || []).map((d) => `<option value="${d}" ${(j.corteHasta || (r && r.hasta)) === d ? "selected" : ""}>Hasta el ${esc(dd(d).slice(0, 5))}</option>`).join("")}</select>
       <button class="btn sm primary" id="ficRevOk">Dar por revisada</button></div>` : ""}
   </div>`;
 }
@@ -9562,7 +9562,7 @@ async function ficPintarBolsa() {
   const cont = document.getElementById("ficCuerpo");
   if (!cont) return;
   let j;
-  try { j = await apiRaw(`/api/fichajes/bolsa?local=${encodeURIComponent(FIC.local)}${FIC.dia ? "&dia=" + FIC.dia : ""}`); }
+  try { j = await apiRaw(`/api/fichajes/bolsa?local=${encodeURIComponent(FIC.local)}${FIC.dia ? "&dia=" + FIC.dia : ""}${FIC.bolsaHasta ? "&hasta=" + FIC.bolsaHasta : ""}`); }
   catch { cont.innerHTML = `<div class="card"><p class="mut" style="margin:0">No se pudo cargar la bolsa.</p></div>`; return; }
 
   const conSaldo = j.personas.filter((p) => p.saldo !== 0 || p.movimientos);
@@ -9585,19 +9585,24 @@ async function ficPintarBolsa() {
       ${j.cerrado && j.cierre ? `<p class="fic-nota">Cerrado el ${esc(String(j.cierre.cerrado_en).slice(0, 10))} por ${esc(j.cierre.cerrado_por)}. Para corregir algo de estas fechas hay que reabrirlo, y queda constancia.</p>` : ""}
       ${j.llegadosTrasCerrar ? `<p class="fic-nota" style="border-color:var(--danger)"><b>${num(j.llegadosTrasCerrar)}</b> ${j.llegadosTrasCerrar === 1 ? "fichaje ha llegado" : "fichajes han llegado"} de estas fechas <b>después</b> de cerrar el periodo (una tablet que subió su cola tarde). Están registrados y <b>no han cambiado el saldo</b>: para incorporarlos hay que reabrir el periodo.</p>` : ""}
       <p class="mut" style="margin:0 0 12px;font-size:12.5px;line-height:1.55">Desde el ${esc(fechaDia(j.bolsaSemanalDesde))} la bolsa compara lo fichado con el <b>contrato</b>, semana a semana. Las horas a favor se resuelven con días libres, pasándolas a vacaciones o pagándolas.</p>
-      ${ficRevisionBolsa(j, puedeCerrar)}
+      ${ficRevisionBolsa(j, puedeCerrar)}${/* el selector cambia la tabla: se ve lo que se va a dar por revisado */""}
       ${ficPendientesBolsa(j)}
       ${conSaldo.length ? `<div class="tw"><table class="tbl bl-tabla">
         <thead><tr><th>Persona</th><th class="bl-ancho" style="text-align:right">Venía de antes</th><th class="bl-ancho" style="text-align:right">Este periodo</th>
-        <th style="text-align:right">Saldo</th><th></th></tr></thead>
+        <th style="text-align:right">${j.corteHasta ? `Saldo al ${esc(String(j.corteHasta).slice(8, 10) + "/" + String(j.corteHasta).slice(5, 7))}` : "Saldo"}</th><th></th></tr></thead>
         <tbody>${conSaldo.map((p) => `<tr>
           <td><b>${esc(p.nombre)}</b>
             <div class="mut" style="font-size:11.5px">${p.contrato ? `${num(p.contrato.horas_semana)} h/sem · día = ${esc(ficHoras(p.contrato.jornada_media))}` : "Sin contrato con horas"}</div>
             ${(p.avisos || []).map((a) => `<div style="font-size:11.5px;margin-top:3px;color:${a.tipo === "negativo" ? "var(--danger)" : "var(--warning, #9a6400)"}">${esc(a.texto)}</div>`).join("")}
             ${p.pendientes ? `<span class="fic-tag aviso" style="margin-top:3px">${p.pendientes} pendiente${p.pendientes > 1 ? "s" : ""} de Dirección</span>` : ""}</td>
           <td style="text-align:right" class="mut bl-ancho">${esc(ficSigno(p.arrastre))}</td>
-          <td style="text-align:right" class="bl-ancho">${esc(ficSigno(p.periodo))}</td>
-          <td style="text-align:right"><b style="color:${p.saldo < 0 ? "var(--danger)" : "inherit"}">${esc(ficSigno(p.saldo))}</b></td>
+          <td style="text-align:right" class="bl-ancho">${esc(ficSigno(p.periodo - (p.despuesPeriodo || 0)))}</td>
+          <td style="text-align:right">${(() => {
+            // Lo que se da por revisado es lo que se ve: el saldo hasta el domingo elegido.
+            // Lo de después, aparte y en gris, porque aún no entra.
+            const corte = p.saldoCorte ?? p.saldo;
+            return `<b style="color:${corte < 0 ? "var(--danger)" : "inherit"}">${esc(ficSigno(corte))}</b>${p.despues ? `<div class="mut" style="font-size:11.5px;white-space:nowrap">${esc(ficSigno(p.despues))} después, sin revisar</div>` : ""}`;
+          })()}</td>
           <td class="bl-acciones" style="text-align:right;white-space:nowrap">${p.saldo > 0 && p.contrato ? `<button class="btn sm primary" data-ficresolver="${p.id}">Resolver</button> ` : ""}<button class="btn sm" data-ficlibro="${p.id}">Libro</button></td>
         </tr>`).join("")}</tbody></table></div>`
       : `<p class="mut" style="margin:0;line-height:1.6">Nadie tiene horas a favor ni en contra en este periodo. Aparecerán aquí a medida que se validen jornadas que se desvíen del cuadrante.</p>`}
@@ -9620,6 +9625,7 @@ async function ficPintarBolsa() {
     }
     if (e.target.closest("#ficCerrar")) return ficCerrarPeriodo(j.periodo);
     if (e.target.closest("#ficRevOk")) {
+      FIC.bolsaHasta = null;
       const b = e.target.closest("#ficRevOk"), hasta = cont.querySelector("#ficRevHasta")?.value;
       if (!hasta) return;
       b.disabled = true;
@@ -9629,6 +9635,12 @@ async function ficPintarBolsa() {
     }
     const exp = e.target.closest("#ficExport");
     if (exp) return ficDescargarRegistro(exp.getAttribute("data-dia"));
+  });
+  // Cambiar el domingo del selector recalcula la tabla hasta ese día.
+  card.addEventListener("change", (e) => {
+    if (e.target.id !== "ficRevHasta") return;
+    FIC.bolsaHasta = e.target.value;
+    ficPintarBolsa();
   });
 }
 
