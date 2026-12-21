@@ -15,7 +15,7 @@ requireRole(["trabajador", ...ROLES_PANEL]).then((user) => {
   loadPulso();
   loadCambios();
   loadAusencias();
-  loadDisponibilidad();
+  // La disponibilidad ya no se elige desde Mi app: la apunta el encargado (ver trabajadores.html).
 });
 
 // Enlace a la encuesta del mes, por si perdió el WhatsApp o lo borró. Pedirlo ROTA el

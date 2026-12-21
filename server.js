@@ -22564,7 +22564,14 @@ app.get("/api/mi-disponibilidad", requireAuth(), async (req, res) => {
  * `disponible` NO se guarda: es el valor por defecto y ocupar una fila por cada día en que
  * alguien puede trabajar llenaría la tabla de nada.
  */
+// Dic 2026 (decisión de Uriel): los trabajadores ya NO eligen su disponibilidad desde Mi app;
+// la apunta el encargado en Horarios. Se deja el código detrás de este interruptor por si un
+// día se quiere volver a abrir, y lo ya guardado no se toca.
+const DISPONIBILIDAD_EN_MI_APP = false;
 app.put("/api/mi-disponibilidad", requireAuth(), async (req, res) => {
+  if (!DISPONIBILIDAD_EN_MI_APP) {
+    return res.status(403).json({ ok: false, error: "La disponibilidad la apunta tu encargado. Si hay días que no puedes trabajar, díselo a él." });
+  }
   const client = await pool.connect();
   try {
     const franjas = Array.isArray(req.body?.franjas) ? req.body.franjas.slice(0, 40) : [];

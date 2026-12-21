@@ -202,13 +202,10 @@ describe("el esquema y la migración", () => {
 });
 
 describe("la pantalla del trabajador", () => {
-  test("tiene las dos secciones", () => {
+  test("tiene la sección de vacaciones, y ya no la de disponibilidad", () => {
+    // Dic 2026: la disponibilidad la apunta el encargado (ver tests/mi-app-sin-disponibilidad).
     assert.match(html, /id="ausenciasBloque"/);
-    assert.match(html, /id="dispBloque"/);
-  });
-  test("y dice que la disponibilidad NO son vacaciones", () => {
-    // Para que nadie ponga «no disponible toda la semana» creyendo que ha pedido vacaciones.
-    assert.match(html, /<b>No son vacaciones<\/b>/);
+    assert.doesNotMatch(html, /id="dispBloque"/);
     assert.match(html, /Solicitar vacaciones/);
   });
   test("el tipo de ausencia lo manda el servidor, no lo escribe la pantalla", () => {
