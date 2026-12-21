@@ -154,7 +154,8 @@ describe("LA FICHA AGREGA, NO COPIA", () => {
   });
 
   test("a quien no es plantilla no se le hace ficha laboral", () => {
-    assert.match(fichaLab, /if \(!esPlantilla\(w\)\)/);
+    // Dic 2026: con contrato también es plantilla, aunque su rol sea de gestión (una ficha por persona).
+    assert.match(fichaLab, /if \(!esPlantilla\(w\) && !w\.con_contrato\)/);
     assert.match(fichaLab, /no es plantilla operativa/);
   });
 

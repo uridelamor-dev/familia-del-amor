@@ -68,7 +68,7 @@ describe("rutas del enlace con nóminas", () => {
   });
   test("las fichas que se cruzan son solo las de los locales de quien pregunta", () => {
     const server = readFileSync(new URL("../../server.js", import.meta.url), "utf8");
-    assert.match(server, /trabajadores:async req=>\(await dbAll\("SELECT id,nombre,local,dni FROM users[^"]*"\)\)\.filter\(w=>rrhhPuedeLocal\(req,w\.local\)\),\n \/\/|trabajadores:async req=>\(await dbAll\("SELECT id,nombre,local,dni FROM users[^"]*"\)\)\.filter\(w=>rrhhPuedeLocal\(req,w\.local\)\)/);
+    assert.match(server, /trabajadores:async req=>\(await dbAll\([`"]SELECT id,nombre,local,dni FROM users[^`"]*[`"]\)\)\.filter\(w=>rrhhPuedeLocal\(req,w\.local\)\),\n \/\/|trabajadores:async req=>\(await dbAll\([`"]SELECT id,nombre,local,dni FROM users[^`"]*[`"]\)\)\.filter\(w=>rrhhPuedeLocal\(req,w\.local\)\)/);
   });
   test("enlazar = guardar el DNI en la ficha, y siempre con confirmación", () => {
     const app = readFileSync(new URL("../../public/panel/app.js", import.meta.url), "utf8");

@@ -194,6 +194,8 @@ import { contabilidadGlobal, puedeAccederBancos, puedeAccederComprasGrupo } from
 // Centros: dos barras que son un mismo negocio (Blanes + Cooperativa). Traduce el local
 // UNA vez, en los helpers de ámbito, y las ~190 consultas con `local = ?` operan solas sobre
 // el centro sin tocar ninguna. src/modules/locales/centros.js explica qué se junta y qué no.
+import { plantillaSQL, esPlantilla as esPlantillaConContrato } from "./src/modules/usuarios/plantilla.js";
+import { rellenoDeFusion } from "./src/modules/rrhh/fusion-relleno.js";
 import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuentesVentas, visiblesEn, detalleCentro, centroDe } from "./src/modules/locales/centros.js";
 // `activoEnFecha` y `pertenecioAlPeriodo` no se importan: en el servidor esas dos preguntas se
 // hacen en SQL (SQL_ACTIVO_EL_DIA y SQL_ESTUVO_ENTRE) porque hay que filtrar en la consulta,
@@ -12271,7 +12273,7 @@ app.put('/api/rrhh/cumpleanos/config', requireAuth(['direccion', 'rrhh']), async
 });
 async function rrhhCumpleSiToca() {
   await avisarCumpleanos({ ahora: Date.now(), config: await rrhhCumpleConfig(), conectado: isReady,
-    personas: () => dbAll(`SELECT id, nombre, local, rol, activo, fecha_alta, fecha_baja, fecha_nac FROM users WHERE rol IN ('trabajador','encargado') AND fecha_nac IS NOT NULL`),
+    personas: () => dbAll(`SELECT id, nombre, local, rol, activo, fecha_alta, fecha_baja, fecha_nac FROM users WHERE ${SQL_PLANTILLA} AND fecha_nac IS NOT NULL`),
     reservar: async dia => !!(await dbGet(`INSERT INTO rrhh_cumple_avisos(dia, estado, actualizado_en) VALUES (?, 'enviando', ?) ON CONFLICT DO NOTHING RETURNING dia`, [dia, isoConOffset(Date.now())])),
     enviar: async (tel, texto) => { await sendMensajeLibre(tel, texto, { interno: true }); },
     terminar: (dia, estado) => dbRun('UPDATE rrhh_cumple_avisos SET estado = ?, actualizado_en = ? WHERE dia = ?', [estado, isoConOffset(Date.now()), dia]),
@@ -12356,7 +12358,7 @@ const FUSION_PERMITIDAS = new Set(["rrhh_periodos", "rrhh_datos_alta", "fic_audi
 async function nominasRepetidas() {
   const fichas = await dbAll(`SELECT u.id, u.nombre, u.local, u.dni,
       EXISTS (SELECT 1 FROM rrhh_periodos p WHERE p.worker_id = u.id AND p.creado_por = 'nominas') AS "deNominas"
-    FROM users u WHERE u.rol IN ('trabajador','encargado')`, []);
+    FROM users u WHERE ${plantillaSQL("u")}`, []);
   return fichasRepetidas(fichas);
 }
 async function referenciasDe(q, id) {
@@ -12436,13 +12438,29 @@ async function juntarFichas(q, originalId, duplicadaId, hechoPor, { accesoDeLaOt
   // contraseña y su permiso, para que siga entrando como siempre. Se guarda el acceso que tenía
   // la ficha para poder deshacerlo.
   const accesoAntes = accesoDeLaOtra ? Object.fromEntries(FUSION_ACCESO.filter((c) => c in antes).map((c) => [c, antes[c]])) : null;
+  // Dic 2026, «una sola ficha por persona». También se junta AL REVÉS: se queda la cuenta del
+  // panel (que puede tener fichajes, que no se mueven nunca) y se trae de la ficha de
+  // trabajadora lo que a la otra le falte: datos de alta, periodos (fechas de alta), PIN,
+  // teléfono… Solo se RELLENAN huecos: lo que la ficha que se queda ya tiene, manda.
+  const datosOriginal = (await q("SELECT 1 FROM rrhh_datos_alta WHERE worker_id = ? LIMIT 1", [originalId])).rowCount > 0;
+  const periodosOriginal = (await q("SELECT 1 FROM rrhh_periodos WHERE worker_id = ? LIMIT 1", [originalId])).rowCount > 0;
+  const trasladados = { datos: !datosOriginal && datos.length > 0, periodos: !periodosOriginal && periodos.length > 0 };
+  // Si los periodos vienen de la otra, las fechas de alta y baja de la ficha vienen con ellos.
+  const huecos = rellenoDeFusion(antes, user, { fechasDeLaOtra: trasladados.periodos });
   await q(`INSERT INTO nominas_fusiones (original_id, duplicada_id, original_antes, duplicada, hecho_en, hecho_por) VALUES (?,?,?::jsonb,?::jsonb,?,?)`,
-    [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni, ...(accesoAntes ? { acceso: accesoAntes } : {}) }), JSON.stringify({ user, periodos, datos, movidos, areasDescartadas, areasSinPrincipal }), isoConOffset(Date.now()), hechoPor]);
-  await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicadaId]);
-  await q("DELETE FROM rrhh_periodos WHERE worker_id = ?", [duplicadaId]);
+    [originalId, duplicadaId, JSON.stringify({ nombre: antes.nombre, dni: antes.dni, ...(accesoAntes ? { acceso: accesoAntes } : {}), ...(Object.keys(huecos.antes).length ? { rellenado: huecos.antes } : {}) }),
+     JSON.stringify({ user, periodos, datos, movidos, areasDescartadas, areasSinPrincipal, trasladados }), isoConOffset(Date.now()), hechoPor]);
+  if (trasladados.datos) await q("UPDATE rrhh_datos_alta SET worker_id = ? WHERE worker_id = ?", [originalId, duplicadaId]);
+  else await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [duplicadaId]);
+  if (trasladados.periodos) await q("UPDATE rrhh_periodos SET worker_id = ? WHERE worker_id = ?", [originalId, duplicadaId]);
+  else await q("DELETE FROM rrhh_periodos WHERE worker_id = ?", [duplicadaId]);
   await q("DELETE FROM announcement_reads WHERE user_id = ?", [duplicadaId]).catch(() => {});
   await q("DELETE FROM users WHERE id = ?", [duplicadaId]);
   await q("UPDATE users SET dni = ?, nombre = ? WHERE id = ?", [dniD || antes.dni || null, nombre, originalId]);
+  const colsHueco = Object.keys(huecos.nuevo);
+  if (colsHueco.length) {
+    await q(`UPDATE users SET ${colsHueco.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`, [...colsHueco.map((c) => huecos.nuevo[c]), originalId]);
+  }
   if (accesoDeLaOtra) {
     // La otra ya está borrada: su usuario queda libre para la ficha que se queda.
     const cols = FUSION_ACCESO.filter((c) => c in user);
@@ -12516,6 +12534,16 @@ app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]),
       const a = f.original_antes.acceso, cols = Object.keys(a);
       await q(`UPDATE users SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`, [...cols.map((c) => a[c]), f.original_id]);
     }
+    // Lo que se rellenó con datos de la otra (PIN, teléfono, fechas…) vuelve a como estaba;
+    // antes de devolver la otra, que reclama su PIN.
+    if (f.original_antes.rellenado) {
+      const a = f.original_antes.rellenado, cols = Object.keys(a);
+      if (cols.length) await q(`UPDATE users SET ${cols.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`, [...cols.map((c) => a[c]), f.original_id]);
+    }
+    // Lo trasladado se quita de la ficha que se quedó: vuelve con la otra, con sus mismos ids.
+    const tr = f.duplicada.trasladados || {};
+    if (tr.datos) await q("DELETE FROM rrhh_datos_alta WHERE worker_id = ?", [f.original_id]); // una fila por persona, y era la de la otra
+    if (tr.periodos) await q("DELETE FROM rrhh_periodos WHERE worker_id = ? AND id = ANY(?)", [f.original_id, (f.duplicada.periodos || []).map((p) => p.id)]);
     await ins("users", f.duplicada.user);
     for (const p of f.duplicada.periodos || []) await ins("rrhh_periodos", p);
     for (const d of f.duplicada.datos || []) await ins("rrhh_datos_alta", d);
@@ -12540,7 +12568,7 @@ app.post("/api/rrhh/nominas/repetidas/deshacer/:id", requireAuth(["direccion"]),
 // Espejo en SQL de src/modules/rrhh/vigencia.js. Existen porque el filtro estaba escrito a
 // mano en nueve consultas con TRES criterios distintos, y ninguna de las tres decía lo mismo.
 // Los `?` van en el orden en que aparecen en el texto.
-const SQL_PLANTILLA = "rol IN ('trabajador','encargado')";
+const SQL_PLANTILLA = plantillaSQL();
 // activoAhora(persona, dia): trabaja ESE día. `activo = 0` corta siempre.  ? = dia, dia
 const SQL_ACTIVO_EL_DIA = `${SQL_PLANTILLA} AND COALESCE(activo,1) = 1
   AND (fecha_alta IS NULL OR fecha_alta <= ?) AND (fecha_baja IS NULL OR fecha_baja >= ?)`;
@@ -12592,12 +12620,12 @@ registrarFirmasPanel(app,{
 registrarDocumentosMasivos(app,{
  auth:requireAuth(['direccion','rrhh']),pool,
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:2}}),
- trabajadores:async req=>(await dbAll("SELECT id,nombre,local,dni FROM users WHERE rol IN ('trabajador','encargado') ORDER BY nombre")).filter(w=>rrhhPuedeLocal(req,w.local))
+ trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local))
 });
 registrarAnalisisNominas(app, {
  auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
  // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
- trabajadores:async req=>(await dbAll("SELECT id,nombre,local,dni FROM users WHERE rol IN ('trabajador','encargado') ORDER BY nombre")).filter(w=>rrhhPuedeLocal(req,w.local)),
+ trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local)),
  alCambiar:actor=>crearFichasDesdeNominas(actor),
  ignorados:async()=>(await dbAll("SELECT nif, nombre, hecho_en FROM nominas_ignorados ORDER BY hecho_en DESC",[]).catch(()=>[])),
  locales:INV_LOCALES,
@@ -12639,7 +12667,7 @@ app.get('/api/rrhh/avisos-datos',requireAuth(RRHH_ROLES),async(req,res)=>{
   res.set('Cache-Control','no-store');
   const rows=await dbAll(`SELECT u.id,u.username,u.nombre,u.local,u.activo,u.fecha_baja,u.telefono,u.puesto,u.fecha_nac,u.email,u.dni,
     a.direccion,a.iban,a.tipo_jornada,a.tipo_contrato,a.talla_camiseta,a.talla_sudadera
-    FROM users u LEFT JOIN rrhh_datos_alta a ON a.worker_id=u.id WHERE u.rol IN ('trabajador','encargado')`);
+    FROM users u LEFT JOIN rrhh_datos_alta a ON a.worker_id=u.id WHERE ${plantillaSQL("u")}`);
   res.json({ok:true,data:avisosDatos(rows.filter(w=>rrhhPuedeLocal(req,w.local)),{privado:puedeVerPrivado(req.user.rol),hoy:hoyISO()})});
  }catch{res.status(500).json({ok:false,error:'No se pudieron cargar los avisos de RR. HH.'});}
 });
@@ -12651,8 +12679,8 @@ app.get("/api/rrhh/trabajadores", requireAuth(RRHH_ROLES), async (req, res) => {
     // personas con ochenta antiguos mezclados no es una plantilla: por defecto se enseña a
     // quien trabaja hoy, y quien se fue se pide a propósito.
     const rows = scope
-      ? await dbAll(`SELECT id, username, nombre, rol, local, puesto, fecha_alta, fecha_baja, activo FROM users WHERE rol IN ('trabajador','encargado') AND local = ANY(?) ORDER BY nombre ASC`, [personasDe(scope)])
-      : await dbAll(`SELECT id, username, nombre, rol, local, puesto, fecha_alta, fecha_baja, activo FROM users WHERE rol IN ('trabajador','encargado') ORDER BY local ASC, nombre ASC`);
+      ? await dbAll(`SELECT id, username, nombre, rol, local, puesto, fecha_alta, fecha_baja, activo FROM users WHERE ${SQL_PLANTILLA} AND local = ANY(?) ORDER BY nombre ASC`, [personasDe(scope)])
+      : await dbAll(`SELECT id, username, nombre, rol, local, puesto, fecha_alta, fecha_baja, activo FROM users WHERE ${SQL_PLANTILLA} ORDER BY local ASC, nombre ASC`);
     const hoy = hoyISO();
     // El área de cada uno viaja con la lista: es lo que le pone color en la plantilla y en el
     // cuadrante. Una consulta más para todos, no una por persona.
@@ -13003,8 +13031,8 @@ app.get("/api/rrhh/resumen", requireAuth(RRHH_ROLES), async (req, res) => {
     const scope = rrhhLocalScope(req);
     const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || "")) ? req.query.mes : new Date().toISOString().slice(0, 7);
     const trabajadores = scope
-      ? await dbAll("SELECT id, nombre, local, activo, fecha_alta, fecha_baja, fecha_nac, telefono FROM users WHERE rol IN ('trabajador','encargado') AND local = ANY(?)", [personasDe(scope)])
-      : await dbAll("SELECT id, nombre, local, activo, fecha_alta, fecha_baja, fecha_nac, telefono FROM users WHERE rol IN ('trabajador','encargado')");
+      ? await dbAll(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja, fecha_nac, telefono FROM users WHERE ${SQL_PLANTILLA} AND local = ANY(?)`, [personasDe(scope)])
+      : await dbAll(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja, fecha_nac, telefono FROM users WHERE ${SQL_PLANTILLA}`);
     // Sin teléfono no les podemos escribir (ni el pulso, ni avisos). Lo rellenan ellos
     // desde su perfil, pero conviene ver de un vistazo a cuántos les falta.
     const activos = trabajadores.filter((w) => w.activo !== 0 && !w.fecha_baja);
@@ -13304,7 +13332,10 @@ async function horTrabajadorDelLocal(workerId, local) {
   const w = await dbGet(`SELECT id, nombre, local, rol, activo, fecha_alta, fecha_baja, areas_configuradas_en FROM users WHERE id = ?`,
     [Number(workerId) || 0]);
   if (!w) return { error: 404, mensaje: "Esa persona no existe" };
-  if (!["trabajador", "encargado"].includes(w.rol)) {
+  // Con contrato también es plantilla, aunque su rol sea de gestión (oficina): ver plantilla.js.
+  const tieneContrato = !["trabajador", "encargado"].includes(w.rol)
+    && !!(await dbGet(`SELECT 1 AS si FROM hor_contratos WHERE worker_id = ? LIMIT 1`, [w.id]));
+  if (!esPlantillaConContrato(w.rol, tieneContrato)) {
     return { error: 400, mensaje: `${w.nombre || "Esa cuenta"} no es personal de sala o cocina: no se le puede poner turno.` };
   }
   if (!personasDe(local).includes(String(w.local || ""))) {
@@ -13571,7 +13602,7 @@ app.get("/api/horarios/semana/:id/conflictos", requireAuth(HORARIOS_ROLES), asyn
     const dias = diasSemana(s.lunes);
     const [asignaciones, equipo, areas, tramos, ctx] = await Promise.all([
       dbAll(`SELECT * FROM hor_asignaciones WHERE semana_id = ?`, [s.id]),
-      dbAll(`SELECT id, nombre, username, areas_configuradas_en FROM users WHERE local = ANY(?) AND rol IN ('trabajador','encargado')`, [personasDe(s.local)]),
+      dbAll(`SELECT id, nombre, username, areas_configuradas_en FROM users WHERE local = ANY(?) AND ${SQL_PLANTILLA}`, [personasDe(s.local)]),
       dbAll(`SELECT id, nombre FROM hor_areas WHERE local = ?`, [s.local]),
       dbAll(`SELECT id, nombre, inicio_min, fin_min, tipo FROM hor_tramos WHERE local = ?`, [s.local]),
       horContexto(s.local, s.lunes, dias),
@@ -13974,7 +14005,7 @@ async function horPdfDeSemana(s, { soloDatos = false } = {}) {
       dbAll(`SELECT id, nombre, orden, inicio_min, fin_min, tipo FROM hor_tramos WHERE local = ? AND activo ORDER BY orden`, [s.local]),
       dbAll(`SELECT * FROM hor_asignaciones WHERE semana_id = ?`, [s.id]),
       dbAll(`SELECT id, nombre, username, fecha_alta, fecha_baja FROM users
-             WHERE local = ANY(?) AND rol IN ('trabajador','encargado') AND COALESCE(activo,1) = 1`, [personasDe(s.local)]),
+             WHERE local = ANY(?) AND ${SQL_PLANTILLA} AND COALESCE(activo,1) = 1`, [personasDe(s.local)]),
       dbAll(`SELECT a.worker_id, a.tipo, a.desde, a.hasta, a.estado FROM hor_ausencias a
              JOIN users u ON u.id = a.worker_id
             WHERE u.local = ANY(?) AND a.estado = 'aprobada' AND a.desde <= ? AND a.hasta >= ?`, [personasDe(s.local), dias[6], dias[0]]).catch(() => []),
@@ -14003,7 +14034,7 @@ app.get("/api/horarios/plantilla", requireAuth(HORARIOS_ROLES), async (req, res)
     const [areas, tramos, equipo, necesidades, contratos, ausencias, disponibilidad] = await Promise.all([
       dbAll(`SELECT id, nombre, orden FROM hor_areas WHERE local = ? AND activo ORDER BY orden, nombre`, [local]),
       dbAll(`SELECT id, nombre, orden, inicio_min, fin_min, tipo FROM hor_tramos WHERE local = ? AND activo ORDER BY orden, inicio_min`, [local]),
-      dbAll(`SELECT id, nombre, username FROM users WHERE local = ANY(?) AND rol IN ('trabajador','encargado')
+      dbAll(`SELECT id, nombre, username FROM users WHERE local = ANY(?) AND ${SQL_PLANTILLA}
              AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL ORDER BY nombre`, [personasDe(local)]),
       dbAll(`SELECT id, area_id, tramo_id, dow, minimo, objetivo,
                     duracion_min, ventana_inicio_min, ventana_fin_min, etiqueta
@@ -14699,7 +14730,7 @@ app.post("/api/horarios/generar", requireAuth(HORARIOS_ROLES), async (req, res) 
       dbGet(`SELECT descanso_min_horas FROM hor_config WHERE local = ?`, [local]),
       dbAll(`SELECT id, nombre, orden FROM hor_areas WHERE local = ? AND activo ORDER BY orden, nombre`, [local]),
       dbAll(`SELECT id, nombre, orden, inicio_min, fin_min, tipo FROM hor_tramos WHERE local = ? AND activo ORDER BY orden`, [local]),
-      dbAll(`SELECT id, nombre, username, areas_configuradas_en FROM users WHERE local = ANY(?) AND rol IN ('trabajador','encargado')
+      dbAll(`SELECT id, nombre, username, areas_configuradas_en FROM users WHERE local = ANY(?) AND ${SQL_PLANTILLA}
              AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL ORDER BY nombre`, [personasDe(local)]),
       dbAll(`SELECT * FROM hor_necesidades WHERE local = ?`, [local]),
       // `local IS NULL` recogía las filas antiguas… y también cualquiera cuyo local se
@@ -21948,7 +21979,7 @@ async function ficApuntarSemanas(local) {
   const desde = primerLunes, hasta = masDiasIso(ultimoLunes, 6);
 
   const gente = await dbAll(`SELECT id, fecha_alta, fecha_baja FROM users
-      WHERE local = ANY(?) AND rol IN ('trabajador','encargado') AND ${SQL_ESTUVO_ENTRE}`, [personasDe(local), hasta, desde]);
+      WHERE local = ANY(?) AND ${SQL_PLANTILLA} AND ${SQL_ESTUVO_ENTRE}`, [personasDe(local), hasta, desde]);
   if (!gente.length) return { semanas: 0, insertados: 0 };
   const ids = gente.map((g) => Number(g.id));
   const [contratos, ausencias, jornadas, existentes, cierres] = await Promise.all([
@@ -22455,7 +22486,7 @@ app.get("/api/rrhh/vacaciones", requireAuth(RRHH_ROLES), async (req, res) => {
     const pedido = String(req.query.local || "").trim();
     const locales = scope ? personasDe(scope) : (pedido ? personasDe(pedido) : null);
     const gente = await dbAll(
-      `SELECT id FROM users WHERE rol IN ('trabajador','encargado') AND COALESCE(activo,1) <> 0
+      `SELECT id FROM users WHERE ${SQL_PLANTILLA} AND COALESCE(activo,1) <> 0
          ${locales ? "AND local = ANY(?)" : ""} ORDER BY nombre`, locales ? [locales] : []);
     const c = await vacContadores(gente.map((g) => Number(g.id)), anio);
     res.json({ ok: true, anio, primerAnio: VAC_PRIMER_ANIO, data: [...c.values()].sort((x, y) => String(x.nombre).localeCompare(String(y.nombre), "es")) });
@@ -22977,7 +23008,7 @@ app.post("/api/rrhh/pulso/enviar", requireAuth(["direccion"]), async (req, res) 
     const caduca = finDePlazo(mes);
     const equipo = await dbAll(
       `SELECT id, nombre, local, telefono FROM users
-       WHERE rol IN ('trabajador','encargado') AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL`
+       WHERE ${SQL_PLANTILLA} AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL`
     );
     const conTel = equipo.filter((w) => String(w.telefono || "").replace(/\D/g, "").length >= 9);
     const sinTel = equipo.filter((w) => !conTel.includes(w));
@@ -23010,7 +23041,7 @@ async function asegurarInvitacionesPulso(mes) {
   const caduca = caducidadMes(mes);
   const equipo = await dbAll(
     `SELECT id, local, telefono FROM users
-     WHERE rol IN ('trabajador','encargado') AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL
+     WHERE ${SQL_PLANTILLA} AND COALESCE(activo,1) = 1 AND fecha_baja IS NULL
        AND LENGTH(regexp_replace(COALESCE(telefono,''), '[^0-9]', '', 'g')) >= 9`
   );
   let n = 0;
@@ -23358,9 +23389,10 @@ app.get("/api/rrhh/atencion", requireAuth(RRHH_ROLES), async (req, res) => {
                 AND u.fecha_baja IS NULL AND COALESCE(u.activo,1) = 1
               ORDER BY d.fecha_caducidad LIMIT 30`, [personasDe(local), sumaDias(hoy, 30)]),
       dbAll(`SELECT c.id, c.worker_id, c.desde, c.hasta, u.nombre FROM hor_contratos c
-               JOIN users u ON u.id = c.worker_id WHERE u.local = ANY(?) AND ${SQL_ACTIVO_EL_DIA}`, [personasDe(local), hoy, hoy]),
+               JOIN users u ON u.id = c.worker_id WHERE u.local = ANY(?) AND ${plantillaSQL("u")} AND COALESCE(u.activo,1) = 1
+                 AND (u.fecha_alta IS NULL OR u.fecha_alta <= ?) AND (u.fecha_baja IS NULL OR u.fecha_baja >= ?)`, [personasDe(local), hoy, hoy]),
       dbAll(`SELECT id, nombre, local FROM users
-              WHERE local = ? AND rol IN ('trabajador','encargado') AND areas_configuradas_en IS NULL
+              WHERE local = ? AND ${SQL_PLANTILLA} AND areas_configuradas_en IS NULL
                 AND ${SQL_ACTIVO_EL_DIA} ORDER BY nombre LIMIT 30`, [local, hoy, hoy]),
       dbAll(`SELECT c.id, c.worker_id, u.nombre, s.lunes FROM hor_comunicaciones c
                JOIN users u ON u.id = c.worker_id JOIN hor_semanas s ON s.id = c.semana_id
@@ -23416,13 +23448,15 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
   try {
     const w = await dbGet(
       `SELECT id, username, nombre, rol, local, puesto, telefono, email, dni, fecha_nac, foto_url,
-              fecha_alta, fecha_baja, activo, areas_configuradas_en, creado_en
+              fecha_alta, fecha_baja, activo, areas_configuradas_en, creado_en,
+              EXISTS (SELECT 1 FROM hor_contratos pc WHERE pc.worker_id = users.id) AS con_contrato
          FROM users WHERE id = ?`, [Number(req.params.id) || 0]);
     if (!w) return res.status(404).json({ ok: false, error: "Trabajador no encontrado" });
     if (!rrhhPuedeLocal(req, w.local || "")) return res.status(403).json({ ok: false, error: "Sin acceso a este trabajador" });
     // Un contable no tiene cuadrante, ni bolsa, ni áreas. Enseñarle una ficha laboral con
     // seis bloques vacíos hace pensar que faltan datos cuando lo que pasa es que no aplica.
-    if (!esPlantilla(w)) return res.status(409).json({ ok: false, error: `${w.nombre} no es plantilla operativa: no tiene cuadrante ni horas.`, rol: w.rol });
+    // Pero si tiene contrato sí lo es, aunque su rol sea de gestión (gente de oficina).
+    if (!esPlantilla(w) && !w.con_contrato) return res.status(409).json({ ok: false, error: `${w.nombre} no es plantilla operativa: no tiene cuadrante ni horas.`, rol: w.rol });
 
     const hoy = hoyISO();
     const cfg = await dbGet(`SELECT dia_inicio_periodo, corte_dia_min, tolerancia_bolsa_min FROM hor_config WHERE local = ?`, [w.local]);
@@ -24182,7 +24216,7 @@ app.get("/api/rrhh/agora/operadores", requireAuth(RRHH_ROLES), async (req, res) 
     // otro establecimiento, y eso son las ventas de una persona atribuidas a otra.
     // `personasDe` porque las dos barras de un centro son un solo equipo.
     const perfiles = await dbAll(
-      `SELECT id, nombre, agora_username, local FROM users WHERE rol IN ('trabajador','encargado')${local ? " AND local = ANY(?)" : ""}`,
+      `SELECT id, nombre, agora_username, local FROM users WHERE ${SQL_PLANTILLA}${local ? " AND local = ANY(?)" : ""}`,
       local ? [personasDe(local)] : []);
     const operadores = emparejaOperadores(userNames, perfiles);
     res.json({ ok: true, operadores, from, to, local, sinDatos: !userNames.length, errores: r.errores });

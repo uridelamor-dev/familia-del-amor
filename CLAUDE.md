@@ -147,6 +147,14 @@ tienen **Mi app** (`/trabajadores.html`, instalable con `/mi-app.webmanifest`): 
 —Inicio, Horario, Ausencias, Horas, Yo— y solo lo suyo (`/api/mi-*`, `/api/mis-*`). Quien
 además tiene rol de gestión ve «Panel» en Mi app y «Mi app» en el panel; lo que ve en el
 panel depende de su rol. No crear segundas fichas para la misma persona.
+**Es plantilla quien tiene rol trabajador/encargado O contrato (dic 2026).** El rol es el permiso
+del panel; el contrato dice que trabaja aquí. Así Laura (marketing), Silvia (contabilidad), Nerea
+(RR. HH.) o Dirección tienen UNA ficha con su permiso y además cuadrante, vacaciones y fichaje.
+Filtro único `SQL_PLANTILLA = plantillaSQL()` (`src/modules/usuarios/plantilla.js`); no escribir
+`rol IN ('trabajador','encargado')` a mano (test `tests/una-ficha-por-persona.test.js`).
+Juntar fichas también va «al revés»: se queda la cuenta del panel (con sus fichajes, que no se
+mueven) y de la otra se traen contrato, datos de alta, periodos, PIN y teléfono **solo si faltan**
+(`src/modules/rrhh/fusion-relleno.js`); «Deshacer» lo devuelve todo.
 **Entrada propia de Mi app: `/mi/`** (no enlazada desde la web, `noindex`): lleva a
 `login.html?app=mi`, que con el mismo usuario y contraseña entra SIEMPRE a Mi app, también
 encargados y oficina; es la que se instala en el móvil (`start_url` del manifest). El panel
