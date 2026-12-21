@@ -135,7 +135,7 @@ export function clasificarJornada(args = {}) {
  * detalle, donde además se puede elegir la hora de entrada y de salida de cada turno.
  */
 export function cuentaDeJornada({ jornada = null, validacion = null, caducada = false } = {}) {
-  const propuesto = Math.max(0, Number(jornada?.minEfectivo) || 0);
+  const propuesto = Math.max(0, Number(jornada?.minRetribuido ?? jornada?.minEfectivo) || 0);
   const decidido = validacion && validacion.minutos != null ? Number(validacion.minutos) || 0 : null;
   // CADUCADA: se validó y DESPUÉS llegó o se anuló un fichaje. La cifra vieja ya no describe
   // lo que pasó ese día, así que lo que se ofrece es la nueva —que es la que se escribiría al
@@ -192,7 +192,7 @@ export function resumirRevision(filas = []) {
     minutos_a_validar: 0,
   };
   for (const f of filas) {
-    if (f.estado === LISTA && f.puedeLote) { r.listas_para_validar++; r.minutos_a_validar += Number(f.minEfectivo) || 0; }
+    if (f.estado === LISTA && f.puedeLote) { r.listas_para_validar++; r.minutos_a_validar += Number(f.minRetribuido ?? f.minEfectivo) || 0; }
     else if (f.estado === LISTA) r.bloqueadas_por_cierre++;
     else if (f.estado === REVISION) r.requieren_revision++;
     else if (f.estado === ABIERTA) r.abiertas++;

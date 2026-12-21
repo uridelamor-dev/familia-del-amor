@@ -141,9 +141,11 @@ describe("validar de un clic: quién puede y quién no", () => {
 describe("la tercera magnitud: lo que cuenta", () => {
   const j = jor([ev("entrada", 600), ev("salida", 1080)], [turno(600, 1020)]);
 
-  test("sin decisión es una propuesta: lo que marcó el reloj, sin las pausas", () => {
+  test("sin decisión es una propuesta: lo retribuido (dic 2026), sin las pausas", () => {
+    // Entra 10:00 y sale 18:00 con turno de 10:00 a 17:00: la hora de más no suma sola.
     const c = cuentaDeJornada({ jornada: j });
-    assert.equal(c.minutos, j.minEfectivo);
+    assert.equal(c.minutos, j.minRetribuido);
+    assert.equal(j.minRetribuido, 420);
     assert.equal(c.origen, "propuesto");
   });
 
@@ -151,7 +153,7 @@ describe("la tercera magnitud: lo que cuenta", () => {
     const c = cuentaDeJornada({ jornada: j, validacion: { minutos: 420 } });
     assert.equal(c.minutos, 420);
     assert.equal(c.origen, "validado");
-    assert.equal(c.propuesto, j.minEfectivo, "se conserva lo que decía el reloj, para poder compararlo");
+    assert.equal(c.propuesto, j.minRetribuido, "se conserva la propuesta, para poder compararla");
   });
 
   test("validar CERO horas es una decisión, no un hueco", () => {

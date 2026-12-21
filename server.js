@@ -20854,6 +20854,8 @@ async function ficCalcularPeriodo(local, desde, hasta, { cfg = null, soloWorker 
       unClic: c.unClic, motivoUnClic: c.motivoUnClic,
       minPlanificado: j.minPlanificado, minFichado: j.minFichado,
       minPausa: j.minPausa, minEfectivo: j.minEfectivo, minDesviacion: j.minDesviacion,
+      minRetribuido: j.minRetribuido,
+      minRetribuido: j.minRetribuido,
       incidencias: j.incidencias,
     });
   }
@@ -20970,6 +20972,7 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
             unClic: f.unClic, motivoUnClic: f.motivoUnClic,
             minPlanificado: f.minPlanificado, minFichado: f.minFichado,
             minPausa: f.minPausa, minEfectivo: f.minEfectivo, minDesviacion: f.minDesviacion,
+            minRetribuido: f.minRetribuido,
             minCuenta: cuenta.minutos, cuentaOrigen: cuenta.origen,
             // Lo que se había validado antes de que el registro cambiara. Solo tiene valor en
             // una caducada, y es con lo que se compara: sin la cifra vieja, «se validó y luego
@@ -21149,12 +21152,14 @@ app.post("/api/fichajes/validar", requireAuth(VALIDAR_ROLES), async (req, res) =
     const j = await ficCalcularJornada(w.local, w.id, dia);
     // Por defecto se valida lo FICHADO menos las pausas. Se puede poner otro número —hay
     // acuerdos que no salen del reloj—, pero entonces hace falta explicarlo.
-    const propuesto = j.minEfectivo;
+    // Lo que se paga si nadie elige otra cosa: entrada más tardía y salida más temprana entre
+    // cuadrante y reloj (src/modules/fichajes/jornadas.js, `horasRetribuidas`).
+    const propuesto = j.minRetribuido ?? j.minEfectivo;
     const minutos = req.body?.minutos == null ? propuesto : Math.max(0, Math.round(Number(req.body.minutos)));
     if (!Number.isFinite(minutos)) return res.status(400).json({ ok: false, error: "Los minutos no son un número" });
     const nota = String(req.body?.nota || "").trim();
     if (minutos !== propuesto && nota.length < MOTIVO_MIN) {
-      return res.status(400).json({ ok: false, error: `Vas a validar ${deMinutos(minutos, { formato: "absoluto" })} en lugar de las ${deMinutos(propuesto, { formato: "absoluto" })} fichadas: explica por qué` });
+      return res.status(400).json({ ok: false, error: `Vas a validar ${deMinutos(minutos, { formato: "absoluto" })} en lugar de las ${deMinutos(propuesto, { formato: "absoluto" })} propuestas: explica por qué` });
     }
     if (j.requiereRevision && !req.body?.aceptar_incidencias) {
       return res.status(409).json({ ok: false, error: "Esta jornada tiene incidencias sin resolver", incidencias: j.incidencias });
@@ -21240,14 +21245,14 @@ app.post("/api/fichajes/validar-lote", requireAuth(VALIDAR_ROLES), async (req, r
       // las pausas. El lote NO redondea nada — la tolerancia sirve para clasificar una
       // incidencia, no para cambiar en silencio el tiempo que alguien trabajó.
       const r = await ficEscribirValidacion({
-        local, workerId: f.worker_id, dia: f.dia, minutos: f.minEfectivo,
+        local, workerId: f.worker_id, dia: f.dia, minutos: f.minRetribuido ?? f.minEfectivo,
         nota: null, autor: req.user.username, firma: f.firma, soloSiSinValidar: true,
       });
       if (!r.escrita) {
         omitidas.push({ worker_id: f.worker_id, nombre: f.nombre, dia: f.dia, motivo: "ya estaba validada" });
         continue;
       }
-      validadas++; minutos += f.minEfectivo;
+      validadas++; minutos += f.minRetribuido ?? f.minEfectivo;
     }
 
     await ficAuditar("jornada", null, "validar_lote", req.user.username, {

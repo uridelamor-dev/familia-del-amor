@@ -170,6 +170,8 @@ export function construirJornada({
     minFichado,
     minPausa,
     minEfectivo: Math.max(0, minFichado - minPausa),
+    // Lo que se propone pagar si nadie toca nada (regla de Uriel, dic 2026, como Skello).
+    minRetribuido: minutosRetribuidos({ parejas, fichadoSinPlan, minPausa }),
     // La desviación es el número que interesa mirar. Se guarda derivado, nunca sustituye
     // a ninguno de los dos.
     minDesviacion: (minFichado - minPausa) - minPlanificado,
@@ -177,6 +179,35 @@ export function construirJornada({
     incidencias: inc.sort((a, b) => (a.nivel === b.nivel ? 0 : a.nivel === REVISAR ? -1 : 1)),
     requiereRevision: inc.some((i) => i.nivel === REVISAR),
   };
+}
+
+/**
+ * Entrada y salida que cuentan si nadie elige otra cosa (dic 2026, decisión de Uriel):
+ *  · entrada: si llega ANTES de su hora, la del cuadrante; si llega TARDE, la fichada;
+ *  · salida: si se va ANTES, la fichada; si se va MÁS TARDE, la del cuadrante.
+ * O sea, la más tardía de las dos entradas y la más temprana de las dos salidas. Llegar
+ * pronto o quedarse más no suma solo: lo tiene que elegir quien revisa.
+ * Un turno «hasta el cierre» no tiene hora de salida en el cuadrante: cuenta la fichada.
+ */
+export function horasRetribuidas(plan, fich) {
+  if (!fich || fich.inicio == null || fich.fin == null) return null;
+  if (!plan) return { inicio: fich.inicio, fin: fich.fin, entrada: "fich", salida: "fich" };
+  const entrada = fich.inicio < plan.inicio ? "plan" : "fich";
+  const salida = plan.abierto || plan.fin == null || fich.fin < plan.fin ? "fich" : "plan";
+  const inicio = entrada === "plan" ? plan.inicio : fich.inicio;
+  const fin = salida === "plan" ? plan.fin : fich.fin;
+  return { inicio, fin: Math.max(inicio, fin), entrada, salida };
+}
+
+/** Minutos retribuidos por defecto: los tramos emparejados con la regla, los sueltos tal cual. */
+export function minutosRetribuidos({ parejas = [], fichadoSinPlan = [], minPausa = 0 } = {}) {
+  let total = 0;
+  for (const { plan: p, fichado: f } of parejas) {
+    const r = horasRetribuidas(p, f);
+    if (r) total += r.fin - r.inicio;
+  }
+  for (const f of fichadoSinPlan) if (f.inicio != null && f.fin != null) total += f.fin - f.inicio;
+  return Math.max(0, total - (Number(minPausa) || 0));
 }
 
 // Firma de lo que se estaba mirando al validar. Si después llega otro fichaje —o se

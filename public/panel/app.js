@@ -8857,8 +8857,16 @@ function ficRevEleccion(f) {
   const o = ficRevOpciones(f); if (!o) return null;
   const k = `${f.worker_id}|${f.dia}`;
   const guardada = (FIC.revElec || {})[k] || {};
+  // Sin tocar nada (regla de Uriel, como Skello): entrada, la más tardía de las dos (si llega
+  // antes, la del cuadrante; si llega tarde, la fichada); salida, la más temprana (si se va
+  // antes, la fichada; si se queda más, la del cuadrante). Igual que `horasRetribuidas` del servidor.
+  const porDefecto = (lado) => {
+    const pl = o[lado].plan, fi = o[lado].fich;
+    if (pl == null || fi == null) return FIC_REV_DEFECTO;
+    return lado === "inicio" ? (fi < pl ? "plan" : "fich") : (fi < pl ? "fich" : "plan");
+  };
   const elegir = (lado) => {
-    const pedido = guardada[lado] || FIC_REV_DEFECTO;
+    const pedido = guardada[lado] || porDefecto(lado);
     const otro = pedido === "fich" ? "plan" : "fich";
     if (o[lado][pedido] != null) return pedido;
     return o[lado][otro] != null ? otro : null;
@@ -9010,7 +9018,7 @@ async function ficRevValidarElegida(btn, f) {
   const el = ficRevEleccion(f);
   if (!el || el.min == null) return toast("Elige una entrada y una salida.");
   const cuerpo = { local: FIC.local, worker_id: Number(f.worker_id), dia: f.dia, aceptar_incidencias: true };
-  if (el.min !== Number(f.minEfectivo)) {
+  if (el.min !== Number(f.minRetribuido ?? f.minEfectivo)) {
     const t = (lado, origen, v) => `${lado} ${origen === "plan" ? "del cuadrante" : origen === "mano" ? "escrita a mano" : "fichada"} ${lado === "salida" ? ficFin(v) : ficHora(v)}`;
     cuerpo.minutos = el.min;
     cuerpo.nota = `Elegido en la revisión: ${t("entrada", el.ei, el.ini)}, ${t("salida", el.ef, el.fin)}.`;
@@ -9112,7 +9120,9 @@ function ficTramosElegibles(j) {
       const vp = p ? (lado === "fin" ? p.fin : p.inicio) : null;
       // Si el reloj no tiene esa hora —se olvidó de fichar la salida— arranca marcada la del
       // cuadrante, que es la única que hay.
-      const porDefecto = vf != null ? "fichado" : "plan";
+      // Misma regla que la revisión: entrada la más tardía, salida la más temprana.
+      const porDefecto = vf == null ? "plan" : vp == null ? "fichado"
+        : lado === "inicio" ? (vf < vp ? "plan" : "fichado") : (vf < vp ? "fichado" : "plan");
       return `<div class="fic-hfila">
           <span class="fic-hlab">${tit}</span>
           ${opcion(i, lado, vf, "fichó", porDefecto === "fichado")}
@@ -9202,7 +9212,7 @@ async function ficAbrirJornada(workerId, dia) {
         <p class="fic-nota" style="margin-top:18px">Corregir un fichaje que falta sí, aquí arriba. <b>Decidir cuántas horas cuentan</b> —lo que va al saldo y a la nómina— lo hacen dirección y RR. HH.</p>`}
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
           <button class="btn" data-close>Cerrar</button>
-          ${validador ? `<button class="btn primary" id="ficValidar">Validar ${esc(ficHoras(j.minEfectivo))}</button>` : ""}
+          ${validador ? `<button class="btn primary" id="ficValidar">Validar ${esc(ficHoras(j.minRetribuido ?? j.minEfectivo))}</button>` : ""}
         </div>
       </div>`;
 
@@ -9262,7 +9272,7 @@ async function ficAbrirJornada(workerId, dia) {
 
       // La explicación solo se pide si NO coincide con lo fichado, que es la misma regla
       // que aplica el servidor.
-      const igualAlReloj = !r.cero && r.min === j.minEfectivo;
+      const igualAlReloj = !r.cero && r.min === (j.minRetribuido ?? j.minEfectivo);
       ov.querySelector("#ficMotivoCaja").classList.toggle("hidden", igualAlReloj);
       btn.textContent = r.cero ? "Validar sin contar el día" : `Validar ${ficHoras(r.min)}`;
     }
@@ -9296,12 +9306,12 @@ async function ficAbrirJornada(workerId, dia) {
       const cuerpo = { worker_id: workerId, dia, aceptar_incidencias: !!j.requiereRevision };
       // Solo se manda una cifra si NO es la del reloj: así el camino de siempre sigue siendo
       // el que no necesita explicar nada.
-      if (r.cero || r.min !== j.minEfectivo) {
+      if (r.cero || r.min !== (j.minRetribuido ?? j.minEfectivo)) {
         const nota = ov.querySelector("#ficValMotivo").value.trim();
         if (nota.length < 5) {
           msg.textContent = r.cero
             ? "Explica por qué este día no cuenta: dentro de seis meses nadie se acordará."
-            : `Vas a validar ${ficHoras(r.min)} en lugar de las ${ficHoras(j.minEfectivo)} fichadas: explica por qué.`;
+            : `Vas a validar ${ficHoras(r.min)} en lugar de las ${ficHoras(j.minRetribuido ?? j.minEfectivo)} propuestas: explica por qué.`;
           ov.querySelector("#ficValMotivo").focus();
           return;
         }

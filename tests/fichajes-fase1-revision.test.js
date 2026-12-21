@@ -116,7 +116,8 @@ describe("la validación en lote no se fía del navegador", () => {
   test("el lote NO redondea los minutos", () => {
     // La tolerancia sirve para clasificar una incidencia, no para cambiar el tiempo trabajado.
     const cuerpo = b();
-    assert.match(cuerpo, /minutos: f\.minEfectivo/);
+    // Dic 2026: lo que se valida es lo retribuido (entrada más tardía, salida más temprana).
+    assert.match(cuerpo, /minutos: f\.minRetribuido \?\? f\.minEfectivo/);
     assert.ok(!/Math\.round\([^)]*60\)|redondeo/.test(cuerpo), "ha aparecido un redondeo");
   });
 });

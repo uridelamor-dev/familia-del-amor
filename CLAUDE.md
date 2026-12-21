@@ -124,6 +124,14 @@ Sin revisión no ve nada; si una semana no se revisa, Mi app se queda donde esta
 no cambia y el panel ve el saldo al día. El registro de jornada (entradas y salidas) **no** se
 esconde: es derecho del trabajador. Puro en `src/modules/fichajes/bolsa-revisada.js`.
 
+**Revisión tipo Skello y lo retribuido (dic 2026).** Fichajes → Revisión: por «Jornada» o por
+«Empleados», una línea por persona; se toca la entrada y la salida (cuadrante o fichada) o se
+escribe la hora a mano en «Retribuido». **Sin tocar nada** cuenta la entrada más tardía y la
+salida más temprana entre cuadrante y reloj (llegar antes o quedarse más no suma solo):
+`horasRetribuidas`/`minRetribuido` en `src/modules/fichajes/jornadas.js`. Es lo que propone la
+validación de una, la del lote y la «cuenta» de la revisión; `minEfectivo` (lo fichado) sigue
+siendo la desviación y no se toca. Validar otra cifra guarda como motivo lo elegido.
+
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)
 porque no se pueden añadir dependencias; y el generador (`solver.js`) **propone un borrador**,
