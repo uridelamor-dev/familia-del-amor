@@ -150,7 +150,8 @@ describe("lo que se encontró al repasarlo antes de publicar", () => {
     // Es el mismo fallo que tenía `FIC.q`: una variable que se escribe, no se lee, y hace
     // creer que la pantalla hace algo que no hace.
     for (const v of ["FIC.rev"]) {
-      const usos = (app.match(new RegExp(v.replace(".", "\\."), "g")) || []).length;
+      // Solo la variable suelta: `FIC.revModo`, `FIC.revSel`… (vista tipo Skello) sí se leen.
+      const usos = (app.match(new RegExp(v.replace(".", "\\.") + "(?![A-Za-z])", "g")) || []).length;
       assert.equal(usos, 0, `${v} se escribe y no lo lee nadie`);
     }
     // Y el atajo lleva en su atributo solo lo que `ficValidarUna` lee: persona y día.

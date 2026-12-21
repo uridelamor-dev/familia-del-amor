@@ -210,15 +210,13 @@ describe("la pantalla", () => {
   test("la confirmación dice también lo que NO se valida", () => {
     assert.match(app, /seguirán pendientes/);
   });
-  test("lo que pide una decisión va abierto; lo informativo, plegado y cerrado", () => {
-    assert.match(app, /const seccionFija = \(estados, titulo\)/);
-    assert.match(app, /const seccionPlegada = \(estados, titulo\)/);
-    // El orden de la pantalla es la prioridad.
-    const i1 = app.indexOf('seccionFija(["requiere_revision"');
-    const i3 = app.indexOf('seccionPlegada(["lista_para_validar"]');
-    const i4 = app.indexOf('seccionPlegada(["validada"]');
-    assert.ok(i1 > 0 && i1 < i3 && i3 < i4, "el orden de la pantalla no es el de la prioridad");
-    // Los días sin terminar no se enseñan: no hay nada que decidir hasta que acaban.
+  test("vista tipo Skello: por día o por persona, y se abre primero lo que pide una decisión", () => {
+    // Dic 2026: las tarjetas por estado se cambiaron por dos paneles (petición de RR. HH.).
+    assert.match(app, /data-revmodo="dia"/);
+    assert.match(app, /data-revmodo="empleado"/);
+    // Sin elección, se abre lo primero que pide una decisión; luego lo que falta validar.
+    assert.match(app, /grupos\.find\(\(g\) => g\.estado\.dec\) \|\| grupos\.find\(\(g\) => !g\.estado\.hecho\)/);
+    // Los días sin terminar siguen sin enseñarse.
     assert.equal(app.indexOf('seccionPlegada(["abierta"]'), -1);
   });
   test("la comparación plan vs realidad se ve sin abrir la jornada", () => {
