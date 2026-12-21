@@ -243,6 +243,11 @@
 .vac-leyenda .l-sel{background:var(--acento)}
 .vac-leyenda .l-pend{background:#f6dfb8}
 .vac-leyenda .l-ok{background:#bfe3c9}
+.vac-leyenda .l-nc{background:#fff;border:1px dashed #c9c5bb}
+.vc-dia{position:relative}
+.vc-dia.nocuenta:not(.sel):not(.ok):not(.pend){background:#fff;border:1px dashed #d8d4ca;color:#9a978f}
+.vc-dia small{display:block;font-size:8.5px;line-height:1;font-weight:600;letter-spacing:-.1px;margin-top:2px;white-space:nowrap;overflow:hidden}
+.aus-explica{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:var(--acento-s);font-size:13.5px;line-height:1.45}
 .vac-sel{margin:10px 0 12px;padding:10px 12px;border-radius:12px;background:var(--acento-s);font-size:14px;color:var(--tinta)}
 .vac-sel small{color:var(--suave)}
 @media (min-width:600px){.vc-dia{min-height:44px;aspect-ratio:auto;height:46px}}

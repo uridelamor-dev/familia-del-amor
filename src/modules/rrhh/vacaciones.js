@@ -4,6 +4,12 @@
 //   · Locales: 30 días NATURALES de vacaciones y 2 de asuntos propios al año.
 //   · Oficina: 22 días LABORABLES de vacaciones y 1 de asuntos propios al año.
 //   · Los días que sobran pasan al año siguiente (arrastre).
+//   · Oficina a tiempo parcial (dic 2026): lo que cuenta son los DÍAS que trabaja a la semana,
+//     no las horas. 22 × días ÷ 5, redondeado a medio día hacia arriba: 4 días → 17,6 → 18;
+//     6 h de lunes a viernes → 22. Y una solicitud solo gasta SUS días de trabajo: si no viene
+//     los miércoles, pedir de lunes a viernes cuesta 4. Los días salen del contrato
+//     (`hor_contratos.dias_trabajo`, p. ej. "1,2,4,5" = L-M-J-V); sin ellos, de lunes a viernes.
+//   · Locales: 30 naturales para todos, hagan las horas o los días que hagan.
 //   · Lo aprueba Dirección. El trabajador ve sus contadores.
 //   · El control empieza en 2027: antes no hay arrastre calculado (si alguien trae días de
 //     2026, Dirección los apunta como ajuste).
@@ -31,21 +37,46 @@ export const TIPOS_CONTADOS = ["vacaciones", "asuntos_propios"];
 const iso = (d) => d.toISOString().slice(0, 10);
 const dia = (s) => new Date(String(s).slice(0, 10) + "T12:00:00Z");
 
+// Días de la semana con el número de getUTCDay(): 0 domingo, 1 lunes … 6 sábado.
+export const LUNES_A_VIERNES = [1, 2, 3, 4, 5];
+export const NOMBRES_DIA = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+
+/** "1,2,4,5" o [1,2,4,5] → [1,2,4,5] ordenado (lunes primero); null si no dice nada válido. */
+export function leerDiasTrabajo(v) {
+  const lista = Array.isArray(v) ? v : String(v ?? "").split(/[,\s]+/);
+  const n = [...new Set(lista.filter((x) => x !== "" && x !== null && x !== undefined && x !== true && x !== false).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))];
+  if (!n.length) return null;
+  return n.sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+}
+
+/**
+ * Qué días trabaja la persona en una fecha, según el contrato que la cubre. Sin contrato que la
+ * cubra o sin días apuntados: de lunes a viernes (lo de siempre).
+ */
+export function diasTrabajoEn(contratos, fecha) {
+  const f = String(fecha).slice(0, 10);
+  const c = (contratos || []).filter((x) => String(x.desde) <= f && (!x.hasta || String(x.hasta) >= f))
+    .sort((a, b) => String(b.desde).localeCompare(String(a.desde)))[0];
+  return (c && leerDiasTrabajo(c.dias_trabajo)) || LUNES_A_VIERNES;
+}
+
 /** Modalidad por defecto según el centro: la oficina (o sin local) cuenta laborables. */
 export function modalidadDe({ local = "", modalidad = null } = {}) {
   if (modalidad === "oficina" || modalidad === "local") return modalidad;
   return !String(local || "").trim() || /oficina/i.test(local) ? "oficina" : "local";
 }
 
-/** Días de [desde, hasta] dentro del año, en naturales o laborables (lunes a viernes). */
-export function diasEnAnio(desde, hasta, anio, unidad = "naturales") {
+/**
+ * Días de [desde, hasta] dentro del año, en naturales o laborables. «Laborables» son los días
+ * que esa persona trabaja según su contrato de cada fecha (sin contratos: de lunes a viernes).
+ */
+export function diasEnAnio(desde, hasta, anio, unidad = "naturales", contratos = null) {
   const ini = String(desde) > `${anio}-01-01` ? String(desde) : `${anio}-01-01`;
   const fin = String(hasta) < `${anio}-12-31` ? String(hasta) : `${anio}-12-31`;
   if (fin < ini) return 0;
   let n = 0;
   for (let d = dia(ini); iso(d) <= fin; d.setUTCDate(d.getUTCDate() + 1)) {
-    const dow = d.getUTCDay();
-    if (unidad === "laborables" && (dow === 0 || dow === 6)) continue;
+    if (unidad === "laborables" && !(contratos ? diasTrabajoEn(contratos, iso(d)) : LUNES_A_VIERNES).includes(d.getUTCDay())) continue;
     n++;
   }
   return n;
@@ -54,19 +85,31 @@ export function diasEnAnio(desde, hasta, anio, unidad = "naturales") {
 const diasDelAnio = (anio) => ((anio % 4 === 0 && anio % 100 !== 0) || anio % 400 === 0 ? 366 : 365);
 const medioArriba = (x) => Math.ceil(x * 2) / 2;
 
-/** Derecho del año, prorrateado si entra o sale ese año. */
-export function derechoAnual({ anio, modalidad, fechaAlta = null, fechaBaja = null }) {
+/**
+ * Derecho del año, prorrateado si entra o sale ese año. En la oficina, además, en proporción a
+ * los días que trabaja a la semana, tramo a tramo si le cambian el contrato a mitad de año
+ * (cada día del año aporta 22 × sus días de esa semana ÷ 5, partido por los días del año).
+ */
+export function derechoAnual({ anio, modalidad, fechaAlta = null, fechaBaja = null, contratos = null }) {
   const r = REGLAS[modalidad] || REGLAS.local;
   const ini = fechaAlta && String(fechaAlta) > `${anio}-01-01` ? String(fechaAlta).slice(0, 10) : `${anio}-01-01`;
   const fin = fechaBaja && String(fechaBaja) < `${anio}-12-31` ? String(fechaBaja).slice(0, 10) : `${anio}-12-31`;
   if (fin < ini) return { vacaciones: 0, asuntos_propios: 0, proporcional: true, diasAlta: 0 };
   const diasAlta = diasEnAnio(ini, fin, anio, "naturales");
   const total = diasDelAnio(anio);
-  const proporcional = diasAlta < total;
   const f = diasAlta / total;
+  let vac = r.vacaciones * f, porDias = false;
+  if (r.unidad === "laborables" && contratos && contratos.length) {
+    let suma = 0;
+    for (let d = dia(ini); iso(d) <= fin; d.setUTCDate(d.getUTCDate() + 1)) suma += diasTrabajoEn(contratos, iso(d)).length;
+    const media = suma / diasAlta;                    // días por semana, de media en el año
+    porDias = Math.abs(media - 5) > 1e-9;
+    vac = r.vacaciones * f * (media / 5);
+  }
+  const proporcional = diasAlta < total || porDias;
   return {
-    vacaciones: proporcional ? medioArriba(r.vacaciones * f) : r.vacaciones,
-    asuntos_propios: proporcional ? medioArriba(r.asuntos_propios * f) : r.asuntos_propios,
+    vacaciones: proporcional ? medioArriba(vac) : r.vacaciones,
+    asuntos_propios: diasAlta < total ? medioArriba(r.asuntos_propios * f) : r.asuntos_propios,
     proporcional, diasAlta,
   };
 }
@@ -77,14 +120,14 @@ export function derechoAnual({ anio, modalidad, fechaAlta = null, fechaBaja = nu
  * @param ajustes filas de rrhh_vacaciones_ajustes de la persona
  * Devuelve, por tipo: derecho, arrastre (del año anterior), ajustes, disfrutados, pendientes y quedan.
  */
-export function contador({ anio, modalidad, fechaAlta = null, fechaBaja = null, ausencias = [], ajustes = [] }) {
+export function contador({ anio, modalidad, fechaAlta = null, fechaBaja = null, ausencias = [], ajustes = [], contratos = null }) {
   const unidad = (REGLAS[modalidad] || REGLAS.local).unidad;
   const uno = (a) => {
-    const der = derechoAnual({ anio: a, modalidad, fechaAlta, fechaBaja });
+    const der = derechoAnual({ anio: a, modalidad, fechaAlta, fechaBaja, contratos });
     const r = {};
     for (const t of TIPOS_CONTADOS) {
       const contar = (estado) => ausencias.filter((x) => x.tipo === t && x.estado === estado)
-        .reduce((s, x) => s + diasEnAnio(x.desde, x.hasta, a, t === "vacaciones" ? unidad : "naturales"), 0);
+        .reduce((s, x) => s + diasEnAnio(x.desde, x.hasta, a, t === "vacaciones" ? unidad : "naturales", contratos), 0);
       const aj = ajustes.filter((x) => Number(x.anio) === a && x.tipo === t).reduce((s, x) => s + Number(x.dias || 0), 0);
       r[t] = { derecho: der[t], ajustes: aj, disfrutados: contar("aprobada"), pendientes: contar("pendiente") };
     }
@@ -101,7 +144,15 @@ export function contador({ anio, modalidad, fechaAlta = null, fechaBaja = null, 
       x.quedan = x.derecho + x.arrastre + x.ajustes - x.disfrutados;
       x.quedanSiSeAprueba = x.quedan - x.pendientes;
     }
-    if (a === anio) Object.assign(salida, r, { proporcional: der.proporcional, unidad, modalidad, anio });
+    if (a === anio) {
+      // Para explicárselo a la persona: los días que trabaja ahora (o al final del año, si el
+      // año ya pasó) y la base de 22. Solo tiene sentido en laborables.
+      const ref = `${anio}-12-31` < new Date().toISOString().slice(0, 10) ? `${anio}-12-31`
+        : (new Date().toISOString().slice(0, 4) === String(anio) ? new Date().toISOString().slice(0, 10) : `${anio}-01-01`);
+      const diasTrabajo = unidad === "laborables" ? diasTrabajoEn(contratos, ref) : null;
+      Object.assign(salida, r, { proporcional: der.proporcional, unidad, modalidad, anio,
+        base: (REGLAS[modalidad] || REGLAS.local).vacaciones, diasTrabajo });
+    }
     // Lo que sobra (o falta) pasa al año siguiente: decisión de Dirección, sin tope.
     arrastre = { vacaciones: r.vacaciones.quedan, asuntos_propios: r.asuntos_propios.quedan };
   }
@@ -110,11 +161,11 @@ export function contador({ anio, modalidad, fechaAlta = null, fechaBaja = null, 
 }
 
 /** Lo que cuesta una solicitud en el contador de su año (para avisar antes de aprobar). */
-export function costeSolicitud({ tipo, desde, hasta, modalidad }) {
+export function costeSolicitud({ tipo, desde, hasta, modalidad, contratos = null }) {
   const unidad = tipo === "vacaciones" ? (REGLAS[modalidad] || REGLAS.local).unidad : "naturales";
   const a1 = Number(String(desde).slice(0, 4)), a2 = Number(String(hasta).slice(0, 4));
   const porAnio = {};
-  for (let a = a1; a <= a2; a++) porAnio[a] = diasEnAnio(desde, hasta, a, unidad);
+  for (let a = a1; a <= a2; a++) porAnio[a] = diasEnAnio(desde, hasta, a, unidad, contratos);
   return { unidad, porAnio, total: Object.values(porAnio).reduce((s, n) => s + n, 0) };
 }
 

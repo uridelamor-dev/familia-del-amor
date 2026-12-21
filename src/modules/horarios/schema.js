@@ -250,6 +250,9 @@ export async function ensureSchemaHorarios(x) {
     creado_en TEXT NOT NULL, creado_por TEXT
   )`);
   await x.run(`CREATE INDEX IF NOT EXISTS idx_hor_contr ON hor_contratos (worker_id, desde)`);
+  // Qué días de la semana trabaja ("1,2,4,5" = lunes, martes, jueves y viernes; 0 = domingo).
+  // Lo usan las vacaciones de la oficina, que se cuentan en SUS días laborables (dic 2026).
+  await x.run(`ALTER TABLE hor_contratos ADD COLUMN IF NOT EXISTS dias_trabajo TEXT`);
 
   // Ausencias: bloquean la planificación y explican un "0 fichado" sin incidencia.
   await x.run(`CREATE TABLE IF NOT EXISTS hor_ausencias (

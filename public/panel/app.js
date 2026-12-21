@@ -5041,8 +5041,11 @@ function renderRRLaboral() {
     <div><div class="t2">Antigüedad</div><div class="t1">${esc(f.antiguedad?.texto || "—")}</div>
       <div class="mut" style="font-size:11.5px">desde el ${esc(fechaDia((f.trabajador.fecha_alta || "").slice(0, 10)) || "—")}</div></div>
     <div><div class="t2">Contrato</div><div class="t1">${c ? esc(c.horas_semana + " h/semana") : porHoras ? "Por horas" : "<span class=\"mut\">Horas pendientes</span>"}</div>
-      ${c ? `<div class="mut" style="font-size:11.5px">desde el ${esc(fechaDia(c.desde))}${c.hasta ? ` hasta el ${esc(fechaDia(c.hasta))}` : ""}</div>`
+      ${c ? `<div class="mut" style="font-size:11.5px">${c.dias_trabajo ? esc(diasTrabajoTexto(c.dias_trabajo)) + " · " : ""}desde el ${esc(fechaDia(c.desde))}${c.hasta ? ` hasta el ${esc(fechaDia(c.hasta))}` : ""}</div>`
           : `<div class="mut" style="font-size:11.5px">${porHoras ? "Sin objetivo semanal fijo" : "Configura las horas semanales"}</div>`}</div>
+    ${f.vacaciones && f.vacaciones.derecho != null && !f.vacaciones.antesDelControl ? `<div><div class="t2">Vacaciones ${esc(String(f.vacaciones.anio))}</div>
+      <div class="t1">${esc(String(f.vacaciones.derecho).replace(".", ","))} días ${f.vacaciones.unidad === "laborables" ? "laborables" : "naturales"}</div>
+      <div class="mut" style="font-size:11.5px">${esc(vacExplicacion(f.vacaciones))}</div></div>` : ""}
     <div><div class="t2">Bolsa de horas</div><div class="t1">${esc(ficSigno(f.bolsa.saldo))}</div>
       ${f.bolsa.puedeVerLibro ? `<button class="linkbtn" data-act="rr-libro" data-id="${f.trabajador.id}" style="color:var(--brand);font-size:11.5px">Ver el libro</button>` : ""}</div>
   </div>`;
@@ -6227,6 +6230,21 @@ async function rrRecontratar(f) {
   });
 }
 
+const DIAS_CORTOS = ["D", "L", "M", "X", "J", "V", "S"];
+/** "1,2,4,5" → "L M J V". */
+function diasTrabajoTexto(v) {
+  const d = String(v || "").split(",").map(Number).filter((x) => x >= 0 && x <= 6).sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  return d.length ? d.map((x) => DIAS_CORTOS[x]).join(" ") : "";
+}
+/** Por qué le tocan esos días de vacaciones (misma regla que el servidor). */
+function vacExplicacion(v) {
+  const n = (x) => String(x).replace(".", ",");
+  if (v.unidad !== "laborables") return `Local: ${v.base || 30} naturales para todos${v.proporcional ? ", proporcional a su alta" : ""}`;
+  const dias = Array.isArray(v.diasTrabajo) ? v.diasTrabajo : [1, 2, 3, 4, 5], base = v.base || 22;
+  if (dias.length === 5) return `Oficina: ${base} laborables (5 días/semana)${v.proporcional ? ", proporcional a su alta" : ""}`;
+  return `Oficina: ${base} × ${dias.length} días ÷ 5 = ${n(Math.round(base * dias.length / 5 * 10) / 10)} → ${n(Math.ceil(base * dias.length / 5 * 2) / 2)} · trabaja ${diasTrabajoTexto(dias.join(","))}`;
+}
+
 // Cambiar contrato: NO se edita el anterior. Se cierra y se abre otro, porque recalcular un
 // mes pasado con las horas de hoy sacaría desviaciones que nunca existieron.
 async function rrCambiarContrato(id, nombre, actual) {
@@ -6236,6 +6254,12 @@ async function rrCambiarContrato(id, nombre, actual) {
       <label>Horas por semana<input class="inp" id="ctrHoras" type="number" min="1" max="60" step="0.5" value="${actual ? esc(actual.horas_semana) : 40}"></label>
       <label>Desde<input class="inp" id="ctrDesde" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
     </div>
+    <div style="margin:12px 0 0"><div class="t2" style="margin-bottom:6px">Días que trabaja</div>
+      <div class="ctr-dias" role="group" aria-label="Días que trabaja">${[1, 2, 3, 4, 5, 6, 0].map((d) => {
+        const marcados = actual?.dias_trabajo ? String(actual.dias_trabajo).split(",").map(Number) : [1, 2, 3, 4, 5];
+        return `<label class="ctr-dia"><input type="checkbox" value="${d}" ${marcados.includes(d) ? "checked" : ""}><span>${DIAS_CORTOS[d]}</span></label>`;
+      }).join("")}</div>
+      <p class="mut" style="margin:6px 0 0;font-size:12px">En la oficina las vacaciones van por días: 22 × días ÷ 5 (4 días → 18). Y una petición solo gasta los días que trabaja. En los locales son 30 naturales igual.</p></div>
     <p class="fic-nota">El contrato de ahora <b>no se borra</b>: se cierra el día antes y se queda en el histórico con quién lo puso.
       Así, recalcular un mes pasado sigue usando las horas que había entonces.</p>
     <p id="ctrMsg" style="margin:8px 0 0;min-height:16px;color:var(--danger);font-weight:550"></p>
@@ -6244,8 +6268,10 @@ async function rrCambiarContrato(id, nombre, actual) {
   ov.querySelector("#ctrOk").addEventListener("click", async () => {
     const btn = ov.querySelector("#ctrOk"); btn.disabled = true;
     try {
+      const dias = [...ov.querySelectorAll(".ctr-dia input:checked")].map((x) => Number(x.value));
+      if (!dias.length) throw new Error("Marca al menos un día que trabaja.");
       const r = await apiSend("POST", "/api/horarios/contrato", {
-        worker_id: id, horas_semana: Number(ov.querySelector("#ctrHoras").value), desde: ov.querySelector("#ctrDesde").value });
+        worker_id: id, horas_semana: Number(ov.querySelector("#ctrHoras").value), desde: ov.querySelector("#ctrDesde").value, dias_trabajo: dias });
       ov.remove(); toast(r.mensaje || "Contrato guardado ✅"); rrSelWorker(id);
     } catch (e) { btn.disabled = false; ov.querySelector("#ctrMsg").textContent = e.message; }
   });
@@ -7440,7 +7466,7 @@ function horCfgVacaciones(d) {
   const filas = (v.data || []).map((c) => {
     const va = c.vacaciones || {}, ap = c.asuntos_propios || {};
     return `<tr>
-      <td><b>${esc(c.nombre || "—")}</b><div class="t2 solo-ancho">${c.modalidad === "oficina" ? "Oficina · días laborables" : "Local · días naturales"}${c.proporcional ? " · proporcional" : ""}</div>${c.modalidad === "oficina" || c.proporcional ? `<div class="t2 solo-movil">${c.modalidad === "oficina" ? "Oficina" : ""}${c.proporcional ? " proporcional" : ""}</div>` : ""}</td>
+      <td><b>${esc(c.nombre || "—")}</b><div class="t2 solo-ancho">${c.modalidad === "oficina" ? `Oficina · días laborables${Array.isArray(c.diasTrabajo) && c.diasTrabajo.length !== 5 ? ` · ${c.diasTrabajo.length} días/sem (${esc(diasTrabajoTexto(c.diasTrabajo.join(",")))})` : ""}` : "Local · días naturales"}${c.proporcional ? " · proporcional" : ""}</div>${c.modalidad === "oficina" || c.proporcional ? `<div class="t2 solo-movil">${c.modalidad === "oficina" ? "Oficina" : ""}${c.proporcional ? " proporcional" : ""}</div>` : ""}</td>
       <td style="text-align:right"><b class="${va.quedan < 0 ? "bad" : ""}">${n(va.quedan)}</b>${va.pendientes ? `<div class="t2">${n(va.pendientes)} pendientes</div>` : ""}</td>
       <td style="text-align:right"><b class="${ap.quedan < 0 ? "bad" : ""}">${n(ap.quedan)}</b> <span class="mut">de ${n((ap.derecho || 0) + (ap.arrastre || 0) + (ap.ajustes || 0))}</span></td>
       <td style="text-align:right" class="solo-ancho">${n(va.derecho)}${va.arrastre ? `<div class="t2">${va.arrastre > 0 ? "+" : ""}${n(va.arrastre)} del año anterior</div>` : ""}${va.ajustes ? `<div class="t2">${va.ajustes > 0 ? "+" : ""}${n(va.ajustes)} ajuste</div>` : ""}</td>
@@ -7452,7 +7478,7 @@ function horCfgVacaciones(d) {
     <div class="ch" style="flex-wrap:wrap;gap:8px"><h3 style="margin:0">Días de vacaciones ${esc(String(anio))}</h3>
       <span class="grow"></span>
       <div class="toolbar" role="group" aria-label="Año">${años.map((a) => `<button class="btn sm ${a === anio ? "primary" : ""}" data-horcfg="vac-anio" data-anio="${a}">${a}</button>`).join("")}</div></div>
-    <p class="mut" style="margin:6px 0 10px;line-height:1.5">Locales: 30 días naturales y 2 de asuntos propios. Oficina: 22 laborables y 1.
+    <p class="mut" style="margin:6px 0 10px;line-height:1.5">Locales: 30 días naturales y 2 de asuntos propios, hagan las horas que hagan. Oficina: 22 laborables y 1, en proporción a los días que trabaja a la semana (4 días → 18); cada petición gasta solo sus días de trabajo.
       Lo que sobra pasa al año siguiente. Cuenta solo lo <b>aprobado</b>; quien entra o sale a mitad de año tiene la parte proporcional.
       ${dir ? "Para días que trae de antes o compensaciones, usa «Ajustar» (queda con motivo y autor)." : "Los ajustes los hace Dirección."}</p>
     ${filas ? `<div class="tw"><table class="tbl vac-tabla"><thead><tr><th>Persona</th><th style="text-align:right"><span class="solo-ancho">Vacaciones que quedan</span><span class="solo-movil">Vacac.</span></th><th style="text-align:right"><span class="solo-ancho">Asuntos propios</span><span class="solo-movil">A. prop.</span></th><th style="text-align:right" class="solo-ancho">Le tocan</th><th style="text-align:right" class="solo-ancho">Disfrutados</th>${dir ? "<th></th>" : ""}</tr></thead><tbody>${filas}</tbody></table></div>`
@@ -23380,7 +23406,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-juntar-ficha") rrJuntarFicha(t.getAttribute("data-id"));
   else if (act === "rr-corregir-alta") rrCorregirAlta(t.getAttribute("data-id"), t.getAttribute("data-nombre"), t.getAttribute("data-alta"), t.getAttribute("data-baja"));
   else if (act === "rr-baja") { const f = RRSEG.lab; if (f) rrDarDeBaja(f.trabajador.id, f.trabajador.nombre); }
-  else if (act === "rr-contrato") { const f = RRSEG.lab; if (f) rrCambiarContrato(f.trabajador.id, f.trabajador.nombre, f.contrato.vigente); }
+  else if (act === "rr-contrato") { const f = RRSEG.lab; if (f) rrCambiarContrato(f.trabajador.id, f.trabajador.nombre, f.contrato.vigente || f.contrato.historico[0] || null); }
   else if (act === "rr-libro") ficAbrirLibro(Number(t.getAttribute("data-id")));
   // Las áreas se editan donde se editan siempre —Horarios → Configuración → Quién hace qué—
   // y no se reimplementa aquí: dos editores del mismo dato acaban discrepando.

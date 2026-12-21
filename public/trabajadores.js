@@ -328,8 +328,11 @@ async function loadAusencias() {
   } catch { lista.innerHTML = `<p class="mut">Sin conexión: no se han podido cargar tus ausencias.</p>`; bloque.classList.remove("hidden"); return; }
   bloque.classList.remove("hidden");
   AUS_DATOS = data.data || [];
-  pintarCalVac();
+  // En la oficina solo cuentan los días que trabaja (contrato); en los locales, todos.
+  AUS_DIAS_TRAB = cont && cont !== "error" && cont.unidad === "laborables" && Array.isArray(cont.diasTrabajo) ? cont.diasTrabajo : null;
+  document.getElementById("vacLeyNc")?.classList.toggle("hidden", !AUS_DIAS_TRAB || AUS_DIAS_TRAB.length >= 7);
   pintarContadores(cont);
+  pintarCalVac();
 
   // El selector de tipo lo manda el servidor: la baja médica NO está, y no puede estarlo.
   const sel = document.getElementById("ausTipo");
@@ -379,7 +382,23 @@ function pintarContadores(c) {
   pintarResumenVac(c);
   caja.innerHTML = `<p class="mut" style="margin:0 0 6px">Tus días en ${escapeHtml(String(c.anio))} (${c.unidad === "laborables" ? "días laborables" : "días naturales"}${c.proporcional ? ", parte proporcional" : ""})</p>
     ${fila("vacaciones", "Vacaciones")}
+    ${explicacionVac(c)}
     ${c.vacaciones && c.vacaciones.arrastre ? `<p class="mut" style="margin:6px 0 0">Incluye ${n(c.vacaciones.arrastre)} día(s) que te sobraron el año anterior.</p>` : ""}`;
+}
+
+/** Por qué le tocan esos días, en una frase. */
+function explicacionVac(c) {
+  const n = (x) => String(x).replace(".", ",");
+  if (!c.vacaciones) return "";
+  if (c.unidad !== "laborables") {
+    return `<p class="aus-explica">En los locales son <b>${n(c.base || 30)} días naturales</b> al año para todos, trabajes las horas que trabajes${c.proporcional ? ", en proporción a los días que estás de alta este año" : ""}.</p>`;
+  }
+  const dias = Array.isArray(c.diasTrabajo) ? c.diasTrabajo : [1, 2, 3, 4, 5];
+  const lista = dias.map((d) => DIAS_NOMBRE[d]);
+  const texto = lista.length > 1 ? lista.slice(0, -1).join(", ") + " y " + lista[lista.length - 1] : lista[0];
+  const base = c.base || 22;
+  const cuenta = dias.length === 5 ? `${base} días laborables al año` : `${base} × ${dias.length} ÷ 5 = ${n(Math.round(base * dias.length / 5 * 10) / 10)}, redondeado a ${n(Math.ceil(base * dias.length / 5 * 2) / 2)}`;
+  return `<p class="aus-explica">Trabajas <b>${dias.length} día${dias.length > 1 ? "s" : ""} a la semana</b> (${texto}): te corresponden ${cuenta}${c.proporcional && dias.length === 5 ? ", en proporción a tu alta este año" : ""}. Solo te gastan los días que trabajas; los demás salen en el calendario como «no cuenta».</p>`;
 }
 
 /** «24–27 de agosto» o «14 de septiembre» si es un solo día. */
@@ -411,6 +430,13 @@ let AUS_DATOS = [], AUS_SEL = new Set(), AUS_MES = "";
 const MESES_L = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const hoyMadrid = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
 const mesMas = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1, 12)); return d.toISOString().slice(0, 7); };
+let AUS_DIAS_TRAB = null;   // [1,2,4,5] = trabaja L-M-J-V; null = cuentan todos los días
+const DIAS_NOMBRE = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+/** ¿Gasta vacaciones ese día? Solo los que trabaja, si su contrato los dice. */
+function cuentaDiaVac(iso) {
+  if (!AUS_DIAS_TRAB) return true;
+  return AUS_DIAS_TRAB.includes(new Date(iso + "T12:00:00Z").getUTCDay());
+}
 function estadoDiaVac(dia) {
   const a = AUS_DATOS.find((x) => (x.estado === "aprobada" || x.estado === "pendiente") && x.desde <= dia && x.hasta >= dia);
   return a ? a.estado : "";
@@ -434,10 +460,10 @@ function pintarCalVac() {
   let celdas = "";
   for (let i = 0; i < hueco; i++) celdas += `<span class="vc-vacio"></span>`;
   for (let d = 1; d <= diasMes; d++) {
-    const iso = `${AUS_MES}-${String(d).padStart(2, "0")}`, est = estadoDiaVac(iso), pasado = iso < hoy;
-    const cls = ["vc-dia", pasado ? "pasado" : "", est === "aprobada" ? "ok" : est === "pendiente" ? "pend" : "", AUS_SEL.has(iso) ? "sel" : "", iso === hoy ? "hoy" : ""].filter(Boolean).join(" ");
-    const etiqueta = `${d} de ${MESES_L[m - 1]}${est === "aprobada" ? ", ya aprobado" : est === "pendiente" ? ", ya pedido" : ""}`;
-    celdas += `<button type="button" class="${cls}" data-vdia="${iso}" aria-pressed="${AUS_SEL.has(iso)}" aria-label="${etiqueta}" ${pasado || est ? "disabled" : ""}>${d}</button>`;
+    const iso = `${AUS_MES}-${String(d).padStart(2, "0")}`, est = estadoDiaVac(iso), pasado = iso < hoy, nc = !cuentaDiaVac(iso);
+    const cls = ["vc-dia", pasado ? "pasado" : "", est === "aprobada" ? "ok" : est === "pendiente" ? "pend" : "", AUS_SEL.has(iso) ? "sel" : "", iso === hoy ? "hoy" : "", nc ? "nocuenta" : ""].filter(Boolean).join(" ");
+    const etiqueta = `${d} de ${MESES_L[m - 1]}${est === "aprobada" ? ", ya aprobado" : est === "pendiente" ? ", ya pedido" : ""}${nc ? ", no trabajas: no cuenta" : ""}`;
+    celdas += `<button type="button" class="${cls}" data-vdia="${iso}" aria-pressed="${AUS_SEL.has(iso)}" aria-label="${etiqueta}" ${pasado || est ? "disabled" : ""}>${d}${nc && !pasado ? `<small>no cuenta</small>` : ""}</button>`;
   }
   caja.innerHTML = `<div class="vc-cab">
       <button type="button" class="vc-nav" data-vmes="-1" aria-label="Mes anterior" ${AUS_MES <= primerMes ? "disabled" : ""}>‹</button>
@@ -447,9 +473,9 @@ function pintarCalVac() {
     <div class="vc-grid">${celdas}</div>`;
   const sel = document.getElementById("ausSel");
   if (sel) {
-    const b = bloquesVac(), n = AUS_SEL.size;
+    const b = bloquesVac(), n = AUS_SEL.size, cuentan = [...AUS_SEL].filter(cuentaDiaVac).length;
     sel.innerHTML = n
-      ? `<b>${n} día${n > 1 ? "s" : ""}</b>: ${b.map(([d, h]) => escapeHtml(rangoCorto(d, h))).join(", ")}${b.length > 1 ? ` <small>(irán ${b.length} solicitudes, una por cada tramo)</small>` : ""}`
+      ? `<b>${n} día${n > 1 ? "s" : ""}</b>: ${b.map(([d, h]) => escapeHtml(rangoCorto(d, h))).join(", ")}${cuentan !== n ? ` · <b>te gastan ${cuentan}</b>` : ""}${b.length > 1 ? ` <small>(irán ${b.length} solicitudes, una por cada tramo)</small>` : ""}`
       : "Todavía no has elegido ningún día.";
   }
 }

@@ -200,7 +200,7 @@ import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuent
 // no después. El módulo puro es la referencia y quien las prueba.
 import { activoAhora, bajaEfectiva, turnosTrasLaBaja, marcadoActivo } from "./src/modules/rrhh/vigencia.js";
 import { SESIONES_SCHEMA, crearControlSesiones } from "./src/modules/usuarios/sesiones.js";
-import { VACACIONES_SCHEMA, contador as contadorVacaciones, modalidadDe as modalidadVacaciones, costeSolicitud, PRIMER_ANIO as VAC_PRIMER_ANIO } from "./src/modules/rrhh/vacaciones.js";
+import { VACACIONES_SCHEMA, contador as contadorVacaciones, modalidadDe as modalidadVacaciones, costeSolicitud, PRIMER_ANIO as VAC_PRIMER_ANIO, leerDiasTrabajo } from "./src/modules/rrhh/vacaciones.js";
 import { construirAtencion, agrupar as agruparAtencion } from "./src/modules/rrhh/atencion.js";
 import { periodoAbierto, periodoActual, antiguedadActual, historialLegible, motivoNoRecontratar,
          periodosSolapados, periodoInicialDe, compatibilidadUsers, enPeriodo } from "./src/modules/rrhh/periodos.js";
@@ -14372,6 +14372,10 @@ app.post("/api/horarios/contrato", requireAuth(["direccion", "rrhh"]), async (re
     const desde = String(req.body?.desde || "");
     if (!(horas > 0 && horas <= 60)) return res.status(400).json({ ok: false, error: "Las horas semanales tienen que estar entre 1 y 60" });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) return res.status(400).json({ ok: false, error: "Falta la fecha desde la que vale" });
+    // Los días de la semana que trabaja (opcionales). Si vienen, mandan sobre `dias_semana`.
+    const diasTrabajo = req.body?.dias_trabajo == null ? null : leerDiasTrabajo(req.body.dias_trabajo);
+    if (req.body?.dias_trabajo != null && !diasTrabajo) return res.status(400).json({ ok: false, error: "Marca al menos un día de la semana que trabaja." });
+    const diasSemana = diasTrabajo ? diasTrabajo.length : (req.body?.dias_semana ? Number(req.body.dias_semana) : null);
 
     const ahora = isoConOffset(Date.now());
     // Se cierra el anterior el día antes: dos contratos vigentes a la vez darían dos
@@ -14387,9 +14391,9 @@ app.post("/api/horarios/contrato", requireAuth(["direccion", "rrhh"]), async (re
       await cx.query("BEGIN");
       await cx.query("SELECT pg_advisory_xact_lock(4243, $1::int)", [w.id]);
       await cx.query(`UPDATE hor_contratos SET hasta = $1 WHERE worker_id = $2 AND hasta IS NULL AND desde <= $3`, [sumaDias(desde, -1), w.id, desde]);
-      await cx.query(`INSERT INTO hor_contratos (worker_id, desde, hasta, horas_semana, dias_semana, creado_en, creado_por)
-                      VALUES ($1,$2,NULL,$3,$4,$5,$6)`,
-        [w.id, desde, horas, req.body?.dias_semana ? Number(req.body.dias_semana) : null, ahora, req.user.username]);
+      await cx.query(`INSERT INTO hor_contratos (worker_id, desde, hasta, horas_semana, dias_semana, dias_trabajo, creado_en, creado_por)
+                      VALUES ($1,$2,NULL,$3,$4,$5,$6,$7)`,
+        [w.id, desde, horas, diasSemana, diasTrabajo ? diasTrabajo.join(",") : null, ahora, req.user.username]);
       await cx.query("COMMIT");
     } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
     // Si en la base había ya contratos pisándose de antes, se DICE y no se toca nada: con dos
@@ -14399,7 +14403,7 @@ app.post("/api/horarios/contrato", requireAuth(["direccion", "rrhh"]), async (re
     const solapados = contratosSolapados(suyos);
     res.json({
       ok: true, solapados,
-      mensaje: `${w.nombre}: ${horas} h/semana desde el ${desde}.`
+      mensaje: `${w.nombre}: ${horas} h/semana${diasTrabajo ? `, ${diasTrabajo.length} días` : ""} desde el ${desde}.`
         + (solapados.length ? ` OJO: le quedan ${solapados.length} contrato(s) pisándose de antes; revísalos.` : ""),
     });
   } catch (e) {
@@ -22338,13 +22342,15 @@ app.post("/api/mi-horario/cambios/:id/entendido", requireAuth(), async (req, res
 // los ajustes de Dirección cada vez.
 async function vacContadores(workerIds, anio) {
   if (!workerIds.length) return new Map();
-  const [personas, aus, ajustes] = await Promise.all([
+  const [personas, aus, ajustes, contratos] = await Promise.all([
     dbAll(`SELECT u.id, u.nombre, u.local, u.fecha_alta, u.fecha_baja, d.vacaciones_modalidad
              FROM users u LEFT JOIN rrhh_datos_alta d ON d.worker_id = u.id WHERE u.id = ANY(?)`, [workerIds]),
     dbAll(`SELECT worker_id, tipo, desde, hasta, estado FROM hor_ausencias
             WHERE worker_id = ANY(?) AND tipo IN ('vacaciones','asuntos_propios') AND estado IN ('aprobada','pendiente')
               AND hasta >= ?`, [workerIds, `${VAC_PRIMER_ANIO}-01-01`]),
     dbAll(`SELECT worker_id, anio, tipo, dias, motivo, autor, creado_en FROM rrhh_vacaciones_ajustes WHERE worker_id = ANY(?) ORDER BY id`, [workerIds]),
+    // Los días que trabaja cada semana: en la oficina, de ellos salen los días que le tocan.
+    dbAll(`SELECT worker_id, desde, hasta, dias_trabajo FROM hor_contratos WHERE worker_id = ANY(?)`, [workerIds]),
   ]);
   const salida = new Map();
   for (const p of personas) {
@@ -22353,7 +22359,8 @@ async function vacContadores(workerIds, anio) {
       worker_id: p.id, nombre: p.nombre, local: p.local, modalidad,
       ...contadorVacaciones({ anio, modalidad, fechaAlta: p.fecha_alta, fechaBaja: p.fecha_baja,
         ausencias: aus.filter((x) => Number(x.worker_id) === Number(p.id)),
-        ajustes: ajustes.filter((x) => Number(x.worker_id) === Number(p.id)) }),
+        ajustes: ajustes.filter((x) => Number(x.worker_id) === Number(p.id)),
+        contratos: contratos.filter((x) => Number(x.worker_id) === Number(p.id)) }),
       ajustesLista: ajustes.filter((x) => Number(x.worker_id) === Number(p.id) && Number(x.anio) === anio),
     });
   }
@@ -23341,7 +23348,7 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
     const domingo = sumaDias(lunes, 6);
 
     const [contratos, areas, disp, ausencias, semana, delPeriodo, bolsa, docs, notas, checkins, periodos, pendientes, jornadaFicha] = await Promise.all([
-      dbAll(`SELECT id, worker_id, desde, hasta, horas_semana, dias_semana, creado_en, creado_por
+      dbAll(`SELECT id, worker_id, desde, hasta, horas_semana, dias_semana, dias_trabajo, creado_en, creado_por
                FROM hor_contratos WHERE worker_id = ? ORDER BY desde DESC, id DESC`, [w.id]),
       dbAll(`SELECT a.id, a.nombre, a.activo, wa.principal FROM hor_worker_areas wa
                JOIN hor_areas a ON a.id = wa.area_id WHERE wa.worker_id = ? ORDER BY a.orden, a.nombre`, [w.id]),
@@ -23378,6 +23385,8 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
     const ausVistas = ausencias.map((a) => paraResponsable(a, { verSensible: rrhhTodoLocal(req) }));
 
     const vigente = contratoVigente(contratos, w.id, hoy);
+    // Los días de vacaciones que le tocan este año y por qué (mismo cálculo que su Mi app).
+    const vacC = (await vacContadores([w.id], vacAnio()).catch(() => new Map())).get(Number(w.id));
     const cuerpo = {
       ok: true,
       trabajador: persona,
@@ -23394,6 +23403,9 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
         puedeRecontratar: !periodoAbierto(periodos) && LIQ_ROLES.includes(req.user.rol),
       },
       contrato: { vigente, historico: contratos, solapados: contratosSolapados(contratos) },
+      vacaciones: vacC ? { anio: vacC.anio, modalidad: vacC.modalidad, unidad: vacC.unidad, base: vacC.base,
+        diasTrabajo: vacC.diasTrabajo, proporcional: vacC.proporcional, antesDelControl: !!vacC.antesDelControl,
+        derecho: vacC.vacaciones?.derecho ?? null, quedan: vacC.vacaciones?.quedan ?? null } : null,
       areas: {
         // «Sin configurar» y «cero áreas» no son lo mismo, y la fase 4 lo distingue con una
         // marca explícita. Enseñarlos igual haría creer que el generador ya lo respeta.

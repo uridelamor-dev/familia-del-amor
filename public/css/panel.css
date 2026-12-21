@@ -2801,3 +2801,11 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .arr-t code{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}
 @media (max-width:520px){.arr-t{font-size:12px}.arr-t th,.arr-t td{padding:5px 4px}}
 @media (max-width:640px){.ph.ph-users{flex-wrap:wrap}.ph.ph-users>div:first-child{flex:1 1 100%}.ph.ph-users .acts{width:100%;display:flex;gap:8px}.ph.ph-users .acts .btn{flex:1}}
+
+/* Cambiar contrato: los días de la semana que trabaja (vacaciones de la oficina). */
+.ctr-dias{display:flex;gap:6px;flex-wrap:wrap}
+.ctr-dia{position:relative;cursor:pointer}
+.ctr-dia input{position:absolute;opacity:0;pointer-events:none}
+.ctr-dia span{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--border);font-weight:650;color:var(--ink3);background:var(--surface)}
+.ctr-dia input:checked + span{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.ctr-dia input:focus-visible + span{outline:2px solid var(--brand);outline-offset:2px}
