@@ -200,6 +200,7 @@ import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuent
 // no después. El módulo puro es la referencia y quien las prueba.
 import { activoAhora, bajaEfectiva, turnosTrasLaBaja, marcadoActivo } from "./src/modules/rrhh/vigencia.js";
 import { SESIONES_SCHEMA, crearControlSesiones } from "./src/modules/usuarios/sesiones.js";
+import { domingosRecientes, validarHastaRevision, revisionVigente, movimientosVisibles } from "./src/modules/fichajes/bolsa-revisada.js";
 import { VACACIONES_SCHEMA, contador as contadorVacaciones, modalidadDe as modalidadVacaciones, costeSolicitud, PRIMER_ANIO as VAC_PRIMER_ANIO, leerDiasTrabajo } from "./src/modules/rrhh/vacaciones.js";
 import { construirAtencion, agrupar as agruparAtencion } from "./src/modules/rrhh/atencion.js";
 import { periodoAbierto, periodoActual, antiguedadActual, historialLegible, motivoNoRecontratar,
@@ -21489,9 +21490,12 @@ app.get("/api/fichajes/bolsa", requireAuth(FICHAJES_ROLES), async (req, res) => 
       `SELECT count(*)::int AS n FROM fic_jornadas WHERE local = ? AND dia_negocio BETWEEN ? AND ? AND min_validado IS NULL`,
       [local, p.desde, p.hasta]);
 
+    const revision = revisionVigente(await dbAll(`SELECT id, hasta, revisado_en, revisado_por FROM fic_bolsa_revision WHERE local = ?`, [local]));
     res.json({
       ok: true, local, periodo: p, personas,
       bolsaSemanalDesde: BOLSA_SEMANAL_DESDE,
+      // Lo que ve el trabajador en Mi app: la bolsa hasta este domingo, no más.
+      revision, domingos: domingosRecientes(hoyISO(), 8),
       aVacaciones: propuestas.map((x) => ({ ...x, nombre: nombreDe.get(Number(x.worker_id)) })),
       libresPendientes: libresPend.map((x) => ({ ...x, nombre: nombreDe.get(Number(x.worker_id)) })),
       sinValidar: pend?.n || 0,
@@ -21745,6 +21749,26 @@ app.post("/api/fichajes/bolsa/revertir", requireAuth(LIQ_ROLES), async (req, res
 });
 
 // ── Cierre ───────────────────────────────────────────────────────────────────
+// Bolsa revisada: hasta qué domingo la ve el trabajador. Se apunta para cada barra del centro
+// (la Cooperativa va con Blanes), porque Mi app busca por el local de la persona. Hacia atrás
+// también se puede: es otra fila y manda la última.
+app.post("/api/fichajes/bolsa/revisada", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const local = horLocal(req, req.body?.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const v = validarHastaRevision(req.body?.hasta, hoyISO());
+    if (!v.ok) return res.status(400).json({ ok: false, error: v.error });
+    const ahora = isoConOffset(Date.now());
+    const locales = [...new Set([local, ...personasDe(local)])];
+    for (const l of locales) {
+      await dbRun(`INSERT INTO fic_bolsa_revision (local, hasta, revisado_en, revisado_por) VALUES (?,?,?,?)`, [l, v.hasta, ahora, req.user.username]);
+    }
+    await ficAuditar("bolsa", null, "revisada", req.user.username, { local, detalle: { hasta: v.hasta, locales } });
+    res.json({ ok: true, revision: { hasta: v.hasta, por: req.user.username, en: ahora },
+      mensaje: `Hecho: el equipo ya ve en su app la bolsa hasta el domingo ${v.hasta.split("-").reverse().join("/")}.` });
+  } catch (e) { responderErrorPanel(req, res, e); }
+});
+
 app.post("/api/fichajes/cerrar", requireAuth(["direccion", "rrhh"]), async (req, res) => {
   try {
     const local = horLocal(req, req.body?.local);
@@ -22203,8 +22227,10 @@ app.get("/api/mi-registro", requireAuth(), async (req, res) => {
         [yo.id, p.desde, p.hasta]),
       dbAll(`SELECT dia_negocio, min_planificado, min_fichado, min_pausa, min_validado, validado_por, validado_en
              FROM fic_jornadas WHERE worker_id = ? AND dia_negocio BETWEEN ? AND ?`, [yo.id, p.desde, p.hasta]),
-      dbAll(`SELECT minutos FROM fic_bolsa_movimientos WHERE worker_id = ?`, [yo.id]),
+      dbAll(`SELECT dia, minutos FROM fic_bolsa_movimientos WHERE worker_id = ?`, [yo.id]),
     ]);
+    // El saldo de la bolsa, como en Mi bolsa: solo hasta lo que ha revisado RR. HH.
+    const revisadaHasta = revisionVigente(await dbAll(`SELECT id, hasta, revisado_en, revisado_por FROM fic_bolsa_revision WHERE local = ?`, [yo.local]))?.hasta || null;
 
     const porDia = new Map();
     for (const j of jornadas) porDia.set(j.dia_negocio, { dia: j.dia_negocio, ...j, eventos: [] });
@@ -22232,7 +22258,7 @@ app.get("/api/mi-registro", requireAuth(), async (req, res) => {
       ok: true, local: yo.local, periodo: p, dias,
       totalFichado: dias.reduce((s, d) => s + (d.minFichado || 0), 0),
       totalValidado: dias.reduce((s, d) => s + (d.minValidado || 0), 0),
-      saldoBolsa: saldoDe(movimientos),
+      saldoBolsa: saldoDe(movimientosVisibles(movimientos, revisadaHasta)), bolsaRevisadaHasta: revisadaHasta,
     });
   } catch (e) {
     console.error("[mi-registro]:", e.message);
@@ -22459,10 +22485,14 @@ app.get("/api/mi-bolsa", requireAuth(), async (req, res) => {
     const yo = await dbGet(`SELECT id, local FROM users WHERE id = ?`, [req.user.id]);
     if (!yo) return res.status(404).json({ ok: false, error: "No encontrado" });
     if (yo.local) await ficApuntarSemanas(yo.local).catch(() => {});
-    const [movs, contratos] = await Promise.all([
+    const [todos, contratos, revs] = await Promise.all([
       dbAll(`SELECT id, dia, concepto, minutos, nota, referencia_id, clave_idem FROM fic_bolsa_movimientos WHERE worker_id = ? ORDER BY dia, id`, [yo.id]),
       dbAll(`SELECT id, desde, hasta, horas_semana, dias_semana FROM hor_contratos WHERE worker_id = ?`, [yo.id]),
+      dbAll(`SELECT id, hasta, revisado_en, revisado_por FROM fic_bolsa_revision WHERE local = ?`, [yo.local || ""]),
     ]);
+    // Solo lo que RR. HH. ya ha revisado (src/modules/fichajes/bolsa-revisada.js).
+    const revisadaHasta = revisionVigente(revs)?.hasta || null;
+    const movs = movimientosVisibles(todos, revisadaHasta);
     const saldo = movs.reduce((t, m) => t + Number(m.minutos || 0), 0);
     const revertidos = new Set(movs.filter((m) => m.concepto === "reversion").map((m) => Number(m.referencia_id)));
     const porSemana = new Map();
@@ -22476,7 +22506,7 @@ app.get("/api/mi-bolsa", requireAuth(), async (req, res) => {
       }
     }
     const c = contratoEn(contratos, hoyISO());
-    res.json({ ok: true, saldo,
+    res.json({ ok: true, saldo, revisadaHasta,
       contrato: c ? { horas_semana: Number(c.horas_semana), dias_semana: Number(c.dias_semana) || 5, jornada_media: jornadaMediaMin(c) } : null,
       semanas: [...porSemana.entries()].filter(([, v]) => v !== 0).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 12)
         .map(([lunes, minutos]) => ({ lunes, minutos })),

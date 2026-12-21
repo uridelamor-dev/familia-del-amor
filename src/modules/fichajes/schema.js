@@ -297,6 +297,16 @@ export async function ensureSchemaFichajes(x) {
     reabierto_por TEXT,
     reabierto_motivo TEXT
   )`);
+  // Hasta qué domingo ha revisado RR. HH. la bolsa: es lo que ve el trabajador en Mi app.
+  // Solo se añade: una corrección hacia atrás es otra fila, y manda la última.
+  await x.run(`CREATE TABLE IF NOT EXISTS fic_bolsa_revision (
+    id SERIAL PRIMARY KEY,
+    local TEXT NOT NULL,
+    hasta TEXT NOT NULL,
+    revisado_en TEXT NOT NULL,
+    revisado_por TEXT NOT NULL
+  )`);
+  await x.run(`CREATE INDEX IF NOT EXISTS idx_fic_bolsa_revision ON fic_bolsa_revision (local, id)`);
   // Un solo cierre vivo por local y periodo; los reabiertos dejan de contar.
   await x.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_fic_cierre_vivo
                ON fic_cierres (local, etiqueta) WHERE reabierto_en IS NULL`);

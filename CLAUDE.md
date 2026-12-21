@@ -116,6 +116,14 @@ escribe por `ficEscribirMovimientoBolsa` (la 6.ª y última puerta; hay test que
 Pura en `src/modules/fichajes/bolsa-semanal.js`. Tiempo parcial: de momento igual que completo
 (decisión de Uriel); legalmente sus horas de más son complementarias y se pagan cada mes.
 
+**El trabajador solo ve la bolsa revisada (dic 2026).** En Mi app (`/api/mi-bolsa` y el
+`saldoBolsa` de `/api/mi-registro`) solo salen los movimientos hasta el domingo que RR. HH. o
+Dirección hayan marcado en Fichajes → Bolsa de horas → «Dar por revisada»
+(`fic_bolsa_revision`, solo se añade, manda la última; se apunta por cada barra del centro).
+Sin revisión no ve nada; si una semana no se revisa, Mi app se queda donde estaba. El libro
+no cambia y el panel ve el saldo al día. El registro de jornada (entradas y salidas) **no** se
+esconde: es derecho del trabajador. Puro en `src/modules/fichajes/bolsa-revisada.js`.
+
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)
 porque no se pueden añadir dependencias; y el generador (`solver.js`) **propone un borrador**,

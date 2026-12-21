@@ -252,3 +252,9 @@
 .vac-sel small{color:var(--suave)}
 @media (min-width:600px){.vc-dia{min-height:44px;aspect-ratio:auto;height:46px}}
 .mi-app #ausForm .form-row,.mi-app #ausForm label{display:block;max-width:none;width:100%}
+
+/* Bolsa: solo lo revisado por la oficina. */
+.bolsa-revision{padding:16px;border-radius:16px;background:var(--acento-s)}
+.bolsa-revision b{display:block;font-size:16px;margin-bottom:4px}
+.bolsa-revision p{margin:0;font-size:14px;line-height:1.45;color:var(--suave)}
+.bolsa-revisado{margin:12px 0 0;font-size:13px;color:var(--suave)}

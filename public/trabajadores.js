@@ -870,6 +870,13 @@ async function loadBolsa() {
     const j = await (await authFetch("/api/mi-bolsa")).json();
     if (!j.ok) throw new Error(j.error);
     MI_BOLSA = j;
+    // Hasta que RR. HH. no revisa una semana, aquí no sale nada de ella.
+    if (!j.revisadaHasta) {
+      pintarRes("resBolsa", "—", "en revisión", "");
+      if (caja) caja.innerHTML = `<div class="bolsa-revision"><b>Tus horas se están revisando</b>
+        <p>Cuando la oficina revise tus primeras semanas, aquí verás tu saldo. Tus entradas y salidas las tienes más abajo, en «Mis fichajes».</p></div>`;
+      return;
+    }
     const cls = j.saldo > 0 ? "pos" : j.saldo < 0 ? "neg" : "";
     pintarRes("resBolsa", signo(j.saldo), j.saldo > 0 ? "a tu favor" : j.saldo < 0 ? "por recuperar" : "al día", cls);
     if (!caja) return;
@@ -879,9 +886,10 @@ async function loadBolsa() {
       <div class="bolsa-cab ${cls}"><div><small>Tu saldo</small><b>${escapeHtml(signo(j.saldo))}</b>
           <span class="bolsa-que">${j.saldo > 0 ? "a tu favor" : j.saldo < 0 ? "por recuperar" : "al día"}</span></div>
         <div class="bolsa-contrato"><small>Tu contrato</small><b>${escapeHtml(String(j.contrato.horas_semana))} h</b><small>por semana</small><small>1 día libre = ${escapeHtml(horasCortas(j.contrato.jornada_media).replace("+", ""))}</small></div></div>
+      <p class="bolsa-revisado">Revisado hasta el <b>domingo ${escapeHtml(fechaLarga(j.revisadaHasta))}</b>. Lo de después se suma cuando la oficina lo revise.</p>
       <p class="bolsa-tit">Semana a semana</p>
       ${j.semanas.length ? `<ul class="bolsa-filas">${j.semanas.map((s) => fila(`Semana del ${fechaLarga(s.lunes)}`, "", s.minutos)).join("")}</ul>`
-        : `<p class="mut">Todavía no hay semanas cerradas. Cada lunes se suma la semana anterior.</p>`}
+        : `<p class="mut">Todavía no hay semanas revisadas con horas de más o de menos.</p>`}
       ${j.usos.length ? `<p class="bolsa-tit">Usadas o pagadas</p><ul class="bolsa-filas">${j.usos.map((u) => fila(USO_TXT[u.concepto] || u.concepto, `${fechaLarga(u.dia)}${u.nota ? " · " + u.nota : ""}`, u.minutos)).join("")}</ul>` : ""}`;
   } catch {
     pintarRes("resBolsa", "—", "Sin conexión");

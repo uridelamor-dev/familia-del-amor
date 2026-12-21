@@ -2809,3 +2809,11 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .ctr-dia span{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--border);font-weight:650;color:var(--ink3);background:var(--surface)}
 .ctr-dia input:checked + span{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
 .ctr-dia input:focus-visible + span{outline:2px solid var(--brand);outline-offset:2px}
+
+/* Bolsa: hasta dónde la ve el equipo en Mi app. */
+.fic-revision{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface);font-size:13.5px;line-height:1.45}
+.fic-revision.pend{border-color:var(--warning);background:color-mix(in srgb,var(--warning) 9%,var(--surface))}
+.fic-revision .grow{flex:1 1 260px;min-width:0}
+.fic-revision-acc{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fic-revision-acc .inp{width:auto;min-width:0;max-width:100%}
+@media (max-width:600px){.fic-revision-acc{width:100%}.fic-revision-acc .inp{flex:1}}

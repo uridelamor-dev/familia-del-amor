@@ -9078,6 +9078,24 @@ const FIC_CONCEPTO = {
 // servidor, que es quien manda: aquí solo se decide si se pinta el botón.
 const FIC_REVERSIBLES = ["pago", "compensacion", "ajuste"];
 
+/**
+ * Hasta qué domingo ve el equipo su bolsa en Mi app. Lo marca RR. HH. o Dirección cuando la ha
+ * revisado; si una semana no se revisa, Mi app se queda donde estaba.
+ */
+function ficRevisionBolsa(j, puede) {
+  const r = j.revision, dd = (x) => String(x).split("-").reverse().join("/");
+  const estado = r ? `El equipo ve su bolsa en Mi app hasta el <b>domingo ${esc(dd(r.hasta))}</b>${r.por ? ` <span class="mut">(lo marcó ${esc(r.por)})</span>` : ""}.`
+    : `El equipo <b>todavía no ve</b> su bolsa en Mi app: nadie la ha dado por revisada.`;
+  const ultima = (j.domingos || [])[0];
+  const pendiente = !r || (ultima && r.hasta < ultima);
+  return `<div class="fic-revision ${pendiente ? "pend" : ""}">
+    <div class="grow">${estado}${pendiente && ultima ? `<div class="mut" style="font-size:12px;margin-top:2px">Revisa las jornadas y, cuando esté bien, márcala: lo de después no lo ven hasta que lo marques.</div>` : ""}</div>
+    ${puede ? `<div class="fic-revision-acc">
+      <select class="inp" id="ficRevHasta" aria-label="Revisada hasta">${(j.domingos || []).map((d) => `<option value="${d}" ${r && r.hasta === d ? "selected" : ""}>Hasta el ${esc(dd(d))}</option>`).join("")}</select>
+      <button class="btn sm primary" id="ficRevOk">Dar por revisada</button></div>` : ""}
+  </div>`;
+}
+
 async function ficPintarBolsa() {
   const cont = document.getElementById("ficCuerpo");
   if (!cont) return;
@@ -9105,6 +9123,7 @@ async function ficPintarBolsa() {
       ${j.cerrado && j.cierre ? `<p class="fic-nota">Cerrado el ${esc(String(j.cierre.cerrado_en).slice(0, 10))} por ${esc(j.cierre.cerrado_por)}. Para corregir algo de estas fechas hay que reabrirlo, y queda constancia.</p>` : ""}
       ${j.llegadosTrasCerrar ? `<p class="fic-nota" style="border-color:var(--danger)"><b>${num(j.llegadosTrasCerrar)}</b> ${j.llegadosTrasCerrar === 1 ? "fichaje ha llegado" : "fichajes han llegado"} de estas fechas <b>después</b> de cerrar el periodo (una tablet que subió su cola tarde). Están registrados y <b>no han cambiado el saldo</b>: para incorporarlos hay que reabrir el periodo.</p>` : ""}
       <p class="mut" style="margin:0 0 12px;font-size:12.5px;line-height:1.55">Desde el ${esc(fechaDia(j.bolsaSemanalDesde))} la bolsa compara lo fichado con el <b>contrato</b>, semana a semana. Las horas a favor se resuelven con días libres, pasándolas a vacaciones o pagándolas.</p>
+      ${ficRevisionBolsa(j, puedeCerrar)}
       ${ficPendientesBolsa(j)}
       ${conSaldo.length ? `<div class="tw"><table class="tbl bl-tabla">
         <thead><tr><th>Persona</th><th class="bl-ancho" style="text-align:right">Venía de antes</th><th class="bl-ancho" style="text-align:right">Este periodo</th>
@@ -9138,6 +9157,14 @@ async function ficPintarBolsa() {
       return loadFichajes();
     }
     if (e.target.closest("#ficCerrar")) return ficCerrarPeriodo(j.periodo);
+    if (e.target.closest("#ficRevOk")) {
+      const b = e.target.closest("#ficRevOk"), hasta = cont.querySelector("#ficRevHasta")?.value;
+      if (!hasta) return;
+      b.disabled = true;
+      return apiSend("POST", "/api/fichajes/bolsa/revisada", { local: FIC.local, hasta })
+        .then((r) => { toast(r.mensaje || "Hecho ✅"); ficPintarBolsa(); })
+        .catch((err) => { b.disabled = false; toast("Error: " + err.message); });
+    }
     const exp = e.target.closest("#ficExport");
     if (exp) return ficDescargarRegistro(exp.getAttribute("data-dia"));
   });
