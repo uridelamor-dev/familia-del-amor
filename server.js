@@ -20409,7 +20409,9 @@ app.post("/api/captacion/cola/parada", requireAuth(["direccion"]), async (req, r
 });
 
 // ── Panel: quién está dentro, tablets y PINes ────────────────────────────────
-app.get("/api/fichajes/hoy", requireAuth(FICHAJES_ROLES), async (req, res) => {
+// «Trabajando ahora», «Tablets» y «Puesta en marcha»: solo Dirección (dic 2026).
+const FICHAJES_SOLO_DIRECCION = ["direccion"];
+app.get("/api/fichajes/hoy", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const local = horLocal(req, req.query.local);
     if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
@@ -20455,7 +20457,7 @@ app.get("/api/fichajes/hoy", requireAuth(FICHAJES_ROLES), async (req, res) => {
   }
 });
 
-app.get("/api/fichajes/dispositivos", requireAuth(FICHAJES_ROLES), async (req, res) => {
+app.get("/api/fichajes/dispositivos", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const local = horLocal(req, req.query.local);
     if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
@@ -20489,7 +20491,7 @@ async function ficEmitirDispositivo(req, res, { id = null, local = null, nombre 
   res.json({ ok: true, dispositivo: fila, url, qr, aviso: "Guarda este enlace: no se vuelve a mostrar." });
 }
 
-app.post("/api/fichajes/dispositivos", requireAuth(FICHAJES_ROLES), async (req, res) => {
+app.post("/api/fichajes/dispositivos", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const local = horLocal(req, req.body?.local);
     if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
@@ -20502,7 +20504,7 @@ app.post("/api/fichajes/dispositivos", requireAuth(FICHAJES_ROLES), async (req, 
   }
 });
 
-app.post("/api/fichajes/dispositivos/:id/regenerar", requireAuth(FICHAJES_ROLES), async (req, res) => {
+app.post("/api/fichajes/dispositivos/:id/regenerar", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const d = await dbGet(`SELECT id, local FROM fic_dispositivos WHERE id = ?`, [Number(req.params.id)]);
     if (!d || !rrhhPuedeLocal(req, d.local)) return res.status(404).json({ ok: false, error: "No encontrado" });
@@ -20512,7 +20514,7 @@ app.post("/api/fichajes/dispositivos/:id/regenerar", requireAuth(FICHAJES_ROLES)
 
 // Revocar, no borrar: los eventos que se ficharon en esa tablet siguen apuntando a ella y
 // la fila tiene que seguir existiendo para poder decir dónde se fichó.
-app.post("/api/fichajes/dispositivos/:id/revocar", requireAuth(FICHAJES_ROLES), async (req, res) => {
+app.post("/api/fichajes/dispositivos/:id/revocar", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const d = await dbGet(`SELECT id, local FROM fic_dispositivos WHERE id = ?`, [Number(req.params.id)]);
     if (!d || !rrhhPuedeLocal(req, d.local)) return res.status(404).json({ ok: false, error: "No encontrado" });
@@ -20576,7 +20578,7 @@ async function ficArranqueDeLocal(centro, fecha) {
   });
 }
 
-app.get("/api/fichajes/arranque", requireAuth(FICHAJES_ROLES), async (req, res) => {
+app.get("/api/fichajes/arranque", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.fecha || "")) ? String(req.query.fecha) : ARRANQUE_FECHA;
@@ -20596,7 +20598,7 @@ app.get("/api/fichajes/arranque", requireAuth(FICHAJES_ROLES), async (req, res) 
 // PIN provisional para quien no tiene ninguno. Solo dirección y RR. HH.: son quienes pueden
 // ver un PIN. Devuelve los PIN UNA vez, para imprimir la hoja al momento; después se pueden
 // volver a sacar con la hoja mientras sigan siendo provisionales.
-app.post("/api/fichajes/arranque/pines", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+app.post("/api/fichajes/arranque/pines", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const local = horLocal(req, req.body?.local);
     if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
@@ -20625,7 +20627,7 @@ app.post("/api/fichajes/arranque/pines", requireAuth(["direccion", "rrhh"]), asy
 
 // La hoja para repartir: quien sigue con el PIN provisional, con su PIN. Solo se puede leer
 // si el PIN se guardó cifrado (hace falta DATA_ENC_KEY); si no, sale sin el número.
-app.get("/api/fichajes/arranque/hoja-pines", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+app.get("/api/fichajes/arranque/hoja-pines", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     const local = horLocal(req, req.query.local);

@@ -8375,7 +8375,9 @@ async function horSoltar(celda) {
 // ════════════════════════ VISTA: FICHAJES ════════════════════════
 // Dos pestañas: quién está dentro AHORA (que es la pregunta que se hace de verdad desde
 // la oficina) y las tablets. El PIN se asigna desde la ficha de RR. HH. de cada persona.
-let FIC = { tab: "hoy", local: "", dia: "", desde: "", hasta: "", q: "" };
+let FIC = { tab: "", local: "", dia: "", desde: "", hasta: "", q: "" };
+// «Trabajando ahora», «Tablets» y «Puesta en marcha» son solo de Dirección (dic 2026).
+const FIC_TABS_DIRECCION = ["hoy", "disp", "arranque"];
 // El refresco automático se guarda a nivel de módulo y se limpia SIEMPRE al entrar: si no,
 // cambiar de vista dejaría el temporizador vivo pegándole a la API para siempre.
 let FIC_TIMER = null;
@@ -8395,23 +8397,28 @@ async function loadFichajes() {
     // fichar y cuál no? El resto de pestañas son de un sitio concreto.
     view.innerHTML = `<div class="ph rr-ph-compact"><h1>Fichajes</h1></div>`
       + pideEstablecimiento("Elige un establecimiento", "Trabajando ahora, la bolsa de horas y las tablets son de un local concreto.")
-      + `<div id="ficCuerpo" style="margin-top:12px"><p class="mut">Cargando…</p></div>`;
-    return ficPintarArranque();
+      + `<div id="ficCuerpo" style="margin-top:12px">${USER && USER.rol === "direccion" ? '<p class="mut">Cargando…</p>' : ""}</div>`;
+    return USER && USER.rol === "direccion" ? ficPintarArranque() : undefined;
   }
 
+  // Dos barras: lo de cada semana (Revisión y Bolsa) y, a la derecha y solo para Dirección,
+  // lo de vigilar y montar (Trabajando ahora, Tablets, Puesta en marcha).
+  const dir = USER && USER.rol === "direccion";
+  if (!FIC.tab) FIC.tab = dir ? "hoy" : "revision";
+  if (!dir && FIC_TABS_DIRECCION.includes(FIC.tab)) FIC.tab = "revision";
+  const tb = (t, txt) => `<button class="btn ${FIC.tab === t ? "primary" : ""}" data-fictab="${t}">${txt}</button>`;
   view.innerHTML = `<div class="ph rr-ph-compact"><h1>Fichajes</h1></div>
-    <div class="toolbar tabstrip" style="margin-bottom:12px" id="ficTabs">
-      <button class="btn ${FIC.tab === "hoy" ? "primary" : ""}" data-fictab="hoy">Trabajando ahora</button>
-      <button class="btn ${FIC.tab === "revision" ? "primary" : ""}" data-fictab="revision">Revisión</button>
-      <button class="btn ${FIC.tab === "bolsa" ? "primary" : ""}" data-fictab="bolsa">Bolsa de horas</button>
-      <button class="btn ${FIC.tab === "disp" ? "primary" : ""}" data-fictab="disp">Tablets</button>
-      <button class="btn ${FIC.tab === "arranque" ? "primary" : ""}" data-fictab="arranque">Puesta en marcha</button>
+    <div class="fic-barras" id="ficTabs">
+      <div class="toolbar tabstrip">${tb("revision", "Revisión")}${tb("bolsa", "Bolsa de horas")}</div>
+      ${dir ? `<div class="toolbar tabstrip">${tb("hoy", "Trabajando ahora")}${tb("disp", "Tablets")}${tb("arranque", "Puesta en marcha")}</div>` : ""}
     </div>
     <div id="ficCuerpo"><p class="mut">Cargando…</p></div>`;
 
   view.querySelector("#ficTabs").addEventListener("click", (e) => {
     const b = e.target.closest("[data-fictab]"); if (!b) return;
-    FIC.tab = b.getAttribute("data-fictab");
+    const t = b.getAttribute("data-fictab");
+    if (FIC_TABS_DIRECCION.includes(t) && !(USER && USER.rol === "direccion")) return;
+    FIC.tab = t;
     loadFichajes();
   });
 

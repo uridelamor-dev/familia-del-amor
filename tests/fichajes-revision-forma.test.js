@@ -21,7 +21,8 @@ describe("las pestañas de Fichajes se llaman igual desde dentro que desde fuera
     // —el aviso de RR.HH., «Ir a validarlas» de la bolsa y «Ver sus fichajes» de la ficha—
     // hacían `FIC.tab = "revision"`. Los tres aterrizaban en «Quién está dentro», sin error
     // y sin que nada se pintara mal: simplemente no llegabas donde decía el botón.
-    const existen = new Set([...app.matchAll(/data-fictab="([a-z]+)"/g)].map((m) => m[1]));
+    // Dic 2026: los botones salen de `tb("…", "…")` (dos barras).
+    const existen = new Set([...app.matchAll(/data-fictab="([a-z]+)"|tb\("([a-z]+)"/g)].map((m) => m[1] || m[2]));
     assert.ok(existen.size >= 4, "no se han encontrado las pestañas");
     const usados = [...app.matchAll(/FIC\.tab = "([a-z]+)"/g)].map((m) => m[1]);
     assert.ok(usados.length >= 3, "no se han encontrado los enlaces a pestañas");
@@ -31,7 +32,8 @@ describe("las pestañas de Fichajes se llaman igual desde dentro que desde fuera
   test("y la tira no se parte en dos filas en el móvil", () => {
     // `.tabstrip` es lo que la vuelve deslizable por debajo de 820 px. Sin él, cuatro botones
     // envuelven y la pantalla empieza con dos filas de pestañas.
-    assert.match(app, /<div class="toolbar tabstrip"[^>]*id="ficTabs">/);
+    // Dic 2026: dos barras (semana | Dirección), cada una deslizable por su lado.
+    assert.match(app, /<div class="fic-barras" id="ficTabs">\s*<div class="toolbar tabstrip">/);
   });
 });
 

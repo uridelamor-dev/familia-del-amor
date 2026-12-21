@@ -3172,3 +3172,13 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 @media (max-width:760px){
   .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr);grid-template-areas:"est quien" "movil movil"}
 }
+/* Fichajes: dos barras de pestañas (semana | Dirección) */
+.fic-barras{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.fic-barras .toolbar{margin:0}
+.fic-barras>.tabstrip{flex:0 1 auto;width:auto;max-width:100%;min-width:0}
+@media (max-width:760px){.fic-barras{flex-direction:column;gap:8px}.fic-barras>.tabstrip{width:100%}}
+/* #ficTabs es ahora el contenedor de las dos barras: cada barra lleva su propio marco. */
+#ficTabs{display:flex;border:0;border-radius:0;overflow:visible;background:none;padding:0;width:100%}
+#ficTabs>.tabstrip{display:inline-flex;flex-wrap:nowrap;gap:0;padding:0;border:1px solid var(--border2,#ddd5c8);border-radius:12px;overflow:hidden;overflow-x:auto;background:var(--surface,#fff)}
+#ficTabs>.tabstrip .btn+.btn{border-left:1px solid var(--border2,#ddd5c8)}
+@media (max-width:760px){#ficTabs>.tabstrip{display:flex;width:100%}#ficTabs>.tabstrip .btn{flex:1 0 auto}}
