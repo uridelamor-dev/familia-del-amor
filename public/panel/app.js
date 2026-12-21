@@ -8826,7 +8826,7 @@ function ficRevBotones(f, el, origen) {
   const k = `${f.worker_id}|${f.dia}`;
   const b = (lado) => {
     const v = el.o[lado][origen];
-    if (v == null) return `<span class="rev-h vacia">${origen === "fich" && lado === "fin" ? "sin salida" : "—"}</span>`;
+    if (v == null) return `<span class="rev-h vacia">${origen === "fich" && lado === "fin" ? "falta" : "—"}</span>`;
     const on = (lado === "inicio" ? el.ei : el.ef) === origen;
     const p = el.o[lado].plan, raro = origen === "fich" && p != null && Math.abs(v - p) > 5;
     return `<button type="button" class="rev-h ${on ? "on" : ""} ${raro ? "raro" : ""}" data-revh="${k}|${lado}|${origen}" aria-pressed="${on}" title="${lado === "inicio" ? "Entrada" : "Salida"} ${origen === "plan" ? "del cuadrante" : "fichada"}">${esc(lado === "fin" ? ficFin(v) : ficHora(v))}</button>`;
@@ -8930,16 +8930,17 @@ function ficRevisionPaneles(visibles, puedoValidar) {
       : `<button class="btn sm">Revisar</button>`;
     return `<div class="rev-fila ${FIC_DECIDIR.includes(f.estado) ? "bad" : ""}" data-ficjor="${f.worker_id}|${esc(f.dia)}">
       <span class="rev-c-est">${est}</span>
-      <span class="rev-c-quien">${quien}</span>
+      <span class="rev-c-quien">${quien}${avisos.trim() ? `<span class="rev-avisos">${avisos}</span>` : ""}</span>
       <span class="rev-c-plan"><small class="rev-lbl">Cuadrante</small>${el ? ficRevBotones(f, el, "plan") : ficRevPlan(f)}</span>
       <span class="rev-c-fich"><small class="rev-lbl">Fichado</small>${el ? ficRevBotones(f, el, "fich") : ficRevTramos(f)}</span>
       <span class="rev-c-pausa"><small class="rev-lbl">Pausa</small>${f.minPausa ? esc(String(f.minPausa)) + " min" : "0"}</span>
       <span class="rev-c-ret"><small class="rev-lbl">Retribuido</small>${f.estado === "validada"
-        ? `<b class="rev-ok">${esc(ficHoras(f.validado != null ? f.validado : cuenta))}</b>`
-        : el ? `<span class="rev-tramo rev-ret">${ficRevInput(f, "inicio", el.ini, el.ei === "mano")}<i>–</i>${ficRevInput(f, "fin", el.fin, el.ef === "mano")}</span><b>${el.min != null ? esc(ficHoras(el.min)) : '<span class="mut">elige la salida</span>'}</b>`
-        : `<b>${esc(ficHoras(cuenta))}</b>`}</span>
+        ? `<span class="rev-ok">✓ validada</span>`
+        : el ? `<span class="rev-tramo rev-ret">${ficRevInput(f, "inicio", el.ini, el.ei === "mano")}<i>–</i>${ficRevInput(f, "fin", el.fin, el.ef === "mano")}</span>`
+        : `<span class="mut">ver jornada</span>`}</span>
+      <span class="rev-c-dur"><small class="rev-lbl">Horas</small><b>${f.estado === "validada" ? esc(ficHoras(f.validado != null ? f.validado : cuenta))
+        : el && el.min != null ? esc(ficHoras(el.min)) : el ? '<span class="mut">—</span>' : esc(ficHoras(cuenta))}</b></span>
       <span class="rev-c-dif ${difR < 0 ? "neg" : difR > 0 ? "pos" : ""}"><small class="rev-lbl">Dif.</small>${esc(ficSigno(difR))}</span>
-      <span class="rev-c-avisos">${avisos}</span>
       <span class="rev-c-acc">${accion}</span>
     </div>`;
   };
@@ -8955,7 +8956,7 @@ function ficRevisionPaneles(visibles, puedoValidar) {
       <h3 class="rev-tit">${esc(titulo || "")}</h3>
       ${resumen}${banda}
       <div class="rev-tabla">
-        <div class="rev-fila rev-cab" aria-hidden="true"><span></span><span>${modo === "dia" ? "Persona" : "Día"}</span><span>Cuadrante</span><span>Fichado</span><span>Pausa</span><span>Retribuido</span><span>Dif.</span><span>Avisos</span><span></span></div>
+        <div class="rev-fila rev-cab" aria-hidden="true"><span></span><span>${modo === "dia" ? "Persona" : "Día"}</span><span class="rev-c-plan">Cuadrante</span><span class="rev-c-fich">Fichado</span><span class="rev-c-pausa">Pausa</span><span class="rev-c-ret">Retribuido</span><span class="rev-c-dur">Horas</span><span class="rev-c-dif">Dif.</span><span></span></div>
         ${filas.map(fila).join("")}
       </div>
       <p class="mut" style="margin:10px 0 0;font-size:12px">Toca la hora de entrada y la de salida que cuentan (del cuadrante o la fichada): a la derecha sale lo retribuido. Toca el nombre para ver los fichajes o corregirlos.</p>
