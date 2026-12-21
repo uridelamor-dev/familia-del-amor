@@ -49,3 +49,9 @@ describe("al juntar fichas solo se rellenan huecos", () => {
     assert.equal(nuevo.fecha_alta, "2026-03-01");
   });
 });
+
+import { configurarPerfilesNominas, permisoNominas } from "../src/modules/rrhh/nominas-panel.js";
+test("Nóminas: Uriel entra con su usuario «uriel» aunque no haya Secret (dic 2026)", () => {
+  const p = configurarPerfilesNominas({});
+  assert.ok(p.direccion.includes("uriel") && p.direccion.includes("nerea"));
+});

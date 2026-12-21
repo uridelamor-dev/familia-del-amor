@@ -3,10 +3,10 @@ import { empresasNominas } from './nominas-lectura.js';
 import { puedeAccederModulo } from "../usuarios/permisos.js";
 import { emparejarNominas, ultimoMesPorEmpresa } from './nominas-enlace.js';
 
-export function configurarPerfilesNominas({ direccion = "direccion,nerea", administracion = "silvia" } = {}) {
+export function configurarPerfilesNominas({ direccion = "direccion,nerea,uriel", administracion = "silvia" } = {}) {
   const nombres = valor => valor.toLowerCase().split(",").map(u => u.trim()).filter(Boolean);
   return {
-    direccion: nombres(direccion || "direccion,nerea"),
+    direccion: nombres(direccion || "direccion,nerea,uriel"),
     administracion: [...new Set([...nombres(administracion || "silvia"), "contabilidad"])],
   };
 }
