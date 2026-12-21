@@ -57,6 +57,11 @@ Ya está configurado global `pull.rebase=true` + `rebase.autoStash=true`, así q
   hasta su PIN (decisión de Uriel). Solo se les impide dejarla vacía o repetir la provisional.
   Encargados, oficina y Dirección siguen con mínimo de 6. Puro en
   `src/modules/usuarios/acceso.js`; test `tests/password-arranque.test.js`.
+- **Enviar acceso por WhatsApp (dic 2026):** botón en Equipo → ficha → Acceso (y se ofrece al poner
+  el teléfono por primera vez). `POST /api/users/:id/enviar-acceso` (dirección y RR. HH.): manda la
+  provisional vigente; si ya eligió la suya (nadie la sabe) o caducó, pide confirmar y pone una
+  nueva (`nueva: true`). La contraseña no vuelve en la respuesta ni va al registro. Puro en
+  `src/modules/usuarios/envio-acceso.js`; test `tests/enviar-acceso.test.js`.
 - No commitear credenciales reales; el `.env` no va al repo.
 
 ## Cifrado de secretos en reposo (`DATA_ENC_KEY`)

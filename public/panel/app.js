@@ -5156,11 +5156,12 @@ function renderRRPin() {
   return `<div class="card"><div class="ch"><h3>Acceso</h3>
       <div style="display:flex;gap:8px">
 
+        ${["direccion", "rrhh"].includes(USER.rol) && t.telefono ? `<button class="btn sm primary" data-act="rr-enviar-acceso" data-id="${RRSEG.sel.id}" data-nombre="${esc(t.nombre || t.username || "")}" title="Le llega por WhatsApp su usuario y su contraseña">Enviar acceso por WhatsApp</button>` : ""}
         <button class="btn sm" data-act="rr-pin" data-id="${RRSEG.sel.id}">${p.tiene ? "Cambiar PIN" : "Asignar PIN"}</button>
       </div></div>
     <div class="grid g3" style="gap:12px">
       <div><div class="t2">Contraseña del panel</div><div class="t1">${t.pass_temporal
-        ? '<span class="pill warn">sin estrenar</span> <span class="mut">entra con su usuario</span>'
+        ? '<span class="pill warn">provisional</span> <span class="mut">aún no ha elegido la suya</span>'
         : t.pass_cambiada_en ? `<span class="pill ok">propia</span> <span class="mut">desde el ${esc(fechaDia(String(t.pass_cambiada_en).slice(0, 10)))}</span>`
         : '<span class="pill ok">propia</span>'}</div></div>
       <div><div class="t2">PIN de fichaje</div><div class="t1">${estado}
@@ -5168,14 +5169,27 @@ function renderRRPin() {
     </div></div>`;
 }
 
-// Restablecer: vuelve a dejar la contraseña igual al usuario y marcada como sin estrenar,
-// así que la ventana en que la sabe cualquiera vuelve a durar lo que tarde en entrar.
+// Restablecer: le pone una provisional nueva (dura 7 días) y tendrá que elegir otra al entrar.
 async function rrResetPassword(id, nombre) {
   if (!await confirmModal(
-    `La contraseña de ${nombre || "esta persona"} vuelve a ser su nombre de usuario, y el sistema le pedirá cambiarla al entrar. Hasta que entre, cualquiera que sepa su usuario puede acceder.`,
+    `${nombre || "Esta persona"} tendrá una contraseña provisional nueva y la que usa ahora dejará de servir. Al entrar le pedirá elegir la suya.`,
     { ok: "Restablecer", danger: true })) return;
   try { const r = await apiSend("POST", `/api/rrhh/trabajador/${id}/reset-password`, {}); toast(r.mensaje || "Restablecida ✅"); rrSelWorker(id); }
   catch (e) { toast(e.message); }
+}
+
+// Mandarle por WhatsApp su usuario y su contraseña (dic 2026). Si ya eligió la suya, esa no la
+// sabe nadie: hay que ponerle una provisional nueva, y se pregunta antes.
+async function rrEnviarAcceso(id, nombre, { preguntar = true } = {}) {
+  const quien = nombre || "esta persona";
+  if (preguntar && !await confirmModal(`Le llegará a ${quien} por WhatsApp su usuario y su contraseña (y su PIN para fichar, si lo tiene).`, { ok: "Enviar" })) return;
+  const enviar = (nueva) => apiSend("POST", `/api/users/${encodeURIComponent(id)}/enviar-acceso`, nueva ? { nueva: true } : {});
+  try { const r = await enviar(false); toast(r.mensaje || "Enviado ✅"); rrSelWorker(id); }
+  catch (e) {
+    if (e.status !== 409) return toast(e.message);
+    if (!await confirmModal(e.message, { ok: "Poner una nueva y enviar", danger: true })) return;
+    try { const r = await enviar(true); toast(r.mensaje || "Enviado ✅"); rrSelWorker(id); } catch (e2) { toast(e2.message); }
+  }
 }
 
 async function rrAsignarPin(id) {
@@ -5325,6 +5339,10 @@ function rrEditarDatos(id) {
     try {
       const r = await apiSend("PUT", "/api/rrhh/trabajador/" + encodeURIComponent(id), data);
       ov.remove(); toast("Datos guardados ✅"); rrSelWorker(id); refrescarAvisosRR();
+      // Se acaba de poner su teléfono: lo normal es mandarle ya su acceso.
+      if (!String(t.telefono || "").trim() && data.telefono && ["direccion", "rrhh"].includes(USER.rol)
+          && await confirmModal(`Ya tiene teléfono. ¿Le mandamos ahora por WhatsApp su usuario y su contraseña?`, { ok: "Enviar acceso" }))
+        rrEnviarAcceso(id, data.nombre || t.nombre, { preguntar: false });
       // Dar de baja no borra los turnos que ya estuvieran puestos —un horario publicado no se
       // cambia por detrás— así que si quedan, se dice y se dice DÓNDE.
       if (r && r.avisoTurnos) horAvisoTurnos(r.avisoTurnos);
@@ -23925,6 +23943,7 @@ document.addEventListener("click", (e) => {
   }
   else if (act === "rr-pin") rrAsignarPin(t.getAttribute("data-id"));
   else if (act === "rr-reset-pass") rrResetPassword(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
+  else if (act === "rr-enviar-acceso") rrEnviarAcceso(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
   else if (act === "rr-alta-gestoria") rrAltaGestoria(t.getAttribute("data-id"));
   else if (act === "rr-doc-carpeta") {
     const tipo = t.getAttribute("data-tipo");

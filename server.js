@@ -196,6 +196,7 @@ import { contabilidadGlobal, puedeAccederBancos, puedeAccederComprasGrupo } from
 // el centro sin tocar ninguna. src/modules/locales/centros.js explica qué se junta y qué no.
 import { plantillaSQL, esPlantilla as esPlantillaConContrato } from "./src/modules/usuarios/plantilla.js";
 import { rellenoDeFusion } from "./src/modules/rrhh/fusion-relleno.js";
+import { queMandar, mensajeAcceso, telefonoOculto } from "./src/modules/usuarios/envio-acceso.js";
 import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuentesVentas, visiblesEn, detalleCentro, centroDe } from "./src/modules/locales/centros.js";
 // `activoEnFecha` y `pertenecioAlPeriodo` no se importan: en el servidor esas dos preguntas se
 // hacen en SQL (SQL_ACTIVO_EL_DIA y SQL_ESTUVO_ENTRE) porque hay que filtrar en la consulta,
@@ -6506,6 +6507,50 @@ app.post("/api/users/:id/reset-password", requireAuth(["direccion"]), async (req
     await ficAuditar("usuario", u.id, "reset_password", req.user.username, { local: u.local, workerId: u.id }).catch(() => {});
     res.json({ ok: true, password: nueva, mensaje: `${u.nombre || u.username} entra con esta contraseña. Al entrar le pedirá cambiarla.` });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo restablecer" }); }
+});
+
+// Mandarle su usuario y contraseña por WhatsApp con un botón (dic 2026). Reglas en
+// src/modules/usuarios/envio-acceso.js. La contraseña no sale en la respuesta ni en el registro.
+app.post("/api/users/:id/enviar-acceso", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const u = await dbGet(`SELECT id, nombre, username, rol, local, telefono, activo, fecha_baja, pass_temporal, pass_prov_caduca,
+                                  password_hash, password_prov_enc, pin_visible_enc FROM users WHERE id = ?`, [Number(req.params.id) || 0]);
+    if (!u) return res.status(404).json({ ok: false, error: "No encontrado" });
+    if (req.user.rol !== "direccion" && !rrhhPuedeLocal(req, u.local || "")) return res.status(403).json({ ok: false, error: "Sin acceso a esta persona" });
+    if (!String(u.telefono || "").replace(/\D/g, "")) return res.status(400).json({ ok: false, error: "Pon primero su teléfono en la ficha." });
+    if (!marcadoActivo(u) || bajaEfectiva(u, hoyISO())) return res.status(400).json({ ok: false, error: "Esta persona está de baja: no se le manda acceso." });
+    if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no está conectado. Conéctalo y vuelve a probar." });
+    const tiene = await numeroTieneWhatsApp(u.telefono);
+    if (tiene === false) return res.status(400).json({ ok: false, error: `El ${u.telefono} no tiene WhatsApp. Revisa el número.` });
+
+    let password = null;
+    if (u.pass_temporal && u.password_prov_enc) {
+      try { password = leerSecreto(u.password_prov_enc, DOMINIO_PASS_PROV, "enviar-acceso"); } catch { password = null; }
+    }
+    const coincide = !!password && await bcrypt.compare(password, u.password_hash || "");
+    const decision = queMandar({ passTemporal: !!u.pass_temporal, provisional: password, coincide, caducada: provisionalCaducada(u) });
+    let caduca = u.pass_prov_caduca;
+    if (!decision.reusar) {
+      if (req.body?.nueva !== true) {
+        return res.status(409).json({ ok: false, necesitaNueva: true,
+          error: `${decision.motivo} Para mandarle acceso hay que ponerle una provisional nueva, y la que tenga dejará de servir.` });
+      }
+      password = provisionalPara(u);
+      await aplicarProvisional(u.id, password);
+      caduca = caducidadProvisional();
+    }
+    let pin = null;
+    try { pin = u.pin_visible_enc ? leerPinVisible(u.pin_visible_enc, LLAVERO, "enviar-acceso") : null; } catch { pin = null; }
+    await sendMensajeLibre(u.telefono, mensajeAcceso({ nombre: u.nombre, username: u.username, password, pin, rol: u.rol, caduca }),
+      { tipoMensaje: "rrhh_acceso", interno: true });
+    await ficAuditar("usuario", u.id, "enviar_acceso", req.user.username,
+      { local: u.local, workerId: u.id, detalle: { nueva: !decision.reusar, con_pin: !!pin } }).catch(() => {});
+    res.json({ ok: true, nueva: !decision.reusar,
+      mensaje: `Enviado por WhatsApp a ${u.nombre || u.username} (${telefonoOculto(u.telefono)}).${decision.reusar ? "" : " Tiene contraseña provisional nueva."}` });
+  } catch (e) {
+    console.error("[usuarios] enviar acceso:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo enviar. Vuelve a probar: si ya se le puso una provisional nueva, se reenvía esa misma." });
+  }
 });
 
 /**
