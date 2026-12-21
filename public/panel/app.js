@@ -8728,6 +8728,14 @@ function ficPintarRevisionDatos(cont, j) {
       FIC.revElec[k] = { ...(FIC.revElec[k] || {}), [lado]: origen, [lado === "inicio" ? "iniMan" : "finMan"]: null };
       return ficPintarRevisionDatos(cont, j);
     }
+    const nv = e.target.closest("[data-revnovino]");
+    if (nv) {
+      e.stopPropagation();
+      const k = nv.getAttribute("data-revnovino");
+      FIC.revElec = FIC.revElec || {};
+      FIC.revElec[k] = { ...(FIC.revElec[k] || {}), novino: !(FIC.revElec[k] || {}).novino };
+      return ficPintarRevisionDatos(cont, j);
+    }
     const anul = e.target.closest("[data-revanul]");
     if (anul) {
       e.stopPropagation();
@@ -8863,11 +8871,11 @@ function ficRevMovil(f, el, cuenta, puedoValidar) {
   const k = `${f.worker_id}|${f.dia}`;
   const validada = f.estado === "validada";
   const horas = validada ? (f.validado != null ? f.validado : cuenta) : el && el.min != null ? el.min : cuenta;
-  const tramo = el && !validada && el.ini != null && el.fin != null ? `${ficHora(el.ini)}–${ficFin(el.fin)}` : "";
+  const tramo = el && el.novino ? "No vino" : el && !validada && el.ini != null && el.fin != null ? `${ficHora(el.ini)}–${ficFin(el.fin)}` : "";
   const botones = validada
     ? `<span class="rev-m-hecho">✓ Validada${f.validadoPor ? " por " + esc(f.validadoPor) : ""}</span>`
     : !puedoValidar ? ""
-    : el ? `${el.min != null ? `<button class="btn sm primary" data-revok="${k}">✓ Validar</button>` : ""}<button class="btn sm" data-revcambiar="${k}">Cambiar horas</button>`
+    : el ? `${el.min != null ? `<button class="btn sm primary" data-revok="${k}">✓ Validar</button>` : ""}${el.novino ? `<button class="btn sm" data-revnovino="${k}">Deshacer «No vino»</button>` : `${ficRevSinFichar(f, el) ? `<button class="btn sm" data-revnovino="${k}">No vino</button>` : ""}<button class="btn sm" data-revcambiar="${k}">Cambiar horas</button>`}`
     : `<button class="btn sm rev-abrir">Revisar</button>`;
   return `<span class="rev-movil">
     <span class="rev-m-comp"><span><small>Cuadrante</small>${esc(ficRevTxt(f.plan))}</span><span><small>Fichado</small>${esc(ficRevTxt(f.fichado))}</span></span>
@@ -8922,6 +8930,11 @@ function ficRevHoja(f, alCambiar) {
   pintar();
 }
 
+/** Tenía turno y no consta ningún fichaje: es cuando tiene sentido «No vino». */
+function ficRevSinFichar(f, el) {
+  return !!el && (f.plan || []).length > 0 && el.o.inicio.fich == null && el.o.fin.fich == null;
+}
+
 /** Anular un fichaje desde la línea: se pide el motivo (lo exige la ley) y no se borra nada. */
 async function ficRevAnular(id, lado) {
   const motivo = await promptModal(`¿Por qué se anula esta ${lado === "fin" ? "salida" : "entrada"}?`, { placeholder: "Se fichó por error / fichó otra persona…", ok: "Anular" });
@@ -8942,6 +8955,12 @@ function ficRevInput(f, lado, v, aMano) {
 /** Entrada y salida como botones: la elegida, marcada. `origen` es "plan" o "fich". */
 function ficRevBotones(f, el, origen) {
   const k = `${f.worker_id}|${f.dia}`;
+  // Tenía turno y no fichó nada: en vez de «— – falta», el botón «No vino» (valida el día a cero).
+  if (origen === "fich" && ficRevSinFichar(f, el)) {
+    return el.novino
+      ? `<button type="button" class="rev-nv on" data-revnovino="${k}" title="Deshacer">No vino <i>×</i></button>`
+      : `<button type="button" class="rev-nv" data-revnovino="${k}" title="No vino: el día cuenta 0">No vino</button>`;
+  }
   const b = (lado) => {
     const v = el.o[lado][origen];
     if (v == null) return `<span class="rev-h vacia">${origen === "fich" && lado === "fin" ? "falta" : "—"}</span>`;
@@ -9000,6 +9019,8 @@ function ficRevEleccion(f) {
   // Un turno de noche: salir a las 01:00 es salir al día siguiente.
   if (ef === "mano" && ini != null && fin != null && fin <= ini) fin += 1440;
   const pausa = Number(f.minPausa || 0);
+  // «No vino»: el día se valida a cero sin abrir ninguna ventana.
+  if (guardada.novino) return { o, ei, ef, ini, fin, pausa, min: 0, novino: true };
   const min = ini != null && fin != null && fin > ini ? Math.max(0, fin - ini - pausa) : null;
   return { o, ei, ef, ini, fin, pausa, min };
 }
@@ -9054,7 +9075,7 @@ function ficRevisionPaneles(visibles, puedoValidar) {
       : el && el.min != null ? `<button class="btn sm primary" data-revok="${f.worker_id}|${esc(f.dia)}" title="Validar ${esc(ficHoras(el.min))}">✓ Validar</button>`
       : f.unClic && puedoValidar ? `<button class="btn sm primary" data-ficok="${f.worker_id}|${esc(f.dia)}" title="Validar ${esc(ficHoras(cuenta))}">✓ Validar</button>`
       : `<button class="btn sm rev-abrir">Revisar</button>`;
-    return `<div class="rev-fila ${FIC_DECIDIR.includes(f.estado) ? "bad" : ""}" data-ficjor="${f.worker_id}|${esc(f.dia)}">
+    return `<div class="rev-fila ${FIC_DECIDIR.includes(f.estado) ? "bad" : ""} ${el && el.novino ? "es-novino" : ""}" data-ficjor="${f.worker_id}|${esc(f.dia)}">
       <span class="rev-c-est">${est}</span>
       <span class="rev-c-quien" title="Ver los fichajes de este día">${quien}${avisos.trim() ? `<span class="rev-avisos">${avisos}</span>` : ""}</span>
       <span class="rev-c-plan"><small class="rev-lbl">Cuadrante</small>${el ? ficRevBotones(f, el, "plan") : ficRevPlan(f)}</span>
@@ -9062,6 +9083,7 @@ function ficRevisionPaneles(visibles, puedoValidar) {
       <span class="rev-c-pausa"><small class="rev-lbl">Pausa</small>${f.minPausa ? esc(String(f.minPausa)) + " min" : "0"}</span>
       <span class="rev-c-ret"><small class="rev-lbl">Retribuido</small>${f.estado === "validada"
         ? `<span class="rev-ok">✓ validada</span>`
+        : el && el.novino ? `<span class="rev-novino">No vino</span>`
         : el ? `<span class="rev-tramo rev-ret">${ficRevInput(f, "inicio", el.ini, el.ei === "mano")}<i>–</i>${ficRevInput(f, "fin", el.fin, el.ef === "mano")}</span>`
         : `<span class="mut">ver jornada</span>`}</span>
       <span class="rev-c-dur"><small class="rev-lbl">Horas</small><b>${f.estado === "validada" ? esc(ficHoras(f.validado != null ? f.validado : cuenta))
@@ -9149,7 +9171,8 @@ async function ficRevValidarElegida(btn, f) {
   if (el.min !== Number(f.minRetribuido ?? f.minEfectivo)) {
     const t = (lado, origen, v) => `${lado} ${origen === "plan" ? "del cuadrante" : origen === "mano" ? "escrita a mano" : "fichada"} ${lado === "salida" ? ficFin(v) : ficHora(v)}`;
     cuerpo.minutos = el.min;
-    cuerpo.nota = `Elegido en la revisión: ${t("entrada", el.ei, el.ini)}, ${t("salida", el.ef, el.fin)}.`;
+    cuerpo.nota = el.novino ? "No vino: marcado en la revisión de fichajes."
+      : `Elegido en la revisión: ${t("entrada", el.ei, el.ini)}, ${t("salida", el.ef, el.fin)}.`;
   }
   const antes = btn.textContent;
   btn.disabled = true; btn.textContent = "Validando…";

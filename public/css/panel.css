@@ -3147,3 +3147,28 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 /* Crucecitas más pequeñas (petición de Uriel) */
 .rev-x{top:-5px;right:-5px;width:12px;height:12px;font-size:9px;border-width:1px}
 .rev-hx-hoja .rev-x{width:16px;height:16px;font-size:11px;top:-6px;right:-6px}
+/* «No vino» en la línea */
+.rev-tabla .rev-fila>span.rev-c-acc{flex-direction:column;align-items:flex-end;gap:4px}
+.rev-novino-btn{border:0;background:none;padding:0;font:inherit;font-size:11.5px;color:var(--danger);text-decoration:underline;cursor:pointer}
+.rev-novino{display:inline-block;padding:3px 8px;border-radius:6px;background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger);font-weight:650;font-size:12.5px}
+.rev-novino-btn{color:var(--ink3);text-decoration:none;opacity:0;transition:opacity .12s}
+.rev-novino-btn:hover{color:var(--danger);text-decoration:underline}
+.rev-fila:hover .rev-novino-btn,.rev-novino-btn:focus-visible,.es-novino .rev-novino-btn{opacity:1}
+@media (hover:none){.rev-novino-btn{opacity:1}}
+.es-novino .rev-c-plan,.es-novino .rev-c-fich{opacity:.35}
+.rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(96px,1.05fr) minmax(118px,1fr) minmax(118px,1fr) 52px minmax(116px,1fr) minmax(92px,.8fr) minmax(92px,.7fr) minmax(92px,auto)}
+@container (max-width:860px){.rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(92px,1fr) minmax(114px,1fr) minmax(114px,1fr) minmax(112px,1fr) minmax(88px,.8fr) minmax(90px,.7fr) minmax(88px,auto)}}
+/* «No vino» dentro de Fichado (solo cuando tenía turno y no fichó nada) */
+.rev-nv{border:1px dashed color-mix(in srgb,var(--danger) 55%,var(--border));background:transparent;color:var(--danger);border-radius:7px;padding:4px 10px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.rev-nv:hover{background:color-mix(in srgb,var(--danger) 8%,transparent)}
+.rev-nv.on{background:var(--danger);border:1px solid var(--danger);color:#fff}
+.rev-nv i{font-style:normal;margin-left:4px;opacity:.85}
+.es-novino .rev-c-fich{opacity:1}
+.rev-m-acc{flex-wrap:wrap}
+/* (otra vez, para ganar por orden a la regla de columnas de arriba) */
+@container (max-width:760px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(70px,1fr) 150px 120px 92px minmax(84px,auto);grid-template-areas:"est quien plan ret dur acc" "est quien fich ret dur acc"}
+}
+@media (max-width:760px){
+  .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr);grid-template-areas:"est quien" "movil movil"}
+}
