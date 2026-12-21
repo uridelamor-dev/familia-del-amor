@@ -3144,3 +3144,6 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .rev-fila:hover .rev-x,.rev-x:focus-visible{opacity:1}
 @media (hover:none){.rev-x{opacity:1}}
 .rev-hx-hoja{display:flex}.rev-hx-hoja .rev-hb{flex:1}.rev-hx-hoja .rev-x{opacity:1;width:22px;height:22px;font-size:14px;top:-8px;right:-8px}
+/* Crucecitas más pequeñas (petición de Uriel) */
+.rev-x{top:-5px;right:-5px;width:12px;height:12px;font-size:9px;border-width:1px}
+.rev-hx-hoja .rev-x{width:16px;height:16px;font-size:11px;top:-6px;right:-6px}
