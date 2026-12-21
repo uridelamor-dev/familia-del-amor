@@ -4894,7 +4894,11 @@ function renderRRFicha() {
   const ini = (t.nombre || t.username || "?").split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
   const foto = t.foto_url ? `<img src="${esc(t.foto_url)}" alt="" class="rre-foto">` : `<span class="rre-av rre-av-g" style="${rreColor(w.id)}">${esc(ini)}</span>`;
   const dato = (lab, val) => val ? `<div><div class="t2">${lab}</div><div class="t1">${esc(val)}</div></div>` : "";
-  const datos = `<div class="card"><div class="ch"><h3>Datos</h3><button class="btn sm" data-act="rr-editar-datos" data-id="${w.id}">Editar</button></div><div class="grid g3" style="gap:12px">${dato("Teléfono", t.telefono)}${dato("Email", t.email)}${dato("Categoría", t.puesto)}${dato("Alta", fechaDia((t.fecha_alta || "").slice(0, 10)))}${dato("Nacimiento", fechaDia((t.fecha_nac || "").slice(0, 10)))}${esDir ? dato("DNI/NIE", t.dni) + dato("Dirección", t.direccion) + dato("Código postal", t.codigo_postal) + dato("Población", t.poblacion) + dato("País", t.pais) + dato("IBAN", t.iban) + dato("Jornada", t.tipo_jornada) + dato("Tipo de contrato", t.tipo_contrato?.replaceAll("_", " ")) + dato("Camiseta", t.talla_camiseta) + dato("Sudadera", t.talla_sudadera) + dato("Talla anterior (sin prenda)", t.talla_ropa) : ""}${baja && t.fecha_baja ? dato("Baja", fechaDia((t.fecha_baja || "").slice(0, 10))) : ""}</div>${rrAreasEnDatos()}${rrDatosPendientes()}</div>`;
+  // Lo que le falta y puede poner él mismo (DNI, dirección, cuenta, tallas…): se le pide por WhatsApp.
+  const faltaSuyo = ["direccion", "rrhh"].includes(USER.rol) && !baja
+    ? ["dni", "fecha_nac", "email", "direccion", "codigo_postal", "poblacion", "pais", "iban", "talla_camiseta", "talla_sudadera"].filter((k) => !String(t[k] || "").trim()).length : 0;
+  const pedirCompletar = faltaSuyo ? `<button class="btn sm" data-act="rr-pedir-completar" data-id="${w.id}" data-nombre="${esc(t.nombre || t.username || "")}" data-tel="${t.telefono ? 1 : ""}" title="Le llega un enlace por WhatsApp para rellenar lo que falta">Pedirle que la complete</button>` : "";
+  const datos = `<div class="card"><div class="ch"><h3>Datos</h3><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">${pedirCompletar}<button class="btn sm" data-act="rr-editar-datos" data-id="${w.id}">Editar</button></div></div><div class="grid g3" style="gap:12px">${dato("Teléfono", t.telefono)}${dato("Email", t.email)}${dato("Categoría", t.puesto)}${dato("Alta", fechaDia((t.fecha_alta || "").slice(0, 10)))}${dato("Nacimiento", fechaDia((t.fecha_nac || "").slice(0, 10)))}${esDir ? dato("DNI/NIE", t.dni) + dato("Dirección", t.direccion) + dato("Código postal", t.codigo_postal) + dato("Población", t.poblacion) + dato("País", t.pais) + dato("IBAN", t.iban) + dato("Jornada", t.tipo_jornada) + dato("Tipo de contrato", t.tipo_contrato?.replaceAll("_", " ")) + dato("Camiseta", t.talla_camiseta) + dato("Sudadera", t.talla_sudadera) + dato("Talla anterior (sin prenda)", t.talla_ropa) : ""}${baja && t.fecha_baja ? dato("Baja", fechaDia((t.fecha_baja || "").slice(0, 10))) : ""}</div>${rrAreasEnDatos()}${rrDatosPendientes()}</div>`;
   // Cabecera: quién es y, de un vistazo, lo que se viene a mirar. Cada cifra lleva a su sitio.
   const lab = RRSEG.lab, cv = lab?.contrato?.vigente || null;
   const fCorta = (d) => { const x = String(d || "").slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(x)) return "";
@@ -5190,6 +5194,14 @@ async function rrEnviarAcceso(id, nombre, { preguntar = true } = {}) {
     if (!await confirmModal(e.message, { ok: "Poner una nueva y enviar", danger: true })) return;
     try { const r = await enviar(true); toast(r.mensaje || "Enviado ✅"); rrSelWorker(id); } catch (e2) { toast(e2.message); }
   }
+}
+
+// Pedirle por WhatsApp que rellene él lo que le falta de su ficha (dic 2026).
+async function rrPedirCompletar(id, nombre, tieneTel) {
+  if (!tieneTel) return toast("Pon primero su teléfono con «Editar».");
+  if (!await confirmModal(`Le llegará a ${nombre || "esta persona"} un enlace por WhatsApp para rellenar lo que le falta de su ficha (DNI, dirección, cuenta, tallas…). Lo que ya está puesto no lo puede cambiar.`, { ok: "Enviar" })) return;
+  try { const r = await apiSend("POST", `/api/rrhh/trabajador/${encodeURIComponent(id)}/pedir-completar`, {}); toast(r.mensaje || "Enviado ✅"); }
+  catch (e) { toast(e.message); }
 }
 
 async function rrAsignarPin(id) {
@@ -23944,6 +23956,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-pin") rrAsignarPin(t.getAttribute("data-id"));
   else if (act === "rr-reset-pass") rrResetPassword(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
   else if (act === "rr-enviar-acceso") rrEnviarAcceso(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
+  else if (act === "rr-pedir-completar") rrPedirCompletar(t.getAttribute("data-id"), t.getAttribute("data-nombre"), !!t.getAttribute("data-tel"));
   else if (act === "rr-alta-gestoria") rrAltaGestoria(t.getAttribute("data-id"));
   else if (act === "rr-doc-carpeta") {
     const tipo = t.getAttribute("data-tipo");

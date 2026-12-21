@@ -1,0 +1,8 @@
+/* Solo lo que añade «Completa tu ficha» sobre confirmar-alta.css. */
+.campo{margin:0 0 18px}
+.campo:last-child{margin-bottom:0}
+.campo input,.campo select{width:100%;box-sizing:border-box;border:1px solid var(--borde);border-radius:10px;background:#fff;padding:12px;color:var(--tinta);font:inherit;font-size:16px;min-height:48px}
+.campo input:focus-visible,.campo select:focus-visible{outline:3px solid #83a18d;outline-offset:2px}
+.campo .ayuda{margin:6px 0 0;color:#6b6b63}
+.enviar{width:100%;margin-top:6px;min-height:50px;border-radius:12px;font-weight:650;cursor:pointer}
+.enviar:disabled{opacity:.6;cursor:default}

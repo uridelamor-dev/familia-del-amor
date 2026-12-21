@@ -69,7 +69,8 @@ import { registrarDirecciones } from './src/modules/rrhh/direcciones.js';
 import { avisosDatos } from './src/modules/rrhh/avisos-datos.js';
 import { guardarPinVisible, leerPinVisible, abrirPinVisibleInterno } from './src/modules/rrhh/pin-visible.js';
 import { crearEnvioAccesos } from './src/modules/rrhh/acceso-bienvenida.js';
-import { CONFIRMACION_SCHEMA, registrarConfirmaciones } from './src/modules/rrhh/confirmacion-alta.js';
+import { CONFIRMACION_SCHEMA, registrarConfirmaciones, hashToken } from './src/modules/rrhh/confirmacion-alta.js';
+import { COMPLETAR_SCHEMA, queFalta as queFaltaCompletar, camposParaPagina, repartir as repartirCompletar, mensajeCompletar, listaCorta as listaCortaCompletar, TALLAS as TALLAS_COMPLETAR } from './src/modules/rrhh/completar-ficha.js';
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
 import { evaluarArranque } from "./src/modules/rrhh/puesta-en-marcha.js";
 import { capturarAsync, manejadorErrores, responderError, mensajePublico, fichaIncidencia, referencia as referenciaError, INCIDENCIAS_SCHEMA } from "./src/modules/errores/errores.js";
@@ -2344,6 +2345,7 @@ async function initDB() {
     `);
 
     await client.query(CONFIRMACION_SCHEMA);
+    await client.query(COMPLETAR_SCHEMA);
     await client.query(IDENTIDAD_SCHEMA);
     await client.query(MASIVOS_SCHEMA);
     await client.query(NOMINAS_SCHEMA);
@@ -13062,14 +13064,14 @@ app.post("/api/rrhh/trabajador", requireAuth(RRHH_ROLES), async (req, res) => {
 const procesarAccesosRRHH=crearEnvioAccesos({
  pool,listo:isReady,enviar:sendMensajeLibre,
  credenciales:async id=>{
-  const {rows:[w]}=await pool.query('SELECT nombre,username,telefono,activo,pass_temporal,pin_temporal,pin_visible_enc,password_hash,password_prov_enc FROM users WHERE id=$1',[id]);
+  const {rows:[w]}=await pool.query('SELECT nombre,username,telefono,rol,activo,pass_temporal,pass_prov_caduca,pin_temporal,pin_visible_enc,password_hash,password_prov_enc FROM users WHERE id=$1',[id]);
   if(!w||!w.activo||!w.pass_temporal||!w.pin_temporal)return null;
   // La provisional guardada (usuario + año, o al azar); si no se guardó, no se puede mandar.
   const password=w.password_prov_enc?leerSecreto(w.password_prov_enc,DOMINIO_PASS_PROV,'accesos-rrhh'):null;
   if(!password)return null;
   if(!await bcrypt.compare(password,w.password_hash))return null;
   const pin=leerPinVisible(w.pin_visible_enc,LLAVERO,'rrhh');
-  return {nombre:w.nombre,username:w.username,telefono:w.telefono,password,pin};
+  return {nombre:w.nombre,username:w.username,telefono:w.telefono,password,pin,rol:w.rol,caduca:w.pass_prov_caduca};
  }
 });
 
@@ -13093,6 +13095,95 @@ registrarConfirmaciones(app, {
    if(!result.ok)throw Error(result.error);
    return result;
  }
+});
+
+// ── «Completa tu ficha» por WhatsApp (dic 2026) ─────────────────────────────
+// Reglas en src/modules/rrhh/completar-ficha.js. Solo rellena huecos; nunca pisa lo que hay.
+async function fichaParaCompletar(workerId) {
+  const u = await dbGet(`SELECT id, nombre, telefono, local, activo, fecha_baja, dni, fecha_nac, email FROM users WHERE id = ?`, [workerId]);
+  if (!u) return null;
+  const a = await dbGet(`SELECT direccion, codigo_postal, poblacion, pais, iban, talla_camiseta, talla_sudadera FROM rrhh_datos_alta WHERE worker_id = ?`, [workerId]) || {};
+  return { ...u, ...a };
+}
+app.post("/api/rrhh/trabajador/:id/pedir-completar", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const f = await fichaParaCompletar(Number(req.params.id) || 0);
+    if (!f || !rrhhPuedeLocal(req, f.local || "")) return res.status(404).json({ ok: false, error: "No encontrado" });
+    if (!marcadoActivo(f) || bajaEfectiva(f, hoyISO())) return res.status(400).json({ ok: false, error: "Esta persona está de baja." });
+    const faltan = queFaltaCompletar(f);
+    if (!faltan.length) return res.status(400).json({ ok: false, error: "Ya ha puesto todo lo que puede rellenar él. Lo que falte (jornada, contrato, categoría…) lo completa RR. HH. con «Editar»." });
+    if (!String(f.telefono || "").replace(/\D/g, "")) return res.status(400).json({ ok: false, error: "Pon primero su teléfono en la ficha." });
+    if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no está conectado. Conéctalo y vuelve a probar." });
+    if (await numeroTieneWhatsApp(f.telefono) === false) return res.status(400).json({ ok: false, error: `El ${f.telefono} no tiene WhatsApp. Revisa el número.` });
+    const token = crypto.randomBytes(32).toString("hex");
+    // Un solo enlace vivo por persona: pedirlo otra vez anula el anterior.
+    await dbRun(`UPDATE rrhh_completar SET estado = 'anulada' WHERE worker_id = ? AND estado = 'pendiente'`, [f.id]);
+    await dbRun(`INSERT INTO rrhh_completar (token_hash, worker_id, campos, creado_por) VALUES (?, ?, ?::jsonb, ?)`,
+      [hashToken(token), f.id, JSON.stringify(faltan), req.user.username]);
+    await sendMensajeLibre(f.telefono, mensajeCompletar({ nombre: f.nombre, token, faltan }), { tipoMensaje: "rrhh_completar", interno: true });
+    await ficAuditar("usuario", f.id, "pedir_completar", req.user.username, { local: f.local, workerId: f.id, detalle: { campos: faltan } }).catch(() => {});
+    res.json({ ok: true, faltan, mensaje: `Enviado a ${f.nombre} (${telefonoOculto(f.telefono)}). Le pedimos: ${listaCortaCompletar(faltan)}.` });
+  } catch (e) {
+    console.error("[rrhh] pedir completar:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo enviar. Vuelve a probar." });
+  }
+});
+// La página pública (sin sesión): el token del enlace es la llave, y solo se guarda su hash.
+async function completarDesdeToken(req, client = null) {
+  const t = String(req.headers.authorization || "").replace(/^Bearer /, "");
+  if (!/^[a-f0-9]{64}$/.test(t)) return null;
+  const sql = `SELECT * FROM rrhh_completar WHERE token_hash = $1 AND estado = 'pendiente' AND vence_en > NOW()${client ? " FOR UPDATE" : ""}`;
+  return (await (client || pool).query(sql, [hashToken(t)])).rows[0] || null;
+}
+app.post("/api/completar-ficha/ver", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const c = await completarDesdeToken(req);
+    if (!c) return res.status(404).json({ ok: false, error: "Este enlace ya no sirve: puede haber caducado o estar ya usado. Pide otro a tu responsable." });
+    const f = await fichaParaCompletar(c.worker_id);
+    const campos = camposParaPagina(c.campos, f || {});
+    const pila = String(f?.nombre || "").trim().split(/\s+/)[0] || "";
+    res.json({ ok: true, nombre: pila.charAt(0).toLocaleUpperCase("es") + pila.slice(1).toLocaleLowerCase("es"), campos, tallas: TALLAS_COMPLETAR });
+  } catch (e) { res.status(500).json({ ok: false, error: "No se pudo abrir. Prueba otra vez en un momento." }); }
+});
+app.post("/api/completar-ficha/guardar", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const c = await completarDesdeToken(req, client);
+    if (!c) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "Este enlace ya no sirve: puede haber caducado o estar ya usado. Pide otro a tu responsable." }); }
+    const enviado = {};
+    for (const k of c.campos) if (req.body?.[k] !== undefined) enviado[k] = req.body[k];
+    const v = sanearDatosAlta(enviado, hoyISO());
+    if (!v.ok) { await client.query("ROLLBACK"); return res.status(400).json({ ok: false, error: v.errores.join(" ") }); }
+    const f = await fichaParaCompletar(c.worker_id);
+    const { users, alta } = repartirCompletar(v.datos, c.campos, f || {});
+    const nUsers = Object.keys(users), nAlta = Object.keys(alta);
+    if (!nUsers.length && !nAlta.length) { await client.query("ROLLBACK"); return res.status(400).json({ ok: false, error: "No has rellenado nada todavía." }); }
+    if (users.dni) {
+      const ya = (await client.query(`SELECT id FROM users WHERE id <> $1 AND UPPER(REPLACE(REPLACE(dni,' ',''),'-','')) = $2`, [c.worker_id, users.dni])).rows[0];
+      if (ya) { await client.query("ROLLBACK"); return res.status(409).json({ ok: false, error: "Ese DNI ya está en otra ficha. Habla con tu responsable." }); }
+    }
+    const q = (sql, p = []) => client.query(toPositional(sql), p);
+    if (nUsers.length) await q(`UPDATE users SET ${nUsers.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...nUsers.map((k) => users[k]), c.worker_id]);
+    if (nAlta.length) {
+      await q(`INSERT INTO rrhh_datos_alta (worker_id) VALUES (?) ON CONFLICT (worker_id) DO NOTHING`, [c.worker_id]);
+      // Solo huecos, también aquí dentro: COALESCE deja lo que ya hubiera.
+      await q(`UPDATE rrhh_datos_alta SET ${nAlta.map((k) => `${k} = COALESCE(NULLIF(${k}, ''), ?)`).join(", ")} WHERE worker_id = ?`, [...nAlta.map((k) => alta[k]), c.worker_id]);
+    }
+    const quedan = camposParaPagina(c.campos, { ...f, ...users, ...alta });
+    await q(`UPDATE rrhh_completar SET estado = ?, hecho_en = NOW(), guardados = ?::jsonb WHERE id = ?`,
+      [quedan.length ? "pendiente" : "hecho", JSON.stringify([...nUsers, ...nAlta]), c.id]);
+    await client.query("COMMIT");
+    await ficAuditar("usuario", c.worker_id, "completar_ficha", "trabajador_enlace", { local: f?.local, workerId: c.worker_id, detalle: { campos: [...nUsers, ...nAlta] } }).catch(() => {});
+    invalidarInternos();
+    res.json({ ok: true, quedan: quedan.map((x) => x.k), mensaje: quedan.length ? "Guardado. Aún queda algo por rellenar: puedes hacerlo ahora o más tarde con este mismo enlace." : "¡Gracias! Tu ficha ya está completa." });
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[rrhh] completar ficha:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo guardar. Prueba otra vez en un momento." });
+  } finally { client.release(); }
 });
 
 // Volver a poner la contraseña inicial (alguien que la ha olvidado). Deja la cuenta otra

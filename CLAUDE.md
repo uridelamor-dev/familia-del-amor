@@ -62,6 +62,11 @@ Ya está configurado global `pull.rebase=true` + `rebase.autoStash=true`, así q
   provisional vigente; si ya eligió la suya (nadie la sabe) o caducó, pide confirmar y pone una
   nueva (`nueva: true`). La contraseña no vuelve en la respuesta ni va al registro. Puro en
   `src/modules/usuarios/envio-acceso.js`; test `tests/enviar-acceso.test.js`.
+- **«Pedirle que la complete» (dic 2026):** botón en Equipo → ficha → Datos. Manda por WhatsApp un
+  enlace personal (`/completar-ficha.html#token`, 7 días, se guarda solo el hash; pedirlo otra vez
+  anula el anterior) que pide SOLO lo que falta y puede poner él: DNI, nacimiento, correo,
+  dirección, cuenta y tallas. Nunca pisa lo que ya hay. Puro en `src/modules/rrhh/completar-ficha.js`.
+  El acceso del alta confirmada usa el mismo mensaje que el botón (`mensajeAcceso`, a Mi app).
 - No commitear credenciales reales; el `.env` no va al repo.
 
 ## Cifrado de secretos en reposo (`DATA_ENC_KEY`)

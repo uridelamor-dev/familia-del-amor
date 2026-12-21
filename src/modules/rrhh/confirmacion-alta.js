@@ -70,7 +70,7 @@ export function registrarConfirmaciones(app,{auth,pool,validar,crear,enviar,list
    await c.query('COMMIT');invalidar();
    // El alta ya está confirmada: un fallo de WhatsApp no la revierte ni revela las claves.
    if(accion==='confirmar')void procesarAccesos().catch(()=>{});
-   res.json({ok:true,mensaje:accion==='confirmar'?'Datos confirmados. Te enviaremos por WhatsApp el enlace al panel, tu usuario, la contraseña inicial y el PIN para fichar en el sistema de tu local. Se mantiene tu fecha de incorporación.':'Hemos registrado la corrección. Tu responsable revisará la ficha antes de activarla.'});
+   res.json({ok:true,mensaje:accion==='confirmar'?'Datos confirmados. Te enviaremos por WhatsApp el enlace a Mi app, tu usuario, la contraseña provisional y el PIN para fichar. Se mantiene tu fecha de incorporación.':'Hemos registrado la corrección. Tu responsable revisará la ficha antes de activarla.'});
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
  }));
 }

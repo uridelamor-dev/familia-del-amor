@@ -1,7 +1,10 @@
+import { mensajeAcceso } from "../usuarios/envio-acceso.js";
 export const ACCESO_SCHEMA = `ALTER TABLE rrhh_confirmaciones ADD COLUMN IF NOT EXISTS acceso_envio TEXT;
 ALTER TABLE rrhh_confirmaciones ADD COLUMN IF NOT EXISTS acceso_intento_en TIMESTAMPTZ;`;
-export function mensajeAccesoInicial({nombre,username,password,pin}){
- return `Hola ${nombre} 👋\n\n*¡Bienvenido/a a Familia del Amor!*\nTus datos ya están confirmados. Estos son tus datos de acceso:\n\n🌐 *Acceso al panel*\nhttps://familiadelamor.org/panel/\n\n👤 *Usuario:* ${username}\n🔑 *Contraseña inicial:* ${password}\n⏱️ *PIN para fichar en el sistema de tu local:* ${pin}\n\nLa contraseña es para entrar al panel; el PIN es para registrar tus entradas y salidas en el sistema de fichajes de tu local.\n\nAl entrar por primera vez tendrás que cambiar la contraseña. También podrás cambiar tu PIN desde tu espacio personal.\nGuarda este mensaje y no compartas tus datos de acceso.`;
+// Mismo mensaje que el botón «Enviar acceso por WhatsApp» de la ficha, con la bienvenida delante
+// (dic 2026: lleva a Mi app, no al panel).
+export function mensajeAccesoInicial(d){
+ return mensajeAcceso({...d,bienvenida:true});
 }
 // La cola solo guarda estado e identidad, nunca contraseñas ni PIN en claro.
 // Reclamar antes de enviar evita duplicados entre procesos. Un envío incierto no se repite.

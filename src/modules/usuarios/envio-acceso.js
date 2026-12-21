@@ -24,11 +24,15 @@ const fecha = (iso) => {
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString("es-ES", { day: "numeric", month: "long", timeZone: "Europe/Madrid" }) : null;
 };
 
-export function mensajeAcceso({ nombre, username, password, pin, rol, caduca, base = "https://familiadelamor.org" }) {
-  const pila = String(nombre || "").trim().split(/\s+/)[0] || "";
+const capitalizar = (t) => t ? t.charAt(0).toLocaleUpperCase("es") + t.slice(1).toLocaleLowerCase("es") : t;
+
+export function mensajeAcceso({ nombre, username, password, pin, rol, caduca, bienvenida = false, base = "https://familiadelamor.org" }) {
+  // Solo el nombre de pila y sin gritar: «NEREA DEL AMOR AYLLÓN» → «Nerea».
+  const pila = capitalizar(String(nombre || "").trim().split(/\s+/)[0] || "");
   const hasta = caduca ? fecha(caduca) : null;
   const lineas = [
     `Hola${pila ? " " + pila : ""} 👋`,
+    ...(bienvenida ? ["", "*¡Bienvenido/a a Família de l'Amor!* Tus datos ya están confirmados."] : []),
     "",
     "Estos son tus datos para entrar en *Mi app* de Família de l'Amor (tu horario, tus horas y tus vacaciones):",
     "",
