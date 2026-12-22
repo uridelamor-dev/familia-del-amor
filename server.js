@@ -24300,9 +24300,10 @@ app.put("/api/rrhh/trabajador/:id", requireAuth(RRHH_ROLES), async (req, res) =>
   } catch (e) { responderErrorPanel(req, res, e); }
 });
 
-// Teléfonos del equipo desde los grupos de los locales: solo propone, no manda ni guarda nada.
+// Teléfonos del equipo desde los grupos de los locales: lectura interna, SIN pantalla en el panel
+// (Uriel no quiere esa acción ahí). Solo propone; no manda ni guarda nada.
 registrarTelefonosWhatsapp(app, {
-  auth: requireAuth(["direccion", "rrhh"]), listo: isReady, grupos: miembrosDeGrupos,
+  auth: requireAuth(["direccion"]), listo: isReady, grupos: miembrosDeGrupos,
   vinculos: () => dbAll(`SELECT local, group_jid FROM wa_links`),
   personas: async () => { const hoy = hoyISO();
     return filtrarPorEstado(await dbAll(`SELECT id, nombre, local, telefono, fecha_alta, fecha_baja, activo FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`), "activos", hoy); },

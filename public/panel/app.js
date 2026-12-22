@@ -5513,7 +5513,7 @@ function renderRRSeg() {
   const n = (RRSEG.workers || []).length;
   const mas = `<details class="rr-mas rre-mas"><summary class="btn">Más ▾</summary><div class="rr-mas-menu">
       <button class="btn sm" data-act="rr-agora-import">Enlazar operadores de Ágora</button>
-      ${esDir ? '<button class="btn sm" data-act="rr-confirmaciones">Confirmaciones</button><button class="btn sm" data-act="rr-cumple-config">Calendario de cumpleaños</button><button class="btn sm" data-act="rr-doc-base">Documentos base</button><button class="btn sm" data-act="rr-telefonos">Teléfonos desde WhatsApp</button><button class="btn sm" data-act="rr-doc-masivos">Subida masiva de documentos</button>' : ''}
+      ${esDir ? '<button class="btn sm" data-act="rr-confirmaciones">Confirmaciones</button><button class="btn sm" data-act="rr-cumple-config">Calendario de cumpleaños</button><button class="btn sm" data-act="rr-doc-base">Documentos base</button><button class="btn sm" data-act="rr-doc-masivos">Subida masiva de documentos</button>' : ''}
     </div></details>`;
   return `<div class="rre"><div class="rre-cab"><h1>Equipo${loc ? `<span class="rre-l"> · ${esc(String(loc).replace(/^La Tapeta - /, ""))}</span>` : ""}</h1>
       <span class="rre-n">${n} ${n === 1 ? "persona" : "personas"}</span><span class="grow"></span>
@@ -24265,7 +24265,6 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-doc-firma") rrFirmaPanel(t.getAttribute("data-id"));
   else if (act === "rr-doc-masivos") rrDocumentosMasivos();
   else if (act === "rr-doc-base") rrDocsBase();
-  else if (act === "rr-telefonos") rrTelefonosWa();
   else if (act === "rr-doc-ver") rrVerDocumento(t.getAttribute("data-id"));
   else if (act === "rr-doc-del") rrDocDel(t.getAttribute("data-id"));
   else if (act === "cand-contratar") rrContratar(t.getAttribute("data-id"), t.getAttribute("data-nombre"));

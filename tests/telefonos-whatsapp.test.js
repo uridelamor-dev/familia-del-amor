@@ -29,10 +29,11 @@ test("los números se leen bien", () => {
   assert.equal(telefonoLegible("34600112233"), "600 112 233");
   assert.equal(telefonoLegible("573001112233"), "+573001112233");
 });
-test("leer los grupos no manda mensajes y solo lo ven Dirección y RR. HH.", () => {
+test("leer los grupos no manda mensajes y es solo de Dirección y no sale en el panel", () => {
   const wa = readFileSync(new URL("../whatsapp.js", import.meta.url), "utf8");
   const f = wa.slice(wa.indexOf("export async function miembrosDeGrupos"), wa.indexOf("export async function getGroups"));
   assert.ok(f.length > 200); assert.doesNotMatch(f, /sendMessage|enviarDesdeAplicacion/);
   const s = readFileSync(new URL("../server.js", import.meta.url), "utf8");
-  assert.match(s, /registrarTelefonosWhatsapp\(app, \{\s*auth: requireAuth\(\["direccion", "rrhh"\]\)/);
+  assert.match(s, /registrarTelefonosWhatsapp\(app, \{\s*auth: requireAuth\(\["direccion"\]\)/);
+  assert.doesNotMatch(readFileSync(new URL("../public/panel/app.js", import.meta.url), "utf8"), /telefonos-whatsapp|rr-telefonos/);
 });
