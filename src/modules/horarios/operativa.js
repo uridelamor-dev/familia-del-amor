@@ -1,6 +1,7 @@
 // Resumen operativo del cuadrante. No calcula nóminas ni modifica fichajes.
 import { contratoVigente } from './conflictos.js';
 import { coberturaFranja } from './cobertura.js';
+import { descuentoFestivo } from '../fichajes/bolsa-semanal.js';
 export { coberturaFranja } from './cobertura.js';
 
 export function validarTurno(a) {
@@ -17,17 +18,20 @@ export function validarTurno(a) {
   return null;
 }
 
-export function resumenOperativo({ dias = [], equipo = [], contratos = [], asignaciones = [], necesidades = [], tramos = [], areas = [] }) {
+export function resumenOperativo({ dias = [], equipo = [], contratos = [], asignaciones = [], necesidades = [], tramos = [], areas = [], festivos = [] }) {
+  // `festivos`: los que cuentan como descanso pagado en este local (hoy, solo en la Oficina).
   const turnos = asignaciones.filter(a => (a.tipo || 'turno') === 'turno');
   const personas = equipo.map(w => {
     const propios = turnos.filter(a => String(a.worker_id) === String(w.id));
     const vigentes = dias.filter(d => (!w.fecha_alta || d >= w.fecha_alta) && (!w.fecha_baja || d <= w.fecha_baja));
     const cs = vigentes.map(d => contratoVigente(contratos,w.id,d));
     const conocidos = cs.filter(Boolean);
-    const objetivo = cs.length && cs.every(Boolean) ? Math.round(cs.reduce((n,c) => n + Number(c.horas_semana)*60/7,0)) : null;
+    const descansan = festivos.filter(d => vigentes.includes(d)).map(dia => ({ dia, min:descuentoFestivo(contratoVigente(contratos,w.id,dia),dia) })).filter(f => f.min);
+    const objetivo = cs.length && cs.every(Boolean) ? Math.max(0,Math.round(cs.reduce((n,c) => n + Number(c.horas_semana)*60/7,0)) - descansan.reduce((n,f) => n + f.min,0)) : null;
     const minutos = propios.reduce((n,a) => n + Number(a.fin_min)-Number(a.inicio_min),0);
     return { worker_id:w.id, minutos, objetivo_min:objetivo, diferencia_min:objetivo == null ? null : minutos-objetivo,
       horas_contrato:[...new Set(conocidos.map(c => Number(c.horas_semana)))],
+      festivos:descansan,
       proporcional: vigentes.length !== 7 || new Set(conocidos.map(c => c.id)).size > 1,
       hasta_cierre:propios.some(a => a.fin_abierto) };
   });

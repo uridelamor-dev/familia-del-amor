@@ -13382,10 +13382,12 @@ app.get("/api/horarios/semana", requireAuth(HORARIOS_ROLES), async (req, res) =>
     // que no pueda decir una cosa distinta de la que dice el PDF.
     const descansos = descansosPorDia({ dias, trabajadores: equipo, asignaciones, ausencias, areas });
     const contexto = await horContexto(local, lunes, dias);
-    const operativa = resumenOperativo({ dias, equipo, asignaciones, areas, tramos, ...contexto });
-    const progreso=await cargarProgresoFichajes(dbAll,asignaciones,ficLocales(local));
     const festivos = festivosEnDias(await dbAll(`SELECT dia, nombre, municipio FROM hor_festivos WHERE dia BETWEEN ? AND ?`, [dias[0], dias[6]]).catch(() => []),
       municipioDeLocal(local), dias);
+    // En la Oficina el festivo es descanso pagado: esa semana tocan menos horas. En los locales, no.
+    const operativa = resumenOperativo({ dias, equipo, asignaciones, areas, tramos, ...contexto,
+      festivos: FESTIVOS_CUENTAN_EN.includes(local) ? festivos.filter((f) => !f.local).map((f) => f.dia) : [] });
+    const progreso=await cargarProgresoFichajes(dbAll,asignaciones,ficLocales(local));
     res.json({ ok: true, local, lunes, dias, semana: semana || null, areas, tramos, equipo, asignaciones, ausencias, descansos, operativa, progreso, festivos });
   } catch (e) {
     console.error("[horarios] semana:", e.message);

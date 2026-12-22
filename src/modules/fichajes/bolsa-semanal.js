@@ -62,6 +62,8 @@ const diasDelContrato = (c) => {
   return n.length ? n : [1, 2, 3, 4, 5];
 };
 export const diaSemanaIso = (iso) => new Date(iso + "T00:00:00Z").getUTCDay();
+/** Lo que descuenta un festivo a quien tiene este contrato: una jornada media si ese día trabaja. */
+export const descuentoFestivo = (c, dia) => (c && diasDelContrato(c).includes(diaSemanaIso(dia)) ? jornadaMediaMin(c) : 0);
 
 /**
  * @param festivos  días festivos (ISO) que cuentan para ESTA persona. Vacío fuera de la oficina.
@@ -76,7 +78,7 @@ export function esperadoSemana({ lunes, contratos, alta, baja, desde, ausencias 
     if ((alta && dia < alta) || (baja && dia > baja) || (desde && dia < desde)) continue;
     base += (Number(c.horas_semana) || 0) * 60 / 7;
     if (ausencias.some((a) => a.desde <= dia && a.hasta >= dia)) descuento += jornadaMediaMin(c);
-    else if (fest.has(dia) && diasDelContrato(c).includes(diaSemanaIso(dia))) descuento += jornadaMediaMin(c);
+    else if (fest.has(dia)) descuento += descuentoFestivo(c, dia);
   }
   return Math.max(0, Math.round(base - descuento));
 }

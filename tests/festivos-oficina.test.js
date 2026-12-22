@@ -2,6 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { esperadoSemana } from "../src/modules/fichajes/bolsa-semanal.js";
+import { resumenOperativo } from "../src/modules/horarios/operativa.js";
 import { costeSolicitud, contador } from "../src/modules/rrhh/vacaciones.js";
 
 // Semana del lunes 4 de enero de 2027; el miércoles 6 es Reyes.
@@ -42,5 +43,14 @@ describe("festivos en la oficina (dic 2026)", () => {
     const s = readFileSync(new URL("../server.js", import.meta.url), "utf8");
     assert.match(s, /const FESTIVOS_CUENTAN_EN = \["Oficina"\];/);
     assert.match(s, /SELECT dia FROM hor_festivos WHERE COALESCE\(municipio, ''\) = '' AND dia BETWEEN/);
+  });
+  test("el cuadrante de la Oficina pide una jornada menos la semana de Navidad", () => {
+    const dias = ["21", "22", "23", "24", "25", "26", "27"].map((d) => "2026-12-" + d);
+    const c = (id, h, n, t) => ({ id, worker_id: id, desde: "2026-01-01", hasta: null, horas_semana: h, dias_semana: n, dias_trabajo: t });
+    const o = { dias, equipo: [{ id: 1 }, { id: 2 }, { id: 3 }], contratos: [c(1, 40, 5, "1,2,3,4,5"), c(2, 32, 4, "1,2,4,5"), c(3, 24, 3, "1,2,3")] };
+    const con = resumenOperativo({ ...o, festivos: ["2026-12-25", "2026-12-26"] }).personas, sin = resumenOperativo(o).personas;
+    assert.deepEqual(con.map((p) => p.objetivo_min), [32 * 60, 24 * 60, 24 * 60]);
+    assert.deepEqual(con[0].festivos, [{ dia: "2026-12-25", min: 480 }], "el sábado no trabajan: no descuenta");
+    assert.deepEqual(sin.map((p) => p.objetivo_min), [40 * 60, 32 * 60, 24 * 60]);
   });
 });

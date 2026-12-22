@@ -175,7 +175,7 @@
     const fecha = (d) => { const x = new Date(d + "T12:00:00Z"); return `${LARGO[(x.getUTCDay() + 6) % 7].slice(0, 3)} ${x.getUTCDate()} ${M[x.getUTCMonth()]} ${x.getUTCFullYear()}`; };
     const locales = f.data.filter((x) => x.municipio);
     return `<section class="haj-caja"><h2>5 · Festivos${f.municipio ? ` · ${esc(f.municipio)}` : ""}</h2>
-      <p>Salen en rojo en el cuadrante para que puedas prever si habrá más o menos faena. No cambian horas ni la bolsa.</p>
+      <p>${f.municipio ? "Salen en rojo en el cuadrante para que puedas prever si habrá más o menos faena. No cambian horas ni la bolsa." : "En la Oficina son descanso pagado: esa semana tocan menos horas y no gastan vacaciones."}</p>
       <div class="haj-fest">${f.data.map((x) => `<div class="haj-fest-f ${x.municipio ? "loc" : ""}"><b>${esc(fecha(x.dia))}</b><span>${esc(x.nombre)}</span>
         <small>${x.municipio ? "Local" : "Cataluña"}</small>${x.municipio && f.puedeEditar ? `<button type="button" class="hc-b" data-haj="fest-del" data-id="${x.id}" aria-label="Quitar">${xIcono}</button>` : ""}</div>`).join("")}</div>
       ${!locales.length && f.municipio ? `<p class="haj-aviso">Faltan los dos festivos locales de ${esc(f.municipio)}. Añádelos cuando el ayuntamiento los publique.</p>` : ""}

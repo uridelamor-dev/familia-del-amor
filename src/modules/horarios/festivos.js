@@ -12,6 +12,9 @@
 // Los locales de cada municipio los publica la Generalitat aparte; a 20/12/2026 solo estaban
 // los de Girona. El resto se añaden desde Horarios → Ajustes cuando salgan.
 export const FESTIVOS_BASE = [
+  // Lo que quedaba de 2026 al estrenarlo: Ordre EMT/66/2025, de 30 d'abril.
+  ["2026-12-25", "Navidad", ""],
+  ["2026-12-26", "Sant Esteve", ""],
   ["2027-01-01", "Año Nuevo", ""],
   ["2027-01-06", "Reyes", ""],
   ["2027-03-26", "Viernes Santo", ""],

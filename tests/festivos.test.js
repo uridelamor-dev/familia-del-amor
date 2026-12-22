@@ -13,7 +13,10 @@ test("en una semana salen los de Cataluña y los del municipio, no los de otro",
   assert.deepEqual(festivosEnDias(filas, "Girona", dias).map((f) => f.nombre), ["Reyes", "X"]);
 });
 test("los 12 festivos de Cataluña de 2027 están cargados", () => {
-  assert.equal(FESTIVOS_BASE.filter(([, , m]) => !m).length, 12);
+  assert.equal(FESTIVOS_BASE.filter(([d, , m]) => !m && d.startsWith("2027")).length, 12);
+});
+test("Navidad y Sant Esteve de 2026 también salen", () => {
+  assert.deepEqual(FESTIVOS_BASE.filter(([d]) => d.startsWith("2026")).map(([d]) => d), ["2026-12-25", "2026-12-26"]);
 });
 test("no se guarda un festivo sin fecha o sin nombre", () => {
   assert.ok(motivoNoFestivo({ dia: "", nombre: "a" }));

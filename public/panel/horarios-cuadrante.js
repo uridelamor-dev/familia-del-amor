@@ -240,8 +240,12 @@
     const base = contratoBase(id);
     if (base == null) return null;
     const n = ausSemana(id).n, tot = (HOR.dias || []).length || 7;
-    return n ? Math.round(base * Math.max(0, tot - n) / tot / 15) * 15 : base;
+    // En la Oficina un festivo en día de trabajo es descanso pagado y ya viene del servidor en
+    // minutos. Si ese día la persona ya está fuera, no se descuenta dos veces.
+    const fest = (balance(id)?.festivos || []).filter((f) => !ausente(id, f.dia)).reduce((s, f) => s + f.min, 0);
+    return Math.max(0, (n ? Math.round(base * Math.max(0, tot - n) / tot / 15) * 15 : base) - fest);
   }
+  const libraFestivo = (id, dia) => (balance(id)?.festivos || []).some((f) => f.dia === dia);
   function marcaAus(id) {
     const a = ausSemana(id), tot = (HOR.dias || []).length || 7;
     if (!a.n) return "";
@@ -411,7 +415,7 @@
           return `<button type="button" class="hc-ficha ${aus ? "choca" : ""}"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} data-act="hor-editar" data-id="${a.id}"
             aria-label="${esc(nombreCompleto(w))} ${esc(diaCorto(dia))}: ${esc(horFranja(a.inicio_min, a.fin_min, a.fin_abierto))}${zona ? " en " + esc(zona) : ""}">${esc(segTxt([[+a.inicio_min, +a.fin_min]]))}${zona ? `<span class="hc-sub">${esc(zona)}</span>` : ""}</button>`;
         }).join("");
-        const vacio = !suyos.length ? (aus ? `<span class="hc-falta gris">${esc(cap(aus.tipo || "no disponible"))}</span>` : `<span class="hc-libre">libre</span>`) : "";
+        const vacio = !suyos.length ? (aus ? `<span class="hc-falta gris">${esc(cap(aus.tipo || "no disponible"))}</span>` : `<span class="hc-libre">${w.id != null && libraFestivo(w.id, dia) ? "festivo" : "libre"}</span>`) : "";
         return `<div class="hc-celda ${aus ? "ausente" : ""}">${fichas}${vacio}</div>`;
       }).join("");
       return `<div class="hc-fila ${w.id != null && fueraSemana(w.id) ? "fuera" : ""}"><div class="hc-puesto hc-persona"${w.id == null ? "" : ` style="${colorPersona(w.id)}"`} title="${esc(nombreCompleto(w))}">
