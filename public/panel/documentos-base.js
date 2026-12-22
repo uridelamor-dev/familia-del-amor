@@ -3,8 +3,10 @@ async function rrDocsBase(aviso = "") {
   let j; try { j = await apiRaw("/api/rrhh/documentos-base"); } catch (e) { return toast(e.message); }
   document.getElementById("docsBase")?.closest(".modal-ov")?.remove();
   const n = (x, uno, varios) => `${num(x)} ${x === 1 ? uno : varios}`;
+  const alDia = j.estado.filter((p) => !p.faltan).length;
   const ov = modal("Documentos base", `<div id="docsBase" class="db">
     <p class="mut">Lo que tiene que tener todo el equipo. Cada uno lo recibe con su nombre y su empresa, y lo firma en Mi app.</p>
+    ${!j.porFirmar ? "" : `<div class="db-res"><div><strong>${num(alDia)} de ${num(j.estado.length)}</strong><span>lo tienen todo firmado</span></div>${alDia < j.estado.length ? `<button class="btn" data-db-todos>Ver quién falta</button>` : ""}</div>`}
     ${j.data.map((d) => `<article class="db-doc"><div class="db-txt"><b>${esc(d.nombre)}</b><span class="mut">${!d.repartidos ? "Sin repartir" : d.firma ? `${num(d.firmados)} de ${num(d.repartidos)} firmados` : `Lo tienen ${n(d.repartidos, "persona", "personas")}`}${d.repartidos && d.faltan ? ` · le falta a ${num(d.faltan)}` : ""}</span></div>
       <div class="db-acc"><button class="btn sm" data-db-ver="${d.id}">Ver</button><button class="btn sm" data-db-editar="${d.id}">Editar</button>${d.pendientes.length ? `<button class="btn sm" data-db-quien="${d.id}">Quién falta</button>` : ""}${d.faltan ? `<button class="btn sm primary" data-db-repartir="${d.id}">Repartir a ${num(d.faltan)}</button>` : ""}</div></article>`).join("")}
     <button class="btn" data-db-nuevo>+ Añadir documento</button>
@@ -18,6 +20,11 @@ async function rrDocsBase(aviso = "") {
     if (k.dbVer) return dbVer(doc(k.dbVer), j.locales);
     if (k.dbEditar) return dbEditar(doc(k.dbEditar));
     if ("dbNuevo" in k) return dbEditar(null);
+    if ("dbTodos" in k) {
+      const pend = j.estado.filter((p) => p.faltan), locales = [...new Set(pend.map((p) => p.local))].sort();
+      return void modal("Les falta firmar", `<p class="mut">Solo quien trabaja ahora. Las bajas no salen.</p>${locales.map((l) => { const g = pend.filter((p) => p.local === l);
+        return `<details class="otra-p" ${locales.length < 3 ? "open" : ""}><summary><b>${esc(l)}</b><span>${num(g.length)}</span></summary>${g.map((p) => `<p>${esc(p.nombre)} <span class="mut">· ${p.faltan === j.porFirmar ? "ninguno firmado" : `le ${p.faltan === 1 ? "falta 1" : "faltan " + p.faltan} de ${j.porFirmar}`}</span></p>`).join("")}</details>`; }).join("")}`);
+    }
     if (k.dbQuien) return void modal("Sin firmar · " + doc(k.dbQuien).nombre, `<ul class="db-lista">${doc(k.dbQuien).pendientes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`);
     if (!k.dbRepartir) return;
     const d = doc(k.dbRepartir);

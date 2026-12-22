@@ -53,6 +53,8 @@ describe("documentos base y nóminas de cada uno", { skip: !(await disponible())
     const f = await pide("POST /api/mis-documentos/:id/firmar", { user: { id: 1 }, params: { id: mios[0].id }, body: { consentimiento: true, trazos: [[[.1, .5], [.3, .2], [.5, .8], [.7, .2], [.9, .6]]] } });
     assert.equal(f.dato.ok, true);
     const x = (await lista()).data[0]; assert.deepEqual([x.repartidos, x.firmados, x.pendientes], [2, 1, ["Berta"]]);
+    const l = await lista(); // el resumen por persona, y sin quien está de baja
+    assert.deepEqual(l.estado.map((p) => [p.nombre, l.porFirmar - p.faltan]), [["Ana Ñíguez", 1], ["Berta", 0]]);
   });
   test("cambiar un texto repartido es otra versión; lo firmado se conserva", async () => {
     const d = (await lista()).data[0];

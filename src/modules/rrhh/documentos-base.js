@@ -42,7 +42,10 @@ export function registrarDocumentosBase(app, { auth, authUser, pool, upload, per
     const envios = await q(`SELECT e.base_id,e.version,e.worker_id,s.estado FROM rrhh_doc_base_envios e
       LEFT JOIN rrhh_firmas_panel s ON s.documento_id=e.documento_id AND s.estado<>'cancelado' WHERE e.worker_id=ANY($1::int[])`, [ids]);
     const sin = gente.filter((w) => !empresaDe(w, datos));
-    res.json({ ok: true, personas: gente.length - sin.length, sinEmpresa: sin.map((w) => w.nombre), locales: [...new Set(gente.map((w) => w.local).filter(Boolean))].sort(),
+    // Solo quien trabaja ahora: `personas` ya deja fuera las bajas. Qué le falta a cada uno por firmar.
+    const firmables = docs.filter((d) => d.firma), firmado = new Set(envios.filter((e) => e.estado === "firmado").map((e) => `${e.base_id}:${e.version}:${e.worker_id}`));
+    const estado = gente.filter((w) => !sin.includes(w)).map((w) => ({ nombre: w.nombre, local: w.local, faltan: firmables.filter((d) => !firmado.has(`${d.id}:${d.version}:${w.id}`)).length }));
+    res.json({ ok: true, porFirmar: firmables.length, estado, personas: gente.length - sin.length, sinEmpresa: sin.map((w) => w.nombre), locales: [...new Set(gente.map((w) => w.local).filter(Boolean))].sort(),
       data: docs.map((d) => { const l = envios.filter((e) => e.base_id === d.id && e.version === d.version), tienen = new Set(l.map((e) => Number(e.worker_id)));
         return { ...d, repartidos: l.length, firmados: l.filter((e) => e.estado === "firmado").length,
           pendientes: d.firma ? gente.filter((w) => l.some((e) => Number(e.worker_id) === Number(w.id) && e.estado !== "firmado")).map((w) => w.nombre) : [],

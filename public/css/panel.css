@@ -3208,3 +3208,4 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .db-form{display:grid;gap:14px}.db-form>p{margin:0}.db-form label{display:grid;gap:6px;font-weight:600}.db-form .inp{width:100%;font-weight:400}.db-form textarea{resize:vertical;line-height:1.5}
 .db-form .db-check{display:flex;align-items:center;gap:8px}.db-pie{display:flex;justify-content:space-between;gap:10px}
 .db-local{display:flex;align-items:center;gap:10px;margin-bottom:12px}.db-ancho{width:min(860px,calc(100vw - 24px))!important;max-width:none!important}.db-lista{margin:0;padding-left:20px;line-height:1.8}
+.db-res{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-radius:14px;background:var(--surface3)}.db-res div{display:grid}.db-res strong{font-size:26px;line-height:1.2}
