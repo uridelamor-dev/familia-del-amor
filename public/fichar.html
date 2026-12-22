@@ -52,12 +52,6 @@
         </div>
         <p class="fic-vacio hidden" id="ficVacio"></p>
 
-        <!-- Cómo viene el día. Sin teléfonos. -->
-        <section class="fic-dia hidden" id="ficDia" aria-label="Reservas de hoy">
-          <h2 class="fic-dia-tit"><span id="ficDiaTit"></span><span class="fic-dia-sub" id="ficDiaSub"></span></h2>
-          <div id="ficDiaTurnos"></div>
-        </section>
-
         <!-- La música del local (fichar-musica.js). Solo sale si la tablet tiene Spotify conectado. -->
         <section class="fic-musica hidden" id="ficMusica" aria-label="Música">
           <div class="fic-mus-ico" aria-hidden="true">♪</div>
@@ -72,8 +66,11 @@
           <p class="fic-mus-aviso" id="ficMusAviso" role="status" aria-live="polite"></p>
         </section>
 
-        <!-- Validar un cupón: abajo y en pequeño; pide el PIN igual, así el canje lleva nombre. -->
-        <button class="fic-cupon-abrir" type="button" id="ficAbrirCupon" hidden>Validar cupón de cliente</button>
+        <!-- Cómo viene el día. Sin teléfonos. Tarjetas que se tocan (fichar-reservas.js). -->
+        <section class="fic-dia hidden" id="ficDia" aria-label="Reservas de hoy">
+          <h2 class="fic-dia-tit"><span id="ficDiaTit"></span><span class="fic-dia-sub" id="ficDiaSub"></span></h2>
+          <div id="ficDiaTurnos"></div>
+        </section>
       </section>
 
       <!-- 2 · Tu PIN (sin decir quién: el PIN lo dice) -->
@@ -156,6 +153,25 @@
     <!-- Foto al fichar: solo si está encendida en este local. Se ve la imagen: nadie sale sin saberlo. -->
     <div class="fic-camara hidden" id="ficCamara"><video id="ficCamaraVideo" muted playsinline></video><span>Se hará una foto al fichar</span></div>
 
+    <!-- Tocar una reserva. -->
+    <div class="fic-buscar hidden" id="ficRes">
+      <div class="fic-bus-caja fic-resm" role="dialog" aria-modal="true" aria-labelledby="ficResNombre">
+        <div class="fic-bus-cab"><div class="fic-resm-tit"><b id="ficResNombre"></b><span id="ficResDatos"></span></div><button type="button" id="ficResCerrar">Cerrar</button></div>
+        <div class="fic-resm-ops" id="ficResOpciones">
+          <button type="button" class="fic-resm-op fic-resm-op--si" id="ficResVino"><i aria-hidden="true">✓</i>Ya han venido</button>
+          <button type="button" class="fic-resm-op fic-resm-op--no" id="ficResNoVino"><i aria-hidden="true">✕</i>No han venido</button>
+          <button type="button" class="fic-resm-op" id="ficResCambiar"><i aria-hidden="true">±</i>Son otros</button>
+          <button type="button" class="fic-resm-quitar" id="ficResQuitar" hidden>Quitar la marca</button>
+        </div>
+        <div class="fic-resm-pax hidden" id="ficResPax">
+          <p>¿Cuántos han venido?</p>
+          <div class="fic-resm-num" id="ficResNum" aria-live="polite">–</div>
+          <div class="fic-teclado" id="ficResTeclado"></div>
+        </div>
+        <p class="fic-error" id="ficResError" role="alert"></p>
+      </div>
+    </div>
+
     <!-- Buscar canción: solo salen las que ha elegido el local. -->
     <div class="fic-buscar hidden" id="ficBuscar">
       <div class="fic-bus-caja" role="dialog" aria-modal="true" aria-label="Buscar canción">
@@ -166,6 +182,7 @@
     </div>
 
     <script src="fichar-foto.js"></script>
+    <script src="fichar-reservas.js"></script>
     <script src="fichar.js"></script>
     <script src="fichar-musica.js"></script>
   </body>

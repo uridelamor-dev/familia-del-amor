@@ -23,6 +23,14 @@ describe("las reservas del día en la pantalla previa al PIN", () => {
     assert.match(endpoint, /resumenDelDia\(/);
   });
 
+  test("marcar desde la tablet: solo hoy, solo su centro, y no devuelve datos del cliente", () => {
+    const ruta = server.slice(server.indexOf('app.post("/api/fichar/:token/reserva/:id"'), server.indexOf("// PIN. Rate limit MUY corto"));
+    assert.match(ruta, /ficDispositivo\(req\.params\.token\)/);
+    assert.match(ruta, /locales: barrasDelCentro\(disp\.local, "reservas"\),\s*dia: m\.diaNegocio/);
+    assert.match(ruta, /res\.json\(\{ ok: true \}\)/);
+    assert.doesNotMatch(ruta, /telefono/);
+  });
+
   test("EL TELÉFONO NO SALE — ni en el SELECT ni en la respuesta", () => {
     // El invariante de esta pantalla. `reservas` guarda el teléfono como NOT NULL, así que un
     // `SELECT *` lo mandaría entero a una URL que no pide contraseña.
@@ -60,8 +68,8 @@ describe("la pantalla", () => {
     const paso = html.slice(html.indexOf('id="ficPasoInicio"'), html.indexOf('id="ficPasoPin"'));
     assert.ok(paso.indexOf('id="ficSalida"') > 0 && paso.indexOf('id="ficSalida"') < paso.indexOf('id="ficDia"'),
       "el bloque del día tiene que ir debajo de los botones de Llegada y Salida");
-    // Y las mesas se reparten en columnas: veinte apiladas empujan la pantalla hacia abajo.
-    assert.match(css, /#ficDiaTurnos \{[^}]*grid-template-columns: repeat\(auto-fill/);
+    // Una sola fila que se desliza: con veinte mesas ocupa lo mismo que con una.
+    assert.match(css, /#ficDiaTurnos \{[^}]*flex-wrap: nowrap[^}]*overflow-x: auto/);
   });
 
   test("solo se pinta lo que queda por llegar, y hay tope", () => {

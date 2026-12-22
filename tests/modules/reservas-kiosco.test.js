@@ -27,13 +27,33 @@ test("resumenDelDia — la mesa de hace veinte minutos SIGUE en la lista: se lle
   assert.equal(out.porLlegar, 1);
 });
 
-test("resumenDelDia — pasada la media hora larga, sale de la lista", () => {
-  const out = resumenDelDia([r("21:00", 6)], { ahora: "21:45" });
+test("resumenDelDia — sin marcar se queda tres horas y luego se va", () => {
+  assert.equal(resumenDelDia([r("21:00", 6)], { ahora: "24:00" }).lista.length, 1);
+  const out = resumenDelDia([r("21:00", 6)], { ahora: "24:01" });
   assert.equal(out.lista.length, 0);
   assert.equal(out.porLlegar, 0);
   assert.equal(out.cabecera.principal, "No queda ninguna mesa");
   // Pero el día no desaparece: al cerrar interesa saber cómo ha ido.
   assert.equal(out.cabecera.secundario, "1 reserva hoy · 6 pax");
+});
+
+test("resumenDelDia — marcada: cinco minutos en verde o rojo, y ya no cuenta como pendiente", () => {
+  const t = 1e12, m = (estado, marcadaMs) => ({ ...r("21:00", 6), id: 7, estado, marcadaMs });
+  const ver = (x, ms) => resumenDelDia([x, r("22:00", 2)], { ahora: "21:10", ahoraMs: ms });
+  let out = ver(m("llegada", t), t + 4 * 60000);
+  assert.deepEqual([out.lista[0].id, out.lista[0].marca, out.porLlegar, out.personasPorLlegar], [7, "vino", 1, 2]);
+  assert.equal(out.proxima.hora, "22:00");
+  assert.equal(ver(m("no_presentada", String(t)), t + 1000).lista[0].marca, "no_vino");
+  assert.equal(ver(m("llegada", t), t + 5 * 60000).lista.length, 1);
+  // Marcada desde el panel antes de existir la hora de la marca: no se queda para siempre.
+  assert.equal(ver(m("sentada", null), t).lista.length, 1);
+  assert.equal(ver(m("prevista", null), t).lista[0].marca, null);
+});
+
+test("resumenDelDia — por hora, también las que no son ni comida ni cena", () => {
+  const out = resumenDelDia([r("21:00", 2), r("18:00", 3), r("14:00", 4)], { ahora: "13:00" });
+  assert.deepEqual(out.lista.map((x) => x.hora), ["14:00", "18:00", "21:00"]);
+  assert.equal(resumenDelDia([r("21:00", 2), r("18:00", 3)], { ahora: "17:30" }).proxima.hora, "18:00");
 });
 
 test("resumenDelDia — sin hora salen todas, no se inventa un corte", () => {
@@ -118,7 +138,7 @@ test("cabeceraDelDia — lo grande es lo que queda; el día, detrás", () => {
 test("cabeceraDelDia — singulares", () => {
   // Con tres del día y una por llegar: así se ven las dos frases y el singular de cada una.
   const c = cabeceraDelDia({ totalReservas: 3, totalPersonas: 9, porLlegar: 1, personasPorLlegar: 2 });
-  assert.equal(c.principal, "Quedan 1 mesa · 2 pax");
+  assert.equal(c.principal, "Queda 1 mesa · 2 pax");
   assert.equal(c.secundario, "3 reservas hoy · 9 pax");
   const solaYPendiente = cabeceraDelDia({ totalReservas: 1, totalPersonas: 2, porLlegar: 1, personasPorLlegar: 2 });
   assert.equal(solaYPendiente.principal, "1 reserva hoy · 2 pax");

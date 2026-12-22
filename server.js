@@ -258,6 +258,7 @@ import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/s
 import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
 import { ensureSchemaFichajes } from "./src/modules/fichajes/schema.js";
 import { crearFotos, fotosDeTramos, VEN_FOTOS } from "./src/modules/fichajes/fotos.js";
+import { leerMarca, marcarReserva } from "./src/modules/reservas/marcar-tablet.js";
 import { crearMusica, ensureSchemaMusica, DOMINIO_SPOTIFY } from "./src/modules/musica/spotify.js";
 import { localesDeTablet, localDelFichaje, localesQueCompartenPin } from "./src/modules/fichajes/tablet-compartida.js";
 import { crearOtraPersona, resumenPorPersona, INCIDENCIA as OTRA_PERSONA } from "./src/modules/fichajes/otra-persona.js";
@@ -15387,7 +15388,7 @@ app.get("/api/fichar/:token", async (req, res) => {
       // «reservas» y no «personal»: en Blanes las dos barras llevan una sola agenda, y la fila
       // guarda de cuál es cada mesa. Es el mismo ámbito que usa la pantalla de Reservas.
       reservas = await dbAll(
-        `SELECT local, hora, personas::int AS personas, nombre_reserva
+        `SELECT id, local, hora, personas::int AS personas, nombre_reserva, estado_sala, sala_en
            FROM reservas WHERE local = ANY(?) AND dia = ? ORDER BY hora ASC, id ASC`,
         [barrasDelCentro(disp.local, "reservas"), m.diaNegocio]);
     } catch { /* si falla, el kiosco sigue sirviendo para fichar, que es a lo que viene */ }
@@ -15398,13 +15399,14 @@ app.get("/api/fichar/:token", async (req, res) => {
       foto: await ficFotos.activa(disp.local).catch(() => false),
       dia: m.diaNegocio, hora: m.hora.slice(0, 5), servidorMs: ahora,
       reservas: resumenDelDia(reservas.map((r) => ({
+        id: r.id, estado: r.estado_sala, marcadaMs: r.sala_en,
         hora: String(r.hora || "").slice(0, 5),
         personas: Number(r.personas) || 0,
         nombre: String(r.nombre_reserva || "").trim(),
         // Solo se dice de qué barra es cuando hay más de una: en los siete locales que no son
         // Blanes, repetir el nombre del sitio en cada línea es ruido.
         barra: barrasDelCentro(disp.local, "reservas").length > 1 ? String(r.local || "") : null,
-      })), { ahora: m.hora.slice(0, 5) }),
+      })), { ahora: horaDeNegocio(m), ahoraMs: ahora }),
       equipo: equipo.map((w) => ({
         id: w.id, nombre: w.nombre, tienePin: !!w.tiene_pin,
         // Cuántos dígitos tiene su PIN, para que el teclado entre solo al completarlo.
@@ -15422,6 +15424,33 @@ app.get("/api/fichar/:token", async (req, res) => {
   } catch (e) {
     console.error("[fichar] inicio:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo cargar el kiosco" });
+  }
+});
+
+// Pasada la medianoche sigue siendo el mismo día de trabajo: las 00:30 son «24:30», o las
+// reservas de la comida volverían a salir como si aún no hubieran llegado.
+function horaDeNegocio(m) {
+  const [h, min] = m.hora.split(":");
+  return `${Number(h) + (String(m.iso).slice(0, 10) > m.diaNegocio ? 24 : 0)}:${min}`;
+}
+
+// Tocar una reserva: ya han venido, no han venido o son otros. Solo las de hoy y de su centro.
+app.post("/api/fichar/:token/reserva/:id", async (req, res) => {
+  if (!kioscoCupo(req, res, "reserva", 40) || !pulsoRateLimit(req, res, 120, "fichar-reserva")) return;
+  try {
+    const disp = await ficDispositivo(req.params.token);
+    if (!disp) return res.status(404).json({ ok: false, error: "Este dispositivo no está dado de alta" });
+    const marca = leerMarca(req.body || {});
+    if (marca.error) return res.status(400).json({ ok: false, error: marca.error });
+    if (!/^\d{1,9}$/.test(req.params.id)) return res.status(400).json({ ok: false, error: "Reserva no válida" });
+    const m = await ficMomento(disp.local, Date.now());
+    const r = await marcarReserva(dbGet, { id: Number(req.params.id), locales: barrasDelCentro(disp.local, "reservas"),
+      dia: m.diaNegocio, marca, autor: `Tablet: ${disp.nombre}`.slice(0, 80) });
+    if (!r) return res.status(404).json({ ok: false, error: "Esa reserva ya no está. Puede que la hayan cancelado." });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error("[fichar] reserva:", e.message);
+    res.status(500).json({ ok: false, error: "No se ha podido guardar" });
   }
 });
 

@@ -225,8 +225,10 @@
     $("ficDiaSub").textContent = resumen.cabecera.secundario || "";
 
     (resumen.lista || []).forEach(function (r) {
-      var fila = document.createElement("div");
-      fila.className = "fic-res";
+      var fila = document.createElement("button");
+      fila.type = "button";
+      fila.className = "fic-res" + (r.marca === "vino" ? " vino" : r.marca === "no_vino" ? " no-vino" : "");
+      fila.addEventListener("click", function () { FicReservas.abrir(r, cargarEquipo); });
       var hora = document.createElement("span");
       hora.className = "fic-res-hora";
       hora.textContent = r.hora || "--:--";
@@ -245,7 +247,8 @@
       fila.appendChild(hora); fila.appendChild(que); fila.appendChild(pax);
       // El turno solo viene cuando quedan mesas de más de uno; la barra, solo en Blanes.
       // «Cooperativa - Blanes» → «Cooperativa»: en la tablet de Blanes, el pueblo sobra.
-      var eti = [r.turno, r.barra && String(r.barra).split(" - ")[0]].filter(Boolean).join(" · ");
+      // Ni «Cena» ni «Comida»: con la hora en grande delante, ya se sabe.
+      var eti = r.barra ? String(r.barra).split(" - ")[0] : "";
       if (eti) {
         var e = document.createElement("span");
         e.className = "fic-res-eti";
@@ -1154,9 +1157,13 @@
    * salta a ninguna pantalla— porque el siguiente paso es el mismo de siempre: di quién eres
    * y pon tu PIN. Así el canje queda firmado y el camino a fichar no cambia ni un toque.
    */
+  // Fuera de la pantalla desde dic 2026 (Uriel: ya no se validan clientes en la tablet). Para
+  // volver a tenerlo basta con poner otra vez el botón `ficAbrirCupon` en fichar.html.
   var abrir = $("ficAbrirCupon");
-  abrir.hidden = false;
-  abrir.addEventListener("click", function () { irAlPin("cupon"); });
+  if (abrir) {
+    abrir.hidden = false;
+    abrir.addEventListener("click", function () { irAlPin("cupon"); });
+  }
   // Teclado físico, por si la tablet lleva uno acoplado.
   document.addEventListener("keydown", function (e) {
     if ($("ficPasoPin").classList.contains("hidden")) return;
@@ -1170,7 +1177,7 @@
   // Lo que se corrige desde el panel o se ficha en otra tablet del local llega solo.
   setInterval(function () {
     if (TOKEN && !document.hidden && document.body.classList.contains("fic-en-inicio")) cargarEquipo();
-  }, 120000);
+  }, 60000);
 
   mostrar("ficPasoInicio");
   pintarFecha();

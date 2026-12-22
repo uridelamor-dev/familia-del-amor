@@ -110,6 +110,11 @@ Instalable como app: `/fichar.webmanifest?t=` (uno por tablet, con su token).
 **Quién está fichado (dic 2026, pedido de Uriel):** en el centro de la barra de arriba, en una sola línea, un icono y el nombre de pila de quien
 está dentro (ámbar = descanso). Solo informa (`pintarDentro`); no es la lista para elegir nombre, que sigue sin existir.
 
+**Reservas en la tablet (dic 2026):** tarjetas abajo del todo. Se toca una y se marca «Ya han venido», «No han venido» o «Son otros»
+(teclado). Escribe en el `estado_sala` del panel, con `reservas_sala_historial` (autor «Tablet: …»): no hay otro estado aparte.
+Marcada se queda 5 min en verde o rojo (`sala_en`); sin marcar, 3 h desde su hora. Puro en `src/modules/reservas/marcar-tablet.js` y
+`kiosco.js`. El botón de validar cupones ya no sale en la tablet (el código sigue).
+
 **Una tablet para varios locales (dic 2026):** Fichajes → Tablets → «Quién ficha aquí» (`fic_dispositivos.locales_extra`; en la
 Oficina ficha también la tienda). El fichaje se guarda en el local de **la persona** (`localDelFichaje`), nunca en el de la tablet:
 son empresas distintas. El PIN no se repite entre locales que comparten tablet. Puro en `src/modules/fichajes/tablet-compartida.js`.

@@ -11,6 +11,13 @@
 // la hora hacen falta para recibir la mesa; el teléfono no, y es el dato caro si se escapa.
 
 import { agendaDia, horaAMin } from "./agenda.js";
+import { MARCADA_MIN } from "./marcar-tablet.js";
+
+/** Sin marcar, una reserva se queda en la tablet hasta tres horas después de su hora. */
+export const SIN_MARCAR_MIN = 180;
+const VINO = new Set(["llegada", "sentada", "finalizada"]);
+/** «vino», «no_vino» o null (aún nadie ha dicho nada). */
+export const marcaDe = (estado) => (estado === "no_presentada" ? "no_vino" : VINO.has(estado) ? "vino" : null);
 
 /**
  * El nombre de barra recortado a lo que de verdad distingue.
@@ -56,7 +63,7 @@ export const MAX_LISTA = 12;
  * `ahora` ("HH:MM") es lo que separa lo hecho de lo que viene. Sin hora no se corta nada —salen
  * todas— en vez de inventarse un punto del día.
  */
-export function resumenDelDia(reservas, { ahora = null, max = MAX_LISTA } = {}) {
+export function resumenDelDia(reservas, { ahora = null, ahoraMs = null, max = MAX_LISTA } = {}) {
   const min = horaAMin(ahora);
   const filas = Array.isArray(reservas) ? reservas : [];
   const dia = agendaDia(filas);
@@ -70,15 +77,19 @@ export function resumenDelDia(reservas, { ahora = null, max = MAX_LISTA } = {}) 
     personas: t.personas,
     reservas: t.reservas.map((r) => {
       const h = horaAMin(r.hora);
-      // El margen de media hora: una mesa de las 21:00 sigue siendo «la de ahora» a las 21:20,
-      // porque casi nadie llega clavado. Tacharla en cuanto pasa el minuto haría que la mesa
-      // que está entrando por la puerta apareciera como pasada.
-      const pasada = min != null && h != null && h < min - 30;
-      if (!pasada && !proxima && h != null) proxima = { hora: r.hora, nombre: r.nombre, personas: r.personas };
+      // Sin marcar aguanta tres horas: casi nadie llega clavado y alguien tiene que decir si ha
+      // venido. Marcada se queda cinco minutos, por si ha sido un error, y se va.
+      const marca = marcaDe(r.estado);
+      const pasada = marca
+        ? !(ahoraMs != null && Number(r.marcadaMs) > 0 && ahoraMs - Number(r.marcadaMs) < MARCADA_MIN * 60000)
+        : min != null && h != null && h < min - SIN_MARCAR_MIN;
+      if (!pasada && !marca && h != null && (!proxima || h < horaAMin(proxima.hora))) proxima = { hora: r.hora, nombre: r.nombre, personas: r.personas };
       // Campo a campo, NUNCA `{ ...r }`. Quien llame a esto puede pasarle la fila de la base
       // entera —con teléfono dentro— y una copia ciega lo mandaría a una pantalla que se ve
       // sin contraseña. Que lo que sale esté escrito aquí es lo que hace que se pueda probar.
       return {
+        id: Number(r.id) || null,
+        marca,
         hora: r.hora,
         personas: Number(r.personas) || 0,
         nombre: r.nombre,
@@ -91,6 +102,10 @@ export function resumenDelDia(reservas, { ahora = null, max = MAX_LISTA } = {}) 
   // Lo que queda por venir, que es el número que se mira al entrar a currar.
   const quedan = [];
   for (const t of turnos) for (const r of t.reservas) if (!r.pasada) quedan.push({ ...r, turno: t.label });
+  // Por hora de verdad: «otras horas» va detrás de la cena en la agenda, y una de las 17:58 salía la última.
+  quedan.sort((a, b) => (horaAMin(a.hora) ?? 9999) - (horaAMin(b.hora) ?? 9999));
+  const pendientes = quedan.filter((r) => !r.marca);
+  const paxPendientes = pendientes.reduce((x, r) => x + (Number(r.personas) || 0), 0);
   const tope = Math.max(1, Number(max) || MAX_LISTA);
   // El turno solo se dice si en lo que queda hay más de uno. A las ocho de la tarde, poner
   // «CENA» encima de las ocho mesas que quedan no añade nada: ya se ve en las horas.
@@ -100,14 +115,14 @@ export function resumenDelDia(reservas, { ahora = null, max = MAX_LISTA } = {}) 
   return {
     totalReservas: dia.totalReservas,
     totalPersonas: dia.totalPersonas,
-    porLlegar: quedan.length,
-    personasPorLlegar: quedan.reduce((s, r) => s + (Number(r.personas) || 0), 0),
+    porLlegar: pendientes.length,
+    personasPorLlegar: paxPendientes,
     lista,
     // Las que no caben se cuentan, no se esconden: «+9 más» avisa de que hay que abrir el panel.
     mas: Math.max(0, quedan.length - lista.length),
     cabecera: cabeceraDelDia({
       totalReservas: dia.totalReservas, totalPersonas: dia.totalPersonas,
-      porLlegar: quedan.length, personasPorLlegar: quedan.reduce((x, r) => x + (Number(r.personas) || 0), 0),
+      porLlegar: pendientes.length, personasPorLlegar: paxPendientes,
       hayHora: min != null,
     }),
     proxima,
@@ -137,5 +152,5 @@ export function cabeceraDelDia({ totalReservas = 0, totalPersonas = 0, porLlegar
   // Antes de abrir, «quedan» y «hoy» son el mismo número: decirlo dos veces con distintas
   // palabras hace dudar de si son dos datos distintos. Se enseña solo el del día.
   if (porLlegar === totalReservas) return { principal: total, secundario: "" };
-  return { principal: `Quedan ${mesas(porLlegar)} · ${personasPorLlegar} pax`, secundario: total };
+  return { principal: `${porLlegar === 1 ? "Queda" : "Quedan"} ${mesas(porLlegar)} · ${personasPorLlegar} pax`, secundario: total };
 }

@@ -189,26 +189,6 @@
   display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .7rem;
 }
 .fic-dia-sub { font-size: .8rem; font-weight: 500; color: #7d968a; }
-/* `auto-fill` y no un número de columnas: la misma regla sirve para el móvil de 390 (una
-   columna) y para la tablet en horizontal (tres), sin duplicar nada en una media query. */
-#ficDiaTurnos { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .2rem .6rem }
-.fic-res {
-  display: flex; align-items: baseline; gap: .5rem;
-  padding: .22rem .45rem; border-radius: 6px; font-size: .88rem;
-  background: rgba(255,255,255,.03);
-}
-.fic-res-hora { font-variant-numeric: tabular-nums; font-weight: 700; color: #e7efeb; min-width: 3.2em }
-/* Las personas, en pastilla: es el número que se busca al repasar la sala. */
-.fic-res-pax {
-  min-width: 1.7em; text-align: center; font-weight: 700; font-size: .78rem;
-  padding: .05rem .35rem; border-radius: 999px; background: #1e3a30; color: #9fd9c2;
-}
-/* El nombre se corta con puntos suspensivos en vez de partir la fila en dos: con doce mesas,
-   una lista que baila de altura no se lee de un vistazo. */
-.fic-res-nom { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cfded7 }
-.fic-res-eti { font-size: .72rem; color: #7d968a; white-space: nowrap }
-.fic-res-mas { padding: .22rem .45rem; font-size: .8rem; color: #7d968a }
-
 
 /* ── 5 · Validar un cupón ─────────────────────────────────────────────────── */
 /* La entrada, debajo de la lista de gente y deliberadamente APAGADA: esta pantalla es para
@@ -284,8 +264,6 @@
   /* En vertical solo cabe una columna (lo resuelve el `auto-fill`), así que aquí basta con
      apretar un poco: la hora y las personas se quedan, el nombre cede. */
   .fic-dia { margin-top: 1.1rem }
-  .fic-res { font-size: .85rem; gap: .4rem }
-  .fic-res-hora { min-width: 3em }
   /* El visor cede altura: con el 4:3 entero, el aviso y el botón de escribir el código se
      iban debajo del pliegue y parecía que no había alternativa a la cámara. */
   .fic-scan { aspect-ratio: 1 / 1; margin-bottom: 1rem }
@@ -380,9 +358,15 @@
 @media (orientation: landscape) and (min-width: 960px) {
   .fic-inicio { max-width: 1180px; }
   .fic-reloj-grande { font-size: clamp(4.5rem, 17vh, 9rem); margin-bottom: 1.2rem; }
-  .fic-inicio .fic-dia { margin-top: 1.3rem; }
+  /* El hueco que sobra se reparte alrededor del reloj; música y reservas, abajo del todo. */
+  .fic-en-inicio .fic-main { align-items: stretch; }
+  .fic-inicio:not(.hidden) { display: flex; flex-direction: column; margin: 0 auto; }
+  .fic-inicio .fic-fecha { margin-top: auto; padding-top: .5rem; }
+  .fic-inicio .fic-botones { margin-bottom: auto; }
+  .fic-inicio .fic-vacio { margin: 0 0 auto; }
   .fic-inicio .fic-musica { margin-top: 1rem; }
-  .fic-inicio .fic-cupon-abrir { margin-top: 1rem; }
+  .fic-inicio .fic-dia { margin-top: 1rem; }
+}
 }
 
 /* ── Botón de vista clara / oscura ── */
@@ -437,11 +421,8 @@
 .fic-claro .fic-aceptar { background: #2f7a52; }
 
 .fic-claro .fic-dia { border-top-color: var(--fc-borde); }
-.fic-claro .fic-dia-tit, .fic-claro .fic-res-nom { color: #33443c; }
-.fic-claro .fic-dia-sub, .fic-claro .fic-res-eti, .fic-claro .fic-res-mas { color: var(--fc-suave); }
-.fic-claro .fic-res { background: rgba(0,0,0,.03); }
-.fic-claro .fic-res-hora { color: var(--fc-texto); }
-.fic-claro .fic-res-pax { background: #e1efe7; color: #23523a; }
+.fic-claro .fic-dia-tit { color: #33443c; }
+.fic-claro .fic-dia-sub, .fic-claro .fic-res-mas { color: var(--fc-suave); }
 .fic-claro .fic-cupon-abrir { border-color: var(--fc-borde); color: var(--fc-suave); }
 .fic-claro .fic-cupon-card { background: var(--fc-tarjeta); border-color: var(--fc-borde); }
 .fic-claro .fic-cupon-card.ok { background: #eaf6ef; border-color: #2f7a52; }
@@ -527,21 +508,43 @@
   .fic-dentro { grid-column: 1 / -1; grid-row: 2; }
 }
 
-/* ── Reservas: UNA fila de tarjetas centradas, la próxima primero (Uriel, dic 2026). Ocupa lo mismo
-   con una que con doce, así que nada empuja la música fuera; si no caben, se desliza con el dedo. */
-.fic-inicio .fic-dia { max-width: none; border-top: 0; padding-top: 0; text-align: center; }
-.fic-dia-tit { font-family: inherit; justify-content: center; font-size: .95rem; margin-bottom: .6rem; }
-#ficDiaTurnos { display: flex; flex-wrap: nowrap; justify-content: safe center; gap: .7rem; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+/* ── Reservas: UNA fila de tarjetas, abajo del todo y la próxima primero (Uriel, dic 2026). Ocupa lo
+   mismo con una que con doce; si no caben, se desliza. En tono arena y con la hora en su bloque,
+   para que no se confundan con la música. Verde: han venido. Rojo: no. */
+.fic-inicio .fic-dia { --r-fondo: #2e2819; --r-hora: #54472a; --r-texto: #f6ecd6; --r-suave: #c9b88f; width: 100%; max-width: none; border-top: 0; padding-top: 0; text-align: center; }
+.fic-claro .fic-inicio .fic-dia { --r-fondo: #efe4cb; --r-hora: #dcc79a; --r-texto: #3a2f16; --r-suave: #7a6839; }
+.fic-inicio .fic-dia.hidden { display: none; }
+.fic-dia-tit { font-family: inherit; justify-content: center; margin-bottom: .55rem; }
+#ficDiaTurnos { display: flex; flex-wrap: nowrap; justify-content: safe center; gap: .7rem; overflow-x: auto; padding: 3px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 #ficDiaTurnos::-webkit-scrollbar { display: none; }
-.fic-res { flex: 0 0 auto; align-items: center; gap: .85rem; min-height: 62px; box-sizing: border-box; padding: .5rem .95rem; border-radius: 16px; background: #1b2a24; border: 1px solid #334a41; text-align: left; font-size: 1rem; }
-.fic-res-hora { min-width: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -.01em; }
-.fic-res-que { max-width: 190px; min-width: 0; }
+.fic-res { flex: 0 0 auto; display: flex; align-items: stretch; min-height: 64px; padding: 0; overflow: hidden; border: 0; border-radius: 12px; background: var(--r-fondo); color: var(--r-texto); font: inherit; text-align: left; cursor: pointer; transition: transform .08s ease; }
+.fic-res:active { transform: scale(.97); }
+.fic-res:focus-visible { outline: 3px solid #4ade80; outline-offset: 0; }
+.fic-res-hora { display: grid; place-items: center; padding: 0 .85rem; background: var(--r-hora); font-size: 1.3rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fic-res-que { align-self: center; max-width: 190px; min-width: 0; padding: 0 .2rem 0 .85rem; }
 .fic-res-nom, .fic-res-eti { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fic-res-nom { font-weight: 600; } .fic-res-eti { font-size: .78rem; }
-.fic-res-pax { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .6rem; font-size: 1rem; }
-.fic-res-pax::before { content: ""; width: 14px; height: 14px; background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; }
-.fic-res-mas { flex: 0 0 auto; align-self: center; font-size: .9rem; }
-.fic-claro .fic-res { background: var(--fc-tarjeta); border-color: var(--fc-borde); }
-.fic-claro .fic-res-nom { color: var(--fc-texto); }
+.fic-res-nom { font-weight: 650; } .fic-res-eti { font-size: .8rem; color: var(--r-suave); }
+.fic-res-pax { display: flex; align-items: center; gap: .3rem; padding: 0 .95rem 0 .6rem; font-size: 1.1rem; font-weight: 700; }
+.fic-res-pax::before { content: ""; width: 15px; height: 15px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.fic-res.vino { --r-fondo: #2f7a52; --r-hora: #23613f; --r-texto: #fff; --r-suave: #d5efe0; }
+.fic-res.no-vino { --r-fondo: #b0473a; --r-hora: #8f3429; --r-texto: #fff; --r-suave: #f7d9d4; }
+.fic-res.no-vino .fic-res-nom { text-decoration: line-through; }
+.fic-res-mas { flex: 0 0 auto; align-self: center; padding: 0 .5rem; font-size: .9rem; color: #7d968a; }
+
+.fic-resm { max-width: 520px; }
+.fic-resm-tit { min-width: 0; } .fic-resm-tit b { display: block; overflow-wrap: anywhere; } .fic-resm-tit span { color: #9db3a9; font-size: 1.05rem; }
+.fic-resm-ops { display: grid; gap: .8rem; } .fic-resm-ops.hidden, .fic-resm-pax.hidden, .fic-resm-quitar[hidden] { display: none; }
+.fic-resm-op { display: flex; align-items: center; gap: 1rem; min-height: 78px; padding: 0 1.4rem; border: 0; border-radius: 18px; background: #54472a; color: #fff; font: inherit; font-size: 1.4rem; font-weight: 650; cursor: pointer; }
+.fic-resm-op i { width: 1.4em; font-style: normal; font-size: 1.6rem; text-align: center; }
+.fic-resm-op--si { background: #2f7a52; } .fic-resm-op--no { background: #b0473a; }
+.fic-resm-quitar { min-height: 52px; border: 1px solid #40594e; border-radius: 999px; background: none; color: #cfded7; font: inherit; font-size: 1.05rem; font-weight: 600; cursor: pointer; }
+.fic-resm-pax { text-align: center; } .fic-resm-pax p { margin: 0; color: #9db3a9; font-size: 1.1rem; }
+.fic-resm-num { font-size: 3.4rem; font-weight: 600; line-height: 1.2; margin-bottom: .5rem; }
+.fic-resm .fic-teclado { max-width: 360px; margin: 0 auto; gap: .6rem; } .fic-resm .fic-tecla { min-height: 66px; }
+.fic-resm .fic-tecla--ok { background: #2f7a52; border-color: #2f7a52; color: #fff; font-size: 1.9rem; } .fic-resm .fic-tecla--ok:disabled { opacity: .35; }
+.fic-resm .fic-error:empty { display: none; }
+.fic-buscar.ocupada .fic-resm { opacity: .6; pointer-events: none; }
+.fic-claro .fic-resm-tit span, .fic-claro .fic-resm-pax p { color: var(--fc-suave); }
+.fic-claro .fic-resm-op:not(.fic-resm-op--si):not(.fic-resm-op--no) { background: #dcc79a; color: #3a2f16; }
+.fic-claro .fic-resm-quitar { border-color: var(--fc-borde); color: #33443c; }
+.fic-claro .fic-resm .fic-tecla--ok { background: #2f7a52; border-color: #2f7a52; color: #fff; }

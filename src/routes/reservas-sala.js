@@ -23,7 +23,8 @@ export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora
         const bloqueo=(await db.query('SELECT id FROM bloqueos_reservas WHERE local=$1 AND desde <= $2 AND hasta >= $2 LIMIT 1',[antes.local,nueva.dia])).rows[0];
         if(bloqueo) return await fail(400,'Ese día está bloqueado para reservas en este local.');
       }
-      const despues = (await db.query(`UPDATE reservas SET estado_sala=$2, mesa=$3, notas_sala=$4, nombre_reserva=$5, personas=$6, dia=$7, hora=$8, version_sala=version_sala+1 WHERE id=$1 RETURNING *`, [antes.id, d.estado_sala, d.mesa, d.notas_sala, nueva.nombre_reserva, nueva.personas, nueva.dia, nueva.hora])).rows[0];
+      const despues = (await db.query(`UPDATE reservas SET estado_sala=$2, mesa=$3, notas_sala=$4, nombre_reserva=$5, personas=$6, dia=$7, hora=$8, version_sala=version_sala+1,
+        sala_en=CASE WHEN $2='prevista' THEN NULL WHEN estado_sala=$2 THEN sala_en ELSE $9::bigint END WHERE id=$1 RETURNING *`, [antes.id, d.estado_sala, d.mesa, d.notas_sala, nueva.nombre_reserva, nueva.personas, nueva.dia, nueva.hora, Date.now()])).rows[0];
       // Un seguimiento legado se identifica por teléfono, día y local. Si otra reserva ocupa
       // esa misma visita, se conserva; no se reasigna por conjetura a una persona diferente.
       if(edicion.cambia && nueva.dia!==antes.dia) {
