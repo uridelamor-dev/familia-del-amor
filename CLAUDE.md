@@ -177,6 +177,17 @@ que nadie sabe, `activo = 0`) y su usuario, contraseña y permiso pasan a la fic
 encargados y oficina; es la que se instala en el móvil (`start_url` del manifest). El panel
 sigue en `/panel/`. Si caduca la sesión dentro de Mi app, vuelve al login de Mi app.
 
+## Bancos: las tres tareas de Silvia (dic 2026)
+Bancos se abre en `public/panel/bancos-tareas.js`: un mes, todas las cuentas juntas, y tres montones
+—confirmar (`ok`), decir qué es (`que`) y conseguir la factura (`fac`)—. El reparto es puro, en
+`src/modules/bancos/tareas.js`; `GET /api/bancos/tareas`, y guardar/deshacer por lotes en
+`/tareas/guardar` y `/tareas/deshacer` (llaman a las mismas funciones que el detalle; el estado previo
+queda en `banco_auditoria`). La vista anterior sigue entera en «Ajustes» (`BANCO.vista='detalle'`).
+- **Todo pago a proveedor lleva factura** (Uriel). Sin ella solo se cierra con motivo y a mano.
+- La factura se pide **un mes después del recibo**. Los lunes a las 10:00, WhatsApp a Silvia con la
+  lista (`crearRecordatorioFacturas`), solo recibos desde el 1-11-2026; los marcados «pedidos» no se repiten.
+- «No lo sé» → `banco_preguntas`; a Dirección le sale como «Silvia te pregunta».
+
 ## Vales impresos (cupones anónimos)
 Papeles con QR que se reparten en mano y canjea quien los traiga, sin datos. Un vale es un cupón
 de `pro_qr` **sin teléfono** — el esquema ya lo tenía previsto (`idx_pro_canje_cliente` excluye

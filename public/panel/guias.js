@@ -119,7 +119,6 @@ const capturasContabilidad={
   ['tickets-factura','Tickets de esta factura · Guardar vínculos de tickets'],
  ],
  'facturas-agrupan-albaranes':[['albaranes-factura','Albaranes de esta factura · Guardar vínculos']],
- bancos:[['bancos-estado','Estado de todas las cuentas'],['bancos-grupos','Grupos de Bancos · Revisar']],
  proveedores:[['proveedor-documentos','Cómo llegan los documentos']],
  'reglas-local':[['reglas-local','Reglas de local · Guardar reglas']],
 };

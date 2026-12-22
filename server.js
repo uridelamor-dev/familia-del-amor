@@ -95,7 +95,7 @@ import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.j
 import { cargoPrevistoEn, diasDeCargoAprendidos } from './src/modules/bancos/importacion.js';
 import { aPosicionales } from './src/modules/db/posicionales.js';
 import { crearContextoTx } from './src/modules/db/transaccion-contexto.js';
-import { BANCOS_SCHEMA, BANCOS_RECIBOS_SCHEMA, registrarBancos, crearRecordatorioBancos } from './src/modules/bancos/servicio.js';
+import { BANCOS_SCHEMA, BANCOS_RECIBOS_SCHEMA, registrarBancos, crearRecordatorioBancos, crearRecordatorioFacturas } from './src/modules/bancos/servicio.js';
 import { ATENCION_SCHEMA, crearAtencion } from './src/modules/messaging/atencion.js';
 import { registrarConversaciones } from './src/modules/messaging/conversaciones.js';
 import { conTurno } from './src/modules/messaging/turno.js';
@@ -26796,6 +26796,7 @@ const bancoNominasRepartos=registrarBancos(app,{pool,auth:requireAuth,costesNomi
  }:undefined
 });
 const recordarBancos=crearRecordatorioBancos({pool,enviar:sendMensajeLibre,listo:isReady});
+const recordarFacturas=crearRecordatorioFacturas({pool,enviar:sendMensajeLibre,listo:isReady,facturasSinLlegar:bancoNominasRepartos.facturasSinLlegar});
 const atencionWA = crearAtencion({
   pool,enviar:(telefono,texto)=>sendMensajeLibre(telefono,texto,{interno:true}),
   listo:isReady,recuperar:recuperarEntradaSinAtender,avisarAlAbrir:PROD,
@@ -30672,7 +30673,7 @@ const server = app.listen(PORT, async () => {
 
   setAtencionEntrada(atencionWA);
   if (PROD) setInterval(() => void procesarPendientesWA(), 20_000).unref();
-  if(PROD)setInterval(()=>recordarBancos().catch(e=>console.error('[Bancos] Recordatorio:',e.message)),60000).unref();
+  if(PROD)setInterval(()=>recordarBancos().then(()=>recordarFacturas()).catch(e=>console.error('[Bancos] Recordatorio:',e.message)),60000).unref();
   if (PROD) setInterval(() => atencionWA.tick().catch(e => console.error("[Atención WA]", e.message)), 60000).unref();
   setOnReady(async () => {
     if(PROD)try{await recordarBancos();}catch(e){console.error('[Bancos] Recordatorio:',e.message);}

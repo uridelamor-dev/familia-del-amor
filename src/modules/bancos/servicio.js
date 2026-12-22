@@ -17,6 +17,7 @@ import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 import {FACTURAS_PENDIENTES_SCHEMA,tiposFacturaPendiente,tipoFacturaPendiente} from './facturas-pendientes.js';
 import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto,INICIO_HISTORIAL} from './cobertura.js';
 import {extractosQueFaltan,cuentasSinAlta,mensajeExtractos,mesAnterior,CUENTAS_ESPERADAS} from './recordatorio.js';
+import {repartirTareas,facturasParaPedir,mensajeFacturas,INICIO_PEDIR_FACTURAS,unMesDespues} from './tareas.js';
 export const BANCOS_SCHEMA=`
 CREATE TABLE IF NOT EXISTS banco_cuentas(id SERIAL PRIMARY KEY,nombre TEXT NOT NULL,empresa TEXT NOT NULL,banco TEXT NOT NULL,ultimos4 TEXT NOT NULL,moneda TEXT NOT NULL DEFAULT 'EUR',mapa JSONB,creado_por TEXT,creado_en TIMESTAMPTZ DEFAULT now(),UNIQUE(empresa,banco,ultimos4));
 CREATE TABLE IF NOT EXISTS banco_importaciones(id UUID PRIMARY KEY,cuenta_id INTEGER NOT NULL REFERENCES banco_cuentas(id),mes TEXT NOT NULL,archivo TEXT NOT NULL,contenido TEXT NOT NULL,hash TEXT NOT NULL,mapa JSONB NOT NULL,estado TEXT NOT NULL DEFAULT 'borrador',nuevos INTEGER DEFAULT 0,duplicados INTEGER DEFAULT 0,completo BOOLEAN NOT NULL DEFAULT false,autor TEXT,creado_en TIMESTAMPTZ DEFAULT now(),confirmado_en TIMESTAMPTZ);
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS banco_cargos_resumen(
 CREATE INDEX IF NOT EXISTS banco_cargos_resumen_principal ON banco_cargos_resumen(principal_id);
 CREATE TABLE IF NOT EXISTS banco_auditoria(id BIGSERIAL PRIMARY KEY,accion TEXT NOT NULL,entidad TEXT NOT NULL,autor TEXT,detalle JSONB NOT NULL DEFAULT '{}',creado_en TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS banco_recordatorios(mes TEXT PRIMARY KEY,estado TEXT NOT NULL,creado_en TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS banco_preguntas(movimiento_id BIGINT PRIMARY KEY REFERENCES banco_movimientos(id),autor TEXT NOT NULL,creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),resuelta_en TIMESTAMPTZ,resuelta_por TEXT);
 CREATE TABLE IF NOT EXISTS banco_config(id INTEGER PRIMARY KEY CHECK(id=1),primer_mes TEXT NOT NULL);
 INSERT INTO banco_config(id,primer_mes) SELECT 1,to_char(date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')+CASE WHEN extract(day FROM now() AT TIME ZONE 'Europe/Madrid')=1 THEN interval '0 months' ELSE interval '1 month' END,'YYYY-MM') ON CONFLICT DO NOTHING;
 ${CLASIFICACION_SCHEMA}
@@ -147,7 +149,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
  app.get(ruta,permiso,wrap(async()=>({otrasEmpresas:await hayEmpresaEventos()?[EMPRESA_EVENTOS]:[],cuentas:(await pool.query('SELECT * FROM banco_cuentas ORDER BY nombre')).rows,empresas:(await pool.query("SELECT DISTINCT empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL ORDER BY empresa")).rows.map(r=>r.empresa),
   // Qué empresa es titular de cada local (la misma tabla que usa Compras): con un local elegido
   // arriba, Bancos enseña solo las cuentas de su empresa (dic 2026).
-  empresasPorLocal:(await pool.query("SELECT DISTINCT local, local_contable, empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL")).rows,categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios ORDER BY mes DESC LIMIT 1')).rows[0]||null})));
+  empresasPorLocal:(await pool.query("SELECT DISTINCT local, local_contable, empresa FROM facturas_locales WHERE NULLIF(trim(empresa),'') IS NOT NULL")).rows,categorias,importacionAutomatica:true,conciliacionPorBloques:true,bancosAdmitidos,tiposFacturaPendiente,clasificacion:{salidas:categoriasMovimiento(-1),entradas:categoriasMovimiento(1),conLocal:[...conLocal],conPeriodo:[...conPeriodo],modelos},recordatorio:(await pool.query('SELECT mes,estado FROM banco_recordatorios WHERE left(mes,2)=$1 ORDER BY mes DESC LIMIT 1',['20'])).rows[0]||null})));
  app.get(ruta+'/anos',permiso,wrap(async()=>({data:(await pool.query(`
   SELECT DISTINCT extract(year FROM fecha)::int AS ano FROM banco_movimientos WHERE NOT anulado
   UNION SELECT DISTINCT extract(year FROM periodo_inicio)::int AS ano FROM banco_importaciones WHERE estado='confirmada' AND periodo_inicio IS NOT NULL
@@ -363,8 +365,9 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   await auditar(c,'seguimiento_factura',id,req.user.username,{proveedor,tipo,periodo,local,estado});
   return {};
  })));
- app.get(ruta+'/movimientos',permiso,wrap(async req=>{
-  const cuenta=entero(req.query.cuenta),mes=req.query.mes;if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
+ app.get(ruta+'/movimientos',permiso,wrap(req=>movimientosDelMes(entero(req.query.cuenta),req.query.mes,req.user)));
+ async function movimientosDelMes(cuenta,mes,usuario){
+  if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
   const desde=mes+'-01',params=[cuenta,desde];
   const data=(await pool.query(`SELECT m.*,m.fecha::text AS fecha,c.empresa,x.factura_id,x.facturas_ids,grupo.principal_id AS resumen_id,
     auto.id AS automatico_id, auto.regla AS regla_automatica,
@@ -420,7 +423,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   const posiblesTraspasos=new Set(buscarOpuesto.map(x=>String(x.id)));
   const titulares=data.some(m=>/^(?:TRANSF|TRANSFERENCIA)/i.test(m.concepto))?
    await titularesGrupo(pool):[];
-  const remesas=await estadoNominas?.(data,req.user)||new Map();
+  const remesas=await estadoNominas?.(data,usuario)||new Map();
   for(const m of data){
     const estado=remesas.get(String(m.id));
     if(estado&&typeof estado==='object')m.nomina_propuesta=estado;
@@ -493,7 +496,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
     GROUP BY clasificacion_fecha,clasificacion_local ORDER BY clasificacion_fecha DESC,clasificacion_local`,params)).rows;
   const cierre=(await pool.query('SELECT autor,cerrado_en FROM banco_cierres_conciliacion WHERE cuenta_id=$1 AND mes=$2',[cuenta,mes])).rows[0]||null;
   return {data,importaciones,resumenCategorias,tpvDiario,cierre,cobertura:coberturaExtractos(periodos,desde,[finMesExtracto(mes),hoy].sort()[0])};
- }));
+ }
  async function propuestasDelMes(db,cuenta,mes,contexto){
   if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
   const [movs,reglas,editadas]=await Promise.all([
@@ -1137,8 +1140,9 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   const pausadas=(await pool.query('SELECT id,banco,ultimos4,automatizacion_pausada FROM banco_cuentas WHERE automatizacion_pausada IS NOT NULL')).rows;
   return {data:rows,hoy,pausadas};
  }));
- app.post(ruta+'/deshacer-automatico',permiso,wrap(async req=>transaccion(pool,async c=>{
-  const a=await automaticoDeMovimiento(c,entero(req.body?.id));
+ app.post(ruta+'/deshacer-automatico',permiso,wrap(req=>transaccion(pool,c=>deshacerAutomatico(c,req,entero(req.body?.id)))));
+ async function deshacerAutomatico(c,req,solicitado){
+  const a=await automaticoDeMovimiento(c,solicitado);
   if(!a)throw error('El automático ya se deshizo.',409);
   const ids=[a.movimiento,...(a.opuesto?[a.opuesto]:[])];
   const {rows}=await c.query('SELECT id FROM banco_movimientos WHERE id=ANY($1::bigint[]) AND NOT anulado ORDER BY id FOR UPDATE',[ids]);
@@ -1176,7 +1180,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   await registrarResultadoRegla(c,{clave:a.regla,nombre:a.regla},a.movimiento,'correccion',req.user.username,{automatico:a.id});
   await auditar(c,'deshacer_automatico',a.movimiento,req.user.username,{automatico:a.id,regla:a.regla});
   return {};
- })));
+ }
  app.post(ruta+'/cierre-conciliacion',permiso,wrap(async req=>transaccion(pool,async c=>{
   if(req.user.rol!=='direccion')throw error('Solo Dirección puede cerrar una cuenta.',403);
   const cuenta=entero(req.body?.cuenta),mes=req.body?.mes;
@@ -1344,8 +1348,9 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   }
   return {clasificados:rows.length};
  })));
- app.post(ruta+'/clasificar',permiso,wrap(async req=>transaccion(pool,async c=>{
-  const {id,categoria}=req.body||{};
+ app.post(ruta+'/clasificar',permiso,wrap(req=>transaccion(pool,c=>clasificarMovimiento(c,req,req.body||{}))));
+ async function clasificarMovimiento(c,req,datos){
+  const {id,categoria}=datos;
   const m=(await c.query('SELECT m.*,m.fecha::text AS fecha,c.empresa FROM banco_movimientos m JOIN banco_cuentas c ON c.id=m.cuenta_id WHERE m.id=$1 AND NOT m.anulado FOR UPDATE OF m',[entero(id)])).rows[0];
   if(!m)throw error('Movimiento no encontrado.',404);
   if(!categoriasMovimiento(m.importe).includes(categoria)&&!categorias.includes(categoria))throw error('Categoría no válida.');
@@ -1355,10 +1360,10 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
    throw error('Deshaz la conciliación antes de cambiar la categoría.',409);
   if(categoria===traspaso)throw error('Revisa el movimiento opuesto antes de enlazar el traspaso.',409);
   const tpv=referenciaTpv(m);
-  const repartir=[gastos[2],gastos[3]].includes(categoria)&&req.body.local===REPARTIR_NOMINAS;
-  const local=req.body.local&&!repartir?canonizarLocal(req.body.local):null,periodo=String(req.body.periodo||''),
-   modelo=String(req.body.modelo||''),nota=String(req.body.nota||'').trim();
-  if(!repartir&&(req.body.local&&!local || conLocal.has(categoria)&&!local))throw error('Selecciona el local.');
+  const repartir=[gastos[2],gastos[3]].includes(categoria)&&datos.local===REPARTIR_NOMINAS;
+  const local=datos.local&&!repartir?canonizarLocal(datos.local):null,periodo=String(datos.periodo||''),
+   modelo=String(datos.modelo||''),nota=String(datos.nota||'').trim();
+  if(!repartir&&(datos.local&&!local || conLocal.has(categoria)&&!local))throw error('Selecciona el local.');
   if(conPeriodo.has(categoria)&&!(mesValido(periodo)||/^20\d{2}-T[1-4]$/.test(periodo)))throw error('Indica el mes o trimestre.');
   if(categoria===gastos[5]&&!modelos.includes(modelo))throw error('Selecciona el modelo de la AEAT.');
   if(nota.length>300||(categoria==='Otros'&&!nota))throw error('Escribe una nota de hasta 300 caracteres.');
@@ -1381,7 +1386,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(trabajador&&local)await c.query(`INSERT INTO banco_nominas_local(empresa,nombre,local,autor)
    VALUES($1,$2,$3,$4) ON CONFLICT(empresa,nombre) DO UPDATE SET local=excluded.local,autor=excluded.autor,actualizado=now()`,
    [m.empresa,trabajador,local,req.user.username]);
-  const regla=criterioRegla(req.body.regla);
+  const regla=criterioRegla(datos.regla);
   if(regla){
    if(regla.length<3||['Por revisar','Por clasificar','Pago a proveedor','Otros'].includes(categoria))throw error('Indica al menos tres caracteres y una categoría para la regla.');
    const guardada=(await c.query(`INSERT INTO banco_reglas_concepto(patron,signo,categoria,autor,automatico,local,modelo)
@@ -1391,9 +1396,169 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
    await clasificacionesConocidas(c,{soloRegla:'clasificacion:concepto:'+guardada.id,guardar:true});
   }
   await auditar(c,'clasificar',id,req.user.username,{categoria,local,periodo,modelo,nota,reparto});return {};
- })));
+ }
 
- return {actualizarRepartosProvisionales};
+ // ── Las tareas de Silvia ───────────────────────────────────────────────────────────────
+ // Un mes, todas las cuentas juntas, repartido en «confirmar», «decir qué es» y «conseguir la
+ // factura» (tareas.js). Aquí no hay reglas nuevas de contabilidad: guardar llama a las mismas
+ // funciones que el detalle, y todo lo que se guarda junto se deshace junto.
+ const cuentasPropias=async()=>(await pool.query('SELECT id,nombre,empresa,banco,ultimos4 FROM banco_cuentas WHERE empresa<>$1 ORDER BY empresa,banco,id',[EMPRESA_EVENTOS])).rows;
+ const catalogoProveedores=async()=>(await pool.query(`SELECT max(proveedor) AS proveedor,nif FROM facturas
+   WHERE NULLIF(trim(proveedor),'') IS NOT NULL AND NULLIF(trim(nif),'') IS NOT NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') GROUP BY nif`)).rows;
+ async function tareasDelMes(mes,cuentas,usuario,hoy){
+  const movimientos=[],lote=[];
+  for(let i=0;i<cuentas.length;i+=2)await Promise.all(cuentas.slice(i,i+2).map(async c=>{
+   const [r,p]=await Promise.all([movimientosDelMes(c.id,mes,usuario),propuestasDelMes(pool,c.id,mes)]);
+   movimientos.push(...r.data);lote.push(...p);
+  }));
+  if(!movimientos.length)return [];
+  const preguntas=new Map((await pool.query('SELECT movimiento_id,autor,creado_en FROM banco_preguntas WHERE resuelta_en IS NULL AND movimiento_id=ANY($1::bigint[])',
+   [movimientos.map(m=>m.id)])).rows.map(q=>[String(q.movimiento_id),q]));
+  for(const m of movimientos)m.pregunta=preguntas.get(String(m.id))||null;
+  const proveedores=await catalogoProveedores();
+  return repartirTareas({movimientos,propuestas:lote,proveedores,hoy}).sort((a,b)=>b.fecha.localeCompare(a.fecha)||Number(b.id)-Number(a.id));
+ }
+ app.get(ruta+'/tareas',permiso,wrap(async req=>{
+  const hoy=instanteMadrid(new Date()).fecha,cuentas=await cuentasPropias(),ids=cuentas.map(c=>c.id);
+  const meses=(await pool.query(`SELECT to_char(m.fecha,'YYYY-MM') AS mes,COUNT(*)::int AS total,
+   COUNT(*) FILTER(WHERE NOT ((m.revisado AND m.categoria<>'Pago a proveedor') OR m.traspaso_con IS NOT NULL OR NOT (${noConciliado('m')})))::int AS pendientes
+   FROM banco_movimientos m WHERE NOT m.anulado AND m.cuenta_id=ANY($1::int[]) GROUP BY 1 ORDER BY 1 DESC`,[ids])).rows;
+  // Sin mes pedido: el anterior mientras le quede algo; si no, el que corre.
+  const anterior=mesAnterior(hoy);
+  const mes=mesValido(req.query.mes)?req.query.mes:meses.find(x=>x.mes===anterior)?.pendientes?anterior:hoy.slice(0,7);
+  const periodos=(await pool.query("SELECT cuenta_id,periodo_inicio::text AS desde,periodo_fin::text AS hasta FROM banco_importaciones WHERE estado='confirmada' AND periodo_inicio IS NOT NULL AND periodo_fin IS NOT NULL")).rows;
+  const desde=mes+'-01',hasta=finMesExtracto(mes);
+  const faltan=extractosQueFaltan({cuentas,periodos,hoy}).map(x=>({cuenta:x.cuenta.id,
+   huecos:x.huecos.filter(h=>h.desde<=hasta&&h.hasta>=desde).map(h=>({desde:h.desde<desde?desde:h.desde,hasta:h.hasta>hasta?hasta:h.hasta}))})).filter(x=>x.huecos.length);
+  const cerradas=(await pool.query('SELECT cuenta_id FROM banco_cierres_conciliacion WHERE mes=$1',[mes])).rows.map(r=>r.cuenta_id);
+  return {proveedores:[...new Set((await catalogoProveedores()).map(p=>p.proveedor))].sort((a,b)=>a.localeCompare(b,'es')),mes,hoy,meses,cuentas,faltan,cerradas,sinAlta:cuentasSinAlta(cuentas),data:await tareasDelMes(mes,cuentas,req.user,hoy)};
+ }));
+ const previoDe=async(c,ids)=>(await c.query(`SELECT m.*,m.clasificacion_fecha::text AS clasificacion_fecha FROM banco_movimientos m WHERE m.id=ANY($1::bigint[]) AND NOT m.anulado ORDER BY m.id FOR UPDATE`,[ids])).rows;
+ const anotarFactura=(c,id,proveedor,estado)=>c.query(`INSERT INTO banco_facturas_pendientes(movimiento_id,proveedor,tipo,periodo,local,estado)
+  SELECT id,$2,$3,to_char(fecha,'YYYY-MM'),NULL,$4 FROM banco_movimientos WHERE id=$1
+  ON CONFLICT(movimiento_id) DO UPDATE SET estado=excluded.estado,proveedor=excluded.proveedor,actualizado_en=now()`,
+  [id,proveedor,tipoFacturaPendiente(proveedor)||'Otro gasto',estado]);
+ async function guardarTarea(c,req,a){
+  const id=entero(a?.id),opuesto=a?.tipo==='pareja'?entero(a.opuesto):0;
+  if(!id||a.tipo==='pareja'&&!opuesto)throw error('Movimiento no válido.');
+  const ids=opuesto?[id,opuesto]:[id];
+  const antes=await previoDe(c,ids);
+  if(antes.length!==ids.length)throw error('El movimiento ya no está disponible.',404);
+  await comprobarCierre(c,ids,req);
+  const guardado={id,tipo:a.tipo,opuesto:opuesto||null,previo:antes.map(m=>({id:m.id,...datosPreviosMovimiento(m)}))};
+  const m=antes.find(x=>Number(x.id)===id);
+  if(a.tipo==='pedida'){
+   const f=(await c.query('SELECT * FROM banco_facturas_pendientes WHERE movimiento_id=$1 FOR UPDATE',[id])).rows[0];
+   const proveedor=String(a.proveedor||'').trim().slice(0,150);
+   if(!proveedor||Number(m.importe)>=0)throw error('Indica el proveedor de un cargo.');
+   if(!(await c.query(`SELECT 1 FROM banco_movimientos m WHERE m.id=$1 AND m.traspaso_con IS NULL AND ${noConciliado('m')}`,[id])).rows.length)throw error('El cargo ya tiene su factura.',409);
+   guardado.aviso=f||null;
+   await anotarFactura(c,id,f?.estado&&f.estado!=='retirada'?f.proveedor:proveedor,'reclamada');
+   return guardado;
+  }
+  if(a.tipo==='preguntar'){
+   await c.query(`INSERT INTO banco_preguntas(movimiento_id,autor) VALUES($1,$2)
+    ON CONFLICT(movimiento_id) DO UPDATE SET autor=excluded.autor,creado_en=now(),resuelta_en=NULL,resuelta_por=NULL`,[id,req.user.username]);
+   return guardado;
+  }
+  if(a.tipo==='factura')await conciliar(c,req,{movimiento_id:id,factura_ids:a.facturas});
+  else if(a.tipo==='pareja')await confirmarPareja(c,req,{id,opuesto});
+  else if(a.tipo==='sin_factura'){
+   // Todo lleva factura: esto solo ocurre porque una persona lo confirma, y queda quién y por qué.
+   const motivo=String(a.motivo||'').trim();
+   if(!motivo||Number(m.importe)>=0)throw error('Explica por qué se cierra sin factura.');
+   await clasificarMovimiento(c,req,{id,categoria:'Otros',nota:('Sin factura, confirmado por '+req.user.username+': '+motivo).slice(0,300)});
+  }else if(a.tipo==='clasificar'){
+   if(a.categoria==='Pago a proveedor'){
+    await c.query('UPDATE banco_movimientos SET sin_factura=false WHERE id=$1',[id]);
+    // «A cta. fras» no dice a quién: si lo dice la persona, se apunta para saber a quién pedirla.
+    const proveedor=String(a.proveedor||'').trim().slice(0,150);
+    if(proveedor){
+     guardado.aviso=(await c.query('SELECT * FROM banco_facturas_pendientes WHERE movimiento_id=$1 FOR UPDATE',[id])).rows[0]||null;
+     await anotarFactura(c,id,proveedor,'pendiente');
+    }
+   }
+   await clasificarMovimiento(c,req,{id,categoria:a.categoria,local:a.local||undefined,periodo:a.periodo||undefined,modelo:a.modelo||undefined,nota:a.nota||undefined});
+  }else throw error('Respuesta no válida.');
+  guardado.pregunta=(await c.query('UPDATE banco_preguntas SET resuelta_en=now(),resuelta_por=$2 WHERE movimiento_id=ANY($1::bigint[]) AND resuelta_en IS NULL RETURNING movimiento_id',[ids,req.user.username])).rows.map(q=>q.movimiento_id);
+  guardado.despues=(await previoDe(c,ids)).map(x=>({id:x.id,categoria:x.categoria,revisado:x.revisado}));
+  return guardado;
+ }
+ app.post(ruta+'/tareas/guardar',permiso,wrap(req=>transaccion(pool,async c=>{
+  const acciones=req.body?.acciones;
+  if(!Array.isArray(acciones)||!acciones.length||acciones.length>300)throw error('Elige entre 1 y 300 movimientos.');
+  const hechos=[],fallos=[],lote=randomUUID();
+  // Uno que no se puede guardar no estropea los demás: se dice cuál y por qué.
+  for(const a of acciones){
+   await c.query('SAVEPOINT tarea');
+   try{hechos.push(await guardarTarea(c,req,a));await c.query('RELEASE SAVEPOINT tarea');}
+   catch(e){
+    if(!e.status||e.status>=500)throw e;
+    await c.query('ROLLBACK TO SAVEPOINT tarea');fallos.push({id:entero(a?.id),error:e.message});
+   }
+  }
+  if(!hechos.length)throw error(fallos[0].error,409);
+  await auditar(c,'tarea_guardar',lote,req.user.username,{hechos});
+  return {lote,guardados:hechos.length,fallos};
+ })));
+ app.post(ruta+'/tareas/deshacer',permiso,wrap(req=>transaccion(pool,async c=>{
+  const lote=String(req.body?.lote||'');
+  const fila=(await c.query("SELECT * FROM banco_auditoria WHERE accion='tarea_guardar' AND entidad=$1 AND autor=$2 FOR UPDATE",[lote,req.user.username])).rows[0];
+  if(!fila)throw error('No hay nada que deshacer.',404);
+  if((await c.query("SELECT 1 FROM banco_auditoria WHERE accion='tarea_deshacer' AND entidad=$1",[lote])).rows.length)throw error('Ya estaba deshecho.',409);
+  for(const h of [...fila.detalle.hechos].reverse()){
+   const ids=h.previo.map(p=>p.id);
+   await comprobarCierre(c,ids,req);
+   if('aviso' in h){
+    if(h.aviso)await c.query('UPDATE banco_facturas_pendientes SET estado=$2,proveedor=$3,actualizado_en=now() WHERE movimiento_id=$1',[h.id,h.aviso.estado,h.aviso.proveedor]);
+    else await c.query("UPDATE banco_facturas_pendientes SET estado='retirada',actualizado_en=now() WHERE movimiento_id=$1",[h.id]);
+   }
+   if(h.tipo==='pedida')continue;
+   if(h.tipo==='preguntar'){await c.query('UPDATE banco_preguntas SET resuelta_en=now(),resuelta_por=$2 WHERE movimiento_id=$1',[h.id,req.user.username]);continue;}
+   const ahora=await previoDe(c,ids);
+   if(ahora.length!==ids.length||h.despues.some(d=>{const x=ahora.find(y=>String(y.id)===String(d.id));return !x||x.categoria!==d.categoria||x.revisado!==d.revisado;}))
+    throw error('Alguien lo ha cambiado después. Ábrelo para corregirlo.',409);
+   if(h.tipo==='factura'){
+    const r=await deshacerConciliacion(c,req,h.id);if(r.advertencia)throw error(r.advertencia,409);
+   }else if(h.tipo==='pareja')await confirmarPareja(c,req,{id:h.id,opuesto:h.opuesto,desvincular:true});
+   else if(await automaticoDeMovimiento(c,h.id))await deshacerAutomatico(c,req,h.id);
+   for(const p of h.previo)await c.query(`UPDATE banco_movimientos SET categoria=$2,revisado=$3,sin_factura=$4,traspaso_con=$5,
+    clasificacion_local=$6,clasificacion_periodo=$7,clasificacion_modelo=$8,clasificacion_nota=$9,
+    clasificacion_fecha=$10::date,clasificacion_comercio=$11,clasificacion_reparto=$12::jsonb WHERE id=$1`,
+    [p.id,p.categoria,p.revisado,p.sin_factura,p.traspaso_con,p.clasificacion_local,p.clasificacion_periodo,p.clasificacion_modelo,
+     p.clasificacion_nota,p.clasificacion_fecha,p.clasificacion_comercio,p.clasificacion_reparto?JSON.stringify(p.clasificacion_reparto):null]);
+   if(h.pregunta?.length)await c.query('UPDATE banco_preguntas SET resuelta_en=NULL,resuelta_por=NULL WHERE movimiento_id=ANY($1::bigint[])',[h.pregunta]);
+  }
+  await auditar(c,'tarea_deshacer',lote,req.user.username);
+  return {};
+ })));
+ /** Los recibos que ya han cumplido un mes sin su factura y nadie ha pedido todavía. */
+ async function facturasSinLlegar(hoy){
+  const cuentas=await cuentasPropias(),lista=[];
+  for(let mes=INICIO_PEDIR_FACTURAS.slice(0,7);mes+'-01'<=hoy&&unMesDespues(mes+'-01')<=hoy;mes=unMesDespues(mes+'-01').slice(0,7))
+   lista.push(...facturasParaPedir(await tareasDelMes(mes,cuentas,undefined,hoy)));
+  return lista;
+ }
+
+ return {actualizarRepartosProvisionales,facturasSinLlegar};
+}
+/**
+ * Los lunes a partir de las 10:00, a Silvia: los recibos que han cumplido un mes sin factura
+ * (Uriel, dic 2026). Ella las pide por correo y las marca en Bancos; las marcadas no se repiten.
+ * Una vez por lunes, con la clave «facturas:AAAA-MM-DD» en la misma tabla que el de extractos.
+ */
+export function crearRecordatorioFacturas({pool,enviar,listo,facturasSinLlegar}) {
+ return async (ahora=new Date())=>{
+  const {fecha,hora}=instanteMadrid(ahora);
+  if(new Date(fecha+'T12:00:00Z').getUTCDay()!==1||hora<'10:00:00'||hora>='21:00:00'||!listo())return;
+  const clave='facturas:'+fecha;
+  if((await pool.query('SELECT 1 FROM banco_recordatorios WHERE mes=$1',[clave])).rows.length)return;
+  const texto=mensajeFacturas(await facturasSinLlegar(fecha));
+  const r=await pool.query("INSERT INTO banco_recordatorios(mes,estado) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING mes",[clave,texto?'enviando':'nada']);
+  if(!r.rows.length||!texto)return;
+  try{await enviar('645619572',texto);await pool.query("UPDATE banco_recordatorios SET estado='enviado' WHERE mes=$1",[clave]);}
+  catch(e){await pool.query("UPDATE banco_recordatorios SET estado='revisar' WHERE mes=$1",[clave]);throw e;}
+ };
 }
 export function crearRecordatorioBancos({pool,enviar,listo}) {
  // Día 1 a partir de las 10:00: se pide lo que falte HASTA el fin del mes anterior, cuenta por

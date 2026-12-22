@@ -38,6 +38,7 @@ function banEmpresasDelLocal(c){
  return e.length?e:null;
 }
 async function loadBancos(){
+ if(BANCO.vista==='tareas')return btCargar(); // la portada con las tareas de Silvia (bancos-tareas.js)
  const version=++BANCO.version;BANCO.mes||=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit'}).format(new Date());
  const view=document.getElementById('view');view.innerHTML='<p class="mut">Cargando cuentas…</p>';
  try{
@@ -66,7 +67,7 @@ async function loadBancos(){
   }
   const cuentasVisibles=c.cuentas.filter(x=>x.empresa===BANCO.empresa);
   BANCO.datos=[];BANCO.alta=[];BANCO.grupo='';
-  view.innerHTML=`<div class="ph ban-cabecera"><div><div class="eyebrow">Contabilidad</div><h1>Bancos</h1>${c.localFiltro?`<p class="mut" style="margin:4px 0 0;font-size:13px">Cuentas de <b>${esc(c.empresas.join(' y '))}</b>, titular de ${esc(nombreCortoLocal(c.localFiltro))}. Para ver otra empresa, cambia de local arriba.</p>`:''}</div>
+  view.innerHTML=`<div class="ph ban-cabecera"><div>${BANCO.vista==='detalle'?'<button type="button" class="linkbtn" onclick="loadBancosInicio()">← Volver a las tareas</button>':'<div class="eyebrow">Contabilidad</div>'}<h1>${BANCO.vista==='detalle'?'Ajustes de Bancos':'Bancos'}</h1>${c.localFiltro?`<p class="mut" style="margin:4px 0 0;font-size:13px">Cuentas de <b>${esc(c.empresas.join(' y '))}</b>, titular de ${esc(nombreCortoLocal(c.localFiltro))}. Para ver otra empresa, cambia de local arriba.</p>`:''}</div>
    <button class="btn primary" id="banSubir">Subir extracto</button></div>
    <div class="ban-kpis" id="banKpis" aria-live="polite"></div>
    <div class="ban-pestanas hc-vistas" role="tablist" aria-label="Apartado de Bancos">
@@ -131,6 +132,7 @@ async function loadBancos(){
  }catch(e){if(CURRENT==='bancos')view.innerHTML=`<p role="alert">${esc(e.message)}</p>`;}
 }
 async function banCargar(){
+ if(BANCO.vista==='tareas')return btCargar();
  banLineaTemporal();
  if(document.getElementById('banEstadoPanel').open)banEstadoCuentas();
  document.getElementById('banCobertura').innerHTML='';
@@ -1372,7 +1374,7 @@ async function banRevisar(m,{clasificarNomina=false}={}){
  const opciones=[...((cargo?config?.salidas:config?.entradas)||BANCO.config.categorias)];
  if(m.revisado&&m.categoria&&!opciones.includes(m.categoria))opciones.unshift(m.categoria);
  const titular=m.empresa||BANCO.empresa;
- const ov=modal(buscarFacturas?'Conciliar cargo':cargo?'Revisar cargo':'Clasificar ingreso',`
+ const ov=modal(buscarFacturas?'Buscar la factura de este pago':cargo?'Revisar cargo':'Clasificar ingreso',`
   <div class="ban-cargo-cabecera"><div><strong>${esc(m.concepto_visible||m.concepto)}</strong>
    <div class="mut">${esc([fechaCorta(m.fecha),titular].filter(Boolean).join(" · "))}</div>
    ${m.concepto_visible?`<small class="mut">Concepto del banco · ${esc(m.concepto)}</small>`:''}</div>
