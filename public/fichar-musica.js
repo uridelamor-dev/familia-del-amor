@@ -11,7 +11,7 @@
   if (!TOKEN || !caja || !ventana) return;
 
   var CADA_MS = 15000, APAGADA_MS = 5 * 60000, CIERRE_MS = 45000;
-  var estado = null, reloj = null, cierre = null, avisoT = null, ocupado = false, canciones = [], fallos = 0;
+  var estado = null, reloj = null, cierre = null, avisoT = null, ocupado = false, canciones = [], fallos = 0, repaso = false;
 
   function pedir(ruta, cuerpo) {
     return fetch("/api/fichar/" + encodeURIComponent(TOKEN) + "/musica" + ruta, cuerpo
@@ -31,6 +31,8 @@
       if (!j.conectada) return luego(APAGADA_MS);
       // Al acabar la canción se mira antes, para que el título no se quede viejo.
       var fin = j.sonando && j.restaMs != null ? j.restaMs + 1500 : CADA_MS;
+      // Recién mandada una orden, Spotify aún puede contestar lo de antes: se mira otra vez enseguida.
+      if (repaso) { repaso = false; return luego(4000); }
       luego(Math.max(3000, Math.min(CADA_MS, fin)));
     }).catch(function () {
       // Un fallo suelto no hace bailar la pantalla; a la tercera se esconde.
@@ -76,6 +78,7 @@
       .catch(function (e) { aviso(e.codigo ? e.message : "No hay conexión. Prueba otra vez."); return false; })
       .then(function (bien) {
         ocupado = false; caja.classList.remove("ocupada"); ventana.classList.remove("ocupada");
+        repaso = bien;
         luego(bien ? 900 : 4000);          // Spotify tarda un poco en enterarse
         return bien;
       });

@@ -14,7 +14,7 @@ export const DIAS_PERMISO = 180;
 const API = "https://api.spotify.com/v1";
 const CUENTAS = "https://accounts.spotify.com";
 const ESPERA_MS = 7000;
-const CACHE_ESTADO_MS = 5000, CACHE_CANCIONES_MS = 5 * 60000;
+const CACHE_ESTADO_MS = 3000, CACHE_CANCIONES_MS = 5 * 60000;
 const RE_ID = /^[A-Za-z0-9]{10,40}$/;
 const RE_CANCION = /^spotify:track:[A-Za-z0-9]{10,40}$/;
 
@@ -66,11 +66,13 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
   const canciones = new Map();    // tablet → { ms, lista }
   const enCola = new Map();       // tablet → canciones pedidas «después de esta» que aún no han sonado
   const frenos = new Map();       // tablet → hasta cuándo no molestar a Spotify (429)
+  const fuentes = new Map();      // tablet → { player: {uri, ms}, cola: {uri, ms} }: cuándo cambió cada una
+  const ordenes = new Map();      // tablet → { sonando, contexto }: lo último que se le ha mandado
   const permisos = new Map();     // state → { id, redirect, autor, hasta }
 
   const configurado = () => { const c = claves(); return !!(c.id && c.secreto); };
   const fila = (id) => dbGet(`SELECT * FROM mus_tablets WHERE dispositivo_id = ?`, [id]);
-  const olvidarMemoria = (id) => { for (const m of [accesos, estados, canciones, enCola, frenos]) m.delete(id); };
+  const olvidarMemoria = (id) => { for (const m of [accesos, estados, canciones, enCola, frenos, fuentes, ordenes]) m.delete(id); };
 
   async function llamar(url, opciones) {
     try { return await pedir(url, { ...opciones, signal: AbortSignal.timeout(ESPERA_MS) }); }
@@ -147,18 +149,34 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
     return todo;
   }
 
+  /**
+   * Qué suena. Se pregunta en DOS sitios porque `/me/player` a veces se queda clavado en una canción
+   * vieja mientras suena otra (fallo conocido de Spotify; en Blanes, dic 2026, no cambiaba nunca).
+   * La cola también dice qué suena. Si no coinciden, vale la que ha cambiado más tarde: la que
+   * está clavada, por definición, no cambia. A la par (recién arrancado), la cola.
+   */
   async function mirar(id) {
-    const j = await api(id, "GET", "/me/player");
-    const t = j?.item;
-    const cola = enCola.get(id);
-    if (t?.uri && cola?.includes(t.uri)) enCola.set(id, cola.filter((u) => u !== t.uri));
+    const [j, c] = await Promise.all([
+      api(id, "GET", "/me/player"),
+      api(id, "GET", "/me/player/queue").catch((e) => { if (e.codigo === "freno" || e.codigo === "caducado") throw e; return null; }),
+    ]);
+    const antes = fuentes.get(id) || {};
+    const nota = (clave, uri) => (antes[clave]?.uri === uri ? antes[clave] : { uri, ms: ahora() });
+    const f = { player: nota("player", j?.item?.uri || null), cola: nota("cola", c?.currently_playing?.uri || null) };
+    f.clavado = !!f.cola.uri && f.cola.uri !== f.player.uri && f.cola.ms >= f.player.ms;
+    if (f.clavado && !antes.clavado) console.log(`[musica] tablet ${id}: /me/player va atrasado; se usa la cola (aparato ${j?.device?.type || "?"})`);
+    fuentes.set(id, f);
+    const t = f.clavado ? c.currently_playing : j?.item;
+    const mandado = f.clavado ? ordenes.get(id) : null;   // si el estado es viejo, manda lo que se le pidió
+    const pendientes = enCola.get(id);
+    if (t?.uri && pendientes?.includes(t.uri)) enCola.set(id, pendientes.filter((u) => u !== t.uri));
     return {
-      sonando: !!j?.is_playing,
+      sonando: mandado?.sonando ?? !!j?.is_playing,
       uri: t?.uri || null,
       titulo: t?.name || null,
-      artista: (t?.artists || []).map((a) => a.name).join(", ") || null,
-      restaMs: t ? Math.max(0, (Number(t.duration_ms) || 0) - (Number(j.progress_ms) || 0)) : null,
-      contexto: j?.context?.uri || null,
+      artista: (t?.artists || []).map((x) => x.name).join(", ") || null,
+      restaMs: t && !f.clavado ? Math.max(0, (Number(t.duration_ms) || 0) - (Number(j.progress_ms) || 0)) : null,
+      contexto: f.clavado ? mandado?.contexto || null : j?.context?.uri || null,
     };
   }
 
@@ -259,6 +277,11 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
         const [metodo, ruta] = { pausa: ["PUT", "pause"], seguir: ["PUT", "play"], siguiente: ["POST", "next"], atras: ["POST", "previous"] }[orden];
         await api(id, metodo, `/me/player/${ruta}?device_id=${encodeURIComponent(a.id)}`);
       } else throw new ErrorMusica("Orden desconocida.", { http: 400, codigo: "no_permitida" });
+      const o = ordenes.get(id) || {};
+      ordenes.set(id, {
+        sonando: orden === "despues" ? o.sonando : orden !== "pausa",
+        contexto: orden === "lista" ? `spotify:playlist:${f.listas[lista].id}` : o.contexto,
+      });
       estados.delete(id);
     },
 

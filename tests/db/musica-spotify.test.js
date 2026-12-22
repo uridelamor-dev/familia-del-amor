@@ -27,6 +27,8 @@ function spotifyFalso() {
     if (k === "GET /me/playlists") return r(200, { items: [{ id: L1, name: "Uno", owner: { id: "coope" } }, { id: L2, name: "Ajena", owner: { id: "otro" } }], next: null });
     if (k === `GET /playlists/${PET}/items`) return r(200, { items: [2, 3, 4].map((n) => ({ item: cancion(n) })).concat({ item: null }), next: null });
     if (k === "GET /me/player/devices") return r(200, { devices: s.aparatos });
+    if (k === "GET /me/player/queue") return s.sinCola ? r(403, {}) : r(200, { currently_playing: s.suena, queue: [] });
+    if (k === "GET /me/player" && s.clavado) return r(200, { is_playing: true, item: s.clavado, progress_ms: 50000, context: { uri: s.contexto }, device: { type: "Tablet" } });
     if (k === "GET /me/player") return s.suena ? r(200, { is_playing: s.sonando, item: s.suena, progress_ms: 50000, context: { uri: s.contexto } }) : r(204);
     if (k === "POST /me/player/queue") { s.cola.push(url.searchParams.get("uri")); return r(204); }
     if (k === "POST /me/player/next") { const q = s.cola.shift(); s.suena = q ? { ...cancion(0), uri: q } : cancion(s.siguienteLista++); return r(204); }
@@ -130,6 +132,32 @@ describe("música en la tablet", { skip: HAY_BD ? false : motivoSalto() }, () =>
     assert.equal(sp.pedidas.length, n);
     sp.forzar = null; ahora += 61000;
     assert.equal((await mus.estado(1)).conectada, true);
+  });
+  test("/me/player clavado en una canción vieja: se enseña la que suena de verdad", async () => {
+    sp.clavado = cancion(1);                         // siempre contesta la 1
+    assert.equal((await mus.estado(1)).titulo, "Canción 1");
+    ahora += 10000; await mus.orden(1, { orden: "lista", lista: 1 }); sp.suena = cancion(6);
+    let e = await mus.estado(1);
+    assert.equal(e.titulo, "Canción 6"); assert.equal(e.restaMs, null);
+    assert.deepEqual(e.listas.map((l) => l.suena), [false, true], "y la lista encendida es la que se ha pedido");
+    ahora += 10000; await mus.orden(1, { orden: "pausa" });
+    assert.equal((await mus.estado(1)).sonando, false, "si está clavado, vale lo último que se mandó");
+    ahora += 10000; await mus.orden(1, { orden: "siguiente" });
+    e = await mus.estado(1);
+    assert.equal(e.titulo, "Canción 5"); assert.equal(e.sonando, true);
+    // Y cuando Spotify se arregla solo, se vuelve a su respuesta.
+    ahora += 10000; sp.clavado = null; assert.equal((await mus.estado(1)).restaMs, 150000);
+  });
+  test("recién arrancado y sin coincidir, vale la cola; y si la cola falla, lo de siempre", async () => {
+    sp.clavado = cancion(1); sp.suena = cancion(6);
+    assert.equal((await mus.estado(1)).titulo, "Canción 6");
+    sp.sinCola = true; mus = nueva();
+    assert.equal((await mus.estado(1)).titulo, "Canción 1");
+  });
+  test("la que va atrasada es la cola: vale /me/player", async () => {
+    await mus.estado(1); ahora += 10000;
+    sp.clavado = cancion(7);                         // el player ya ha cambiado; la cola sigue en la 1
+    assert.equal((await mus.estado(1)).titulo, "Canción 7");
   });
   test("token vencido: se renueva una vez, aunque pidan varios a la vez", async () => {
     mus = nueva(); sp.tokens = 0;
