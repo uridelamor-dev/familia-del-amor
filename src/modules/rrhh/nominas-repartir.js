@@ -16,9 +16,11 @@ export function planReparto({ fichas = [], recibos = [], repartidos = new Set(),
   const nuevos = [], sinFicha = new Map(); let ya = 0;
   for (const r of recibos) {
     if (String(r.periodo) < desde || !Number.isInteger(r.pagina) || !r.archivoId) continue;
-    const dni = normalizarDni(r.nif), due = porDni.get(dni) || [];
+    const dni = normalizarDni(r.nif), todas = porDni.get(dni) || [];
+    // Una cuenta archivada (`.antigua`, apagada) comparte DNI con la ficha viva: manda la viva.
+    const due = todas.length > 1 ? todas.filter((w) => Number(w.activo ?? 1) !== 0) : todas;
     if (repartidos.has(`${r.archivoId}:${r.pagina}`)) { ya++; continue; }
-    if (due.length !== 1) { sinFicha.set(dni, { nombre: r.nombre, motivo: due.length ? "El DNI está en dos fichas" : "Sin ficha activa con ese DNI" }); continue; }
+    if (due.length !== 1) { sinFicha.set(dni, { nombre: r.nombre, motivo: todas.length > 1 ? "El DNI está en dos fichas" : "Sin ficha activa con ese DNI" }); continue; }
     nuevos.push({ worker_id: due[0].id, dni, archivo: String(r.archivoId), pagina: r.pagina, periodo: r.periodo, empresa: r.empresa || null });
   }
   const meses = {}; for (const n of nuevos) meses[n.periodo] = (meses[n.periodo] || 0) + 1;

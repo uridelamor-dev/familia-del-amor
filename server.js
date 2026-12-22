@@ -12758,7 +12758,7 @@ registrarAnalisisNominas(app, {
  reparto:archivoNominas?repartoNominas:null,
  auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
  // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
- trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local)),
+ trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni,activo FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local)),
  alCambiar:actor=>crearFichasDesdeNominas(actor),
  ignorados:async()=>(await dbAll("SELECT nif, nombre, hecho_en FROM nominas_ignorados ORDER BY hecho_en DESC",[]).catch(()=>[])),
  locales:INV_LOCALES,

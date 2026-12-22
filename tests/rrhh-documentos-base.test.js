@@ -40,3 +40,8 @@ test("el responsable es la empresa que le paga la nómina; sin nómina, la titul
   assert.equal(empresaDe({ dni: A, local: "" }, d), null);
   assert.equal(empresaDe({ dni: "", local: "Otro" }, d), null);
 });
+
+test("la cuenta archivada con el mismo DNI no bloquea: las nóminas van a la ficha viva", () => {
+  const p = planReparto({ fichas: [{ id: 1, dni: A, activo: 0 }, { id: 2, dni: A, activo: 1 }], recibos: [rec(A, 9, "2026-01")] });
+  assert.deepEqual(p.nuevos.map((n) => n.worker_id), [2]);
+});
