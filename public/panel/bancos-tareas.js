@@ -65,16 +65,21 @@ function btFilasOk(){
  const por=new Map();
  for(const m of btDe('ok')){
   const a=m.accion,junta=a.tipo==='clasificar'&&!['Sueldos y nóminas','Transferencia entre cuentas'].includes(a.categoria);
-  const k=junta?[m.cuenta_id,a.categoria,a.local||''].join('|'):'m'+m.id;
+  const otro=m.par?.id||(a.tipo==='pareja'?a.opuesto:0),k=otro?'p'+Math.min(m.id,otro):junta?[m.cuenta_id,a.categoria,a.local||''].join('|'):'m'+m.id;
   if(!por.has(k))por.set(k,{k,ms:[],a});
   por.get(k).ms.push(m);
  }
  return [...por.values()].map(f=>{
   const m=f.ms[0],a=f.a,n=m.nomina_propuesta;
   f.total=f.ms.reduce((s,x)=>s+Number(x.importe),0);
-  f.t=a.tipo==='factura'?m.propuesta?.proveedor||m.propuesta_clara?.proveedor||m.concepto:a.tipo==='pareja'?'Traspaso con '+m.pareja.banco+' '+m.pareja.ultimos4:f.ms.length>1?`${f.ms.length} · ${btNombre(a.categoria)}`:m.concepto_visible||m.concepto;
-  f.s=(f.ms.length>1?btCuenta(m.cuenta_id):`${btDia(m.fecha)} · ${btCuenta(m.cuenta_id)}`)+' · '+(a.tipo==='factura'?(a.facturas.length>1?a.facturas.length+' facturas que suman lo mismo':'Cuadra con su factura'):a.tipo==='pareja'?'Mismo importe en las dos cuentas':
-   [f.ms.length>1?m.concepto:btNombre(a.categoria),n?.nombre,a.local&&nombreCortoLocal(a.local),n?.diferencia?'diferencia de '+btAbs(n.diferencia):''].filter(Boolean).join(' · '));
+  const par=m.par||(a.tipo==='pareja'?m.pareja:null);
+  if(par){
+   const sale=Number(m.importe)<0?m.cuenta_id:par.cuenta_id,entra=Number(m.importe)<0?par.cuenta_id:m.cuenta_id;
+   f.par=true;f.total=Math.abs(m.importe);f.t=`De ${btCuenta(sale)} a ${btCuenta(entra)}`;f.s=`${btDia(m.fecha)} · Mismo importe y mismo día en vuestras cuentas · ${m.concepto}`;return f;
+  }
+  f.t=a.tipo==='factura'?m.propuesta?.proveedor||m.propuesta_clara?.proveedor||m.concepto:f.ms.length>1?`${f.ms.length} · ${btNombre(a.categoria)}`:m.concepto_visible||m.concepto;
+  f.s=(f.ms.length>1?btCuenta(m.cuenta_id):`${btDia(m.fecha)} · ${btCuenta(m.cuenta_id)}`)+' · '+(a.tipo==='factura'?(a.facturas.length>1?a.facturas.length+(m.propuesta?.conAbonos?' documentos: facturas menos abonos, cuadra exacto':' facturas que suman lo mismo'):'Cuadra con su factura'):
+   [f.ms.length>1?m.concepto:btNombre(a.categoria),n?.nombre,a.local&&nombreCortoLocal(a.local),n?.diferencia?'diferencia de '+btAbs(n.diferencia):'',a.recordada?'como la última vez':''].filter(Boolean).join(' · '));
   return f;
  });
 }
@@ -83,9 +88,16 @@ const btFin=t=>`<button type="button" class="bt-volver" data-bt-ir="inicio">← 
 const btTarea=(ir,n,t,s,go)=>n?`<button type="button" class="bt-caja bt-tarea" data-bt-ir="${ir}"><b>${n}</b><span><strong>${esc(t)}</strong><small>${esc(s)}</small></span><i>${go} →</i></button>`
  :`<div class="bt-caja bt-tarea ok"><b>✓</b><span><strong>${esc(t)}</strong><small>Hecho</small></span></div>`;
 
+// Dónde está cada factura: por pedir, pedida, a tiempo, en una web o en un ticket.
+function btMontones(){
+ const r={toca:[],pedida:[],espera:[],web:[],ticket:[]};
+ for(const m of btDe('fac'))r[btMonton(m)].push(m);
+ return r;
+}
+const btMonton=m=>m.pedida?'pedida':m.clase&&m.clase!=='factura'?m.clase:m.toca?'toca':'espera';
 function btInicio(){
  const r=BT.r,tot=r.data.length,hechos=btDe('hecho').length,fac=btDe('fac'),que=btDe('que'),uriel=btDe('uriel');
- const tocan=fac.filter(m=>m.toca&&!m.pedida),pedidas=fac.filter(m=>m.pedida),espera=fac.length-tocan.length-pedidas.length;
+ const F=btMontones(),tocan=F.toca,suelto=F.web.length+F.ticket.length;
  const grupos=new Set(que.map(m=>m.igual)).size,acabado=tot&&hechos===tot&&!r.faltan.length;
  const opciones=[...new Set([r.hoy.slice(0,7),r.mes,...r.meses.map(m=>m.mes)])].sort().reverse();
  const cuantos=m=>BT.titulares?'':r.meses.find(x=>x.mes===m)?.pendientes?` · quedan ${r.meses.find(x=>x.mes===m).pendientes}`:'';
@@ -97,7 +109,9 @@ function btInicio(){
  ${tot?`${uriel.length&&btEsDireccion()?btTarea('uriel',uriel.length,'Silvia te pregunta','No sabe qué es este dinero','Contestar'):''}
  ${btTarea('ok',btDe('ok').length,'Confirma lo que ya sabemos','Nóminas, comisiones, traspasos y facturas que cuadran','Revisar')}
  ${btTarea('que',que.length,'Dinos qué es este dinero',btPl(grupos,'pregunta','preguntas')+(grupos<que.length?': los iguales se contestan juntos':''),'Empezar')}
- ${btTarea('fac',tocan.length||fac.length,tocan.length?'Pide las facturas que faltan':'Facturas que aún no han llegado',[tocan.length?'Hace más de un mes del recibo':'',pedidas.length?btPl(pedidas.length,'ya pedida','ya pedidas'):'',espera?btPl(espera,'todavía a tiempo','todavía a tiempo'):''].filter(Boolean).join(' · '),'Ver')}
+ ${btTarea('fac',tocan.length,tocan.length?'Pide las facturas que faltan':'Facturas por pedir',[tocan.length?'Hace más de un mes del recibo':'',F.pedida.length?btPl(F.pedida.length,'ya pedida','ya pedidas'):'',F.espera.length?btPl(F.espera.length,'todavía a tiempo','todavía a tiempo'):''].filter(Boolean).join(' · '),'Ver')}
+ ${!tocan.length&&(F.pedida.length||F.espera.length)?`<button type="button" class="linkbtn bt-nota" data-bt-ir="fac">Ver las ${F.pedida.length+F.espera.length} que estamos esperando</button>`:''}
+ ${btTarea('sueltos',suelto,'Tickets y compras por internet',[F.ticket.length?btPl(F.ticket.length,'ticket pequeño','tickets pequeños'):'',F.web.length?btPl(F.web.length,'cargo por internet','cargos por internet'):''].filter(Boolean).join(' · '),'Ver')}
  ${uriel.length&&!btEsDireccion()?`<div class="bt-caja bt-tarea quieta"><b>${uriel.length}</b><span><strong>Esperando a que Uriel conteste</strong><small>No tienes que hacer nada</small></span></div>`:''}`:''}
  ${acabado&&abiertas.length?(btEsDireccion()?`<button type="button" class="btn primary bt-ancho" data-bt-cerrar>Cerrar ${esc(btSoloMes(r.mes))}</button>`:'<p class="mut bt-nota">Ya está todo. Uriel puede cerrar el mes.</p>'):''}
  <h3 class="bt-h">Cuentas</h3><div class="bt-caja bt-lista">${r.cuentas.map(c=>{const x=r.data.filter(m=>String(m.cuenta_id)===String(c.id)),n=x.filter(m=>m.tarea!=='hecho').length,f=r.faltan.some(f=>String(f.cuenta)===String(c.id));
@@ -108,7 +122,7 @@ function btInicio(){
 function btOk(){
  const filas=btFilasOk();if(!filas.length)return btFin('Todo confirmado');
  const si=filas.filter(f=>!BT.off.has(f.k)).reduce((n,f)=>n+f.ms.length,0);
- return btCab('Confirma lo que ya sabemos','Mira la lista. Quita la marca de lo que no veas claro.')+`<div class="bt-caja bt-marcas">${filas.map((f,i)=>`<div class="bt-marca"><label><input type="checkbox" id="btOk${i}" data-bt-off="${esc(f.k)}" ${BT.off.has(f.k)?'':'checked'}><span><b>${esc(f.t)}</b><small>${esc(f.s)}</small></span></label><b class="tnum">${btEuro(f.total)}</b>${f.ms.length===1?`<button type="button" class="linkbtn" data-bt-ver="${esc(f.ms[0].id)}">Abrir</button>`:'<span></span>'}</div>`).join('')}</div>
+ return btCab('Confirma lo que ya sabemos','Mira la lista. Quita la marca de lo que no veas claro.')+`<div class="bt-caja bt-marcas">${filas.map((f,i)=>`<div class="bt-marca"><label><input type="checkbox" id="btOk${i}" data-bt-off="${esc(f.k)}" ${BT.off.has(f.k)?'':'checked'}><span><b>${esc(f.t)}</b><small>${esc(f.s)}</small></span></label><b class="tnum">${btEuro(f.total)}</b>${f.ms.length===1||f.par?`<button type="button" class="linkbtn" data-bt-ver="${esc(f.ms[0].id)}">Abrir</button>`:'<span></span>'}</div>`).join('')}</div>
  <button type="button" class="btn primary bt-ancho" data-bt-confirmar ${si?'':'disabled'}>Están bien: confirmar ${si}</button>`;
 }
 function btPregunta(fuente){
@@ -128,28 +142,41 @@ function btPregunta(fuente){
   :p.cat==='Otros'?`<form data-bt-nota class="bt-paso"><label for="btNota">Explica qué es</label><input id="btNota" maxlength="200" required autocomplete="off"><div class="bt-botones"><button type="submit" class="btn primary">Guardar</button><button type="button" class="btn" data-bt-atras>Atrás</button></div></form>`
   :`<div class="bt-paso"><p><b>${esc(btNombre(p.cat))}.</b> ¿De qué local?</p><div class="bt-resp">${p.locales.map(l=>`<button type="button" class="btn" data-bt-local="${esc(l)}">${esc(l==='repartir-nominas'?'De varios locales':nombreCortoLocal(l))}</button>`).join('')}</div><button type="button" class="bt-volver" data-bt-atras>← Cambiar la respuesta</button></div>`;
  return btCab('¿Qué es este dinero?',n===1?'Última pregunta':`Quedan ${n} preguntas`)+`<section class="bt-caja bt-q"><p class="mut">${Number(m.importe)>0?'Ha entrado':'Ha salido'} · ${esc(btDia(m.fecha))} · ${esc(btCuenta(m.cuenta_id))} · ${esc(m.empresa)}</p>
-  <p class="bt-imp tnum">${btAbs(m.importe)}</p><p>El banco pone: <b>${esc(m.concepto)}</b></p>${m.referencia?`<p class="mut">Referencia: ${esc(m.referencia)}</p>`:''}${m.clasificacion_nota&&!m.revisado?`<p class="bt-aviso">${esc(m.clasificacion_nota)}</p>`:''}${m.pregunta?`<p class="bt-aviso">Lo pregunta ${esc(m.pregunta.autor)}</p>`:''}
+  <p class="bt-imp tnum">${btAbs(m.importe)}</p><p>El banco pone: <b>${esc(m.concepto)}</b></p>${m.referencia?`<p class="mut">Referencia: ${esc(m.referencia)}</p>`:''}${m.clasificacion_nota&&!m.revisado?`<p class="bt-aviso">${esc(m.clasificacion_nota)}</p>`:''}${(m.pistas||[]).map(t=>`<p class="bt-aviso">${esc(t)}</p>`).join('')}${m.pregunta?`<p class="bt-aviso">Lo pregunta ${esc(m.pregunta.autor)}</p>`:''}
   ${otros.length?`<label class="bt-igual"><input type="checkbox" id="btIgual" ${BT.igual?'checked':''}><span>Contestar lo mismo en ${otros.length===1?'el otro movimiento igual':`los otros <b>${otros.length}</b> iguales`}</span></label><details class="bt-mas"><summary>Ver ${otros.length===1?'cuál es':'cuáles son'}</summary><div class="bt-lista">${otros.map(x=>`<div><span>${esc(btDia(x.fecha))} · ${esc(x.concepto)}</span><b class="tnum">${btAbs(x.importe)}</b></div>`).join('')}</div></details>`:''}
   ${cuerpo}</section>
   <div class="bt-botones">${btEsDireccion()?'':'<button type="button" class="btn" data-bt-preguntar>No lo sé, preguntar a Uriel</button>'}<button type="button" class="btn" data-bt-saltar>Dejarlo para luego</button><button type="button" class="btn" data-bt-ver="${esc(m.id)}">Abrir el detalle</button></div>`;
 }
 const btPorProveedor=ms=>{const g=new Map();for(const m of ms){if(!g.has(m.proveedor))g.set(m.proveedor,[]);g.get(m.proveedor).push(m);}
  return [...g].map(([p,ms])=>({p,ms,t:ms.reduce((s,m)=>s+Number(m.importe),0)})).sort((a,b)=>a.t-b.t);};
-function btFac(){
- const F=btDe('fac');if(!F.length)return btFin('No falta ninguna factura');
- const tarjeta=(g,modo)=>{const k=modo+'|'+g.p,cand=g.ms.filter(m=>Number(m.coincidencias)>0).length;
-  return `<section class="bt-caja bt-prov"><div class="bt-prov-c"><span><b>${esc(g.p)}</b><small>${btPl(g.ms.length,'recibo sin factura','recibos sin factura')}</small></span><b class="tnum">${btAbs(g.t)}</b></div>
-  ${cand?`<p class="bt-aviso">Hay ${btPl(cand,'recibo que cuadra','recibos que cuadran')} con una factura del panel: ábrelo antes de pedirla.</p>`:''}
-  <details class="bt-mas" data-bt-det="${esc(k)}" ${BT.abierto===k?'open':''}><summary>Ver los recibos</summary><div class="bt-lista">${g.ms.map(m=>`<div><span>${esc(btDia(m.fecha))} · ${esc(btCuenta(m.cuenta_id))}<small>${esc(m.concepto)}</small></span><b class="tnum">${btAbs(m.importe)}</b><button type="button" class="btn sm" data-bt-ver="${esc(m.id)}">${Number(m.coincidencias)>0?'Ver factura':'Buscar factura'}</button></div>`).join('')}</div></details>
-  <div class="bt-botones">${modo==='toca'?`<button type="button" class="btn" data-bt-copiar="${esc(g.p)}">Copiar texto para el correo</button><button type="button" class="btn" data-bt-pedida="${esc(g.p)}">Ya las he pedido</button>`:''}<button type="button" class="linkbtn" data-bt-sin="${esc(k)}">No habrá factura</button></div></section>`;};
- const trozo=(ms,modo,t,s,abierto)=>ms.length?`<details class="bt-tramo" ${abierto?'open':''}><summary><b>${esc(t)}</b> <span class="pill ${modo==='toca'?'warn':''}">${ms.length}</span></summary><p class="mut">${esc(s)}</p>${btPorProveedor(ms).map(g=>tarjeta(g,modo)).join('')}</details>`:'';
- const toca=F.filter(m=>m.toca&&!m.pedida),ped=F.filter(m=>m.pedida),esp=F.filter(m=>!m.toca&&!m.pedida);
- return btCab('Facturas que faltan','Todo pago a un proveedor necesita su factura.')+trozo(toca,'toca','Toca pedirlas','Hace más de un mes del recibo y la factura no ha llegado.',true)+trozo(ped,'pedida','Ya pedidas','Cuando lleguen al panel, se enlazan desde aquí o solas.',!toca.length)+trozo(esp,'espera','Todavía a tiempo','Hace menos de un mes. Lo normal es que lleguen solas.',!toca.length&&!ped.length);
+function btAvisosFac(g){
+ const cand=g.ms.filter(m=>Number(m.coincidencias)>0).length,rep=g.ms.find(m=>m.repetido),faltan=g.ms.filter(m=>m.falta),sueltas=Math.max(0,...g.ms.filter(m=>!m.falta).map(m=>m.sueltas||0)),r=[];
+ if(rep)r.push(`Se ha cobrado <b>${rep.repetido} veces</b> el ${esc(btDia(rep.fecha))} el mismo importe (${btAbs(rep.importe)}). Pregunta si son facturas distintas o un cobro repetido.`);
+ if(cand)r.push(`Hay ${btPl(cand,'recibo que cuadra','recibos que cuadran')} con una factura del panel: ábrelo antes de pedirla.`);
+ for(const m of faltan)r.push(`Recibo del ${esc(btDia(m.fecha))}: tenemos ${btPl(m.falta.facturas,'factura','facturas')} de ese vencimiento. Faltan <b>${btAbs(m.falta.falta)}</b>.`);
+ if(sueltas&&!cand)r.push(`Tenemos ${btPl(sueltas,'factura suya','facturas suyas')} sin enlazar: ${sueltas===1?'mírala':'míralas'} antes de pedir.`);
+ return r.map(t=>`<p class="bt-aviso">${t}</p>`).join('');
 }
-const btGrupoFac=k=>{const [modo,...p]=k.split('|'),q=p.join('|');return btDe('fac').filter(m=>m.proveedor===q&&(modo==='pedida'?m.pedida:!m.pedida&&(modo==='toca')===m.toca));};
+function btTarjetaFac(g,modo){
+ const k=modo+'|'+g.p,suelto=modo==='ticket'||modo==='web';
+ return `<section class="bt-caja bt-prov"><div class="bt-prov-c"><span><b>${esc(g.p)}</b><small>${suelto?btPl(g.ms.length,'compra','compras'):btPl(g.ms.length,'recibo sin factura','recibos sin factura')}</small></span><b class="tnum">${btAbs(g.t)}</b></div>
+  ${suelto?'':btAvisosFac(g)}
+  <details class="bt-mas" data-bt-det="${esc(k)}" ${BT.abierto===k?'open':''}><summary>${suelto?'Ver las compras':'Ver los recibos'}</summary><div class="bt-lista">${g.ms.map(m=>`<div><span>${esc(btDia(m.fecha))} · ${esc(btCuenta(m.cuenta_id))}<small>${esc(m.concepto)}</small></span><b class="tnum">${btAbs(m.importe)}</b><button type="button" class="btn sm" data-bt-ver="${esc(m.id)}">${Number(m.coincidencias)>0?'Ver factura':modo==='ticket'?'Buscar ticket':'Buscar factura'}</button></div>`).join('')}</div></details>
+  <div class="bt-botones">${modo==='toca'?`<button type="button" class="btn" data-bt-copiar="${esc(g.p)}">Copiar texto para el correo</button><button type="button" class="btn" data-bt-pedida="${esc(g.p)}">Ya las he pedido</button>`:''}<button type="button" class="linkbtn" data-bt-sin="${esc(k)}">${modo==='ticket'?'No hay ticket':'No habrá factura'}</button></div></section>`;
+}
+const btTrozo=(ms,modo,t,s,abierto)=>ms.length?`<details class="bt-tramo" ${abierto?'open':''}><summary><b>${esc(t)}</b> <span class="pill ${modo==='toca'?'warn':''}">${ms.length}</span></summary><p class="mut">${esc(s)}</p>${btPorProveedor(ms).map(g=>btTarjetaFac(g,modo)).join('')}</details>`:'';
+function btFac(){
+ const {toca,pedida,espera}=btMontones();if(!toca.length&&!pedida.length&&!espera.length)return btFin('No falta ninguna factura');
+ return btCab('Facturas que faltan','Todo pago a un proveedor necesita su factura.')+btTrozo(toca,'toca','Toca pedirlas','Hace más de un mes del recibo y la factura no ha llegado.',true)+btTrozo(pedida,'pedida','Ya pedidas','Cuando lleguen al panel, se enlazan desde aquí o solas.',!toca.length)+btTrozo(espera,'espera','Todavía a tiempo','Hace menos de un mes. Lo normal es que lleguen solas.',!toca.length&&!pedida.length);
+}
+function btSueltos(){
+ const {web,ticket}=btMontones();if(!web.length&&!ticket.length)return btFin('No queda ningún ticket');
+ return btCab('Tickets y compras por internet','Estas facturas no se piden por correo.')+btTrozo(ticket,'ticket','Tickets pequeños','Busca el ticket en el local y súbelo a Compras.',!!ticket.length)+btTrozo(web,'web','Compras por internet','La factura se descarga de la web de cada empresa.',!ticket.length);
+}
+const btGrupoFac=k=>{const [modo,...p]=k.split('|'),q=p.join('|');return btDe('fac').filter(m=>m.proveedor===q&&btMonton(m)===modo);};
 function btTextoCorreo(ms){
  const por=new Map();for(const m of [...ms].sort((a,b)=>a.fecha.localeCompare(b.fecha))){if(!por.has(m.empresa))por.set(m.empresa,[]);por.get(m.empresa).push(m);}
- return `Hola:\n\nNos faltan las facturas de estos recibos:\n\n${[...por].map(([e,l])=>`A nombre de ${e}\n${l.map(m=>`- Recibo del ${m.fecha.slice(8,10)}-${m.fecha.slice(5,7)}-${m.fecha.slice(0,4)}: ${btAbs(m.importe)}`).join('\n')}`).join('\n\n')}\n\n¿Nos las podéis enviar, por favor?\n\nGracias.`;
+ return `Hola:\n\nNos faltan las facturas de estos recibos:\n\n${[...por].map(([e,l])=>`A nombre de ${e}\n${l.map(m=>`- Recibo del ${m.fecha.slice(8,10)}-${m.fecha.slice(5,7)}-${m.fecha.slice(0,4)}: ${btAbs(m.importe)}${m.falta?` (del recibo nos faltan ${btAbs(m.falta.falta)})`:''}${m.repetido?` (nos lo habéis cobrado ${m.repetido} veces ese día; ¿son facturas distintas?)`:''}`).join('\n')}`).join('\n\n')}\n\n¿Nos las podéis enviar, por favor?\n\nGracias.`;
 }
 function btMov(){return btCab('Buscar un movimiento','Por nombre o importe, en '+btSoloMes(BT.r.mes)+'.')+`<input class="bt-busca" id="btQ" type="search" placeholder="Ejemplo: Factor Energía o 6300" value="${esc(BT.q)}">
  <div class="bt-botones">${[['todo','Todos'],['pen','Pendientes'],['hec','Hechos']].map(([k,t])=>`<button type="button" class="btn ${BT.filtro===k?'primary':''}" data-bt-filtro="${k}">${t}</button>`).join('')}</div><div class="bt-caja bt-lista" id="btLista"></div>`;}
@@ -163,7 +190,7 @@ function btListar(){
 function btPintar(arriba){
  const view=document.getElementById('view');if(!view||!BT.r)return;
  const marco=view.closest('.content')||view,alto=marco.scrollTop;
- view.innerHTML=`<div class="bt" id="btRaiz">${BT.vista==='inicio'?btInicio():BT.vista==='ok'?btOk():BT.vista==='fac'?btFac():BT.vista==='mov'?btMov():btPregunta(BT.vista)}</div>`;
+ view.innerHTML=`<div class="bt" id="btRaiz">${BT.vista==='inicio'?btInicio():BT.vista==='ok'?btOk():BT.vista==='fac'?btFac():BT.vista==='sueltos'?btSueltos():BT.vista==='mov'?btMov():btPregunta(BT.vista)}</div>`;
  if(BT.vista==='mov')btListar();
  const raiz=document.getElementById('btRaiz');
  raiz.onclick=btClic;raiz.onchange=btCambio;raiz.oninput=e=>{if(e.target.id==='btQ'){BT.q=e.target.value;btListar();}};
@@ -186,12 +213,14 @@ function btDeshacerAviso(texto){
 async function btGuardar(ms,accion,texto,despues='hecho'){
  const raiz=document.getElementById('btRaiz');if(!ms.length||raiz.classList.contains('ocupado'))return false;
  raiz.classList.add('ocupado');raiz.setAttribute('aria-busy','true');
+ // Una pareja enlazada se guarda una vez y cierra los dos movimientos.
+ const vistos=new Set(),acciones=ms.map(m=>({id:m.id,...accion(m)})).filter(a=>{if(a.tipo!=='pareja')return true;const k=Math.min(a.id,a.opuesto);if(vistos.has(k))return false;vistos.add(k);return true;});
  let guardados=0;const fallos=[],antes=ms.map(m=>[m,m.tarea,m.pedida]);let r;
  try{
-  r=await apiSend('POST','/api/bancos/tareas/guardar',{acciones:ms.map(m=>({id:m.id,...accion(m)}))});
+  r=await apiSend('POST','/api/bancos/tareas/guardar',{acciones});
   guardados=r.guardados;fallos.push(...r.fallos);
  }catch(e){raiz.classList.remove('ocupado');raiz.removeAttribute('aria-busy');toast(e.message);return false;}
- const mal=new Set(fallos.map(f=>String(f.id)));
+ const mal=new Set(fallos.flatMap(f=>[String(f.id),String(acciones.find(a=>String(a.id)===String(f.id))?.opuesto||'')]));
  for(const m of ms)if(!mal.has(String(m.id))){if(despues==='pedida')m.pedida=true;else m.tarea=despues;}
  BT.sucio=true;BT.lote={lote:r.lote,antes:antes.filter(([m])=>!mal.has(String(m.id)))};
  btDeshacerAviso(`${texto} · ${btPl(guardados,'movimiento','movimientos')}`);
@@ -207,7 +236,7 @@ async function btResponder(extra={}){
  const {m,ms}=btPreguntaActual(),cat=BT.paso.cat,cl=BANCO.config.clasificacion;
  if(cat==='Otros'&&!extra.nota)return;
  const ok=await btGuardar(ms,x=>({tipo:'clasificar',categoria:cat,local:extra.local||null,nota:extra.nota||null,proveedor:extra.proveedor||null,
-  periodo:cl.conPeriodo.includes(cat)?x.sugerencia?.periodo||x.nomina_propuesta?.periodo||x.fecha.slice(0,7):null,modelo:cat==='Impuestos y tributos AEAT'?x.sugerencia?.modelo||'Pendiente':null}),
+  periodo:cl.conPeriodo.includes(cat)?x.sugerencia?.periodo||x.nomina_propuesta?.periodo||x.fecha.slice(0,7):null,modelo:cat==='Impuestos y tributos AEAT'?x.sugerencia?.modelo||'Pendiente':null,recordar:true}),
   btNombre(cat),'hecho');
  if(!ok){btPintar();return;}
  BT.paso=null;BT.igual=null;btPintar(true);
@@ -242,7 +271,7 @@ async function btClic(e){
   return;
  }
  if('btPedida' in d){if(await btGuardar(btGrupoFac('toca|'+d.btPedida),m=>({tipo:'pedida',proveedor:m.proveedor}),'Pedidas a '+d.btPedida,'pedida'))btPintar();return;}
- if('btSin' in d)return btSinFactura(btGrupoFac(d.btSin));
+ if('btSin' in d)return btSinFactura(btGrupoFac(d.btSin),d.btSin.startsWith('ticket|'));
  if('btCerrar' in d){
   if(!await confirmModal(`¿Cerrar ${btSoloMes(BT.r.mes)} en todas las cuentas?`))return;
   try{for(const c of BT.r.cuentas)if(BT.r.data.some(m=>String(m.cuenta_id)===String(c.id))&&!BT.r.cerradas.map(String).includes(String(c.id)))await apiSend('POST','/api/bancos/cierre-conciliacion',{cuenta:c.id,mes:BT.r.mes});toast('Mes cerrado');}
@@ -257,11 +286,11 @@ function btCambio(e){
  if('btOff' in t.dataset){t.checked?BT.off.delete(t.dataset.btOff):BT.off.add(t.dataset.btOff);const id=t.id;btPintar();document.getElementById(id)?.focus();}
 }
 // Todo lleva factura. Cerrar un recibo sin ella pide elegir cuáles y decir por qué.
-function btSinFactura(ms){
+function btSinFactura(ms,ticket=false){
  if(!ms.length)return;
- const ov=modal('Cerrar sin factura',`<p>Todo pago debería llevar factura. Hazlo solo si sabes seguro que no va a llegar.</p>
-  <form class="ban-form"><div class="bt-lista bt-caja">${ms.map(m=>`<label><input type="checkbox" name="id" value="${esc(m.id)}" ${ms.length===1?'checked':''}><span>${esc(btDia(m.fecha))} · ${esc(m.proveedor)}</span><b class="tnum">${btAbs(m.importe)}</b></label>`).join('')}</div>
-  <label>Por qué no habrá factura<select name="motivo" required><option value="">Elige un motivo</option><option>El proveedor no la hace</option><option>Se ha perdido y no la pueden repetir</option><option>No es una compra del negocio</option><option value="otro">Otro motivo</option></select></label>
+ const ov=modal('Cerrar sin factura',`<p>${ticket?'Quita la marca de los que todavía puedan aparecer.':'Todo pago debería llevar factura. Hazlo solo si sabes seguro que no va a llegar.'}</p>
+  <form class="ban-form"><div class="bt-lista bt-caja">${ms.map(m=>`<label><input type="checkbox" name="id" value="${esc(m.id)}" ${ms.length===1||ticket?'checked':''}><span>${esc(btDia(m.fecha))} · ${esc(m.proveedor)}</span><b class="tnum">${btAbs(m.importe)}</b></label>`).join('')}</div>
+  <label>Por qué no habrá factura<select name="motivo" required><option value="">Elige un motivo</option>${ticket?'<option>Compra pequeña: se ha perdido el ticket</option>':''}<option>El proveedor no la hace</option><option>Se ha perdido y no la pueden repetir</option><option>No es una compra del negocio</option><option value="otro">Otro motivo</option></select></label>
   <label hidden>Explícalo<input name="texto" maxlength="150"></label><p role="alert"></p><button type="submit" class="btn primary">Confirmo: cerrar sin factura</button></form>`);
  const f=ov.querySelector('form'),texto=f.elements.texto;
  f.elements.motivo.onchange=()=>{const o=f.elements.motivo.value==='otro';texto.closest('label').hidden=!o;texto.required=o;};

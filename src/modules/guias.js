@@ -5,7 +5,7 @@ const guiasIniciales = {
   },
   "bancos": {
     "titulo": "Bancos",
-    "texto": "Bancos enseña un mes con todas las cuentas juntas y tres tareas.\n\n1. Si falta un extracto, súbelo: sale lo primero, en rojo.\n2. Confirma lo que ya sabemos: quita la marca de lo que no veas claro y confirma el resto.\n3. Dinos qué es este dinero: una pregunta cada vez. Si no lo sabes, pulsa «No lo sé, preguntar a Uriel».\n4. Pide las facturas que faltan: salen cuando ha pasado un mes desde el recibo. Copia el texto, mándalo por correo y pulsa «Ya las he pedido».\n\nSi te equivocas, pulsa Deshacer.\n\nTodo pago a un proveedor lleva factura. Usa «No habrá factura» solo si sabes seguro que no va a llegar.\n\nLas reglas, las plantillas y el detalle de cada cuenta están en «Ajustes y detalle por cuenta»."
+    "texto": "Bancos enseña un mes con todas las cuentas juntas y lo que queda por hacer.\n\n1. Si falta un extracto, súbelo: sale lo primero, en rojo.\n2. Confirma lo que ya sabemos: quita la marca de lo que no veas claro y confirma el resto.\n3. Dinos qué es este dinero: una pregunta cada vez. Si no lo sabes, pulsa «No lo sé, preguntar a Uriel».\n4. Pide las facturas que faltan: salen cuando ha pasado un mes desde el recibo. Copia el texto, mándalo por correo y pulsa «Ya las he pedido».\n5. Tickets y compras por internet: busca los tickets en el local y descarga las facturas de cada web.\n\nSi te equivocas, pulsa Deshacer.\n\nTodo pago a un proveedor lleva factura. Usa «No habrá factura» solo si sabes seguro que no va a llegar.\n\nLas reglas, las plantillas y el detalle de cada cuenta están en «Ajustes y detalle por cuenta»."
   },
   "facturas": {
     "titulo": "Compras",

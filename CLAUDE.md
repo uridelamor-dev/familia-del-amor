@@ -187,6 +187,14 @@ queda en `banco_auditoria`). La vista anterior sigue entera en «Ajustes» (`BAN
 - La factura se pide **un mes después del recibo**. Los lunes a las 10:00, WhatsApp a Silvia con la
   lista (`crearRecordatorioFacturas`), solo recibos desde el 1-11-2026; los marcados «pedidos» no se repiten.
 - «No lo sé» → `banco_preguntas`; a Dirección le sale como «Silvia te pregunta».
+- **Dónde está cada factura** (`claseFactura`): `factura` (se pide por correo; lo único que va al WhatsApp),
+  `web` (se descarga: Replit, Apple, Amazon…) y `ticket` (compras pequeñas). Las dos últimas, en «Tickets y compras por internet».
+- **Recibos con abonos** (`recibo-abonos.js`): facturas que vencen el mismo día menos abonos, solo si hay UNA
+  combinación exacta. Nunca es automático. Si tenemos parte, se dice cuánto falta.
+- **Traspasos entre cuentas** (`entre-cuentas.js`): mismo importe y día; si un lado nombra al titular, la otra
+  cuenta tiene que ser suya; si ninguno dice nada, solo sale como pista. Se clasifica con una nota de la otra cuenta.
+- **Se recuerda lo contestado** (`banco_respuestas`): otro mes sale en «Confirma», nunca se guarda solo.
+- Dos cargos calcados el mismo día avisan de posible cobro repetido.
 
 ## Vales impresos (cupones anónimos)
 Papeles con QR que se reparten en mano y canjea quien los traiga, sin datos. Un vale es un cupón

@@ -17,7 +17,8 @@ import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 import {FACTURAS_PENDIENTES_SCHEMA,tiposFacturaPendiente,tipoFacturaPendiente} from './facturas-pendientes.js';
 import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto,INICIO_HISTORIAL} from './cobertura.js';
 import {extractosQueFaltan,cuentasSinAlta,mensajeExtractos,mesAnterior,CUENTAS_ESPERADAS} from './recordatorio.js';
-import {repartirTareas,facturasParaPedir,mensajeFacturas,INICIO_PEDIR_FACTURAS,unMesDespues} from './tareas.js';
+import {repartirTareas,facturasParaPedir,mensajeFacturas,INICIO_PEDIR_FACTURAS,unMesDespues,grupoIgual,seRecuerda} from './tareas.js';
+import {reciboConAbonos,faltaEnRecibo} from './recibo-abonos.js';
 export const BANCOS_SCHEMA=`
 CREATE TABLE IF NOT EXISTS banco_cuentas(id SERIAL PRIMARY KEY,nombre TEXT NOT NULL,empresa TEXT NOT NULL,banco TEXT NOT NULL,ultimos4 TEXT NOT NULL,moneda TEXT NOT NULL DEFAULT 'EUR',mapa JSONB,creado_por TEXT,creado_en TIMESTAMPTZ DEFAULT now(),UNIQUE(empresa,banco,ultimos4));
 CREATE TABLE IF NOT EXISTS banco_importaciones(id UUID PRIMARY KEY,cuenta_id INTEGER NOT NULL REFERENCES banco_cuentas(id),mes TEXT NOT NULL,archivo TEXT NOT NULL,contenido TEXT NOT NULL,hash TEXT NOT NULL,mapa JSONB NOT NULL,estado TEXT NOT NULL DEFAULT 'borrador',nuevos INTEGER DEFAULT 0,duplicados INTEGER DEFAULT 0,completo BOOLEAN NOT NULL DEFAULT false,autor TEXT,creado_en TIMESTAMPTZ DEFAULT now(),confirmado_en TIMESTAMPTZ);
@@ -37,6 +38,7 @@ CREATE INDEX IF NOT EXISTS banco_cargos_resumen_principal ON banco_cargos_resume
 CREATE TABLE IF NOT EXISTS banco_auditoria(id BIGSERIAL PRIMARY KEY,accion TEXT NOT NULL,entidad TEXT NOT NULL,autor TEXT,detalle JSONB NOT NULL DEFAULT '{}',creado_en TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS banco_recordatorios(mes TEXT PRIMARY KEY,estado TEXT NOT NULL,creado_en TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS banco_preguntas(movimiento_id BIGINT PRIMARY KEY REFERENCES banco_movimientos(id),autor TEXT NOT NULL,creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),resuelta_en TIMESTAMPTZ,resuelta_por TEXT);
+CREATE TABLE IF NOT EXISTS banco_respuestas(clave TEXT PRIMARY KEY,categoria TEXT NOT NULL,local TEXT,autor TEXT NOT NULL,actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS banco_config(id INTEGER PRIMARY KEY CHECK(id=1),primer_mes TEXT NOT NULL);
 INSERT INTO banco_config(id,primer_mes) SELECT 1,to_char(date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')+CASE WHEN extract(day FROM now() AT TIME ZONE 'Europe/Madrid')=1 THEN interval '0 months' ELSE interval '1 month' END,'YYYY-MM') ON CONFLICT DO NOTHING;
 ${CLASIFICACION_SCHEMA}
@@ -516,7 +518,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   });
   if(!filas.length)return [];
   const [facturas,descartes,gruposDescartados]=await Promise.all([
-   db.query(`SELECT f.* FROM facturas f WHERE ${titularesValidos('$1')} AND f.total>0
+   db.query(`SELECT f.* FROM facturas f WHERE ${titularesValidos('$1')} AND (f.total>0 OR f.total<0 AND f.tipo='factura')
     AND COALESCE(f.tipo,'')<>'albaran' AND ${PAGO_SIN_JUSTIFICAR('f')} AND ${FACTURA_CONCILIABLE}
     AND (f.fecha>=($2::date-90)::text OR f.vencimiento>=($2::date-90)::text)
     AND f.fecha<=($2::date+interval '2 months')::date::text`,[filas[0].empresa,mes+'-01']),
@@ -534,15 +536,17 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
    const m=porMovimiento.get(Number(d.movimiento_id));
    (m.gruposDescartados??=new Set()).add(d.facturas);
   }
-  const elegibles=facturas.rows.map(f=>f.empresa===filas[0].empresa?f:
+  const conAbonos=facturas.rows.map(f=>f.empresa===filas[0].empresa?f:
    {...f,empresa_original:f.empresa,empresa:filas[0].empresa});
-  const porFactura=new Map(elegibles.map(f=>[Number(f.id),f]));
-  if(contexto)Object.assign(contexto,{elegibles,porFactura});
-  return propuestasAltaConfianza(filas,elegibles).filter(p=>p.ids.every(id=>{
+  // Los abonos solo entran en su propia regla: ni en las demás ni en los automáticos.
+  const elegibles=conAbonos.filter(f=>Number(f.total)>0);
+  const porFactura=new Map(conAbonos.map(f=>[Number(f.id),f]));
+  if(contexto)Object.assign(contexto,{elegibles,conAbonos,porFactura,filas});
+  return propuestasAltaConfianza(filas,elegibles,m=>reciboConAbonos(m,conAbonos)).filter(p=>p.ids.every(id=>{
    const f=porFactura.get(id);
    return f&&!f.revisar&&!f.pago_revision&&!f.iva_aviso;
   })).map(p=>{
-   const regla=reglaFactura(porMovimiento.get(p.movimiento_id),p.ids.map(id=>porFactura.get(id)),p);
+   const regla=p.conAbonos?null:reglaFactura(porMovimiento.get(p.movimiento_id),p.ids.map(id=>porFactura.get(id)),p);
    const avisos_documentos=p.ids.filter(id=>{
     const f=porFactura.get(id);
     return f.lineas_aviso||['dudas','descuadre'].includes(f.lineas_estado);
@@ -847,7 +851,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
      await registrarAutomatico(c,m,regla,'Pareja opuesta única comprobada en ambos sentidos',{opuesto:opuesto.id},opuesto);
      return;
     }
-    if(!propuesta||propuesta.diferencia!==0||!contexto.porFactura)return;
+    if(!propuesta||propuesta.conAbonos||propuesta.diferencia!==0||!contexto.porFactura)return;
     const facturas=propuesta.ids.map(i=>contexto.porFactura.get(i));
     if(facturas.some(f=>!sinAvisosParaAutomatico(f)||!proveedorEnConcepto(m,f)||f.empresa!==m.empresa))return;
     if(regla==='transgourmet'){
@@ -965,7 +969,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(ids.length>1&&(await c.query('SELECT 1 FROM banco_grupos_descartados WHERE movimiento_id=$1 AND facturas=$2',
     [m.id,[...ids].sort((a,b)=>a-b).join(',')])).rows.length)
    throw error('La propuesta ya se descartó.',409);
-  if(fs.length!==ids.length || (ids.length===1 ? !propuestas(m,fs,{incluirPagadas}).length : !(manual ? grupoElegido(m,fs,{incluirPagadas}) : gruposRecibo(m,fs).some(g=>g.ids.length===ids.length))))
+  if(fs.length!==ids.length || (ids.length===1 ? !propuestas(m,fs,{incluirPagadas}).length : !(manual ? grupoElegido(m,fs,{incluirPagadas}) : gruposRecibo(m,fs).some(g=>g.ids.length===ids.length)||reciboConAbonos(m,fs)?.ids.length===ids.length)))
     throw error('Comprueba que las facturas sean del mismo titular y que el importe cuadre. En un cargo agrupado deben ser del mismo proveedor.');
   await registrarPagos(c,req,m,fs);
   const diferencia_centimos=fs.reduce((n,f)=>n+Math.round(Number(f.total)*100),Number(m.importe));
@@ -1395,6 +1399,8 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
     [regla,Number(m.importe)<0?-1:1,categoria,req.user.username,local,modelo||null])).rows[0];
    await clasificacionesConocidas(c,{soloRegla:'clasificacion:concepto:'+guardada.id,guardar:true});
   }
+  // Quien clasifica distinto a lo recordado lo está corrigiendo: esa respuesta deja de proponerse.
+  await c.query('DELETE FROM banco_respuestas WHERE clave=$1 AND (categoria<>$2 OR local IS DISTINCT FROM $3)',[grupoIgual(m),categoria,local]);
   await auditar(c,'clasificar',id,req.user.username,{categoria,local,periodo,modelo,nota,reparto});return {};
  }
 
@@ -1406,17 +1412,23 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
  const catalogoProveedores=async()=>(await pool.query(`SELECT max(proveedor) AS proveedor,nif FROM facturas
    WHERE NULLIF(trim(proveedor),'') IS NOT NULL AND NULLIF(trim(nif),'') IS NOT NULL AND COALESCE(dup_estado,'') NOT IN ('duda','duplicado') GROUP BY nif`)).rows;
  async function tareasDelMes(mes,cuentas,usuario,hoy){
-  const movimientos=[],lote=[];
+  const movimientos=[],lote=[],recibos=new Map();
   for(let i=0;i<cuentas.length;i+=2)await Promise.all(cuentas.slice(i,i+2).map(async c=>{
-   const [r,p]=await Promise.all([movimientosDelMes(c.id,mes,usuario),propuestasDelMes(pool,c.id,mes)]);
+   const contexto={};
+   const [r,p]=await Promise.all([movimientosDelMes(c.id,mes,usuario),propuestasDelMes(pool,c.id,mes,contexto)]);
    movimientos.push(...r.data);lote.push(...p);
+   // Lo que ya tenemos de ese proveedor sin enlazar, y cuánto falta para llegar al recibo.
+   const usadas=new Set(p.flatMap(x=>x.ids)),libre=f=>!usadas.has(Number(f.id));
+   const buenas=(contexto.elegibles||[]).filter(f=>f.tipo==='factura'&&libre(f)),todas=(contexto.conAbonos||[]).filter(libre);
+   for(const m of contexto.filas||[])recibos.set(String(m.id),{sueltas:buenas.filter(f=>f.fecha<=m.fecha&&proveedorEnConcepto(m,f)).length,falta:faltaEnRecibo(m,todas)});
   }));
   if(!movimientos.length)return [];
   const preguntas=new Map((await pool.query('SELECT movimiento_id,autor,creado_en FROM banco_preguntas WHERE resuelta_en IS NULL AND movimiento_id=ANY($1::bigint[])',
    [movimientos.map(m=>m.id)])).rows.map(q=>[String(q.movimiento_id),q]));
   for(const m of movimientos)m.pregunta=preguntas.get(String(m.id))||null;
   const proveedores=await catalogoProveedores();
-  return repartirTareas({movimientos,propuestas:lote,proveedores,hoy}).sort((a,b)=>b.fecha.localeCompare(a.fecha)||Number(b.id)-Number(a.id));
+  const recordadas=new Map((await pool.query('SELECT clave,categoria,local FROM banco_respuestas')).rows.map(x=>[x.clave,x]));
+  return repartirTareas({movimientos,propuestas:lote,proveedores,recordadas,recibos,cuentas,hoy}).sort((a,b)=>b.fecha.localeCompare(a.fecha)||Number(b.id)-Number(a.id));
  }
  app.get(ruta+'/tareas',permiso,wrap(async req=>{
   const hoy=instanteMadrid(new Date()).fecha,cuentas=await cuentasPropias(),ids=cuentas.map(c=>c.id);
@@ -1478,7 +1490,15 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
      await anotarFactura(c,id,proveedor,'pendiente');
     }
    }
+   const clave=grupoIgual(m),antesRecuerdo=(await c.query('SELECT categoria,local,autor FROM banco_respuestas WHERE clave=$1 FOR UPDATE',[clave])).rows[0]||null;
    await clasificarMovimiento(c,req,{id,categoria:a.categoria,local:a.local||undefined,periodo:a.periodo||undefined,modelo:a.modelo||undefined,nota:a.nota||undefined});
+   // La misma respuesta el mes que viene sale ya en «Confirma lo que ya sabemos». Nunca se aplica sola.
+   if(a.recordar===true&&seRecuerda(m,a.categoria)){
+    guardado.recuerdo={clave,antes:antesRecuerdo};
+    await c.query(`INSERT INTO banco_respuestas(clave,categoria,local,autor) VALUES($1,$2,$3,$4)
+     ON CONFLICT(clave) DO UPDATE SET categoria=excluded.categoria,local=excluded.local,autor=excluded.autor,actualizado_en=now()`,
+     [clave,a.categoria,canonizarLocal(a.local)||null,req.user.username]);
+   }
   }else throw error('Respuesta no válida.');
   guardado.pregunta=(await c.query('UPDATE banco_preguntas SET resuelta_en=now(),resuelta_por=$2 WHERE movimiento_id=ANY($1::bigint[]) AND resuelta_en IS NULL RETURNING movimiento_id',[ids,req.user.username])).rows.map(q=>q.movimiento_id);
   guardado.despues=(await previoDe(c,ids)).map(x=>({id:x.id,categoria:x.categoria,revisado:x.revisado}));
@@ -1527,6 +1547,8 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
     clasificacion_fecha=$10::date,clasificacion_comercio=$11,clasificacion_reparto=$12::jsonb WHERE id=$1`,
     [p.id,p.categoria,p.revisado,p.sin_factura,p.traspaso_con,p.clasificacion_local,p.clasificacion_periodo,p.clasificacion_modelo,
      p.clasificacion_nota,p.clasificacion_fecha,p.clasificacion_comercio,p.clasificacion_reparto?JSON.stringify(p.clasificacion_reparto):null]);
+   if(h.recuerdo?.antes)await c.query('INSERT INTO banco_respuestas(clave,categoria,local,autor) VALUES($1,$2,$3,$4) ON CONFLICT(clave) DO UPDATE SET categoria=excluded.categoria,local=excluded.local,autor=excluded.autor,actualizado_en=now()',[h.recuerdo.clave,h.recuerdo.antes.categoria,h.recuerdo.antes.local,h.recuerdo.antes.autor]);
+   else if(h.recuerdo)await c.query('DELETE FROM banco_respuestas WHERE clave=$1',[h.recuerdo.clave]);
    if(h.pregunta?.length)await c.query('UPDATE banco_preguntas SET resuelta_en=NULL,resuelta_por=NULL WHERE movimiento_id=ANY($1::bigint[])',[h.pregunta]);
   }
   await auditar(c,'tarea_deshacer',lote,req.user.username);

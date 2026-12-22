@@ -9,6 +9,7 @@
 // recibo: antes, lo normal es que todavía esté por llegar.
 import { gastos, ingresos, conLocal, conPeriodo, modelos, MODELO_PENDIENTE } from "./clasificacion.js";
 import { proveedorEnConcepto } from "./importacion.js";
+import { emparejarCuentas, mismoDia, sinNombre } from "./entre-cuentas.js";
 
 export const INICIO_PEDIR_FACTURAS = "2026-11-01";
 export const ENTRE_CUENTAS = "Transferencia entre cuentas";
@@ -52,8 +53,24 @@ export function pista(m) {
   return (Number(m.importe) < 0 ? pistasSalida : pistasEntrada).find(([, re]) => re.test(texto))?.[0] || null;
 }
 
+// Lo que el concepto dice tan claro que basta con confirmarlo, y no necesita local.
+const claras = new Set([gastos[5], gastos[6], gastos[8], gastos[10], ENTRE_CUENTAS]);
+function pistaClara(m) {
+  if (m.clasificacion_nota || m.nomina_propuesta || m.revision_nomina || Number(m.coincidencias) > 0) return null;
+  const c = pista(m);
+  return claras.has(c) || c === ingresos[3] && /\bAMAZON\b/.test(normal(m.concepto)) ? c : null;
+}
+// Participaciones de fondos: salen de la cuenta, pero no son una compra a un proveedor.
+const esFondo = (m) => /^COMP(?:RA)? (?:LU\d{8,}|ES\d{9,}|FC[A-Z]+)/.test(normal(m.concepto));
+// «Fra. 6902» dice que es una factura, pero no de quién.
+const facturaSinNombre = (m) => /^(?:FRAS?|FACTURAS?|A C FRAS?)\b/.test(normal(m.concepto));
+
 /** Con qué se contesta de una vez: mismo concepto, mismo sentido, misma cuenta, sin contar números. */
 export const grupoIgual = (m) => [m.cuenta_id, Number(m.importe) < 0 ? "-" : "+", normal(m.concepto).replace(/\b[A-Z]*\d[A-Z0-9]*\b/g, "").replace(/ +/g, " ").trim() || normal(m.concepto)].join("|");
+
+/** Una respuesta se recuerda para otro mes solo si el concepto dice algo: «Transferencia realizada», no. */
+export const seRecuerda = (m, categoria) => ![PAGO, "Otros", "Por revisar", gastos[2]].includes(categoria)
+  && !sinNombre(m.concepto) && grupoIgual(m).split("|")[2].replace(/[^A-Z]/g, "").length >= 5;
 
 /** Lo que el panel puede guardar sin preguntar nada más, o null. */
 export function accionSegura(m, propuesta) {
@@ -61,13 +78,20 @@ export function accionSegura(m, propuesta) {
   if (propuesta?.ids?.length && Number(propuesta.diferencia || 0) === 0) return { tipo: "factura", facturas: propuesta.ids.map(Number) };
   if (m.entre_empresas) return { tipo: "clasificar", categoria: ENTRE_CUENTAS };
   if (m.pareja && !m.traspaso_con) return { tipo: "pareja", opuesto: Number(m.pareja.id) };
+  if (m.par) return { tipo: "clasificar", categoria: ENTRE_CUENTAS, nota: m.par.nota };
   const n = m.nomina_propuesta, s = m.sugerencia || {};
   if (m.revision_nomina || n) {
     const local = s.local || n?.local, periodo = s.periodo || n?.periodo;
     return local && periodo ? { tipo: "clasificar", categoria: gastos[2], local, periodo } : null;
   }
-  if (m.fijo || !s.categoria || s.categoria === PAGO || s.categoria === "Traspaso interno") return null;
-  if (conLocal.has(s.categoria) && !s.local) return null;
+  if (m.fijo) return null;
+  const clara = pistaClara(m), seguro = s.categoria && s.categoria !== PAGO && s.categoria !== "Traspaso interno" && !(conLocal.has(s.categoria) && !s.local);
+  if (!seguro) {
+    const r = m.recordada, categoria = r?.categoria || clara;
+    return categoria ? { tipo: "clasificar", categoria, local: r?.local || null, recordada: !!r,
+      periodo: conPeriodo.has(categoria) ? s.periodo || String(m.fecha).slice(0, 7) : null,
+      modelo: categoria === gastos[5] ? (modelos.includes(s.modelo) ? s.modelo : MODELO_PENDIENTE) : null } : null;
+  }
   return { tipo: "clasificar", categoria: s.categoria, local: s.local || null,
     periodo: conPeriodo.has(s.categoria) ? s.periodo || String(m.fecha).slice(0, 7) : null,
     modelo: s.categoria === gastos[5] ? (modelos.includes(s.modelo) ? s.modelo : MODELO_PENDIENTE) : null };
@@ -82,7 +106,7 @@ export function tareaDe(m, propuesta) {
   if (m.categoria === PAGO && m.revisado) return "fac";
   if (m.fijo) return "fac";
   if (m.revision_nomina || m.nomina_propuesta || m.sin_factura || m.transferencia_pendiente) return "que";
-  if (pista(m)) return "que";
+  if (pista(m) || esFondo(m)) return "que";
   if (Number(m.coincidencias) > 0) return "fac";
   return sinDestinatario.test(normal(m.concepto)) ? "que" : "fac";
 }
@@ -100,41 +124,93 @@ export function proveedorDe(m, proveedores = []) {
   return claves.size === 1 ? nombres[0].proveedor : limpio(m.concepto);
 }
 
-/** Todo lo de un mes repartido en tareas, con lo que la pantalla necesita y nada más. */
-export function repartirTareas({ movimientos, propuestas = [], proveedores = [], hoy }) {
-  const porId = new Map(propuestas.map((p) => [Number(p.movimiento_id), p]));
-  return movimientos.map((m) => {
-    const p = porId.get(Number(m.id)), tarea = tareaDe(m, p);
-    const x = { ...m, tarea };
+// Dónde está la factura: en la web de quien cobra, en un ticket de caja o en el correo del proveedor.
+const porInternet = /\b(REPLIT|ANTHROPIC|APPLE COM|ELEVENLABS|FACEBK|GOOGLE|NETFLIX|SPOTIFY|PRIME VIDEO|OPENAI|HIGGSFIELD|VIDDO|GTRANSLATE|AMAZON)\b/;
+export const PEQUENO = 3000;
+/** «web», «ticket» o «factura», por proveedor: cuarenta compras de 25 € en la frutería son tickets. */
+export function claseFactura(m, suyos) {
+  const texto = normal(m.concepto), media = suyos.reduce((s, x) => s + Math.abs(Number(x.importe)), 0) / suyos.length;
+  if (porInternet.test(texto)) return "web";
+  if (m.fijo || /^ADEUDO\b/.test(texto)) return "factura";
+  return suyos.every((x) => Math.abs(Number(x.importe)) < PEQUENO) || suyos.length >= 5 && media < 5000 ? "ticket" : "factura";
+}
+
+/** Cargos calcados (misma cuenta, día, concepto e importe): pueden ser dos facturas o un cobro repetido. */
+function calcados(movimientos) {
+  const por = new Map();
+  for (const m of movimientos) if (Number(m.importe) <= -PEQUENO) {
+    const k = [m.cuenta_id, m.fecha, normal(m.concepto), m.importe].join("|");
+    por.set(k, [...(por.get(k) || []), m]);
+  }
+  return new Map([...por.values()].filter((g) => g.length > 1).flatMap((g) => g.map((m) => [String(m.id), g.length])));
+}
+
+const diaMes = (f) => f.slice(8, 10) + "-" + f.slice(5, 7);
+const abierto = (m) => !resuelto(m) && !m.pregunta;
+/**
+ * Todo lo de un mes repartido en tareas, con lo que la pantalla necesita y nada más.
+ * `recordadas`: Map grupoIgual → {categoria, local}. `recibos`: Map id → {sueltas, falta} del panel.
+ */
+export function repartirTareas({ movimientos, propuestas = [], proveedores = [], recordadas = new Map(), recibos = new Map(), cuentas = [], hoy }) {
+  const porId = new Map(propuestas.map((p) => [Number(p.movimiento_id), p])), cuenta = new Map(cuentas.map((c) => [String(c.id), c]));
+  const pares = emparejarCuentas(movimientos.filter((m) => abierto(m) && !m.pareja && !m.fijo && !m.nomina_propuesta && !porId.has(Number(m.id)))), iguales = calcados(movimientos);
+  const nombreCuenta = (id) => { const c = cuenta.get(String(id)); return c ? c.banco + " " + c.ultimos4 : "otra cuenta"; };
+  const filas = movimientos.map((m) => {
+    const p = porId.get(Number(m.id)), x = { ...m }, o = pares.get(String(m.id));
     for (const k of ["huella", "importacion_id", "saldo"]) delete x[k];
-    if (tarea === "ok") x.accion = accionSegura(m, p);
-    if (tarea === "ok" && p) x.propuesta = { proveedor: p.proveedor, ids: p.ids };
-    if (tarea === "que" || tarea === "uriel") { x.parece = pista(m); x.igual = grupoIgual(m); }
-    if (tarea === "fac") {
+    if (o) x.par = { id: Number(o.id), cuenta_id: o.cuenta_id, nota: `Traspaso con ${nombreCuenta(o.cuenta_id)} del ${diaMes(o.fecha)}` };
+    x.recordada = abierto(m) ? recordadas.get(grupoIgual(m)) || null : null;
+    x.tarea = tareaDe(x, p);
+    if (x.tarea === "fac") {
       x.proveedor = proveedorDe(m, proveedores);
-      x.toca = tocaPedir(m.fecha, hoy);
-      x.pedida = m.aviso_factura?.estado === "reclamada";
+      if (facturaSinNombre(m) && !m.revisado && !m.aviso_factura && !Number(m.coincidencias) && x.proveedor === limpio(m.concepto)) { x.tarea = "que"; x.parece = PAGO; delete x.proveedor; }
+    }
+    if (x.tarea === "ok") {
+      x.accion = accionSegura(x, p);
+      if (p) x.propuesta = { proveedor: p.proveedor, ids: p.ids, conAbonos: !!p.conAbonos };
+    }
+    if (x.tarea === "que" || x.tarea === "uriel") {
+      x.parece ??= pista(m); x.igual = grupoIgual(m);
+      x.pistas = esFondo(m) ? ["Parece la compra de un fondo de inversión."] : mismoDia(m, movimientos).map((y) =>
+        `El mismo día ${Number(y.importe) > 0 ? "entró" : "salió"} ese importe en ${nombreCuenta(y.cuenta_id)}: ${y.concepto}`);
     }
     return x;
   });
+  const deProveedor = new Map();
+  for (const x of filas) if (x.tarea === "fac") deProveedor.set(x.proveedor, [...(deProveedor.get(x.proveedor) || []), x]);
+  for (const x of filas) if (x.tarea === "fac") {
+    x.toca = tocaPedir(x.fecha, hoy);
+    x.pedida = x.aviso_factura?.estado === "reclamada";
+    x.clase = claseFactura(x, deProveedor.get(x.proveedor));
+    x.repetido = x.clase === "factura" ? iguales.get(String(x.id)) || 0 : 0;
+    const r = recibos.get(String(x.id));
+    x.sueltas = r?.sueltas || 0; x.falta = r?.falta || null;
+  }
+  return filas;
 }
 
 const euros = (centimos) => (Math.abs(Number(centimos)) / 100).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" }) + " €";
-const diaMes = (f) => f.slice(8, 10) + "-" + f.slice(5, 7);
-export const lineaFactura = (m) => `${m.proveedor}, recibo del ${diaMes(m.fecha)}, ${euros(m.importe)}`;
+const extra = (m) => m.repetido ? ` (cobrado ${m.repetido} veces ese día: pregunta si está repetido)` : m.falta ? ` (nos faltan facturas por ${euros(m.falta.falta)}; el resto está)` : "";
+export const lineaFactura = (m) => `${m.proveedor}, recibo del ${diaMes(m.fecha)}, ${euros(m.importe)}` + extra(m);
 
 /** Las que hay que pedir: ha pasado el mes, nadie las ha pedido y no hay ninguna del mismo importe. */
 export const facturasParaPedir = (tareas, desde = INICIO_PEDIR_FACTURAS) => tareas.filter((m) =>
-  m.tarea === "fac" && m.toca && !m.pedida && !Number(m.coincidencias) && m.fecha >= desde);
+  m.tarea === "fac" && (m.clase || "factura") === "factura" && m.toca && !m.pedida && !Number(m.coincidencias) && m.fecha >= desde);
 
-/** El WhatsApp para Silvia, o null si no falta ninguna. Las de más dinero primero. */
+const lineaProveedor = (ms) => ms.length === 1 ? lineaFactura(ms[0])
+  : `${ms[0].proveedor}, ${ms.length} recibos: ` + [...ms].sort((a, b) => a.fecha.localeCompare(b.fecha)).map((m) => `${diaMes(m.fecha)} ${euros(m.importe)}` + extra(m)).join("; ");
+
+/** El WhatsApp para Silvia, o null si no falta ninguna. Una línea por proveedor, los de más dinero primero. */
 export function mensajeFacturas(lista, { tope = 40, enlace = "https://familiadelamor.org/panel/#bancos" } = {}) {
   if (!lista.length) return null;
-  const orden = [...lista].sort((a, b) => Math.abs(b.importe) - Math.abs(a.importe) || a.fecha.localeCompare(b.fecha));
-  const dentro = orden.slice(0, tope), fuera = orden.slice(tope);
+  const suma = (ms) => ms.reduce((s, m) => s + Math.abs(Number(m.importe)), 0), por = new Map();
+  for (const m of lista) { const k = m.empresa + "|" + m.proveedor; por.set(k, [...(por.get(k) || []), m]); }
+  const orden = [...por.values()].sort((a, b) => suma(b) - suma(a)), dentro = orden.slice(0, tope), fuera = orden.slice(tope).flat();
   const porTitular = new Map();
-  for (const m of dentro) porTitular.set(m.empresa, [...(porTitular.get(m.empresa) || []), m]);
-  const bloques = [...porTitular].map(([t, ms]) => `*${t}*\n${ms.map((m) => "• " + lineaFactura(m)).join("\n")}`);
-  const resto = fuera.length ? `\n\nY ${fuera.length} más de importes pequeños (${euros(fuera.reduce((s, m) => s + Math.abs(Number(m.importe)), 0))} en total). Las tienes todas en el panel.` : "";
-  return `Hola, Silvia 👋\n\nNos faltan estas facturas:\n\n${bloques.join("\n\n")}${resto}\n\nCuando las hayas pedido por correo, márcalo en *Contabilidad → Bancos* y no te las volveré a recordar:\n${enlace}`;
+  for (const ms of dentro) porTitular.set(ms[0].empresa, [...(porTitular.get(ms[0].empresa) || []), ms]);
+  const mirar = [...new Set(lista.filter((m) => m.sueltas && !m.falta).map((m) => m.proveedor))];
+  const antes = mirar.length ? `\n\nAntes de pedir, mira en el panel: de estos tenemos facturas sin enlazar: ${mirar.join(", ")}.` : "";
+  const bloques = [...porTitular].map(([t, gs]) => `*${t}*\n${gs.map((ms) => "• " + lineaProveedor(ms)).join("\n")}`);
+  const resto = fuera.length ? `\n\nY ${fuera.length} más de importes pequeños (${euros(suma(fuera))} en total). Las tienes todas en el panel.` : "";
+  return `Hola, Silvia 👋\n\nNos faltan estas facturas:\n\n${bloques.join("\n\n")}${resto}${antes}\n\nCuando las hayas pedido por correo, márcalo en *Contabilidad → Bancos* y no te las volveré a recordar:\n${enlace}`;
 }

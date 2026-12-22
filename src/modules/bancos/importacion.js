@@ -259,7 +259,9 @@ export function gruposRecibo(m,facturas) {
  return [...resultados.values()].sort((a,b)=>Math.abs(a.diferencia)-Math.abs(b.diferencia)||a.rango-b.rango).slice(0,10);
 }
 
-export function propuestasAltaConfianza(movimientos,facturas) {
+// `abonos`: función opcional (recibo-abonos.js) para recibos que descuentan abonos. Solo se mira
+// cuando no hay otra coincidencia, y pasa por el mismo filtro de «una factura, un solo recibo».
+export function propuestasAltaConfianza(movimientos,facturas,abonos=null) {
  const porFactura=new Map(),candidatas=[];
  for(const m of movimientos){
   const fs=facturas.filter(f=>f.empresa===m.empresa&&!m.descartadas?.has(Number(f.id)));
@@ -267,6 +269,7 @@ export function propuestasAltaConfianza(movimientos,facturas) {
    (f.tipo!=='ticket'||f.fecha===m.fecha)).map(f=>({ids:[Number(f.id)],proveedor:f.proveedor,diferencia:0,rango:2,motivo:'Importe exacto y proveedor'}));
   const grupos=gruposRecibo(m,fs).filter(g=>g.diferencia===0);
   const coincidencias=[...simples,...grupos].sort((a,b)=>a.rango-b.rango);
+  if(!coincidencias.length){const g=abonos?.(m);if(g)coincidencias.push(g);}
   if(!coincidencias.length||coincidencias[1]?.rango===coincidencias[0].rango)continue;
   const propuesta={...coincidencias[0],movimiento_id:Number(m.id),fecha:m.fecha,concepto:m.concepto,importe:m.importe};
   for(const id of propuesta.ids)porFactura.set(id,(porFactura.get(id)||0)+1);

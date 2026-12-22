@@ -106,3 +106,45 @@ test('el aviso de facturas sale el lunes, una vez, con los recibos de más de un
   assert.doesNotMatch(enviados[0],/TALLATEMPS|CARNS VILA|VIEJA/i);
  }finally{await db.fin();}
 });
+
+test('tareas: un recibo con abono se enlaza entero y se deshace; se recuerda lo contestado',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {db,mov,call,fila}=await montar();
+ try{
+  await db.raw(`INSERT INTO facturas(empresa,proveedor,nif,numero_factura,total,fecha,vencimiento,tipo) VALUES
+   ('Empresa A','Transgourmet Ibérica, S.A.U.','A17022443','T1',478.77,'2026-11-12','2026-11-19','factura'),
+   ('Empresa A','Transgourmet Ibérica, S.A.U.','A17022443','T2',-13.40,'2026-11-13','2026-11-20','factura'),
+   ('Empresa A','Transgourmet Ibérica, S.A.U.','A17022443','T3',26.14,'2026-11-13','2026-11-23','factura')`);
+  const a=await mov(1,'2026-11-20','TRANSGOURMET IBER',-46537),b=await mov(1,'2026-11-24','TRANSGOURMET IBER',-51281),
+   c=await mov(2,'2026-11-05','Ingreso en efectivo',100000),d=await mov(2,'2026-11-09','Ingreso en efectivo',50000);
+  let r=await call('GET','/tareas',{}, {mes:'2026-11'});const de=id=>r.data.find(m=>Number(m.id)===id);
+  assert.deepEqual(de(a).accion,{tipo:'factura',facturas:[2,3]});assert.equal(de(a).propuesta.conAbonos,true);
+  assert.equal(de(b).tarea,'fac');assert.deepEqual(de(b).falta,{facturas:1,tenemos:2614,falta:48667});
+  const g=await call('POST','/tareas/guardar',{acciones:[{id:a,...de(a).accion}]});assert.equal(g.guardados,1);
+  assert.deepEqual((await db.raw('SELECT pagado FROM facturas ORDER BY id')).rows.map(f=>f.pagado),[0,1,1,0]);
+  assert.equal((await call('POST','/tareas/deshacer',{lote:g.lote})).code,200);
+  assert.deepEqual((await db.raw('SELECT pagado FROM facturas ORDER BY id')).rows.map(f=>f.pagado),[0,0,0,0]);
+
+  const resp={tipo:'clasificar',categoria:'Ingreso de efectivo',local:'La Tapeta - Girona',recordar:true};
+  assert.equal(de(d).tarea,'que');
+  const h=await call('POST','/tareas/guardar',{acciones:[{id:c,...resp}]});
+  r=await call('GET','/tareas',{}, {mes:'2026-11'});
+  assert.equal(de(d).tarea,'ok');assert.equal(de(d).accion.local,'La Tapeta - Girona');assert.equal((await fila(d)).revisado,false,'se propone, no se aplica sola');
+  assert.equal((await call('POST','/tareas/deshacer',{lote:h.lote})).code,200);
+  r=await call('GET','/tareas',{}, {mes:'2026-11'});assert.equal(de(d).tarea,'que','deshacer también olvida');
+ }finally{await db.fin();}
+});
+test('tareas: el traspaso entre titulares se propone en las dos cuentas y queda escrito con cuál',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {db,mov,call,fila}=await montar();
+ try{
+  await db.raw("UPDATE banco_cuentas SET empresa='Del Amor Uriel SLU' WHERE id=1");await db.raw("UPDATE banco_cuentas SET empresa='Uriel Del Amor Ayllón' WHERE id=2");
+  const a=await mov(1,'2026-11-20','A COMPTE FACTURES',-100000),b=await mov(2,'2026-11-20','ABONO TRANSFERENCIA DE DEL AMOR URIEL SLU',100000);
+  const r=await call('GET','/tareas',{}, {mes:'2026-11'});
+  assert.deepEqual(r.data.map(m=>m.tarea),['ok','ok']);
+  const g=await call('POST','/tareas/guardar',{acciones:r.data.map(m=>({id:m.id,...m.accion}))});assert.equal(g.guardados,2,JSON.stringify(g.fallos));
+  assert.equal((await fila(a)).categoria,'Transferencia entre cuentas');assert.match((await fila(a)).clasificacion_nota,/Traspaso con BBVA 2222 del 20-11/);
+  assert.match((await fila(b)).clasificacion_nota,/Sabadell 1111/);
+  assert.equal((await call('POST','/tareas/deshacer',{lote:g.lote})).code,200);assert.equal((await fila(a)).revisado,false);
+ }finally{await db.fin();}
+});
