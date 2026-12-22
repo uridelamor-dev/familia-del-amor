@@ -6,14 +6,17 @@ import { buscarCombinacion } from './conciliacion.js';
 const base = f => f.base_imponible == null || String(f.base_imponible).trim() === ''
   ? null : Math.round(Number(f.base_imponible) * 100);
 const devuelve = f => Number(f.total ?? f.base_imponible) < 0;
-const valido = f => f && !f.reservada && !['duda', 'duplicado', 'duplicada', 'informativa'].includes(f.dup_estado);
+// «informativa» no es una sospecha: son dos documentos comprobados y distintos, y los dos cuentan.
+const valido = f => f && !f.reservada && !['duda', 'duplicado', 'duplicada'].includes(f.dup_estado);
 const iso = /^\d{4}-\d{2}-\d{2}$/;
 
 export const facturaVinculable = f => valido(f) && (f.tipo || 'factura') === 'factura' && !f.sin_albaran_por;
 
 export function albaranParaFactura(f, a, { permitirSinNif = false } = {}) {
   if (!facturaVinculable(f) || !valido(a) || a.tipo !== 'albaran') return false;
-  if (!f.local || f.local !== a.local || !f.empresa || f.empresa !== a.empresa || devuelve(f) !== devuelve(a)) return false;
+  if (!f.local || f.local !== a.local || !f.empresa || f.empresa !== a.empresa) return false;
+  // La factura del mes descuenta dentro sus devoluciones: ese albarán es suyo si ella lo cita.
+  if (devuelve(f) !== devuelve(a) && !(devuelve(a) && referenciasParaCotejo(f).includes(claveReferenciaAlbaran(a.numero_factura)))) return false;
   const nif = normNif(f.nif), nifAlbaran = normNif(a.nif);
   if (esNifPropio(nif) || esNifPropio(nifAlbaran)) return false;
   return nif && nifAlbaran ? nif === nifAlbaran : permitirSinNif && MISMO_PROVEEDOR(f, a);

@@ -16648,7 +16648,7 @@ async function comprasHistorial(clave, nombre, configurarUnidad = false) {
           al lado: así se ve de un vistazo si un mes deja de aplicarse. */""}
     <td class="r tnum">${c.precio_unitario != null ? esc(compPrecioUnidad(c.precio_unitario, c.unidad)) : "—"}
       ${Number(c.descuento_pct) > 0 && Number(c.descuento_pct) <= 100 ? `<div class="t2" style="white-space:nowrap">${esc(compPrecioUnidad(c.precio_bruto, c.unidad))} −${esc(String(c.descuento_pct))} %</div>` : ""}</td>
-    <td class="r tnum"><b>${c.importe != null ? esc(eur2(c.importe)) : "—"}</b>${c.lineas_iva_incluido ? '<small class="mut"> · IVA incluido</small>' : ""}</td>
+    <td class="r tnum"><b>${c.importe != null ? esc(eur2(c.importe)) : "—"}</b>${c.lineas_iva_incluido ? `<div class="t2">con IVA${c.importe_neto != null ? " · sin IVA " + esc(eur2(c.importe_neto)) : ""}</div>` : ""}</td>
     <td class="r" style="white-space:nowrap">
       <button class="btn sm" data-corregir="${c.linea_id}" data-cant="${esc(String(c.cantidad ?? ""))}" data-unidad="${esc(c.unidad || "")}"
         data-importe="${esc(String(c.importe ?? ""))}" data-desc="${esc(c.descripcion || "")}" title="Completar la unidad o corregir la cantidad">${!String(c.unidad || "").trim() ? "⚠ Configurar unidad" : "Corregir"}</button>

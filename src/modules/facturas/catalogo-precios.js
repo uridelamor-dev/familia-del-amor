@@ -39,4 +39,10 @@ export function claveCatalogo(meta,nif,alternativa) {
 export const PRECIO_NETO_SQL = `CASE WHEN l.dudosa OR l.precio_unitario<0 THEN NULL
   WHEN COALESCE(f.lineas_iva_incluido,FALSE)
   THEN l.precio_unitario/NULLIF(1+NULLIF(l.catalogo->>'iva_pct','')::numeric/100,0) ELSE l.precio_unitario END`;
+// Lo que costó una línea SIN IVA, para poder sumarla con las demás. En un ticket los precios lo
+// llevan dentro: se quita en la proporción base ÷ (base + cuota) de ese mismo ticket. Con un solo
+// tipo de IVA es exacto; con varios, el total del ticket es exacto y el reparto entre sus líneas,
+// aproximado. Sin cuota no se inventa: queda sin importe.
+export const IMPORTE_NETO_SQL = `CASE WHEN COALESCE(f.lineas_iva_incluido,FALSE)
+  THEN l.importe*f.base_imponible/NULLIF(f.base_imponible+f.cuota_iva,0) ELSE l.importe END`;
 export const ES_MERCANCIA_SQL = `COALESCE(l.catalogo->>'clase','producto') <> 'cargo'`;

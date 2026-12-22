@@ -21,7 +21,7 @@ import {registrarVersionPanel} from './src/modules/panel/version.js';
 import { INVENTARIO_TAREAS_SCHEMA, registrarTareasInventario } from "./src/modules/inventario/tareas.js";
 import { rangoTrimestre, prepararLibroFiscal, excelLibroFiscal } from "./src/modules/facturas/libro-fiscal.js";
 import { CIERRE_MES_SCHEMA, registrarCierreMes } from "./src/modules/facturas/cierre-mes.js";
-import { CATALOGO_PRECIOS_SCHEMA, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
+import { CATALOGO_PRECIOS_SCHEMA, PRECIO_NETO_SQL, IMPORTE_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import { INVENTARIO_MENSUAL_SCHEMA, resumenInventario, conteoValido, compararVentasInventario } from "./src/modules/inventario/mensual.js";
 import { unidadComparable } from "./src/modules/facturas/precio-referencia.js";
 import { datosRevision } from './src/modules/facturas/validacion-lectura.js';
@@ -7338,15 +7338,15 @@ async function comprasDeLocal(query, local) {
          COALESCE('p:' || a.producto_id::text, l.clave) AS clave,
          (array_agg(COALESCE(p.nombre, l.descripcion) ORDER BY f.fecha DESC, l.id DESC))[1] AS descripcion,
          bool_or(a.producto_id IS NOT NULL) AS unificado,
-         bool_or(COALESCE(f.lineas_iva_incluido,FALSE)) AS iva_incluido,
+         bool_or(COALESCE(f.lineas_iva_incluido,FALSE) AND l.importe IS NOT NULL AND (${IMPORTE_NETO_SQL}) IS NULL) AS iva_incluido,
          array_agg(DISTINCT f.proveedor) AS proveedores,
          count(*)::int AS veces,
          count(*) FILTER (WHERE l.dudosa)::int AS dudosas,
          count(*) FILTER (WHERE l.cantidad IS NOT NULL)::int AS concantidad,
          count(*) FILTER (WHERE l.importe IS NOT NULL)::int AS conimporte,
          SUM(l.cantidad)::float AS cantidad,
-         SUM(l.importe)::float AS importe,
-         SUM(l.importe) FILTER (WHERE f.tipo = 'albaran')::float AS importealbaranes,
+         ROUND(SUM(${IMPORTE_NETO_SQL}),2)::float AS importe,
+         ROUND(SUM(${IMPORTE_NETO_SQL}) FILTER (WHERE f.tipo = 'albaran'),2)::float AS importealbaranes,
          jsonb_agg(jsonb_build_object('unidad', l.unidad, 'cantidad', l.cantidad, 'dudosa', l.dudosa)) AS medidas,
          MIN(${precioFiable})::float AS preciomin,
          MAX(${precioFiable})::float AS preciomax,
@@ -7388,7 +7388,7 @@ async function comprasDeLocal(query, local) {
 
     // Y cuánto se ha apartado a mano por no ser un producto. Mismo motivo: se dice.
     const apartadas = await dbGet(
-      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(SUM(l.importe),0)::float AS gasto
+      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(ROUND(SUM(${IMPORTE_NETO_SQL}),2),0)::float AS gasto
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         ${whereApartadas}`, parLin);
 
@@ -7887,7 +7887,7 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
               l.precio_bruto::float AS precio_bruto, l.descuento_pct::float AS descuento_pct,
               l.factor_unidad::float AS factor_unidad,
               f.id AS factura_id, f.fecha, f.proveedor, f.local, f.numero_factura, f.drive_url, f.lineas_iva_incluido,
-              COALESCE(f.tipo,'factura') AS tipo
+              COALESCE(f.tipo,'factura') AS tipo, ROUND(${IMPORTE_NETO_SQL},4)::float AS importe_neto
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         WHERE ${cond.join(" AND ")}
         ORDER BY f.fecha DESC NULLS LAST, f.id DESC, l.orden`, par);
@@ -7901,9 +7901,10 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
     const canonico = unificado ? await dbGet("SELECT nombre FROM productos_canonicos WHERE id = ?", [Number(unificado[1])]) : null;
     const nombre = canonico?.nombre || [...cuenta.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || req.query.clave;
 
-    const conIvaIncluido = compras.some(c => c.lineas_iva_incluido);
-    const conPrecio = conIvaIncluido ? [] : compras.filter((c) => c.precio_unitario != null);
-    const euros = importesDeCompra(compras);
+    // Un ticket con IVA dentro suma por su importe sin IVA; solo si no se puede saber se calla el total.
+    const conIvaIncluido = compras.some(c => c.lineas_iva_incluido && c.importe != null && c.importe_neto == null);
+    const conPrecio = compras.filter((c) => c.precio_unitario != null && !c.lineas_iva_incluido);
+    const euros = importesDeCompra(compras.map((c) => ({ ...c, importe: c.importe_neto })));
     res.json({
       ok: true, clave, nombre, compras: compras.slice(0, 500),
       nombres: [...cuenta.keys()],
