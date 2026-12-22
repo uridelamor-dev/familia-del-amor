@@ -3,7 +3,8 @@ import { separarCargosLeidos } from './src/modules/facturas/cargos-base.js';
 import { aliasConMaestro, ALIAS_FICHA_SQL, aplicarAliasComercial } from './src/modules/facturas/proveedor-fiscal.js';
 import { aplicarEvidenciaCompra, claseNoCompra, comprobarNombresLineas } from './src/modules/facturas/evidencia-cabecera.js';
 import {leerReglasLocal, proponerLocalCompra} from './src/modules/facturas/reglas-local-compra.js';
-import { datosCatalogo, claveCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
+import { cargarNombresConocidos, identificarProducto } from "./src/modules/facturas/nombre-conocido.js";
+import { datosCatalogo, limpiarDescripcionCatalogo, PRECIO_NETO_SQL, ES_MERCANCIA_SQL } from "./src/modules/facturas/catalogo-precios.js";
 import {PDFDocument} from 'pdf-lib';
 import {planRelectura,ampliacionesDocumento,instruccionesFoco,orientarImagenLectura} from './src/modules/facturas/lectura-dirigida.js';
 import {FORMATO_DDI,pistasFormato,instruccionesFormato,instruccionesPlantillaProveedor} from './src/modules/facturas/memoria-formato.js';
@@ -385,8 +386,10 @@ export async function guardarLineas(dbRun, facturaId, datos, ahora, extra = {}) 
   const crudas = Array.isArray(datos.lineas) ? datos.lineas : [];
   for (const l of lineas) {
     l.catalogo = datosCatalogo(crudas[l.orden] || {},l,v.iva_incluido);
-    l.descripcion = limpiarDescripcionCatalogo(l.descripcion);
-    l.clave = claveCatalogo(l.catalogo,datos.nif_proveedor,claveProducto(l.descripcion));
+    const quien = identificarProducto(limpiarDescripcionCatalogo(l.descripcion),l.catalogo.codigo,extra.conocidos);
+    l.descripcion = quien.descripcion;
+    l.clave = quien.clave;
+    if (quien.leido) l.catalogo.nombre_leido = quien.leido;
     const referencia=extra.referencias?.get(clavePrecio(l.clave,l.unidad))?.precio;
     const precio=l.catalogo.precio_neto;
     if(l.catalogo.clase==='producto'&&(l.precio_unitario<0||referencia>0&&precio>10*referencia)){
@@ -997,12 +1000,13 @@ export async function procesarFactura({ buffer, mimeType, filename, local, capti
         // Los precios a los que este proveedor nos cobraba antes cada cosa, para poder avisar
         // si hoy cobra más. Se piden ANTES de guardar: si no, las líneas de esta factura ya
         // estarían dentro de su propia referencia y una subida se taparía a sí misma.
+        const conocidos = await cargarNombresConocidos(dbAll, datos.nif_proveedor);
         const referencias = await referenciasDeProveedor(dbAll, datos.proveedor,
-          normalizarLineas(datos.lineas).map(l=>claveCatalogo(datosCatalogo(datos.lineas[l.orden],l,false),datos.nif_proveedor,claveProducto(limpiarDescripcionCatalogo(l.descripcion)))));
+          normalizarLineas(datos.lineas).map(l=>identificarProducto(limpiarDescripcionCatalogo(l.descripcion),datos.lineas[l.orden]?.codigo_proveedor,conocidos).clave));
         if(leerCargosBase(datos.cargos_base).length)
           await dbRun('UPDATE facturas SET cargos_base=?::jsonb WHERE id=?',[JSON.stringify(leerCargosBase(datos.cargos_base)),facturaId]);
         const r = await guardarLineas(dbRun, facturaId, datos, new Date().toISOString(),
-          { referencias, proveedor: datos.proveedor });
+          { referencias, conocidos, proveedor: datos.proveedor });
         if (r.aviso) console.warn(`[Facturas] #${facturaId} detalle: ${r.aviso}`);
         else console.log(`[Facturas] #${facturaId}: ${r.n} líneas de detalle`);
         if (r.precios?.total) console.warn(`[Facturas] #${facturaId}: ${r.precios.total} producto(s) por encima de lo normal`);

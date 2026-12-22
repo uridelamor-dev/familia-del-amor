@@ -7868,7 +7868,8 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
     // productos ya unificados, que son los que más interesa mirar.
     const crudo = String(req.query.clave || req.query.q || "").trim();
     const unificado = /^p:(\d+)$/.exec(crudo);
-    const clave = unificado ? crudo : claveProducto(crudo);
+    // Y un «ref:NIF:CÓDIGO» de los de antes tampoco se normaliza: se quedaría sin compras.
+    const clave = unificado || /^ref:/.test(crudo) ? crudo : claveProducto(crudo);
     if (!clave) return res.status(400).json({ ok: false, error: "Falta el producto" });
     // Las MISMAS condiciones que la lista: si el histórico contase otra cosa, el total de dentro
     // no cuadraría con el de fuera y no se podría fiar uno de ninguno de los dos.
