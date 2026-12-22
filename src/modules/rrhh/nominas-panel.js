@@ -1,3 +1,4 @@
+import { registrarRepartoNominas } from './nominas-repartir.js';
 import { analizarPDFNominas } from './nominas-pdf.js';
 import { empresasNominas } from './nominas-lectura.js';
 import { puedeAccederModulo } from "../usuarios/permisos.js";
@@ -105,7 +106,7 @@ export function resumenNominasVisible(analisis, permiso) {
   };
 }
 
-export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null, locales = null, ignorados = null }) {
+export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null, locales = null, ignorados = null, reparto = null }) {
   // Tras guardar o aceptar nóminas: crear las fichas de quien aún no está en Equipo. Nunca
   // bloquea ni hace fallar la respuesta.
   const avisar = (actor) => { if (alCambiar) Promise.resolve().then(() => alCambiar(actor)).catch(() => {}); };
@@ -134,6 +135,7 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   app.post('/api/rrhh/nominas/ficha',...protegido(true,async(req,res)=>{
     res.json({ok:true,data:await archivo.ficha(String(req.body?.nif||'').trim().toUpperCase(),req.actorNominas)});
   }));
+  if(reparto&&trabajadores)registrarRepartoNominas(app,{reparto,protegido:accion=>protegido(true,accion),fichas:trabajadores});
   // Enlace con la ficha de Equipo. La llave es el DNI de la ficha; el nombre solo propone.
   // Solo el perfil de Dirección de Nóminas, como la ficha por NIF.
   if(trabajadores){

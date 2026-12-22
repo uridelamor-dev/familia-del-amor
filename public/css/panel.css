@@ -3201,3 +3201,10 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .otra-anio{display:flex;align-items:center;gap:12px;margin-bottom:12px}
 .otra-p{border-top:1px solid var(--border);padding:12px 0}.otra-p summary{display:flex;justify-content:space-between;gap:12px;cursor:pointer}.otra-p summary>span{display:flex;flex-direction:column;align-items:flex-end}.otra-p p{margin:8px 0 0;font-size:14px}
 .otra-form{display:grid;gap:12px}.otra-form label{display:grid;gap:6px}.otra-form .inp{width:100%}
+/* Documentos base */
+.db{display:grid;gap:12px}.db>p{margin:0}.db>.btn{justify-self:start}
+.db-doc{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px;border:1px solid var(--border);border-radius:14px}
+.db-txt{flex:1 1 200px;display:grid;gap:3px}.db-acc{display:flex;flex-wrap:wrap;gap:8px}
+.db-form{display:grid;gap:14px}.db-form>p{margin:0}.db-form label{display:grid;gap:6px;font-weight:600}.db-form .inp{width:100%;font-weight:400}.db-form textarea{resize:vertical;line-height:1.5}
+.db-form .db-check{display:flex;align-items:center;gap:8px}.db-pie{display:flex;justify-content:space-between;gap:10px}
+.db-local{display:flex;align-items:center;gap:10px;margin-bottom:12px}.db-ancho{width:min(860px,calc(100vw - 24px))!important;max-width:none!important}.db-lista{margin:0;padding-left:20px;line-height:1.8}

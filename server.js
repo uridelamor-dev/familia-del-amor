@@ -59,6 +59,8 @@ import { filtroRevision } from './src/modules/facturas/ambito-revision.js';
 import { resolverDuplicado } from './src/modules/facturas/duplicados-decision.js';
 import { FOTO_PDF_SCHEMA, buscarParejas as fotoPdfParejas, juntarPareja as fotoPdfJuntar, deshacerJuntado as fotoPdfDeshacer, marcarDistintas as fotoPdfDistintas, juntarSolas as fotoPdfJuntarSolas, ultimasJuntadas as fotoPdfUltimas } from './src/modules/facturas/foto-pdf.js';
 import { FIRMAS_PANEL_SCHEMA, registrarFirmasPanel } from './src/modules/rrhh/firmas/panel.js';
+import { BASE_SCHEMA, sembrarBase, registrarDocumentosBase } from './src/modules/rrhh/documentos-base.js';
+import { REPARTO_SCHEMA, crearRepartoNominas } from './src/modules/rrhh/nominas-repartir.js';
 import { MASIVOS_SCHEMA, registrarDocumentosMasivos } from './src/modules/rrhh/documentos-masivos.js';
 import { configurarPerfilesNominas, permisoNominas, registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
 import { crearArchivoNominas, NOMINAS_SCHEMA } from './src/modules/rrhh/nominas-archivo.js';
@@ -2353,6 +2355,9 @@ async function initDB() {
     await client.query(MASIVOS_SCHEMA);
     await client.query(NOMINAS_SCHEMA);
     await client.query(FIRMAS_PANEL_SCHEMA);
+    await client.query(BASE_SCHEMA);
+    await sembrarBase((s,p)=>client.query(s,p));
+    await client.query(REPARTO_SCHEMA);
     await client.query(`CREATE TABLE IF NOT EXISTS rrhh_datos_alta (
       worker_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       direccion TEXT, iban TEXT, tipo_jornada TEXT, tipo_contrato TEXT, talla_ropa TEXT
@@ -12720,7 +12725,9 @@ function rrhhPuedeLocal(req, local) {
 }
 async function rrhhWorkerLocal(id) { const r = await dbGet("SELECT local FROM users WHERE id = ?", [id]); return r ? (r.local || "") : null; }
 
+const repartoNominas=crearRepartoNominas({pool,archivo:archivoNominas});
 registrarFirmasPanel(app,{
+ nominas:archivoNominas?repartoNominas:null,
  authAdmin:requireAuth(['direccion','rrhh']),authUser:requireAuth(),pool,puedeLocal:rrhhPuedeLocal,
  leerPdf:async doc=>{
   const url=String(doc.url||'');
@@ -12735,7 +12742,20 @@ registrarDocumentosMasivos(app,{
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:10,fields:2}}),
  trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local))
 });
+registrarDocumentosBase(app,{
+ auth:requireAuth(['direccion','rrhh']),pool,
+ upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:1,fields:5}}),
+ personas:async req=>(await dbAll(`SELECT id,nombre,local,dni,activo,fecha_baja FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`))
+  .filter(w=>marcadoActivo(w)&&!bajaEfectiva(w,hoyISO())&&rrhhPuedeLocal(req,w.local)),
+ empresas:async()=>{
+  const filas=await dbAll('SELECT local,empresa,cif FROM facturas_locales WHERE empresa IS NOT NULL');
+  const nominas=archivoNominas?await archivoNominas.personas({soloAceptados:true}).catch(()=>[]):[];
+  return {porLocal:new Map(filas.map(f=>[f.local,f.empresa])),nifs:new Map(filas.filter(f=>f.cif).map(f=>[f.empresa,f.cif])),
+   porDni:new Map(nominas.map(p=>[p.nif,p.empresa]))};
+ },
+});
 registrarAnalisisNominas(app, {
+ reparto:archivoNominas?repartoNominas:null,
  auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
  // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
  trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local)),

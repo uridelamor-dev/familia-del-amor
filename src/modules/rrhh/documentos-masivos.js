@@ -51,7 +51,7 @@ export function validarReparto(documentos,paginas,workers){
   if(!Array.isArray(d.paginas)||!d.paginas.length)invalido('Revisa las páginas del documento.','documento');
   const ps=d.paginas.map(id=>{if(!map.has(id)||usados.has(id))invalido('Hay páginas repetidas, ya guardadas o ajenas a este lote.','documento');usados.add(id);return map.get(id);});
   const w=workers.find(w=>Number(w.id)===Number(d.worker_id));if(!w)invalido('El trabajador ya no está disponible o no tienes acceso a su local. Revisa la selección.','trabajador');
-  if(!['nomina','contrato','dni','manipulador','otro'].includes(d.tipo))invalido('Selecciona el tipo de documento.','tipo');
+  if(!['nomina','contrato','dni','manipulador','normativa','otro'].includes(d.tipo))invalido('Selecciona el tipo de documento.','tipo');
   const nombre=String(d.nombre||'').trim();if(!nombre||nombre.length>220||/[\\/\x00-\x1f]/.test(nombre)||!nombre.toLowerCase().endsWith('.pdf'))invalido('Revisa el nombre del archivo PDF.','nombre');
   return {paginas:ps,worker:w,tipo:d.tipo,nombre,firma:d.firma||null};
  });

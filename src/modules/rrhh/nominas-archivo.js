@@ -327,6 +327,11 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
     const {resultados}=estado(soloAceptados?archivos.filter(a=>!a.revision):archivos);
     return personasDeRecibos(resultados.flatMap(g=>g.recibos.map(r=>({nif:r.nif,nombre:r.nombre,periodo:g.periodo||r.periodo,empresa:g.empresa||r.empresa,local:r.local}))));
   }
+  // Los recibos que ya cuentan (sin los PDF por revisar), con su página: es lo que se reparte.
+  async function recibosAceptados(){
+    const {resultados}=estado((await leerArchivo(pool)).filter(a=>!a.revision));
+    return resultados.flatMap(g=>g.recibos.map(r=>({nif:r.nif,nombre:r.nombre,archivoId:r.archivoId,pagina:r.pagina,periodo:g.periodo||r.periodo,empresa:g.empresa||r.empresa})));
+  }
   async function original(id,actor) {
     const {rows:[r]}=await pool.query('SELECT huella,original FROM nominas_archivo WHERE id=$1',[id]);
     if(!r)throw error('Archivo no encontrado.',404);
@@ -452,5 +457,5 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,cerrar?'cierre de mes':'reapertura',fiscal+':'+periodo);
     });
   }
-  return {agregar,listar,ficha,personas,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
+  return {agregar,listar,ficha,personas,recibosAceptados,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
 }

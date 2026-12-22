@@ -190,6 +190,16 @@ que nadie sabe, `activo = 0`) y su usuario, contraseña y permiso pasan a la fic
 encargados y oficina; es la que se instala en el móvil (`start_url` del manifest). El panel
 sigue en `/panel/`. Si caduca la sesión dentro de Mi app, vuelve al login de Mi app.
 
+## Documentos de cada trabajador (dic 2026)
+- **Documentos base** (Equipo → «Documentos base», Dirección y RR. HH.): cámaras, foto al fichar, datos personales,
+  confidencialidad, normas y los que se añadan (texto o PDF). Se **reparten con un botón** a quien le falte, con su nombre
+  y la empresa que le paga la nómina (si no hay, la titular del local), y se firman en Mi app. Los textos viven en
+  `rrhh_doc_base` (la semilla, en `documentos-base-textos.js`); cambiar uno ya repartido es otra versión y lo firmado no se toca.
+  Los textos los tiene que revisar la gestoría. Puro en `src/modules/rrhh/documentos-base*.js`.
+- **Nóminas a Mi app** (Nóminas → «Nóminas en Mi app», solo Dirección): `nominas_repartidas` apunta qué recibo es de quién; el
+  PDF sigue cifrado y se descifra al abrirlo. **Solo por DNI exacto y recibos aceptados**, desde 2026-01; si el DNI de la ficha
+  cambia, deja de verse. En `/api/mis-documentos` llevan **id negativo**. Puro en `src/modules/rrhh/nominas-repartir.js`.
+
 ## Bancos: las tres tareas de Silvia (dic 2026)
 Bancos se abre en `public/panel/bancos-tareas.js`: un mes, todas las cuentas juntas, y tres montones
 —confirmar (`ok`), decir qué es (`que`) y conseguir la factura (`fac`)—. El reparto es puro, en

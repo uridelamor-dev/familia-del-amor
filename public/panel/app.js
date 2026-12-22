@@ -4837,9 +4837,9 @@ async function rrDocumentosMasivos(){
  try{const j=await apiRaw('/api/rrhh/documentos-masivos');if(!ov.querySelector('#docLotesPendientes'))return;ov.querySelector('#docLotesPendientes').innerHTML=j.data.length?`<h3>Lotes pendientes</h3><p class="mut">Se conservan durante 7 días. Las asociaciones sin guardar se vuelven a proponer al abrir.</p>${j.data.map(l=>`<div class="doc-bulk-actions"><button class="btn sm" data-lote="${l.id}">Continuar lote · ${esc(String(l.creado_en).slice(0,16).replace('T',' '))}</button><button class="linkbtn" data-descartar="${l.id}">Descartar lote</button></div>`).join('')}`:'';ov.querySelectorAll('[data-lote]').forEach(b=>b.onclick=()=>abrir(b.dataset.lote));ov.querySelectorAll('[data-descartar]').forEach(b=>b.onclick=async()=>{try{await apiSend('POST',`/api/rrhh/documentos-masivos/${b.dataset.descartar}/descartar`,{});b.parentElement.remove();}catch(e){error(e);}});}catch(e){error(e);}
 }
 
-const RR_DOC_TIPOS = { contrato: "Contrato", dni: "DNI/NIE", manipulador: "Carnet manipulador", nomina: "Nómina", otro: "Otro" };
+const RR_DOC_TIPOS = { contrato: "Contrato", dni: "DNI/NIE", manipulador: "Carnet manipulador", nomina: "Nómina", normativa: "Normativa", otro: "Otro" };
 let RR_DOC_CARPETA = { worker: null, tipo: null };
-const RR_DOC_CARPETAS = { contrato: "Contratos", dni: "DNI / NIE", manipulador: "Carnets de manipulador", nomina: "Nóminas", otro: "Otros documentos" };
+const RR_DOC_CARPETAS = { contrato: "Contratos", dni: "DNI / NIE", manipulador: "Carnets de manipulador", nomina: "Nóminas", normativa: "Normativa y avisos", otro: "Otros documentos" };
 function renderRRDocs() {
   const f = RRSEG.ficha; if (!f) return "";
   const todos = f.documentos || [];
@@ -5513,7 +5513,7 @@ function renderRRSeg() {
   const n = (RRSEG.workers || []).length;
   const mas = `<details class="rr-mas rre-mas"><summary class="btn">Más ▾</summary><div class="rr-mas-menu">
       <button class="btn sm" data-act="rr-agora-import">Enlazar operadores de Ágora</button>
-      ${esDir ? '<button class="btn sm" data-act="rr-confirmaciones">Confirmaciones</button><button class="btn sm" data-act="rr-cumple-config">Calendario de cumpleaños</button><button class="btn sm" data-act="rr-doc-masivos">Subida masiva de documentos</button>' : ''}
+      ${esDir ? '<button class="btn sm" data-act="rr-confirmaciones">Confirmaciones</button><button class="btn sm" data-act="rr-cumple-config">Calendario de cumpleaños</button><button class="btn sm" data-act="rr-doc-base">Documentos base</button><button class="btn sm" data-act="rr-doc-masivos">Subida masiva de documentos</button>' : ''}
     </div></details>`;
   return `<div class="rre"><div class="rre-cab"><h1>Equipo${loc ? `<span class="rre-l"> · ${esc(String(loc).replace(/^La Tapeta - /, ""))}</span>` : ""}</h1>
       <span class="rre-n">${n} ${n === 1 ? "persona" : "personas"}</span><span class="grow"></span>
@@ -23407,8 +23407,8 @@ function loadNominas() {
     const bloqueTodos=aceptables.length>1?`<section class="card nominas-bloque nominas-todos"><div class="ch"><h2>${aceptables.length} PDF esperan que confirmes su mes</h2><div class="acts">
         <button class="btn sm primary" type="button" data-aceptar-todos>Aceptar todos</button></div></div>
       <p class="mut">${mesesAcept.length?`De ${esc(fechaMesLargo(mesesAcept[0]).toLowerCase())} a ${esc(fechaMesLargo(mesesAcept.at(-1)).toLowerCase())}. `:""}Son meses antiguos o el primer PDF de un mes. Al aceptarlos cuentan en los totales y en la ficha de cada trabajador, y se crean las fichas de quien aún no esté en Equipo.</p></section>`:"";
-    if(direccion)setTimeout(()=>nominasRecordatorioPintar(),0);
-    resultado.innerHTML=`${bloqueTodos}<div id="nominasRecordatorio"></div>
+    if(direccion)setTimeout(()=>{nominasRecordatorioPintar();nominasRepartoPintar();},0);
+    resultado.innerHTML=`${bloqueTodos}<div id="nominasReparto"></div><div id="nominasRecordatorio"></div>
       <div class="nominas-estados">${todas.filter(e=>!otrasEmpresas.includes(e)||e===empresa).map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
       <div class="nominas-cifras">${[
         ["Coste empresa",euros(m.coste),""],
@@ -24120,6 +24120,7 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-doc-subir") rrDocSubir(t.getAttribute("data-id"), t.getAttribute("data-tipo") || "");
   else if (act === "rr-doc-firma") rrFirmaPanel(t.getAttribute("data-id"));
   else if (act === "rr-doc-masivos") rrDocumentosMasivos();
+  else if (act === "rr-doc-base") rrDocsBase();
   else if (act === "rr-doc-ver") rrVerDocumento(t.getAttribute("data-id"));
   else if (act === "rr-doc-del") rrDocDel(t.getAttribute("data-id"));
   else if (act === "cand-contratar") rrContratar(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
