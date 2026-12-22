@@ -548,3 +548,15 @@
 .fic-claro .fic-resm-op:not(.fic-resm-op--si):not(.fic-resm-op--no) { background: #dcc79a; color: #3a2f16; }
 .fic-claro .fic-resm-quitar { border-color: var(--fc-borde); color: #33443c; }
 .fic-claro .fic-resm .fic-tecla--ok { background: #2f7a52; border-color: #2f7a52; color: #fff; }
+
+/* El icono de la música: barras que se mueven si suena; la nota, quieta y apagada, si no. */
+.fic-musica .fic-mus-ico { background: #40594e; transition: background .2s; }
+.fic-musica.sonando .fic-mus-ico { background: #2f7a52; }
+.fic-claro .fic-musica:not(.sonando) .fic-mus-ico { background: #b8b09f; }
+.fic-mus-onda { display: none; align-items: flex-end; gap: 3px; height: 24px; }
+.sonando .fic-mus-onda { display: flex; } .sonando .fic-mus-nota { display: none; }
+.fic-mus-onda i { width: 4px; height: 100%; border-radius: 2px; background: currentColor; transform-origin: bottom; animation: fic-onda 1s ease-in-out infinite alternate; }
+.fic-mus-onda i:nth-child(1) { animation-duration: .62s; } .fic-mus-onda i:nth-child(2) { animation-duration: .84s; animation-delay: -.5s; }
+.fic-mus-onda i:nth-child(3) { animation-duration: .53s; animation-delay: -.2s; } .fic-mus-onda i:nth-child(4) { animation-duration: .74s; animation-delay: -.35s; }
+@keyframes fic-onda { from { transform: scaleY(.22); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .fic-mus-onda i { animation: none; } .fic-mus-onda i:nth-child(odd) { transform: scaleY(.55); } }

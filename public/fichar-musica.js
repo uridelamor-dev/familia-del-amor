@@ -44,7 +44,9 @@
     caja.classList.toggle("hidden", !ver);
     if (!ver) return cerrar();
     $("ficMusTitulo").textContent = estado.titulo || "Sin música";
-    $("ficMusArtista").textContent = estado.titulo ? (estado.artista || "") : "Toca una lista para empezar";
+    $("ficMusArtista").textContent = !estado.titulo ? "Toca una lista para empezar"
+      : (estado.sonando ? "" : "En pausa · ") + (estado.artista || "");
+    caja.classList.toggle("sonando", estado.sonando);   // el icono se mueve solo si suena
     var p = $("ficMusPlay");
     p.classList.toggle("sonando", estado.sonando);
     p.setAttribute("aria-label", estado.sonando ? "Pausa" : "Seguir");
