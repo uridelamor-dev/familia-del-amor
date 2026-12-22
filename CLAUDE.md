@@ -323,6 +323,11 @@ nada por hecho (`node tools/barrido-rutas.mjs` ya barre las dos). Lo que más fa
 se apilan y se comen la pantalla, barras de pestañas que se parten en dos filas, y tablas anchas
 cuya primera columna —pegajosa— deja el dinero fuera de la vista.
 
+**Guardar no recarga la pantalla (dic 2026):** `public/panel/sin-recargar.js` (el primer script del panel) lo hace para
+todas las vistas: tras un guardado, los datos se vuelven a pedir pero lo de antes se queda a la vista hasta que llega lo
+nuevo, con el sitio y los desplegables como estaban; el botón pulsado queda bloqueado y una lectura que se cruza con un
+guardado se repite. Las pantallas siguen con `skeleton()`/«Cargando…» como siempre; no hace falta nada en cada una.
+
 ## Deuda conocida
 - ~~`hoyISO()` en UTC~~ **Arreglado.** Hay un único `hoyISO()` en `server.js` y usa
   `instanteMadrid()` (hora de Madrid). Lo que sigue en UTC —y es correcto— es la **aritmética
