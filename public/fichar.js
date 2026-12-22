@@ -233,20 +233,25 @@
       var pax = document.createElement("span");
       pax.className = "fic-res-pax";
       pax.textContent = r.personas || "?";
+      pax.setAttribute("aria-label", (r.personas || "?") + " personas");
       var nom = document.createElement("span");
       nom.className = "fic-res-nom";
       // textContent y no innerHTML: el nombre lo escribe quien coge el teléfono y acaba en
       // una pantalla pública. No se construye HTML con texto de fuera, nunca.
       nom.textContent = r.nombre || "Sin nombre";
-      fila.appendChild(hora); fila.appendChild(pax); fila.appendChild(nom);
+      var que = document.createElement("div");
+      que.className = "fic-res-que";
+      que.appendChild(nom);
+      fila.appendChild(hora); fila.appendChild(que); fila.appendChild(pax);
       // El turno solo viene cuando quedan mesas de más de uno; la barra, solo en Blanes.
-      [r.turno, r.barra].forEach(function (t) {
-        if (!t) return;
+      // «Cooperativa - Blanes» → «Cooperativa»: en la tablet de Blanes, el pueblo sobra.
+      var eti = [r.turno, r.barra && String(r.barra).split(" - ")[0]].filter(Boolean).join(" · ");
+      if (eti) {
         var e = document.createElement("span");
         e.className = "fic-res-eti";
-        e.textContent = t;
-        fila.appendChild(e);
-      });
+        e.textContent = eti;
+        que.appendChild(e);
+      }
       cont.appendChild(fila);
     });
 

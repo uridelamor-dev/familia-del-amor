@@ -27,6 +27,8 @@
         <span class="fic-local" id="ficLocal">—</span>
         <span class="fic-disp" id="ficDisp"></span>
       </div>
+      <!-- Quién está fichado ahora mismo: una sola línea, en el centro de la barra. La pinta fichar.js (pintarDentro). -->
+      <ul class="fic-dentro hidden" id="ficDentro" aria-label="Fichados ahora"></ul>
       <div class="fic-head-der">
         <div class="fic-reloj" id="ficReloj">--:--</div>
         <!-- Vista clara u oscura. Cada tablet recuerda la suya; si nadie ha elegido, sigue el
@@ -34,9 +36,6 @@
         <button class="fic-tema" type="button" id="ficTema" aria-label="Cambiar a vista clara">☀</button>
       </div>
     </header>
-
-    <!-- Quién está fichado ahora mismo: una sola línea, centrada. La pinta fichar.js (pintarDentro). -->
-    <ul class="fic-dentro hidden" id="ficDentro" aria-label="Fichados ahora"></ul>
 
     <!-- Pendientes de subir: la tablet está en la wifi del local, pero internet se cae. -->
     <div class="fic-cola hidden" id="ficCola" role="status" aria-live="polite"></div>

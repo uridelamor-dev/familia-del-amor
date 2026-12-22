@@ -15,3 +15,7 @@ test("solo sale quien está dentro o en descanso, como texto, y sin línea no se
   assert.match(js, /pintarDentro\(\[\]\)/);
 });
 test("siempre en una línea", () => assert.match(css, /\.fic-dentro \{ flex-wrap: nowrap; justify-content: safe center/));
+test("la hora y los botones, siempre en el centro: las reservas no abren otra columna", () => {
+  assert.doesNotMatch(css, /\.fic-inicio \{[^}]*grid-template-columns/);
+  assert.match(lee("public/fichar.html"), /<header[\s\S]*id="ficDentro"[\s\S]*<\/header>/);
+});

@@ -306,8 +306,8 @@
 
 /* ── Quiosco estilo reloj de fichar (dic 2026) ───────────────────────────────
    Inicio: fecha, reloj grande y DOS botones. El PIN dice quién eres. Pensado para la tablet en
-   VERTICAL y en HORIZONTAL: en horizontal las reservas pasan a la derecha del reloj. */
-.fic-en-inicio .fic-head .fic-reloj { visibility: hidden; }   /* el reloj grande ya está */
+   VERTICAL y en HORIZONTAL. */
+.fic-en-inicio .fic-head .fic-reloj { display: none; }   /* el reloj grande ya está */
 .fic-inicio { text-align: center; }
 .fic-fecha { margin: 0 0 .25rem; font-size: 1.45rem; color: #cfded7; text-transform: none; }
 .fic-reloj-grande {
@@ -375,13 +375,14 @@
   .fic-titulo { margin-bottom: 1rem; }
   .fic-accion { min-height: 104px; }
 }
-/* Horizontal y ancha: reloj y botones a la izquierda, reservas a la derecha. */
+/* Horizontal: la hora y los botones SIEMPRE en el centro, haya o no reservas (Uriel, dic 2026).
+   Las reservas van debajo, en columnas, y el reloj cede un poco de alto para que quepa todo. */
 @media (orientation: landscape) and (min-width: 960px) {
-  .fic-inicio { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 2.5rem; align-items: center; max-width: 1180px; }
-  .fic-inicio > .fic-fecha, .fic-inicio > .fic-reloj-grande, .fic-inicio > .fic-botones, .fic-inicio > .fic-vacio { grid-column: 1; }
-  .fic-inicio > .fic-dia { grid-column: 2; grid-row: 1 / span 4; margin: 0; }
-  .fic-inicio > .fic-cupon-abrir, .fic-inicio > .fic-musica { grid-column: 1 / -1; }
-  .fic-inicio:not(:has(.fic-dia:not(.hidden))) { grid-template-columns: 1fr; }
+  .fic-inicio { max-width: 1180px; }
+  .fic-reloj-grande { font-size: clamp(4.5rem, 17vh, 9rem); margin-bottom: 1.2rem; }
+  .fic-inicio .fic-dia { margin-top: 1.3rem; }
+  .fic-inicio .fic-musica { margin-top: 1rem; }
+  .fic-inicio .fic-cupon-abrir { margin-top: 1rem; }
 }
 
 /* ── Botón de vista clara / oscura ── */
@@ -509,12 +510,38 @@
    caben (un móvil), se desliza. `safe center`: sin él, al deslizar no se llega al primero. */
 .fic-dentro { display: none; }
 .fic-en-inicio .fic-dentro:not(.hidden) { display: flex; }
-.fic-dentro { flex-wrap: nowrap; justify-content: safe center; gap: .35rem; margin: 0; padding: .9rem 1rem 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.fic-en-inicio .fic-head:has(.fic-dentro:not(.hidden)) { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); padding-top: .5rem; padding-bottom: .5rem; }
+.fic-en-inicio .fic-head-der { justify-self: end; }
+.fic-dentro { flex-wrap: nowrap; justify-content: safe center; gap: .35rem; margin: 0; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
 .fic-dentro::-webkit-scrollbar { display: none; }
-.fic-dentro li { flex: 0 1 88px; min-width: 60px; display: flex; flex-direction: column; align-items: center; gap: .35rem; }
-.fic-dentro-ico { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: #2f6b4a; color: #eafff2; }
-.fic-dentro-ico svg { width: 26px; height: 26px; fill: currentColor; }
-.fic-dentro-nom { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; font-weight: 600; color: #cfded7; }
+.fic-dentro li { flex: 0 1 78px; min-width: 58px; display: flex; flex-direction: column; align-items: center; gap: .2rem; }
+.fic-dentro-ico { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: #2f6b4a; color: #eafff2; }
+.fic-dentro-ico svg { width: 23px; height: 23px; fill: currentColor; }
+.fic-dentro-nom { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; font-weight: 600; color: #cfded7; }
 .fic-dentro .pausa .fic-dentro-ico { background: #8a6410; color: #fff3d1; }
 .fic-claro .fic-dentro-nom { color: #33443c; }
 .fic-claro .fic-dentro-ico { background: #2f7a52; color: #fff; } .fic-claro .fic-dentro .pausa .fic-dentro-ico { background: #b8860b; color: #fff; }
+/* En vertical o en un móvil no caben al lado del nombre del local: van en su propia línea, dentro de la barra. */
+@media (max-width: 900px) {
+  .fic-en-inicio .fic-head:has(.fic-dentro:not(.hidden)) { grid-template-columns: 1fr auto; }
+  .fic-dentro { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* ── Reservas: UNA fila de tarjetas centradas, la próxima primero (Uriel, dic 2026). Ocupa lo mismo
+   con una que con doce, así que nada empuja la música fuera; si no caben, se desliza con el dedo. */
+.fic-inicio .fic-dia { max-width: none; border-top: 0; padding-top: 0; text-align: center; }
+.fic-dia-tit { font-family: inherit; justify-content: center; font-size: .95rem; margin-bottom: .6rem; }
+#ficDiaTurnos { display: flex; flex-wrap: nowrap; justify-content: safe center; gap: .7rem; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+#ficDiaTurnos::-webkit-scrollbar { display: none; }
+.fic-res { flex: 0 0 auto; align-items: center; gap: .85rem; min-height: 62px; box-sizing: border-box; padding: .5rem .95rem; border-radius: 16px; background: #1b2a24; border: 1px solid #334a41; text-align: left; font-size: 1rem; }
+.fic-res-hora { min-width: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -.01em; }
+.fic-res-que { max-width: 190px; min-width: 0; }
+.fic-res-nom, .fic-res-eti { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fic-res-nom { font-weight: 600; } .fic-res-eti { font-size: .78rem; }
+.fic-res-pax { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .6rem; font-size: 1rem; }
+.fic-res-pax::before { content: ""; width: 14px; height: 14px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.fic-res-mas { flex: 0 0 auto; align-self: center; font-size: .9rem; }
+.fic-claro .fic-res { background: var(--fc-tarjeta); border-color: var(--fc-borde); }
+.fic-claro .fic-res-nom { color: var(--fc-texto); }
