@@ -414,6 +414,7 @@ import { construirCsv, nombreFicheroRegistro } from "./src/modules/fichajes/expo
 import * as DUP from "./src/modules/clientes/duplicados.js";
 import { colaDeTrabajo, cobertura } from "./src/modules/facturas/diccionario.js";
 import { gruposDuplicados } from "./src/modules/facturas/proveedores-duplicados.js";
+import { cantidadesDeCompra, importesDeCompra } from "./src/modules/facturas/cantidades-compra.js";
 import { grupoDeSQL, claveProducto, validarSuma, referenciaTicketConIva, mensajeValidacion } from "./src/modules/facturas/lineas.js";
 import { redondearImporte } from './src/modules/facturas/redondeo.js';
 import { agregarLineaManual } from './src/modules/facturas/alta-linea.js';
@@ -3572,7 +3573,14 @@ const DOCUMENTO_CON_PAGO_PREVISTO = "COALESCE(tipo,'factura') IN ('factura','tic
 const ALBARAN_YA_CONTADO = `(COALESCE(f.tipo,'factura') = 'albaran' AND f.conciliado_con IS NOT NULL AND EXISTS (
     SELECT 1 FROM facturas ff
      WHERE ff.id = NULLIF(regexp_replace(f.conciliado_con, '[^0-9]', '', 'g'), '')::int
-       AND ff.lineas_estado IN ('ok','dudas','descuadre')))`;
+       AND ff.lineas_estado IN ('ok','dudas','descuadre')
+       AND EXISTS (SELECT 1 FROM factura_lineas fl WHERE fl.factura_id = ff.id)))`;
+
+// Los documentos cuyas líneas son una compra de verdad. Unidades y euros se cuentan SIEMPRE sobre
+// los mismos: antes las unidades incluían los albaranes sin factura y los euros no, así que
+// dividir unos entre otros daba un precio que nadie había pagado.
+const COMPRA_QUE_CUENTA = `(f.factura_mensual_id IS NULL AND NOT f.ticket_mensual_pendiente
+  AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado','duplicada') AND NOT ${ALBARAN_YA_CONTADO})`;
 
 function facturasWhere(query = {}) {
   const { local, empresa, tipo, from, to, q, proveedor } = query;
@@ -7289,6 +7297,7 @@ async function comprasDeLocal(query, local) {
     // una factura y esa factura TIENE su propio detalle. Si la factura no lo trae, o si el
     // albarán aún no tiene factura, la línea del albarán cuenta — es lo único que hay.
     condLin.push(`NOT ${ALBARAN_YA_CONTADO}`);
+    condLin.push(COMPRA_QUE_CUENTA);
     // Una línea sin descripción legible tiene la clave vacía y no es un producto: agrupadas
     // todas juntas saldría un «producto fantasma» sin nombre y con un gasto que no es de nada.
     // El agrupado que se hacía en el servidor ya las descartaba; la consulta tenía que hacerlo
@@ -7336,7 +7345,9 @@ async function comprasDeLocal(query, local) {
          count(*) FILTER (WHERE l.cantidad IS NOT NULL)::int AS concantidad,
          count(*) FILTER (WHERE l.importe IS NOT NULL)::int AS conimporte,
          SUM(l.cantidad)::float AS cantidad,
-         SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND NOT f.ticket_mensual_pendiente AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado'))::float AS importe,
+         SUM(l.importe)::float AS importe,
+         SUM(l.importe) FILTER (WHERE f.tipo = 'albaran')::float AS importealbaranes,
+         jsonb_agg(jsonb_build_object('unidad', l.unidad, 'cantidad', l.cantidad, 'dudosa', l.dudosa)) AS medidas,
          MIN(${precioFiable})::float AS preciomin,
          MAX(${precioFiable})::float AS preciomax,
          MIN(f.fecha) AS primera,
@@ -7377,7 +7388,7 @@ async function comprasDeLocal(query, local) {
 
     // Y cuánto se ha apartado a mano por no ser un producto. Mismo motivo: se dice.
     const apartadas = await dbGet(
-      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(SUM(l.importe) FILTER (WHERE COALESCE(f.tipo,'factura') <> 'albaran' AND f.factura_mensual_id IS NULL AND NOT f.ticket_mensual_pendiente AND COALESCE(f.dup_estado,'') NOT IN ('duda','duplicado')),0)::float AS gasto
+      `SELECT count(DISTINCT l.clave)::int AS n, COALESCE(SUM(l.importe),0)::float AS gasto
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         ${whereApartadas}`, parLin);
 
@@ -7420,6 +7431,8 @@ async function comprasDeLocal(query, local) {
       grupos,
       lineas: sueltas,
       totales: {
+        // De ese total, lo que está en albaranes que aún no tienen factura.
+        importeAlbaranes: Math.round(grupos.reduce((s, g) => s + (g.importeAlbaranes || 0), 0) * 100) / 100,
         importe: grupos.some(g=>g.ivaIncluido) ? null : Math.round(grupos.reduce((s, g) => s + g.importe, 0) * 100) / 100,
         productos: grupos.length,
       },
@@ -7804,13 +7817,14 @@ app.get("/api/facturas/compras.csv", requireAuth(["direccion", "contabilidad"]),
       ? fusionarCompras(await Promise.all(locales.map((l) => comprasDeLocal(req.query, l))), { locales })
       : await comprasDeLocal(req.query, locales[0] || null);
 
-    const header = ["Producto", "Proveedores", "Veces", "Cantidad", "Unidad", "Gastado", "Precio normal", "Ultimo precio", "Variacion %", "Primera compra", "Ultima compra"];
+    const header = ["Producto", "Proveedores", "Veces", "Cantidad", "Unidad", "Comprado", "Gastado", "De eso sin factura aun", "Precio normal", "Ultimo precio", "Variacion %", "Primera compra", "Ultima compra"];
     const c = (v) => { const s = String(v ?? ""); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     // Coma decimal y punto y coma de separador: es lo que Excel en español abre a la primera.
     const n2 = (x) => (x == null ? "" : String(Math.round(Number(x) * 100) / 100).replace(".", ","));
     const lines = (datos.grupos || []).map((g) => [
       g.descripcion, (g.proveedores || []).join(" · "), g.veces, n2(g.cantidad), g.unidad || "",
-      n2(g.importe), n2(g.precioNormal), n2(g.ultimoPrecio), n2(g.variacionPct), g.primera, g.ultima,
+      (g.cantidades || []).map((m) => `${n2(m.cantidad)} ${m.unidad || m.escrita || "sin unidad"}`).join(" + "),
+      n2(g.importe), n2(g.importeAlbaranes), n2(g.precioNormal), n2(g.ultimoPrecio), n2(g.variacionPct), g.primera, g.ultima,
     ].map(c).join(";"));
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="productos-${(datos.grupos || []).length}.csv"`);
@@ -7856,11 +7870,14 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
     const unificado = /^p:(\d+)$/.exec(crudo);
     const clave = unificado ? crudo : claveProducto(crudo);
     if (!clave) return res.status(400).json({ ok: false, error: "Falta el producto" });
-    const cond = [], par = [];
+    // Las MISMAS condiciones que la lista: si el histórico contase otra cosa, el total de dentro
+    // no cuadraría con el de fuera y no se podría fiar uno de ninguno de los dos.
+    const cond = [COMPRA_QUE_CUENTA], par = [];
     if (unificado) { cond.push("l.clave IN (SELECT clave FROM producto_alias WHERE producto_id = ?)"); par.push(Number(unificado[1])); }
     else { cond.push("l.clave = ?"); par.push(clave); }
-    const local = localScope(req) || String(req.query.local || "").trim();
-    if (local) { cond.push("f.local = ANY(?)"); par.push(comprasDe(local)); }
+    const pedido = String(req.query.local || "").trim();
+    const locales = localesScope(req).length ? localesScope(req) : pedido ? [pedido] : [];
+    if (locales.length) { cond.push("f.local = ANY(?)"); par.push([...new Set(locales.flatMap((l) => comprasDe(l)))]); }
     if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || ""))) { cond.push("f.fecha >= ?"); par.push(req.query.from); }
     if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || ""))) { cond.push("f.fecha <= ?"); par.push(req.query.to); }
 
@@ -7869,10 +7886,11 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
               l.precio_unitario::float AS precio_unitario, l.importe::float AS importe, l.dudosa,
               l.precio_bruto::float AS precio_bruto, l.descuento_pct::float AS descuento_pct,
               l.factor_unidad::float AS factor_unidad,
-              f.id AS factura_id, f.fecha, f.proveedor, f.local, f.numero_factura, f.drive_url, f.lineas_iva_incluido
+              f.id AS factura_id, f.fecha, f.proveedor, f.local, f.numero_factura, f.drive_url, f.lineas_iva_incluido,
+              COALESCE(f.tipo,'factura') AS tipo
          FROM factura_lineas l JOIN facturas f ON f.id = l.factura_id
         WHERE ${cond.join(" AND ")}
-        ORDER BY f.fecha DESC NULLS LAST, f.id DESC LIMIT 500`, par);
+        ORDER BY f.fecha DESC NULLS LAST, f.id DESC, l.orden`, par);
 
     // El nombre que se enseña es el más frecuente, no el de la última factura: si un
     // proveedor lo escribió raro una vez, esa vez no debe rebautizar el producto entero.
@@ -7885,14 +7903,17 @@ app.get("/api/facturas/compras/producto", requireAuth(["direccion", "contabilida
 
     const conIvaIncluido = compras.some(c => c.lineas_iva_incluido);
     const conPrecio = conIvaIncluido ? [] : compras.filter((c) => c.precio_unitario != null);
+    const euros = importesDeCompra(compras);
     res.json({
-      ok: true, clave, nombre, compras,
+      ok: true, clave, nombre, compras: compras.slice(0, 500),
       nombres: [...cuenta.keys()],
       resumen: {
         veces: compras.length,
-        cantidad: compras.reduce((s2, c) => s2 + (Number(c.cantidad) || 0), 0),
+        // Cada medida por su lado: sumar cajas con botellas daba un número que no era nada.
+        cantidades: cantidadesDeCompra(compras),
         ivaIncluido: conIvaIncluido,
-        importe: conIvaIncluido ? null : Math.round(compras.reduce((s2, c) => s2 + (Number(c.importe) || 0), 0) * 100) / 100,
+        ...euros,
+        importe: conIvaIncluido ? null : euros.importe,
         proveedores: [...new Set(compras.map((c) => c.proveedor).filter(Boolean))],
         precioMin: conPrecio.length ? Math.min(...conPrecio.map((c) => c.precio_unitario)) : null,
         precioMax: conPrecio.length ? Math.max(...conPrecio.map((c) => c.precio_unitario)) : null,

@@ -1,5 +1,6 @@
 import {sumaCargosBase, leerCargosBase} from './cargos-base.js';
 import { unidadComparable } from "./precio-referencia.js";
+import { cantidadesDeCompra } from "./cantidades-compra.js";
 // Facturas — las líneas del detalle. PURO.
 //
 // Fase A de docs/lineas-de-factura.md: leer y guardar las líneas, sin enlazarlas todavía
@@ -278,6 +279,10 @@ export function grupoDeSQL(fila = {}) {
     // null significa «no se pudo leer», no «cero». Si ninguna línea traía la cantidad, la
     // cantidad sigue sin existir en vez de convertirse en un 0 que se lee como «no compramos».
     cantidad: comparable && conCantidad ? Number(fila.cantidad) : null,
+    // Y cada medida por su lado, para que «24 cajas» no se quede sin decir.
+    cantidades: cantidadesDeCompra(fila.medidas || []),
+    // De ese importe, lo que está en albaranes que aún no tienen factura.
+    importeAlbaranes: fila.iva_incluido ? 0 : Number(fila.importealbaranes) || 0,
     ivaIncluido: !!fila.iva_incluido,
     importe: conImporte && !fila.iva_incluido ? Number(fila.importe) : null,
     precioMin: precioMin == null ? null : Number(precioMin),

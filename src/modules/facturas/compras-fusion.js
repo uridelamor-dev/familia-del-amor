@@ -13,6 +13,7 @@
 // compran dos productos distintos. Se cuentan los productos del conjunto ya fusionado.
 
 import { recortarPrecios, medianaPrecios } from "./lineas.js";
+import { fusionarCantidades } from "./cantidades-compra.js";
 
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const red2 = (x) => Math.round(x * 100) / 100;
@@ -40,6 +41,8 @@ export function fusionarGrupos(listas = []) {
     // traía la cantidad, el resultado sigue sin traerla en vez de convertirse en un 0 falso.
     a.cantidad = a.unidad && !a.dudosas && a.conCantidad ? red3(n(a.cantidad) + n(g.cantidad)) : null;
     a.importe = a.conImporte ? red2(n(a.importe) + n(g.importe)) : null;
+    a.cantidades = fusionarCantidades([a.cantidades || [], g.cantidades || []]);
+    a.importeAlbaranes = red2(n(a.importeAlbaranes) + n(g.importeAlbaranes));
     a.precioMin = menor(a.precioMin, g.precioMin);
     a.precioMax = mayor(a.precioMax, g.precioMax);
     a.primera = antes(a.primera, g.primera);
@@ -126,6 +129,7 @@ export function fusionarCompras(partes = [], { locales = [] } = {}) {
     topeProductos: Math.max(0, ...buenas.map((p) => n(p.topeProductos))),
     totales: {
       importe: red2(grupos.reduce((s, g) => s + n(g.importe), 0)),
+      importeAlbaranes: red2(grupos.reduce((s, g) => s + n(g.importeAlbaranes), 0)),
       // Y NO la suma de los productos de cada local: dos locales que compran lo mismo compran
       // un producto, no dos.
       productos: grupos.length,

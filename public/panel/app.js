@@ -16520,7 +16520,21 @@ function compAvisoUnidad(g) {
   if (!g.ultimaLectura || String(g.ultimaLectura.unidad || "").trim()) return "";
   return `<button class="pill warn" style="margin-top:6px;cursor:pointer" data-act="comp-unidad" data-clave="${esc(g.clave || g.descripcion)}" data-nombre="${esc(g.descripcion)}" title="Completar la unidad sin ocultar los datos leídos">⚠ Configurar unidad</button>`;
 }
+/** «24 cajas · 6 botellas»: cada medida sumada con la suya, nunca entre sí. */
+const COMP_PLURAL = { caja: "cajas", barril: "barriles", botella: "botellas", lata: "latas", garrafa: "garrafas", fardo: "fardos",
+  paquete: "paquetes", pack: "packs", bolsa: "bolsas", docena: "docenas", cubo: "cubos", rollo: "rollos", bote: "botes" };
+function compMedidas(lista) {
+  return (lista || []).filter((m) => m.veces > m.sinCantidad).map((m) => {
+    const u = m.unidad ? (Math.abs(m.cantidad) === 1 ? m.unidad : COMP_PLURAL[m.unidad] || m.unidad) : m.escrita || "sin unidad";
+    return `<span style="white-space:nowrap">${esc(num(m.cantidad))} <span class="mut">${esc(u)}</span></span>`;
+  });
+}
 function compCantidadCelda(g) {
+  const medidas = g.cantidad == null && (g.cantidades || []).some((m) => m.unidad) ? compMedidas(g.cantidades) : [];
+  if (medidas.length) {
+    const revisar = g.cantidades.reduce((s, m) => s + Math.max(m.dudosas, m.sinCantidad), 0);
+    return medidas.join("<br>") + (revisar ? `<div class="t2">${num(revisar)} por revisar</div>` : "");
+  }
   if (g.cantidad != null) return esc(num(g.cantidad)) + (g.unidad ? ` <span class="mut">${esc(g.unidad)}</span>` : "");
   const l = g.ultimaLectura;
   if (l?.cantidad == null) return '<span class="mut">Sin cantidad</span>';
@@ -16583,6 +16597,16 @@ function compCategoriasHtml(g) {
   </details>`;
 }
 
+/** Lo que hay que saber para fiarse de los totales de un producto. Nada, si no hay nada que decir. */
+function compNotasCompra({ resumen: r, compras }) {
+  const p = (t) => `<p class="mut" style="margin:0 0 10px;font-size:12.5px">${t}</p>`;
+  return [
+    r.importeAlbaranes && p(`De eso, <b>${esc(eur2(r.importeAlbaranes))}</b> están en ${num(r.albaranes)} ${r.albaranes === 1 ? "albarán que aún no tiene factura" : "albaranes que aún no tienen factura"}.`),
+    r.sinImporte && p(`${num(r.sinImporte)} ${r.sinImporte === 1 ? "compra no trae" : "compras no traen"} precio: el gasto real es mayor.`),
+    compras.length < r.veces && p(`Se ven las ${num(compras.length)} últimas; los totales cuentan las ${num(r.veces)}.`),
+  ].filter(Boolean).join("");
+}
+
 /**
  * Todas las veces que hemos comprado algo, con el enlace a cada factura. Es lo que se quiere
  * saber cuando algo falta o ha subido: cuándo, a quién, cuánto y a qué precio — y luego ver
@@ -16590,7 +16614,8 @@ function compCategoriasHtml(g) {
  */
 async function comprasHistorial(clave, nombre, configurarUnidad = false) {
   const qs = new URLSearchParams({ clave });
-  if (FACF.local) qs.set("local", FACF.local);
+  if (viendoVarios()) qs.set("locales", localesDelAmbito().join(","));
+  else if (FACF.local) qs.set("local", FACF.local);
   if (COMP.from) qs.set("from", COMP.from);
   if (COMP.to) qs.set("to", COMP.to);
   let j;
@@ -16616,7 +16641,7 @@ async function comprasHistorial(clave, nombre, configurarUnidad = false) {
 
   const fila = (c) => `<tr>
     <td class="mut" style="white-space:nowrap">${esc(fechaCorta(c.fecha) || c.fecha || "—")}</td>
-    <td>${esc(c.proveedor || "—")}<div class="t2">${esc(nombreCortoLocal(c.local) || "")}</div></td>
+    <td>${esc(c.proveedor || "—")}<div class="t2">${esc(nombreCortoLocal(c.local) || "")}${c.tipo === "albaran" ? " · albarán" : ""}</div></td>
     <td class="r tnum">${c.cantidad != null ? esc(num(c.cantidad)) + (c.unidad ? " " + esc(c.unidad) : "") : "—"}
       ${c.factor_unidad ? `<div class="t2" title="La factura daba la cantidad en paquetes y el precio por unidad: se deshizo el paquete para poder comparar precios">× ${esc(num(c.factor_unidad))} por paquete</div>` : ""}</td>
     ${/* El precio que se enseña es el que se PAGA. Si hay descuento se dice, con el de tarifa
@@ -16633,10 +16658,11 @@ async function comprasHistorial(clave, nombre, configurarUnidad = false) {
   const ov = modal(esc(j.nombre || nombre), `
     <div class="kpis4" style="margin:0 0 14px">
       <div class="kpi"><span>Veces</span><b>${num(r.veces)}</b></div>
-      <div class="kpi"><span>Cantidad</span><b>${num(Math.round(r.cantidad * 100) / 100)}</b></div>
+      <div class="kpi"><span>Comprado</span><b>${compMedidas(r.cantidades).join("<br>") || "—"}</b></div>
       <div class="kpi"><span>Gastado</span><b>${r.importe == null ? "—" : esc(eur(r.importe))}</b></div>
       <div class="kpi"><span>Último precio</span><b>${r.precioUltimo != null ? esc(compPrecioUnidad(r.precioUltimo, ultimaUnidad)) : "—"}</b></div>
     </div>
+    ${compNotasCompra(j)}
     ${r.ivaIncluido ? '<p class="mut">Hay líneas con IVA incluido. Se muestran los importes originales, sin sumarlos ni compararlos con precios netos.</p>' : ''}
     ${subio != null && subio > 0 ? `<p class="fic-nota" style="margin-top:0">Entre el precio más bajo y el más alto de este periodo hay un
       <b>${subio} %</b> (de ${esc(compPrecioUnidad(r.precioMin, unidadComun))} a ${esc(compPrecioUnidad(r.precioMax, unidadComun))}).${r.proveedores.length > 1 ? " Ojo: son varios proveedores, así que puede ser diferencia de proveedor y no subida." : ""}</p>` : ""}
