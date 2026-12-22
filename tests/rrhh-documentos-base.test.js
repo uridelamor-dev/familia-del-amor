@@ -30,3 +30,13 @@ test("los textos solo usan huecos que se saben rellenar", () => {
   for (const d of DOCUMENTOS_BASE) for (const [, k] of d.texto.matchAll(/\{(\w+)\}/g)) assert.ok(["empresa", "nif", "local", "nombre", "dni"].includes(k), d.clave + k);
   assert.match(DOCUMENTOS_BASE.find((d) => d.clave === "camaras").texto, /No graban sonido[\s\S]*30 días/);
 });
+
+test("el responsable es la empresa que le paga la nómina; sin nómina, la titular de su local", async () => {
+  const js = lee("src/modules/rrhh/documentos-base.js"), i = js.indexOf("export function empresaDe"), f = js.slice(i, js.indexOf("\n}\n", i) + 2);
+  const empresaDe = new Function(f.replace("export ", "") + ";return empresaDe")();
+  const d = { porDni: new Map([[A, "Uriel"]]), porLocal: new Map([["Blanes", "SLU"]]), nifs: new Map([["Uriel", "1"], ["SLU", "2"]]) };
+  assert.deepEqual(empresaDe({ dni: "12345678-z", local: "Blanes" }, d), { empresa: "Uriel", nif: "1" });
+  assert.deepEqual(empresaDe({ dni: "", local: "Blanes" }, d), { empresa: "SLU", nif: "2" });
+  assert.equal(empresaDe({ dni: A, local: "" }, d), null);
+  assert.equal(empresaDe({ dni: "", local: "Otro" }, d), null);
+});

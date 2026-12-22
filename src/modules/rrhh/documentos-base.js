@@ -21,6 +21,7 @@ export async function sembrarBase(query) {
 
 /** La empresa de cada persona: la que le paga la nómina; si aún no tiene, la titular de su local. */
 export function empresaDe(w, { porDni = new Map(), porLocal = new Map(), nifs = new Map() }) {
+  if (!w.local) return null; // el texto nombra su local: sin él saldría un hueco
   const dni = String(w.dni || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   const empresa = (dni && porDni.get(dni)) || porLocal.get(w.local) || null;
   return empresa && nifs.get(empresa) ? { empresa, nif: nifs.get(empresa) } : null;
