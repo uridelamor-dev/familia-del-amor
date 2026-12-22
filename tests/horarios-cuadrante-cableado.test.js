@@ -47,3 +47,16 @@ test("los cambios se ven al momento y se guardan en cola, en orden", () => {
   // la semana se fija al tocar: un cambio no puede acabar en otra semana
   assert.match(js, /const dest = destino\(\);/);
 });
+
+test("un partido enseña siempre sus dos franjas, también donde se cierra pronto (Oficina)", () => {
+  const js = readFileSync(new URL("../public/panel/horarios-cuadrante.js", import.meta.url), "utf8");
+  const trozo = js.slice(js.indexOf("  // Rango de la línea del tiempo"), js.indexOf("  // El tramo donde cae un trozo de horario"));
+  for (const [tramos, espera] of [[[{ inicio_min: 480, fin_min: 960 }], [[480, 780], [900, 1080]]],
+    [[{ inicio_min: 480, fin_min: 960 }, { inicio_min: 960, fin_min: 1440 }], [[720, 960], [1200, 1440]]]]) {
+    const { partido, lo, hi } = new Function("tramosTurno", `const P = { tipo: "partido" };${trozo}; const [lo, hi] = rangoLinea(); return { partido: partidoDeCasa(), lo, hi };`)(() => tramos);
+    assert.deepEqual(partido, espera);
+    assert.ok(partido.flat().every((m) => m >= lo && m <= hi), "hay una franja fuera de la línea");
+  }
+  const linea = js.slice(js.indexOf("  function linea() {"), js.indexOf("  // (#view.enter"));
+  assert.match(linea, /= rangoLinea\(\)/);
+});

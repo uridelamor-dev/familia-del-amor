@@ -128,7 +128,7 @@
     // Cada local empieza con los mismos turnos: partido 12–16 + 20–00 y refuerzo 13–16. Lo que se
     // arrastró en otro local no se arrastra a este.
     P.refuerzo = [13 * 60, 16 * 60];
-    P.partido = [[12 * 60, 16 * 60], [20 * 60, 24 * 60]];
+    P.partido = partidoDeCasa();
     try {
       const [caps, pl] = await Promise.all([
         apiRaw(`/api/horarios/capacidades?local=${encodeURIComponent(local)}`).catch(() => null),
@@ -148,6 +148,17 @@
     const lo = Math.floor(Math.min(...t.map((x) => +x.inicio_min)) / 60) * 60;
     const hi = Math.ceil(Math.max(...t.map((x) => +x.fin_min)) / 60) * 60;
     return [Math.max(0, lo), Math.min(30 * 60, Math.max(hi, lo + 60))];
+  }
+
+  // Donde no se cena (la Oficina, 8 a 16) un partido no es 12–16 + 20–00, sino mañana y tarde.
+  const cierraPronto = () => rango()[1] <= 20 * 60;
+  const partidoDeCasa = () => (cierraPronto() ? [[Math.min(rango()[0], 12 * 60), 13 * 60], [15 * 60, 18 * 60]] : [[12 * 60, 16 * 60], [20 * 60, 24 * 60]]);
+  // La línea del partido llega siempre más allá del cierre: si no, la segunda franja quedaba fuera
+  // y no se veía (22 dic 2026, Oficina). No depende de los puntos: la escala no baila al arrastrar.
+  function rangoLinea() {
+    const [lo, hi] = rango();
+    if (P.tipo !== "partido") return [Math.min(lo, 13 * 60), Math.max(hi, 16 * 60)];
+    return [Math.min(lo, 12 * 60), Math.max(hi, (cierraPronto() ? 20 : 24) * 60)];
   }
 
   // El tramo donde cae un trozo de horario: el que más se solapa con él.
@@ -635,7 +646,7 @@
 
   // La línea del tiempo de partidos y refuerzos: se arrastran los puntos o se toca la línea.
   function linea() {
-    const [lo, hi] = rango();
+    const [lo, hi] = rangoLinea();
     const pct = (v) => ((v - lo) / (hi - lo)) * 100;
     const segs = P.tipo === "refuerzo" ? [P.refuerzo] : P.partido;
     const barras = segs.map(([f, e]) => `<div class="hc-barra" style="left:${pct(f)}%;width:${pct(e) - pct(f)}%"></div>`).join("");
@@ -1068,7 +1079,7 @@
   // La línea del tiempo: el punto más cercano al dedo sigue al dedo, de 15 en 15 minutos.
   let arrastre = null;
   function valorEn(l, x) {
-    const [lo, hi] = rango();
+    const [lo, hi] = rangoLinea();
     const r = l.getBoundingClientRect();
     const v = lo + Math.min(1, Math.max(0, (x - r.left) / r.width)) * (hi - lo);
     return Math.round(v / PASO) * PASO;
@@ -1076,8 +1087,8 @@
   function puntos() { return P.tipo === "refuerzo" ? [...P.refuerzo] : P.partido.flat(); }
   function fijar(i, v) {
     const p = puntos();
-    const lo = i === 0 ? rango()[0] : p[i - 1] + (i % 2 ? PASO : 0);
-    const hi = i === p.length - 1 ? rango()[1] : p[i + 1] - (i % 2 ? 0 : PASO);
+    const lo = i === 0 ? rangoLinea()[0] : p[i - 1] + (i % 2 ? PASO : 0);
+    const hi = i === p.length - 1 ? rangoLinea()[1] : p[i + 1] - (i % 2 ? 0 : PASO);
     p[i] = Math.min(hi, Math.max(lo, v));
     if (P.tipo === "refuerzo") P.refuerzo = [p[0], p[1]];
     else P.partido = [[p[0], p[1]], [p[2], p[3]]];
