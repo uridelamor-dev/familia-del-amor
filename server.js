@@ -257,6 +257,7 @@ import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/s
 import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
 import { ensureSchemaFichajes } from "./src/modules/fichajes/schema.js";
 import { crearFotos, fotosDeTramos, VEN_FOTOS } from "./src/modules/fichajes/fotos.js";
+import { crearMusica, ensureSchemaMusica, DOMINIO_SPOTIFY } from "./src/modules/musica/spotify.js";
 import { localesDeTablet, localDelFichaje, localesQueCompartenPin } from "./src/modules/fichajes/tablet-compartida.js";
 import { crearOtraPersona, resumenPorPersona, INCIDENCIA as OTRA_PERSONA } from "./src/modules/fichajes/otra-persona.js";
 import { ensureSchemaPromos } from "./src/modules/promos/schema.js";
@@ -2655,6 +2656,9 @@ async function initDB() {
     } catch (e) {
       console.error("[DB] Aviso: esquema de horarios no inicializado (no fatal):", e.message);
     }
+    // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
+    try { await ensureSchemaMusica({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
+    catch (e) { console.error("[DB] Aviso: esquema de música no inicializado (no fatal):", e.message); }
 
     // Promociones. Aparte y con su propio try por lo mismo: si esto fallara, el kiosco tiene
     // que seguir dejando fichar. Validar un cupón puede esperar; una jornada, no.
@@ -15616,6 +15620,32 @@ if (!process.env.SOLO_ESQUEMA) {
   setInterval(limpiarFotos, 6 * 3600 * 1000).unref?.();
 }
 
+// La música del local desde la tablet. Reglas en src/modules/musica/spotify.js. Rutas aparte: si
+// Spotify falla, fichar no se entera. La tablet solo puede poner lo elegido en el panel.
+const musica = crearMusica({
+  dbGet, dbRun, auditar: ficAuditar,
+  cifrar: (v) => secCifrar(v, LLAVERO, DOMINIO_SPOTIFY),
+  descifrar: (v) => leerSecreto(v, DOMINIO_SPOTIFY, "spotify"),
+  puedeCifrar: () => LLAVERO.puedeCifrar,
+  claves: () => ({ id: process.env.SPOTIFY_CLIENT_ID || "", secreto: process.env.SPOTIFY_CLIENT_SECRET || "" }),
+});
+function musicaFallo(res, e) {
+  if (!e.http) console.error("[musica]", e.message);
+  res.status(e.http || 500).json({ ok: false, error: e.http ? e.message : "No se ha podido", codigo: e.codigo || null });
+}
+const musicaTablet = (ambito, max, hacer) => async (req, res) => {
+  if (!kioscoCupo(req, res, ambito, max) || !pulsoRateLimit(req, res, 240, ambito)) return;
+  res.set("Cache-Control", "no-store");
+  try {
+    const disp = await ficDispositivo(req.params.token);
+    if (!disp) return res.status(404).json({ ok: false, error: "Este dispositivo no está dado de alta" });
+    res.json({ ok: true, ...await hacer(disp, req) });
+  } catch (e) { musicaFallo(res, e); }
+};
+app.get("/api/fichar/:token/musica", musicaTablet("musica-ver", 60, (d) => musica.estado(d.id)));
+app.get("/api/fichar/:token/musica/canciones", musicaTablet("musica-canciones", 20, async (d) => ({ canciones: await musica.canciones(d.id) })));
+app.post("/api/fichar/:token/musica", musicaTablet("musica-orden", 40, async (d, req) => { await musica.orden(d.id, req.body || {}); return {}; }));
+
 // El fichaje. La hora sale de Date.now() aquí dentro; lo que manda el cliente es
 // únicamente su reloj (para guardarlo como desfase) y un id de idempotencia.
 app.post("/api/fichar/:token/evento", async (req, res) => {
@@ -20896,6 +20926,35 @@ app.put("/api/fichajes/dispositivos/:id/locales", requireAuth(FICHAJES_SOLO_DIRE
     for (const w of gente) if (w.pin_busqueda) porPin.set(w.pin_busqueda, [...(porPin.get(w.pin_busqueda) || []), w.nombre]);
     res.json({ ok: true, locales: extra, repetidos: [...porPin.values()].filter((l) => l.length > 1) });
   } catch (e) { console.error("[fichajes] locales de la tablet:", e.message); res.status(500).json({ ok: false, error: "No se pudo guardar" }); }
+});
+
+// ── Música de cada tablet (solo Dirección) ───────────────────────────────────
+const musicaRedirect = (req) => `${proBase(req)}/auth/spotify/callback`;
+const musicaPanel = (hacer) => async (req, res) => {
+  try {
+    const d = await dbGet(`SELECT id, local FROM fic_dispositivos WHERE id = ? AND revocado_en IS NULL`, [Number(req.params.id) || 0]);
+    if (!d || !rrhhPuedeLocal(req, d.local)) return res.status(404).json({ ok: false, error: "No encontrado" });
+    res.json({ ok: true, ...await hacer(d, req) });
+  } catch (e) { musicaFallo(res, e); }
+};
+app.get("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => ({ ...await musica.ajustes(d.id), redirect: musicaRedirect(req) })));
+app.post("/api/fichajes/dispositivos/:id/musica/conectar", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => {
+  if (!musica.configurado() || !LLAVERO.puedeCifrar) throw Object.assign(new Error("Faltan las claves de Spotify en Replit."), { http: 503 });
+  return { url: musica.empezar(d.id, { redirect: musicaRedirect(req), autor: req.user.username }) };
+}));
+app.put("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => { await musica.guardar(d.id, req.body || {}, req.user.username); return {}; }));
+app.delete("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => { await musica.desconectar(d.id, req.user.username); return {}; }));
+// Vuelta de Spotify. Sin sesión (es una redirección del navegador): quien la autoriza es el
+// `state`, de un solo uso, que solo se da a Dirección y dura diez minutos.
+app.get("/auth/spotify/callback", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!pulsoRateLimit(req, res, 20, "spotify-vuelta")) return;
+  if (req.query.error) return res.status(400).type("text").send("No se ha dado el permiso a Spotify. Puedes volver a intentarlo desde Fichajes, Tablets, Música.");
+  try { await musica.terminar({ state: req.query.state, code: req.query.code }); res.redirect("/panel/#fichajes"); }
+  catch (e) {
+    if (!e.http) console.error("[musica] conectar:", e.message);
+    res.status(e.http || 500).type("text").send(e.http ? e.message : "No se ha podido conectar Spotify. Prueba otra vez.");
+  }
 });
 
 // Revocar, no borrar: los eventos que se ficharon en esa tablet siguen apuntando a ella y

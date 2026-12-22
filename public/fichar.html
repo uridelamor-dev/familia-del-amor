@@ -56,6 +56,20 @@
           <div id="ficDiaTurnos"></div>
         </section>
 
+        <!-- La música del local (fichar-musica.js). Solo sale si la tablet tiene Spotify conectado. -->
+        <section class="fic-musica hidden" id="ficMusica" aria-label="Música">
+          <div class="fic-mus-ico" aria-hidden="true">♪</div>
+          <div class="fic-mus-que"><b id="ficMusTitulo"></b><span id="ficMusArtista"></span></div>
+          <div class="fic-mus-mandos">
+            <button type="button" id="ficMusAtras" aria-label="Anterior"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4L9 12l10 8zM5 4h3v16H5z"/></svg></button>
+            <button type="button" id="ficMusPlay" aria-label="Seguir"><svg class="fic-mus-i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg><svg class="fic-mus-i-pausa" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+            <button type="button" id="ficMusSig" aria-label="Siguiente"><svg class="" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l10 8-10 8zM16 4h3v16h-3z"/></svg></button>
+          </div>
+          <button class="fic-mus-buscar" type="button" id="ficMusBuscar" hidden>Buscar canción</button>
+          <div class="fic-mus-listas" id="ficMusListas"></div>
+          <p class="fic-mus-aviso" id="ficMusAviso" role="status" aria-live="polite"></p>
+        </section>
+
         <!-- Validar un cupón: abajo y en pequeño; pide el PIN igual, así el canje lleva nombre. -->
         <button class="fic-cupon-abrir" type="button" id="ficAbrirCupon" hidden>Validar cupón de cliente</button>
       </section>
@@ -140,7 +154,17 @@
     <!-- Foto al fichar: solo si está encendida en este local. Se ve la imagen: nadie sale sin saberlo. -->
     <div class="fic-camara hidden" id="ficCamara"><video id="ficCamaraVideo" muted playsinline></video><span>Se hará una foto al fichar</span></div>
 
+    <!-- Buscar canción: solo salen las que ha elegido el local. -->
+    <div class="fic-buscar hidden" id="ficBuscar">
+      <div class="fic-bus-caja" role="dialog" aria-modal="true" aria-label="Buscar canción">
+        <div class="fic-bus-cab"><b>Buscar canción</b><button type="button" id="ficBusCerrar">Cerrar</button></div>
+        <input class="fic-bus-texto" id="ficBusTexto" type="search" placeholder="Escribe el nombre…" aria-label="Nombre de la canción" autocomplete="off" autocorrect="off" spellcheck="false" />
+        <div class="fic-bus-lista" id="ficBusLista"></div>
+      </div>
+    </div>
+
     <script src="fichar-foto.js"></script>
     <script src="fichar.js"></script>
+    <script src="fichar-musica.js"></script>
   </body>
 </html>

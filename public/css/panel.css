@@ -3243,3 +3243,8 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr);grid-template-areas:"est quien" "movil movil"}
   .rev-main .rev-tabla .rev-fila>span.rev-c-est{display:flex}
 }
+
+/* Música de la tablet */
+.mus{display:grid;gap:14px}.mus p,.mus h4{margin:0}.mus>.btn{justify-self:start}.mus label{display:grid;gap:6px;font-weight:600}.mus .inp{width:100%;font-weight:400}
+.mus-cuenta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.mus-dir{overflow-wrap:anywhere;user-select:all}
+.mus-filas{display:grid;gap:8px}.mus-fila{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px}.mus-pie{display:flex;justify-content:flex-end;gap:10px}

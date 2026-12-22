@@ -131,6 +131,13 @@ se espera). **«No es Ana»:** desde el ojo se marca que fichó otra persona (`f
 `src/modules/fichajes/otra-persona.js`): queda para siempre sin la foto, saca el día del lote y NO cambia
 horas; recuento por año y por DÍAS en Revisión y en la ficha. Tests `tests/fichajes-fotos.test.js` y `tests/db/fichajes-fotos.test.js`.
 
+**Música en la tablet (dic 2026):** Fichajes → Tablets → «Música» (solo Dirección). Cada tablet se conecta a SU cuenta de
+Spotify (`mus_tablets`, permiso cifrado) y en el inicio salen atrás, pausa, siguiente, hasta 5 listas y un buscador que solo
+enseña la lista de peticiones. La tablet no habla con Spotify: el servidor comprueba cada orden contra lo elegido. Va aparte de
+fichar (`public/fichar-musica.js`): si falla, se esconde. Secrets `SPOTIFY_CLIENT_ID` y `SPOTIFY_CLIENT_SECRET`; sin ellos no se
+ve nada. **El permiso caduca a los 6 meses** (lo impone Spotify): el panel avisa un mes antes. Spotify no permite el uso en
+locales; Uriel lo sabe y lo ha decidido (22 dic 2026). Puro en `src/modules/musica/spotify.js`, tests `musica-*`.
+
 **Bolsa contra contrato, por semanas (dic 2026).** El libro diario sigue apuntando
 validado − planificado; además, cada semana acabada (desde `BOLSA_SEMANAL_DESDE`, 2027-01-01)
 apunta `semana` = Σ planificado validado − lo que tocaba por contrato, así que el saldo es

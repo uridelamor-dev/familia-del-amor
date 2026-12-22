@@ -8436,6 +8436,7 @@ async function loadFichajes() {
   // Dos barras: lo de cada semana (Revisión y Bolsa) y, a la derecha y solo para Dirección,
   // lo de vigilar y montar (Trabajando ahora, Tablets, Puesta en marcha).
   const dir = USER && USER.rol === "direccion";
+  if (dir && musVuelta()) FIC.tab = "disp";
   if (!FIC.tab) FIC.tab = dir ? "hoy" : "revision";
   if (!dir && FIC_TABS_DIRECCION.includes(FIC.tab)) FIC.tab = "revision";
   const tb = (t, txt) => `<button class="btn ${FIC.tab === t ? "primary" : ""}" data-fictab="${t}">${txt}</button>`;
@@ -10240,13 +10241,16 @@ async function ficPintarDispositivos() {
           <td class="mut">${d.ultimo_visto ? esc(String(d.ultimo_visto).slice(0, 16).replace("T", " ")) : "nunca"}</td>
           <td>${d.revocado_en ? '<span class="fic-tag">revocada</span>' : '<span class="fic-tag ok">activa</span>'}</td>
           <td style="text-align:right">${d.local !== FIC.local ? "" : `
-            ${d.revocado_en ? "" : `<button class="btn sm" data-ficquien="${d.id}">Quién ficha aquí</button>`}
+            ${d.revocado_en ? "" : `<button class="btn sm" data-ficquien="${d.id}">Quién ficha aquí</button>
+            <button class="btn sm" data-ficmus="${d.id}">Música</button>`}
             <button class="btn sm" data-ficreg="${d.id}">${d.revocado_en ? "Reactivar" : "Nuevo enlace"}</button>
             ${d.revocado_en ? "" : `<button class="btn sm danger" data-ficrev="${d.id}">Revocar</button>`}`}
           </td></tr>`).join("")}</tbody></table></div>`
       : `<p class="mut" style="margin:0;line-height:1.6">Ninguna tablet dada de alta. Al crearla saldrá un enlace y un QR: se abre una vez en la tablet, se guarda en favoritos y ya se queda.</p>`}
     </div><div class="card" id="ficFotoCard" style="margin-top:12px" hidden></div>`;
   ficPintarFotoCard();
+  const vuelta = j.data.find((d) => String(d.id) === musVuelta(true));
+  if (vuelta) ficTabletMusica(vuelta);
 
   cont.querySelector("#ficNueva").addEventListener("click", async () => {
     const nombre = await promptModal("¿Cómo se llama esta tablet?", { placeholder: "Tablet de la barra", ok: "Dar de alta" });
@@ -10258,7 +10262,8 @@ async function ficPintarDispositivos() {
   // es el mismo nodo siempre: si no, cada repintado añadiría otro escuchador y acabaría
   // saliendo el mismo diálogo dos y tres veces.
   cont.firstElementChild.addEventListener("click", async (e) => {
-    const reg = e.target.closest("[data-ficreg]"), rev = e.target.closest("[data-ficrev]"), quien = e.target.closest("[data-ficquien]");
+    const reg = e.target.closest("[data-ficreg]"), rev = e.target.closest("[data-ficrev]"), quien = e.target.closest("[data-ficquien]"), mus = e.target.closest("[data-ficmus]");
+    if (mus) return ficTabletMusica(j.data.find((d) => String(d.id) === mus.getAttribute("data-ficmus")));
     if (quien) return ficTabletLocales(j.data.find((d) => String(d.id) === quien.getAttribute("data-ficquien")));
     if (reg) {
       if (!await confirmModal("Se generará un enlace nuevo y el anterior dejará de funcionar al momento. La tablet tendrá que abrir el nuevo.", { ok: "Generar" })) return;
