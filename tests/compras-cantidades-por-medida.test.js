@@ -69,5 +69,5 @@ test('la pantalla enseña cada medida con su plural', () => {
   const ctx = vm.createContext({ esc: String, num: String, eur2: String });
   vm.runInContext(panel.slice(panel.indexOf('const COMP_PLURAL'), panel.indexOf('function compPrecioCelda(')), ctx);
   const html = ctx.compCantidadCelda({ cantidad: null, veces: 3, cantidades: cantidadesDeCompra([{ unidad: 'BRL', cantidad: 5 }, { unidad: 'caja', cantidad: 1 }, { unidad: 'caja', cantidad: null }]) });
-  assert.match(html, /5 <span class="mut">barriles/); assert.match(html, /1 <span class="mut">caja</); assert.match(html, /1 por revisar/);
+  assert.match(html, /5 <i class="mut"[^>]*>barriles/); assert.match(html, /1 <i class="mut"[^>]*>caja</); assert.match(html, /1 por revisar/);
 });

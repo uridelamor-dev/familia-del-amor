@@ -16526,7 +16526,7 @@ const COMP_PLURAL = { caja: "cajas", barril: "barriles", botella: "botellas", la
 function compMedidas(lista) {
   return (lista || []).filter((m) => m.veces > m.sinCantidad).map((m) => {
     const u = m.unidad ? (Math.abs(m.cantidad) === 1 ? m.unidad : COMP_PLURAL[m.unidad] || m.unidad) : m.escrita || "sin unidad";
-    return `<span style="white-space:nowrap">${esc(num(m.cantidad))} <span class="mut">${esc(u)}</span></span>`;
+    return `<i style="font-style:normal;white-space:nowrap">${esc(num(m.cantidad))} <i class="mut" style="font-style:normal">${esc(u)}</i></i>`;
   });
 }
 function compCantidadCelda(g) {
@@ -16945,7 +16945,7 @@ async function refrescarCompras() {
         : '<span class="mut" style="font-size:11.5px" title="Sale de la categoría del proveedor, que se pone en Proveedores">sin categoría</span>'}</td>
       <td class="cantcel" style="text-align:right;white-space:nowrap">${compCantidadCelda(g)}</td>
       <td style="text-align:right;white-space:nowrap"><div class="gastocel"><b>${g.importe != null ? esc(eur2(g.importe)) : "—"}</b>
-        <i class="gastobar" style="width:${Math.round(((Number(g.importe) || 0) / topeGasto) * 100)}%"></i></div></td>
+        <i class="gastobar" style="width:${Math.round(((Number(g.importe) || 0) / topeGasto) * 100)}%"></i></div><div class="t2 cantmov">${compCantidadCelda(g)}</div></td>
       ${/* UNA SOLA COLUMNA DE PRECIO. «Precio normal» y «Último precio» traían casi siempre el
             mismo número, y cuando no, ya lo decía la píldora. Se queda el que se paga ahora, con
             su variación al lado y el normal en el rótulo al pasar por encima. */""}

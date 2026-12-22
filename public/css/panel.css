@@ -228,6 +228,8 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}a{colo
    sigue estando en la columna de al lado y en el histórico del producto. */
 .spark{display:block;overflow:visible}
 .tbl td.sparkcel,.tbl th.sparkcel{width:86px;padding-left:6px;padding-right:6px}
+/* Las unidades van bajo el gasto donde no cabe la columna Cantidad: es la mitad de la respuesta. */
+.cantmov{display:none}
 /* El proveedor y la categoría, en columna: se recorren de arriba abajo. Se recortan porque un
    nombre largo de proveedor no puede empujar al producto fuera de la pantalla. */
 .tbl td.provcol,.tbl th.provcol{max-width:190px}
@@ -1313,6 +1315,7 @@ input[type=date]::-webkit-datetime-edit,input[type=time]::-webkit-datetime-edit,
      dos columnas de contexto —cuánto y cuándo— para que quepan las que contestan la pregunta:
      cuánto llevamos gastado y a cómo nos lo cobran. Siguen estando al abrir el producto. */
   .tbl th.cantcel,.tbl td.cantcel,.tbl th.ultcel,.tbl td.ultcel,.tbl th.provcol,.tbl td.provcol,.tbl th.catcol,.tbl td.catcol{display:none}
+  .tbl .cantmov{display:block}
   /* La columna pegajosa se limita en píxeles, no en caracteres: es lo único que garantiza que
      el dinero quepa en 390 px pase lo que pase con los nombres. */
   .tbl td:first-child,.tbl th:first-child{max-width:180px}
