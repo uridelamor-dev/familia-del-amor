@@ -1,3 +1,4 @@
+import { ensureSchemaFotos } from "./fotos.js";
 // Fichajes — esquema. Aditivo e idempotente, invocado desde initDB().
 //
 // ┌──────────────────────────────────────────────────────────────────────────┐
@@ -360,4 +361,7 @@ END $$`);
   await x.run(`DROP TRIGGER IF EXISTS fic_bolsa_sin_truncate ON fic_bolsa_movimientos`);
   await x.run(`CREATE TRIGGER fic_bolsa_sin_truncate BEFORE TRUNCATE ON fic_bolsa_movimientos
     FOR EACH STATEMENT EXECUTE FUNCTION fic_solo_anadir()`);
+
+  // Foto al fichar (apagada por local; se borra a los 30 días).
+  await ensureSchemaFotos(x);
 }

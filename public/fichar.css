@@ -448,3 +448,9 @@
 .fic-claro .fic-cupon-quien, .fic-claro .fic-cupon-txt, .fic-claro .fic-cupon-alt { color: #33443c; }
 .fic-claro .fic-cupon-promo { background: #eaf6ef; color: var(--fc-texto); }
 .fic-claro .fic-cupon-promo-t { color: var(--fc-suave); }
+
+/* Foto al fichar (fichar-foto.js) */
+.fic-camara { position: fixed; left: 16px; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 12px; font-size: .95rem; pointer-events: none; }
+.fic-camara.hidden { display: none; }
+.fic-camara video { width: 92px; height: 92px; border-radius: 50%; object-fit: cover; transform: scaleX(-1); background: #0003; border: 3px solid #86efac; }
+@media (max-width: 700px) { .fic-camara video { width: 60px; height: 60px; } .fic-camara { left: 12px; bottom: 10px; font-size: .85rem; } }

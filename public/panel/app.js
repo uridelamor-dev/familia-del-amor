@@ -8793,6 +8793,8 @@ function ficPintarRevisionDatos(cont, j) {
       const f = (j.data || []).find((x) => String(x.worker_id) === w && x.dia === dia);
       return f ? ficRevValidarElegida(rok, f) : undefined;
     }
+    const ojo = e.target.closest("[data-revfotos]");
+    if (ojo) { e.stopPropagation(); return ficFotosVer(ojo, true); }
     const sel = e.target.closest("[data-revsel]");
     if (sel) { FIC.revSel = sel.getAttribute("data-revsel"); return ficPintarRevisionDatos(cont, j); }
     if (e.target.closest("#ficLoteSel")) {
@@ -8905,6 +8907,45 @@ function ficRevTramos(f) {
 // En el teléfono no caben siete columnas: se enseña lo que cuenta y se valida de un toque;
 // elegir otras horas se hace en una hoja que sube desde abajo, con botones grandes.
 const ficRevTxt = (ts) => (ts || []).map((t) => `${ficHora(t.inicio)}–${t.abierto ? "cierre" : t.fin == null ? "falta" : ficFin(t.fin)}`).join(" · ") || "—";
+// ── El ojo: las fotos de la llegada y la salida ─────────────────────────────────────────
+// En el ordenador salen grandes al pasar por encima; en el móvil, al tocar. Se piden solo
+// entonces (queda apuntado quién las mira) y no se guardan en el navegador al cerrar.
+function ficOjo(f) {
+  if (!f.fotos) return "";
+  const datos = f.fotos.map((t, i) => [["Llegada", t.inicio, ficHora((f.fichado[i] || {}).inicio)], ["Salida", t.fin, (f.fichado[i] || {}).fin == null ? "" : ficFin(f.fichado[i].fin)]]).flat();
+  return `<button type="button" class="rev-ojo" data-revfotos="${esc(JSON.stringify(datos))}" data-quien="${esc(f.nombre)}" aria-label="Ver las fotos de ${esc(f.nombre)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`;
+}
+const FIC_FOTOS = new Map();
+function ficFotoUrl(id) {
+  if (!FIC_FOTOS.has(id)) FIC_FOTOS.set(id, fetch("/api/fichajes/foto/" + id, { headers: { Authorization: "Bearer " + token() } })
+    .then(async (r) => { if (!r.ok) throw Error(); return URL.createObjectURL(await r.blob()); })
+    .catch(() => { FIC_FOTOS.delete(id); return null; }));
+  return FIC_FOTOS.get(id);
+}
+function ficFotosCerrar() { document.getElementById("revFotos")?.remove(); }
+async function ficFotosVer(ojo, fijo = false) {
+  const datos = JSON.parse(ojo.dataset.revfotos), hueco = `<div class="rev-fotos">${datos.map(([que, id, hora], i) => `<figure><div data-foto="${i}">${id ? "Cargando…" : "Sin foto"}</div><figcaption><b>${que}</b> ${esc(hora || "")}</figcaption></figure>`).join("")}</div>`;
+  ficFotosCerrar();
+  let caja;
+  if (fijo) caja = modal(ojo.dataset.quien, hueco);
+  else {
+    caja = document.createElement("div"); caja.id = "revFotos"; caja.className = "rev-fotos-pop card";
+    caja.innerHTML = `<b>${esc(ojo.dataset.quien)}</b>${hueco}`; document.body.append(caja);
+    const o = ojo.getBoundingClientRect(), c = caja.getBoundingClientRect();
+    caja.style.left = Math.max(8, Math.min(innerWidth - c.width - 8, o.left + o.width / 2 - c.width / 2)) + "px";
+    caja.style.top = (o.bottom + 8 + c.height < innerHeight ? o.bottom + 8 : Math.max(8, o.top - c.height - 8)) + "px";
+  }
+  datos.forEach(async ([que, id], i) => {
+    if (!id) return;
+    const url = await ficFotoUrl(id), d = caja.querySelector(`[data-foto="${i}"]`);
+    if (d) { if (url) d.innerHTML = `<img src="${url}" alt="${esc(que)} de ${esc(ojo.dataset.quien)}">`; else d.textContent = "La foto ya no está"; }
+  });
+}
+if (matchMedia("(hover: hover)").matches) {
+  document.addEventListener("mouseover", (e) => { const o = e.target.closest?.("[data-revfotos]"); if (o) ficFotosVer(o); });
+  document.addEventListener("mouseout", (e) => { if (e.target.closest?.("[data-revfotos]") && !e.relatedTarget?.closest?.("[data-revfotos]")) ficFotosCerrar(); });
+}
+
 function ficRevMovil(f, el, cuenta, puedoValidar) {
   const k = `${f.worker_id}|${f.dia}`;
   const validada = f.estado === "validada";
@@ -8916,7 +8957,7 @@ function ficRevMovil(f, el, cuenta, puedoValidar) {
     : el ? `${el.min != null ? `<button class="btn sm primary" data-revok="${k}">✓ Validar</button>` : ""}${el.novino ? `<button class="btn sm" data-revnovino="${k}">Deshacer «No vino»</button>` : `${ficRevSinFichar(f, el) ? `<button class="btn sm" data-revnovino="${k}">No vino</button>` : ""}<button class="btn sm" data-revcambiar="${k}">Cambiar horas</button>`}`
     : `<button class="btn sm rev-abrir">Revisar</button>`;
   return `<span class="rev-movil">
-    <span class="rev-m-comp"><span><small>Cuadrante</small>${esc(ficRevTxt(f.plan))}</span><span><small>Fichado</small>${esc(ficRevTxt(f.fichado))}</span></span>
+    <span class="rev-m-comp"><span><small>Cuadrante</small>${esc(ficRevTxt(f.plan))}</span><span><small>Fichado</small>${esc(ficRevTxt(f.fichado))}${ficOjo(f)}</span></span>
     <span class="rev-m-cuenta"><span><small>${validada ? "Validado" : "Cuenta"}</small>${tramo ? `<b>${esc(tramo)}</b>` : ""}</span><b class="rev-m-h">${esc(ficHoras(horas))}</b></span>
     ${botones ? `<span class="rev-m-acc">${botones}</span>` : ""}
   </span>`;
@@ -9118,7 +9159,7 @@ function ficRevisionPaneles(visibles, puedoValidar) {
       <span class="rev-c-est">${est}</span>
       <span class="rev-c-quien" title="Ver los fichajes de este día">${quien}${avisos.trim() ? `<span class="rev-avisos">${avisos}</span>` : ""}</span>
       <span class="rev-c-plan"><small class="rev-lbl">Cuadrante</small>${el ? ficRevBotones(f, el, "plan") : ficRevPlan(f)}</span>
-      <span class="rev-c-fich"><small class="rev-lbl">Fichado</small>${el ? ficRevBotones(f, el, "fich") : ficRevTramos(f)}</span>
+      <span class="rev-c-fich"><small class="rev-lbl">Fichado</small>${el ? ficRevBotones(f, el, "fich") : ficRevTramos(f)}${ficOjo(f)}</span>
       <span class="rev-c-pausa" title="${f.minPausa ? (Number(f.minPausaDescontada ?? f.minPausa) ? `Se restan ${Number(f.minPausaDescontada ?? f.minPausa)} min` : "Descanso pagado por convenio: no se resta") : ""}"><small class="rev-lbl">Pausa</small>${f.minPausa ? esc(String(f.minPausa)) + " min" : "0"}</span>
       <span class="rev-c-ret"><small class="rev-lbl">Retribuido</small>${f.estado === "validada"
         ? `<span class="rev-ok">✓ validada</span>`
@@ -10029,7 +10070,8 @@ async function ficPintarDispositivos() {
             ${d.revocado_en ? "" : `<button class="btn sm danger" data-ficrev="${d.id}">Revocar</button>`}
           </td></tr>`).join("")}</tbody></table></div>`
       : `<p class="mut" style="margin:0;line-height:1.6">Ninguna tablet dada de alta. Al crearla saldrá un enlace y un QR: se abre una vez en la tablet, se guarda en favoritos y ya se queda.</p>`}
-    </div>`;
+    </div><div class="card" id="ficFotoCard" style="margin-top:12px" hidden></div>`;
+  ficPintarFotoCard();
 
   cont.querySelector("#ficNueva").addEventListener("click", async () => {
     const nombre = await promptModal("¿Cómo se llama esta tablet?", { placeholder: "Tablet de la barra", ok: "Dar de alta" });
@@ -10148,6 +10190,40 @@ async function ficArranqueAccion(e, r, j) {
       ficImprimirPines(r.local, res.personas);
     } catch (err) { toast(err.message || "No se pudo sacar la hoja"); }
   }
+}
+
+// Foto al fichar: encender o apagar por local, y el cartel que tiene que estar junto a la tablet.
+async function ficPintarFotoCard(j = null) {
+  const c = document.getElementById("ficFotoCard"); if (!c) return;
+  const local = FIC.local;
+  try { j = j || await apiRaw("/api/fichajes/fotos?local=" + encodeURIComponent(local)); } catch { return; }
+  if (FIC.local !== local || !c.isConnected) return;
+  c.hidden = false;
+  c.innerHTML = `<div class="ch"><h3>Foto al fichar <span class="fic-tag ${j.activa ? "ok" : ""}">${j.activa ? "encendida" : "apagada"}</span></h3>
+      <span class="toolbar"><button class="btn" data-foto-cartel>Cartel para imprimir</button><button class="btn ${j.activa ? "" : "primary"}" data-foto-cambiar>${j.activa ? "Apagar" : "Encender"}</button></span></div>
+    <p class="mut" style="margin:0;line-height:1.6">Una foto al llegar y otra al salir. Se ven en Revisión, con el ojo. Solo Dirección y RR. HH. Se borran a los ${j.dias} días.${j.guardadas ? ` Ahora hay ${num(j.guardadas)}.` : ""}</p>`;
+  c.querySelector("[data-foto-cartel]").onclick = () => ficImprimirCartelFoto(local, j);
+  c.querySelector("[data-foto-cambiar]").onclick = async () => {
+    if (!await confirmModal(j.activa ? "La tablet dejará de hacer fotos. Las que hay se borran solas al cumplir los 30 días." : `Antes de encenderla en ${nombreCortoLocal(local)}: el cartel tiene que estar puesto junto a la tablet y el equipo avisado. ¿Está hecho?`, { ok: j.activa ? "Apagar" : "Sí, encender" })) return;
+    try { ficPintarFotoCard(await apiSend("PUT", "/api/fichajes/fotos", { local, activa: !j.activa })); toast(j.activa ? "Foto apagada" : "Foto encendida. La tablet pedirá permiso para la cámara la primera vez."); }
+    catch (e) { toast(e.message || "No se pudo cambiar"); }
+  };
+}
+function ficImprimirCartelFoto(local, j) {
+  const w = window.open("", "_blank");
+  if (!w) return toast("El navegador ha bloqueado la ventana. Permite las ventanas emergentes e inténtalo otra vez.");
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cartel · Foto al fichar · ${esc(nombreCortoLocal(local))}</title>
+    <style>body{font-family:system-ui,sans-serif;margin:36px auto;max-width:640px;color:#111;font-size:16px;line-height:1.5}h1{font-size:34px;line-height:1.15;margin:0 0 14px}.g{font-size:20px;margin:0 0 22px}
+    dl{margin:0;border-top:2px solid #111}dt{font-weight:700;margin-top:12px}dd{margin:0}@media print{.np{display:none}body{margin:12mm auto}}</style></head><body>
+    <button class="np" onclick="print()" style="margin:0 0 20px;padding:8px 14px">Imprimir</button>
+    <h1>Al fichar se hace una foto</h1><p class="g">Una al llegar y otra al acabar. Sirve para comprobar que cada persona ficha por sí misma.</p>
+    <dl><dt>Quién es responsable</dt><dd>${esc(j.titular || "________________")}${j.nif ? " · NIF " + esc(j.nif) : ""}</dd>
+    <dt>Por qué se puede hacer</dt><dd>Control del cumplimiento de la jornada (art. 20.3 del Estatuto de los Trabajadores e interés legítimo de la empresa).</dd>
+    <dt>Quién la ve</dt><dd>Solo Dirección y Recursos Humanos. No se cede a nadie, salvo obligación legal.</dd>
+    <dt>Cuánto se guarda</dt><dd>${j.dias} días. Después se borra sola.</dd>
+    <dt>Lo que no se hace</dt><dd>No hay reconocimiento facial: ningún programa compara las caras.</dd>
+    <dt>Tus derechos</dt><dd>Puedes pedir ver tus fotos, que se borren u oponerte escribiendo a info@la-tapeta.com. También puedes reclamar ante la Agencia Española de Protección de Datos (aepd.es).</dd></dl></body></html>`);
+  w.document.close();
 }
 
 // La hoja se abre en una ventana aparte, lista para imprimir y recortar: una tira por persona.

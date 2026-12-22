@@ -84,6 +84,7 @@
     olvidarPersona();
     // La cámara se apaga SIEMPRE al salir de la pantalla del cupón.
     pararCamara();
+    FicFoto.cerrar();
     cuponOlvidar();
     ["ficPinError", "ficHola", "ficEstado", "ficAccNom", "ficOkNom", "ficVariosTxt"].forEach(function (id) { $(id).textContent = ""; });
     $("ficHoy").innerHTML = ""; $("ficVarios").innerHTML = "";
@@ -132,6 +133,7 @@
       estado.equipo = r.datos.equipo || [];
       estado.largos = r.datos.largosPin && r.datos.largosPin.length ? r.datos.largosPin : [4];
       estado.local = r.datos.local;
+      estado.foto = !!r.datos.foto;
       estado.sinLinea = false;
       reloj.servidorMs = r.datos.servidorMs; reloj.refMs = performance.now();
       guardarDesfase(r.datos.servidorMs - Date.now());
@@ -140,7 +142,7 @@
       $("ficDisp").textContent = r.datos.dispositivo || "";
       pintarReloj(); pintarFecha();
       pintarDia(r.datos.reservas);
-      guardarPlantilla({ local: r.datos.local, dispositivo: r.datos.dispositivo, largos: estado.largos,
+      guardarPlantilla({ foto: estado.foto, local: r.datos.local, dispositivo: r.datos.dispositivo, largos: estado.largos,
         equipo: estado.equipo.map(function (p) { return { id: p.id, nombre: p.nombre, tienePin: p.tienePin, pinLen: p.pinLen, pinVer: p.pinVer }; }) });
       if (!estado.equipo.some(function (p) { return p.tienePin; })) {
         pintarVacio("Todavía no hay nadie con PIN en " + r.datos.local + ". Los PIN se asignan desde el panel, en Fichajes.");
@@ -150,6 +152,7 @@
       leerPlantilla().then(function (guardada) {
         estado.sinLinea = true;
         if (guardada) {
+          estado.foto = !!guardada.foto;
           estado.local = guardada.local; estado.largos = guardada.largos || estado.largos;
           $("ficLocal").textContent = guardada.local;
           $("ficDisp").textContent = guardada.dispositivo || "";
@@ -243,6 +246,7 @@
     cancelarAuto();
     olvidarPersona();
     estado.intencion = intencion;
+    if (estado.foto && intencion !== "cupon") FicFoto.abrir(); else FicFoto.cerrar();
     $("ficPinQue").textContent = QUE_ES[intencion] || "";
     $("ficPinQue").className = "fic-pin-que fic-pin-que--" + intencion;
     $("ficPinError").textContent = aviso || "";
@@ -456,6 +460,9 @@
       ms: horaPulso(),
     };
     aplazarVuelta(OK_MS + 500);
+    // La foto es del momento del pulso. Solo al llegar y al acabar; los descansos, no.
+    if (estado.foto && (tipo === "entrada" || tipo === "salida")) { FicFoto.tomar(trabajo.id); estado.fotoId = trabajo.id; }
+    else { FicFoto.cerrar(); estado.fotoId = null; }
     if (estado.pinTablet) {
       // Sin internet: directo a la cola, sin ticket. El servidor lo acepta marcado y la
       // jornada sale en revisión para el encargado.
@@ -470,6 +477,7 @@
       // 429 o fallo del servidor: el fichaje NO se pierde, se guarda y sube solo.
       if (r.http === 429 || r.http >= 500) { encolar(trabajo); return confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms), colaId: trabajo.id }); }
       // 409 = eso no cabe ahora (p. ej. llegar estando dentro). Se explica, no se encola.
+      if (estado.fotoId) FicFoto.olvidar(estado.fotoId);
       if (r.http === 401) return irAlPin(estado.intencion, "Han pasado un par de minutos. Vuelve a poner tu PIN.");
       $("ficEstado").textContent = r.datos.error || r.datos.mensaje || "No se pudo registrar.";
     }).catch(function () {
@@ -500,7 +508,8 @@
       ? "Sin conexión: tu fichaje está guardado en la tablet y se enviará solo."
       : (d.avisoPeriodo || d.mensaje || (tipo === "salida" && d.jornada ? "Hoy has hecho " + enHoras(d.jornada.minEfectivo) + "." : ""));
     // Lo que se acaba de hacer, por si pulsa «¡No soy yo!».
-    estado.ultimo = { tipo: tipo, eventos: d.eventos || (d.evento ? [d.evento.id] : []), colaId: d.colaId || null, ticket: estado.ticket };
+    estado.ultimo = { tipo: tipo, eventos: d.eventos || (d.evento ? [d.evento.id] : []), colaId: d.colaId || null, ticket: estado.ticket, fotoId: estado.fotoId };
+    if (estado.fotoId) FicFoto.guardar(estado.fotoId, api);
     $("ficOkAceptar").classList.remove("hidden");
     mostrar("ficPasoOk");
     aplazarVuelta(OK_MS);
@@ -512,6 +521,7 @@
   function noSoyYo() {
     var u = estado.ultimo, intencion = estado.intencion;
     if (!u) return irAlPin(intencion, "");
+    if (u.fotoId) FicFoto.olvidar(u.fotoId);
     if (u.colaId) return desencolar(u.colaId).then(function () { irAlPin(intencion, "Anulado. Pon tu PIN."); });
     if (!u.eventos.length || !u.ticket) return irAlPin(intencion, "");
     api("/deshacer", { method: "POST", body: JSON.stringify({ ticket: u.ticket, eventos: u.eventos }) })
@@ -738,8 +748,10 @@
       }).catch(function () { subiendo = false; });
     });
   }
-  setInterval(subirCola, 30000);
-  window.addEventListener("online", subirCola);
+  // Primero los fichajes y después sus fotos: una foto sin su fichaje no se puede guardar.
+  function subirTodo() { return Promise.resolve(subirCola()).then(function () { return FicFoto.subir(api); }); }
+  setInterval(subirTodo, 30000);
+  window.addEventListener("online", subirTodo);
 
   // Migración de la cola vieja de localStorage, por si la tablet venía de la versión anterior.
   (function migrar() {

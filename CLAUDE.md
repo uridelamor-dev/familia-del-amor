@@ -114,6 +114,15 @@ persona, una **huella PBKDF2 del PIN** que crea la primera vez que esa persona f
 `MOTIVO_PIN_TABLET`: la jornada sale en revisión (incidencia `pin_en_tablet`). La huella se tira
 sola cuando cambia el PIN (`pinVer` de la lista del kiosco) o la persona deja de estar.
 
+**Foto al fichar (dic 2026) — VIENE APAGADA, por local** (`hor_config.foto_fichaje`; Fichajes →
+Tablets → «Foto al fichar», solo Dirección). Una foto al llegar y otra al salir, nunca en descansos.
+En Revisión sale un **ojo**: al pasar por encima (o tocar en el móvil) se ven grandes. Solo Dirección y
+RR. HH. (`VEN_FOTOS`), y queda auditado quién las mira (`ver_foto`). Va aparte del registro
+(`fic_fotos`) y se borra a los 30 días sin tocar fichajes; «¡No soy yo!» la borra. **Sin cámara, sin
+permiso o sin línea se ficha igual.** Nada de reconocimiento facial (sería dato biométrico). Antes de
+encenderla: cartel puesto y equipo avisado. Puro en `src/modules/fichajes/fotos.js`, tablet en
+`public/fichar-foto.js`; tests `tests/fichajes-fotos.test.js` y `tests/db/fichajes-fotos.test.js`.
+
 **Bolsa contra contrato, por semanas (dic 2026).** El libro diario sigue apuntando
 validado − planificado; además, cada semana acabada (desde `BOLSA_SEMANAL_DESDE`, 2027-01-01)
 apunta `semana` = Σ planificado validado − lo que tocaba por contrato, así que el saldo es

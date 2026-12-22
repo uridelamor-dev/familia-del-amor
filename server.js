@@ -254,6 +254,7 @@ import { construirCuadrante } from "./src/modules/horarios/cuadrante.js";
 import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/solver.js";
 import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
 import { ensureSchemaFichajes } from "./src/modules/fichajes/schema.js";
+import { crearFotos, fotosDeTramos, VEN_FOTOS } from "./src/modules/fichajes/fotos.js";
 import { ensureSchemaPromos } from "./src/modules/promos/schema.js";
 // Vales impresos: cupones anónimos con QR para repartir en mano.
 import { sanearTirada, nombreVale, nombreZip, csvDeVales, leeme as valesLeeme,
@@ -15364,6 +15365,7 @@ app.get("/api/fichar/:token", async (req, res) => {
     res.json({
       ok: true,
       local: disp.local, dispositivo: disp.nombre,
+      foto: await ficFotos.activa(disp.local).catch(() => false),
       dia: m.diaNegocio, hora: m.hora.slice(0, 5), servidorMs: ahora,
       reservas: resumenDelDia(reservas.map((r) => ({
         hora: String(r.hora || "").slice(0, 5),
@@ -15558,6 +15560,7 @@ app.post("/api/fichar/:token/deshacer", async (req, res) => {
       }
       await cx.query("COMMIT");
     } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); }
+    if (anulados) await ficFotos.olvidar(ids).catch((e) => console.error("[fichar] foto:", e.message));
     if (anulados) await ficAuditar("evento", ids[0], "no_soy_yo", "kiosco", { local: disp.local, workerId: sesion.workerId, detalle: { eventos: ids, dispositivo: disp.id } }).catch(() => {});
     res.json({ ok: true, anulados });
   } catch (e) {
@@ -15565,6 +15568,27 @@ app.post("/api/fichar/:token/deshacer", async (req, res) => {
     res.status(500).json({ ok: false, error: "No se pudo deshacer. Avisa a tu encargado." });
   }
 });
+
+// La foto de la llegada o la salida. Llega DESPUÉS del fichaje y por su cuenta: si falla, el
+// fichaje ya está. Reglas en src/modules/fichajes/fotos.js; viene apagada por local.
+const ficFotos = crearFotos({ dbGet, dbAll, dbRun, auditar: ficAuditar });
+app.post("/api/fichar/:token/foto", async (req, res) => {
+  if (!kioscoCupo(req, res, "foto", 120) || !pulsoRateLimit(req, res, 240, "fichar-foto")) return;
+  try {
+    const disp = await ficDispositivo(req.params.token);
+    if (!disp) return res.status(410).json({ ok: false, error: "Este dispositivo no está dado de alta" });
+    const r = await ficFotos.guardar(disp, { clienteId: req.body?.cliente_id, foto: req.body?.foto });
+    res.status(r.http).json({ ok: r.http === 200, error: r.error });
+  } catch (e) {
+    console.error("[fichar] foto:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo guardar la foto" });
+  }
+});
+if (!process.env.SOLO_ESQUEMA) {
+  const limpiarFotos = () => ficFotos.limpiar().catch((e) => console.error("[fichar] limpiar fotos:", e.message));
+  setTimeout(limpiarFotos, 120 * 1000).unref?.();
+  setInterval(limpiarFotos, 6 * 3600 * 1000).unref?.();
+}
 
 // El fichaje. La hora sale de Date.now() aquí dentro; lo que manda el cliente es
 // únicamente su reloj (para guardarlo como desfase) y un id de idempotencia.
@@ -20717,6 +20741,30 @@ app.get("/api/fichajes/hoy", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, r
   }
 });
 
+app.get("/api/fichajes/foto/:id", requireAuth(VEN_FOTOS), async (req, res) => {
+  try {
+    const foto = await ficFotos.leer(Number(req.params.id) || 0, { puede: (l) => rrhhPuedeLocal(req, l), autor: req.user.username });
+    if (!foto) return res.status(404).json({ ok: false, error: "Esa foto ya no está" });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.type("image/jpeg").send(foto);
+  } catch (e) { console.error("[fichajes] foto:", e.message); res.status(500).json({ ok: false, error: "No se pudo cargar la foto" }); }
+});
+app.get("/api/fichajes/fotos", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    res.json({ ok: true, ...await ficFotos.estado(local) });
+  } catch { res.status(500).json({ ok: false, error: "No se pudo cargar" }); }
+});
+app.put("/api/fichajes/fotos", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
+  try {
+    const local = horLocal(req, req.body?.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    await ficFotos.cambiar(local, req.body?.activa === true, req.user.username);
+    res.json({ ok: true, ...await ficFotos.estado(local) });
+  } catch (e) { console.error("[fichajes] fotos:", e.message); res.status(500).json({ ok: false, error: "No se pudo cambiar" }); }
+});
+
 app.get("/api/fichajes/dispositivos", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const local = horLocal(req, req.query.local);
@@ -21213,6 +21261,10 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
       ? await dbAll(AUS_DEL_LOCAL, [personasDe(local), hasta, desde]).catch(() => [])
       : [];
     const idxParadas = indiceDeAusencias(paradas);
+    // Las fotos, solo para quien puede verlas: a los demás ni se les dice que existen.
+    const conFoto = VEN_FOTOS.includes(req.user.rol)
+      ? await ficFotos.conFoto(filas.flatMap((f) => f.jornada.fichado.flatMap((t) => [t.idInicio, t.idFin])).filter(Boolean).map(Number)).catch(() => new Set())
+      : new Set();
 
     res.json({
       ok: true, local, desde, hasta, nav,
@@ -21244,6 +21296,7 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
             // tener que abrir la jornada.
             plan: f.jornada.plan.map((t) => ({ inicio: t.inicio, fin: t.fin, abierto: !!t.abierto })),
             fichado: f.jornada.fichado.map((t) => ({ inicio: t.inicio, fin: t.fin, pausa: t.pausa || 0, idInicio: t.idInicio ?? null, idFin: t.idFin ?? null })),
+            fotos: fotosDeTramos(f.jornada.fichado, conFoto),
             requiereRevision: f.jornada.requiereRevision,
             validado: f.validacion ? f.validacion.minutos : null,
             validadoPor: f.validacion ? f.validacion.por : null,
@@ -22547,6 +22600,7 @@ app.get("/api/mi-registro", requireAuth(), async (req, res) => {
       .sort((a, b) => b.dia.localeCompare(a.dia));
 
     res.json({
+      fotoFichaje: await ficFotos.activa(yo.local).catch(() => false),
       ok: true, local: yo.local, periodo: p, dias,
       totalFichado: dias.reduce((s, d) => s + (d.minFichado || 0), 0),
       totalValidado: dias.reduce((s, d) => s + (d.minValidado || 0), 0),

@@ -226,6 +226,12 @@ async function loadRegistro() {
     if (!data.ok) { bloque.classList.remove("hidden"); lista.innerHTML = `<p class="mut">${escapeHtml(data.error || "No se ha podido cargar tu registro.")}${data.ref ? ` Si se repite, dale a tu encargado esta referencia: <b>${escapeHtml(data.ref)}</b>.` : ""}</p><button class="btn ghost btn-sm" type="button" id="registroReintentar">Volver a intentarlo</button>`; document.getElementById("registroReintentar")?.addEventListener("click", () => loadRegistro()); return; }
     if (data.sinLocal) return;
     bloque.classList.remove("hidden");
+    // Si en su local se hace foto al fichar, lo dice aquí, con el plazo y para qué es.
+    if (data.fotoFichaje && !document.getElementById("registroFoto")) {
+      const p = document.createElement("p"); p.id = "registroFoto"; p.className = "mut";
+      p.textContent = "Al fichar la llegada y la salida se hace una foto, para comprobar que fichas tú. Solo la ven Dirección y RR. HH. y se borra a los 30 días. Si quieres ver las tuyas, pídelas a RR. HH.";
+      bloque.append(p);
+    }
     // Sin fichajes todavía: se dice, y se explica qué hacer si te olvidaste de fichar.
     if (!data.dias.length) { lista.innerHTML = `<p class="mut">Aún no tienes fichajes este periodo. Si te olvidaste de fichar algún día, díselo a tu encargado: lo corrige él en el panel y aquí te sale marcado «a mano».</p>`; return; }
 
