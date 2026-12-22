@@ -75,6 +75,7 @@
     temporizadorVuelta = setTimeout(volverAlInicio, ms || VUELTA_MS);
   }
   function olvidarPersona() {
+    estado.fichando = false;
     estado.ticket = null; estado.worker = null; estado.pin = ""; estado.pinTemporal = false; estado.pinTablet = false;
     estado.ultimo = null; estado.pinTecleado = "";
   }
@@ -243,6 +244,7 @@
   // ── 2 · PIN ──────────────────────────────────────────────────────────────
   var QUE_ES = { entrada: "Llegada", salida: "Salida", cupon: "Validar un cupón" };
   function irAlPin(intencion, aviso) {
+    estado.fichando = false;
     cancelarAuto();
     olvidarPersona();
     estado.intencion = intencion;
@@ -317,6 +319,8 @@
     cancelarAuto();
     if (estado.pin.length < 4) { $("ficPinError").textContent = "El PIN tiene 4 dígitos como mínimo."; return; }
     var pin = estado.pin;
+    // La foto, AHORA: con la última cifra la persona está delante seguro.
+    if (estado.foto && estado.intencion !== "cupon") FicFoto.capturar();
     $("ficTeclado").classList.add("comprobando");
     estado.pin = ""; pintarPuntos();
     api("/identificar", { method: "POST", body: JSON.stringify({ pin: pin }) })
@@ -414,7 +418,11 @@
       b.type = "button";
       b.className = "fic-accion" + (a.principal ? " fic-accion--principal" : "") + (a.clase ? " " + a.clase : "");
       b.textContent = a.etiqueta;
-      b.addEventListener("click", function () { fichar(a.tipo); });
+      b.addEventListener("click", function () {
+        if (estado.fichando) return;
+        if (estado.foto && (a.tipo === "entrada" || a.tipo === "salida")) FicFoto.capturar();
+        fichar(a.tipo);
+      });
       cont.appendChild(b);
     });
     pintarHoy((d && d.hoy) || [], d && d.jornada);
@@ -453,16 +461,22 @@
   }
 
   function fichar(tipo) {
+    estado.fichando = true;
     var trabajo = {
       id: "k" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
       tipo: tipo, ticket: estado.ticket, nombre: estado.worker && estado.worker.nombre,
       // La hora del PULSO, no la del envío, corregida con el desfase del reloj de la tablet.
       ms: horaPulso(),
     };
-    aplazarVuelta(OK_MS + 500);
-    // La foto es del momento del pulso. Solo al llegar y al acabar; los descansos, no.
-    if (estado.foto && (tipo === "entrada" || tipo === "salida")) { FicFoto.tomar(trabajo.id); estado.fotoId = trabajo.id; }
-    else { FicFoto.cerrar(); estado.fotoId = null; }
+    aplazarVuelta(OK_MS + 6000);
+    // Solo al llegar y al acabar; los descansos, no. La confirmación no sale hasta tener la foto
+    // (o saber que no hay cámara): así nadie se va antes. La hora ya está tomada arriba.
+    var conFoto = estado.foto && (tipo === "entrada" || tipo === "salida");
+    estado.fotoId = conFoto ? trabajo.id : null;
+    if (!conFoto) { FicFoto.cerrar(); return mandar(tipo, trabajo); }
+    FicFoto.usar(trabajo.id).then(function () { mandar(tipo, trabajo); });
+  }
+  function mandar(tipo, trabajo) {
     if (estado.pinTablet) {
       // Sin internet: directo a la cola, sin ticket. El servidor lo acepta marcado y la
       // jornada sale en revisión para el encargado.
@@ -477,6 +491,7 @@
       // 429 o fallo del servidor: el fichaje NO se pierde, se guarda y sube solo.
       if (r.http === 429 || r.http >= 500) { encolar(trabajo); return confirmar(tipo, { pendiente: true, hora: horaCorta(trabajo.ms), colaId: trabajo.id }); }
       // 409 = eso no cabe ahora (p. ej. llegar estando dentro). Se explica, no se encola.
+      estado.fichando = false;
       if (estado.fotoId) FicFoto.olvidar(estado.fotoId);
       if (r.http === 401) return irAlPin(estado.intencion, "Han pasado un par de minutos. Vuelve a poner tu PIN.");
       $("ficEstado").textContent = r.datos.error || r.datos.mensaje || "No se pudo registrar.";

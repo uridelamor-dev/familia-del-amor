@@ -121,7 +121,11 @@ RR. HH. (`VEN_FOTOS`), y queda auditado quién las mira (`ver_foto`). Va aparte 
 (`fic_fotos`) y se borra a los 30 días sin tocar fichajes; «¡No soy yo!» la borra. **Sin cámara, sin
 permiso o sin línea se ficha igual.** Nada de reconocimiento facial (sería dato biométrico). Antes de
 encenderla: cartel puesto y equipo avisado. Puro en `src/modules/fichajes/fotos.js`, tablet en
-`public/fichar-foto.js`; tests `tests/fichajes-fotos.test.js` y `tests/db/fichajes-fotos.test.js`.
+`public/fichar-foto.js`. **La foto se dispara con la última cifra del PIN** (y otra vez al tocar «He
+acabado»), antes de hablar con el servidor, y el «ya está» no sale hasta tenerla (máx. 4 s; sin cámara no
+se espera). **«No es Ana»:** desde el ojo se marca que fichó otra persona (`fic_otra_persona`,
+`src/modules/fichajes/otra-persona.js`): queda para siempre sin la foto, saca el día del lote y NO cambia
+horas; recuento por año y por DÍAS en Revisión y en la ficha. Tests `tests/fichajes-fotos.test.js` y `tests/db/fichajes-fotos.test.js`.
 
 **Bolsa contra contrato, por semanas (dic 2026).** El libro diario sigue apuntando
 validado − planificado; además, cada semana acabada (desde `BOLSA_SEMANAL_DESDE`, 2027-01-01)

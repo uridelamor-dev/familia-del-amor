@@ -229,7 +229,7 @@ async function loadRegistro() {
     // Si en su local se hace foto al fichar, lo dice aquí, con el plazo y para qué es.
     if (data.fotoFichaje && !document.getElementById("registroFoto")) {
       const p = document.createElement("p"); p.id = "registroFoto"; p.className = "mut";
-      p.textContent = "Al fichar la llegada y la salida se hace una foto, para comprobar que fichas tú. Solo la ven Dirección y RR. HH. y se borra a los 30 días. Si quieres ver las tuyas, pídelas a RR. HH.";
+      p.textContent = "Al fichar la llegada y la salida se hace una foto, para comprobar que fichas tú. Solo la ven Dirección y RR. HH. y se borra a los 30 días; si fichó otra persona, queda anotado sin la foto. Si quieres ver las tuyas, pídelas a RR. HH.";
       bloque.append(p);
     }
     // Sin fichajes todavía: se dice, y se explica qué hacer si te olvidaste de fichar.

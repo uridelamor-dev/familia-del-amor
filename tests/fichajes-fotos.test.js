@@ -22,7 +22,7 @@ test("las fotos son solo de Dirección y RR. HH.", () => {
   assert.match(server, /app\.put\("\/api\/fichajes\/fotos", requireAuth\(FICHAJES_SOLO_DIRECCION\)/);
 });
 test("la foto nunca frena el fichaje, no se hace en los descansos y «No soy yo» la tira", () => {
-  assert.match(tablet, /estado\.foto && \(tipo === "entrada" \|\| tipo === "salida"\)/);
+  assert.match(tablet, /conFoto = estado\.foto && \(tipo === "entrada" \|\| tipo === "salida"\)/);
   assert.match(tablet, /if \(u\.fotoId\) FicFoto\.olvidar\(u\.fotoId\)/);
   assert.match(server, /if \(anulados\) await ficFotos\.olvidar\(ids\)/);
   assert.match(camara, /BASE = "fichar-fotos"/);

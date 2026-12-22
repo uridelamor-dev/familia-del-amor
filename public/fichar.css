@@ -453,4 +453,6 @@
 .fic-camara { position: fixed; left: 16px; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 12px; font-size: .95rem; pointer-events: none; }
 .fic-camara.hidden { display: none; }
 .fic-camara video { width: 92px; height: 92px; border-radius: 50%; object-fit: cover; transform: scaleX(-1); background: #0003; border: 3px solid #86efac; }
+.fic-camara--espera { left: 50%; bottom: 50%; transform: translate(-50%, 50%); flex-direction: column; padding: 28px 36px; border-radius: 28px; background: #fff; color: #1d2a24; box-shadow: 0 16px 60px #0005; font-size: 1.3rem; font-weight: 600; white-space: nowrap; }
+.fic-camara--espera video { width: 220px !important; height: 220px !important; }
 @media (max-width: 700px) { .fic-camara video { width: 60px; height: 60px; } .fic-camara { left: 12px; bottom: 10px; font-size: .85rem; } }

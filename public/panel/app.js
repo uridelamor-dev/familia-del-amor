@@ -5086,6 +5086,7 @@ function renderRRLaboral() {
     <div><div class="t2">Franquicia de la bolsa</div><div class="t1">±${f.bolsa.tolerancia} min</div>
       <div class="mut" style="font-size:11.5px">por jornada, sobre el cuadrante</div></div>
   </div>
+  ${f.horas.otraPersona ? `<p class="fic-nota" style="margin:10px 0 0;border-color:var(--danger)">Este año, <b>${f.horas.otraPersona}</b> ${f.horas.otraPersona === 1 ? "día" : "días"} fichó otra persona en su lugar.</p>` : ""}
   ${f.horas.sinValidar ? `<p class="fic-nota" style="margin:10px 0 0"><b>${f.horas.sinValidar}</b> jornada(s) suyas de este periodo están sin validar. Sus horas todavía no están en ningún saldo.</p>` : ""}`;
 
   const hist = f.contrato.historico.length > 1
@@ -8651,7 +8652,7 @@ function ficPintarRevisionDatos(cont, j) {
       ${r.caducadas ? dato(r.caducadas, "validaciones caducadas", "var(--danger)") : ""}
       ${dato(r.validadas || 0, "ya validadas")}
       <div style="flex:1"></div>
-      <span class="fic-acciones"><button class="btn" id="ficComparativo" title="Cuadrante frente a reloj, persona por persona, en una hoja que abre Excel">Descargar comparativo${q ? " filtrado" : ""}</button>
+      <span class="fic-acciones">${j.otraPersona?.n ? `<button class="btn" data-otra-anio="${esc(j.otraPersona.anio)}">Fichó otra persona · ${num(j.otraPersona.n)}</button>` : ""}<button class="btn" id="ficComparativo" title="Cuadrante frente a reloj, persona por persona, en una hoja que abre Excel">Descargar comparativo${q ? " filtrado" : ""}</button>
       ${r.listas_para_validar && puedoValidar
         // El botón DICE CUÁNTAS y dice que son las que no tienen incidencias. «Validar todo»
         // daría a entender que también se están aprobando las que sí las tienen.
@@ -8795,6 +8796,8 @@ function ficPintarRevisionDatos(cont, j) {
     }
     const ojo = e.target.closest("[data-revfotos]");
     if (ojo) { e.stopPropagation(); return ficFotosVer(ojo, true); }
+    const otra = e.target.closest("[data-otra-anio]");
+    if (otra) return ficOtraResumen(otra.dataset.otraAnio);
     const sel = e.target.closest("[data-revsel]");
     if (sel) { FIC.revSel = sel.getAttribute("data-revsel"); return ficPintarRevisionDatos(cont, j); }
     if (e.target.closest("#ficLoteSel")) {
@@ -8910,10 +8913,18 @@ const ficRevTxt = (ts) => (ts || []).map((t) => `${ficHora(t.inicio)}–${t.abie
 // ── El ojo: las fotos de la llegada y la salida ─────────────────────────────────────────
 // En el ordenador salen grandes al pasar por encima; en el móvil, al tocar. Se piden solo
 // entonces (queda apuntado quién las mira) y no se guardan en el navegador al cerrar.
+const FIC_OJOS = new Map();
 function ficOjo(f) {
-  if (!f.fotos) return "";
-  const datos = f.fotos.map((t, i) => [["Llegada", t.inicio, ficHora((f.fichado[i] || {}).inicio)], ["Salida", t.fin, (f.fichado[i] || {}).fin == null ? "" : ficFin(f.fichado[i].fin)]]).flat();
-  return `<button type="button" class="rev-ojo" data-revfotos="${esc(JSON.stringify(datos))}" data-quien="${esc(f.nombre)}" aria-label="Ver las fotos de ${esc(f.nombre)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`;
+  if (!f.fotos && !f.marcas) return "";
+  const k = `${f.worker_id}|${f.dia}`; FIC_OJOS.set(k, f);
+  return `<button type="button" class="rev-ojo ${f.marcas ? "marcado" : ""}" data-revfotos="${esc(k)}" aria-label="Ver las fotos de ${esc(f.nombre)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>`;
+}
+/** Cada foto con su fichaje: [{que, foto, evento, hora, marca}] */
+function ficFotosDe(f) {
+  const marca = (id) => (f.marcas || []).find((m) => +m.evento === +id);
+  return f.fichado.flatMap((t, i) => { const x = (f.fotos || [])[i] || {};
+    return [{ que: "Llegada", foto: x.inicio, evento: t.idInicio, hora: t.inicio == null ? "" : ficHora(t.inicio), marca: marca(t.idInicio) },
+      { que: "Salida", foto: x.fin, evento: t.idFin, hora: t.fin == null ? "" : ficFin(t.fin), marca: marca(t.idFin) }]; });
 }
 const FIC_FOTOS = new Map();
 function ficFotoUrl(id) {
@@ -8924,22 +8935,62 @@ function ficFotoUrl(id) {
 }
 function ficFotosCerrar() { document.getElementById("revFotos")?.remove(); }
 async function ficFotosVer(ojo, fijo = false) {
-  const datos = JSON.parse(ojo.dataset.revfotos), hueco = `<div class="rev-fotos">${datos.map(([que, id, hora], i) => `<figure><div data-foto="${i}">${id ? "Cargando…" : "Sin foto"}</div><figcaption><b>${que}</b> ${esc(hora || "")}</figcaption></figure>`).join("")}</div>`;
+  const f = FIC_OJOS.get(ojo.dataset.revfotos); if (!f) return;
+  const fotos = ficFotosDe(f), corto = String(f.nombre).trim().split(/\s+/)[0];
+  const hueco = `<div class="rev-fotos">${fotos.map((x, i) => `<figure class="${x.marca ? "marcada" : ""}"><div data-foto="${i}">${x.foto ? "Cargando…" : "Sin foto"}</div>
+    <figcaption><b>${x.que}</b> ${esc(x.hora)}${x.marca ? `<span class="rev-marca">Era ${x.marca.ficho ? esc(x.marca.ficho) : "otra persona"}</span>${x.marca.nota && fijo ? `<small>${esc(x.marca.nota)}</small>` : ""}` : ""}
+    ${!fijo ? "" : x.marca ? `<button class="btn sm" data-marca-quitar="${x.marca.id}">Quitar marca</button>` : x.foto ? `<button class="btn sm" data-marca="${i}">No es ${esc(corto)}</button>` : ""}</figcaption></figure>`).join("")}</div>`;
   ficFotosCerrar();
   let caja;
-  if (fijo) caja = modal(ojo.dataset.quien, hueco);
-  else {
+  if (fijo) {
+    caja = modal(f.nombre, hueco);
+    caja.addEventListener("click", async (e) => {
+      const m = e.target.closest("[data-marca]"), q = e.target.closest("[data-marca-quitar]");
+      if (m) { caja.remove(); return ficMarcarOtra(f, fotos[+m.dataset.marca]); }
+      if (!q) return;
+      q.disabled = true;
+      try { await apiSend("POST", `/api/fichajes/otra-persona/${q.dataset.marcaQuitar}/quitar`, {}); caja.remove(); toast("Marca quitada"); ficPintarRevision(); }
+      catch (err) { q.disabled = false; toast(err.message); }
+    });
+  } else {
     caja = document.createElement("div"); caja.id = "revFotos"; caja.className = "rev-fotos-pop card";
-    caja.innerHTML = `<b>${esc(ojo.dataset.quien)}</b>${hueco}`; document.body.append(caja);
+    caja.innerHTML = `<b>${esc(f.nombre)}</b>${hueco}<small class="mut">Toca el ojo para marcar un fichaje.</small>`; document.body.append(caja);
     const o = ojo.getBoundingClientRect(), c = caja.getBoundingClientRect();
     caja.style.left = Math.max(8, Math.min(innerWidth - c.width - 8, o.left + o.width / 2 - c.width / 2)) + "px";
     caja.style.top = (o.bottom + 8 + c.height < innerHeight ? o.bottom + 8 : Math.max(8, o.top - c.height - 8)) + "px";
   }
-  datos.forEach(async ([que, id], i) => {
-    if (!id) return;
-    const url = await ficFotoUrl(id), d = caja.querySelector(`[data-foto="${i}"]`);
-    if (d) { if (url) d.innerHTML = `<img src="${url}" alt="${esc(que)} de ${esc(ojo.dataset.quien)}">`; else d.textContent = "La foto ya no está"; }
+  fotos.forEach(async (x, i) => {
+    if (!x.foto) return;
+    const url = await ficFotoUrl(x.foto), d = caja.querySelector(`[data-foto="${i}"]`);
+    if (d) { if (url) d.innerHTML = `<img src="${url}" alt="${x.que} de ${esc(f.nombre)}">`; else d.textContent = "La foto ya no está"; }
   });
+}
+/** «No es Ana»: queda apuntado para siempre, aunque la foto se borre a los 30 días. */
+async function ficMarcarOtra(f, x) {
+  let equipo = [];
+  try { equipo = (await apiRaw("/api/fichajes/otra-persona/equipo?local=" + encodeURIComponent(FIC.local))).data; } catch { /* se puede marcar sin decir quién */ }
+  const ov = modal("Fichó otra persona", `<p style="margin:0 0 14px"><b>${esc(f.nombre)}</b> · ${esc(fechaDia(f.dia))} · ${x.que} ${esc(x.hora)}</p>
+    <div class="bl-form otra-form"><label>¿Quién sale en la foto?<select class="inp" id="otraQuien"><option value="">No lo sé</option>${equipo.filter((p) => +p.id !== +f.worker_id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("")}</select></label>
+      <label>Nota (si quieres)<input class="inp" id="otraNota" maxlength="300"></label></div>
+    <p class="fic-nota">Las horas no cambian solas: decide después si las validas. Si fue un despiste con el PIN, no lo marques: corrige el fichaje.</p>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button class="btn" data-close>Cancelar</button><button class="btn danger" id="otraOk">Marcar</button></div>`);
+  ov.querySelector("#otraOk").onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await apiSend("POST", "/api/fichajes/otra-persona", { evento_id: x.evento, ficho_id: ov.querySelector("#otraQuien").value || null, nota: ov.querySelector("#otraNota").value });
+      ov.remove(); toast(`Marcado. ${f.nombre}: ${r.dias} ${r.dias === 1 ? "día" : "días"} en ${r.anio}`); ficPintarRevision();
+    } catch (err) { e.target.disabled = false; toast(err.message); }
+  };
+}
+/** El recuento del año, persona por persona. */
+async function ficOtraResumen(anio) {
+  let j; try { j = await apiRaw(`/api/fichajes/otra-persona?local=${encodeURIComponent(FIC.local)}&anio=${anio}`); } catch (e) { return toast(e.message); }
+  const d = (n) => `${n} ${n === 1 ? "día" : "días"}`;
+  const ov = modal("Fichajes hechos por otra persona", `<div class="otra-anio"><button class="btn sm" data-anio="${+j.anio - 1}">‹</button><b>${j.anio}</b><button class="btn sm" data-anio="${+j.anio + 1}">›</button></div>
+    ${j.data.length ? j.data.map((p) => `<details class="otra-p"><summary><b>${esc(p.nombre)}</b><span>${p.dias ? `<span class="rev-marca">${d(p.dias)}</span>` : ""}${p.porOtros ? `<small class="mut">fichó por otros ${d(p.porOtros)}</small>` : ""}</span></summary>
+      ${p.marcas.map((m) => `<p>${esc(fechaDia(m.dia))} · ${m.tipo === "entrada" ? "Llegada" : "Salida"} ${esc(m.tipo === "entrada" ? ficHora(m.minuto_local) : ficFin(m.minuto_local))} · ${m.ficho ? "era " + esc(m.ficho) : "no se sabe quién era"}${m.nota ? `<br><span class="mut">${esc(m.nota)}</span>` : ""}</p>`).join("") || '<p class="mut">Nadie ha fichado por esta persona.</p>'}</details>`).join("")
+      : `<p class="mut">Ninguno en ${j.anio}.</p>`}`);
+  ov.addEventListener("click", (e) => { const b = e.target.closest("[data-anio]"); if (b) { ov.remove(); ficOtraResumen(b.dataset.anio); } });
 }
 if (matchMedia("(hover: hover)").matches) {
   document.addEventListener("mouseover", (e) => { const o = e.target.closest?.("[data-revfotos]"); if (o) ficFotosVer(o); });
@@ -10220,7 +10271,7 @@ function ficImprimirCartelFoto(local, j) {
     <dl><dt>Quién es responsable</dt><dd>${esc(j.titular || "________________")}${j.nif ? " · NIF " + esc(j.nif) : ""}</dd>
     <dt>Por qué se puede hacer</dt><dd>Control del cumplimiento de la jornada (art. 20.3 del Estatuto de los Trabajadores e interés legítimo de la empresa).</dd>
     <dt>Quién la ve</dt><dd>Solo Dirección y Recursos Humanos. No se cede a nadie, salvo obligación legal.</dd>
-    <dt>Cuánto se guarda</dt><dd>${j.dias} días. Después se borra sola.</dd>
+    <dt>Cuánto se guarda</dt><dd>${j.dias} días. Después se borra sola. Si se comprueba que fichó otra persona, queda anotado ese hecho, sin la foto.</dd>
     <dt>Lo que no se hace</dt><dd>No hay reconocimiento facial: ningún programa compara las caras.</dd>
     <dt>Tus derechos</dt><dd>Puedes pedir ver tus fotos, que se borren u oponerte escribiendo a info@la-tapeta.com. También puedes reclamar ante la Agencia Española de Protección de Datos (aepd.es).</dd></dl></body></html>`);
   w.document.close();

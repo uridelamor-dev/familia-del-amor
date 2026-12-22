@@ -4,31 +4,44 @@
  * si la tablet se queda sin sitio, lo que se pierde es una foto y no un fichaje. */
 (function () {
   "use strict";
-  var BASE = "fichar-fotos", TIENDA = "fotos", ESPERA = 2500, GUARDA = 3 * 86400000;
-  var stream = null, video = null, abriendo = 0, tomas = {}, subiendo = false;
+  var BASE = "fichar-fotos", TIENDA = "fotos", ESPERA = 4000, GUARDA = 3 * 86400000;
+  // `falla`: no hay cámara o no hay permiso, no se espera a nadie. `desde`: cuándo empezó a dar
+  // imagen (los primeros instantes salen negros). `toma`: la foto de quien está delante ahora.
+  var stream = null, video = null, abriendo = 0, tomas = {}, subiendo = false, falla = true, desde = 0, toma = null;
 
   function caja() { return document.getElementById("ficCamara"); }
   function cerrar() {
     abriendo++;
     if (stream) stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) { /* ya estaba */ } });
-    stream = null;
+    stream = null; falla = true; desde = 0; toma = null;
     if (video) video.srcObject = null;
-    if (caja()) caja().classList.add("hidden");
+    if (caja()) { caja().classList.add("hidden"); decir(false); }
+  }
+  /** Mientras la cámara arranca se pide que no se vaya: el «ya está» no sale hasta tener la foto. */
+  function decir(esperando) {
+    var c = caja(); if (!c) return;
+    c.classList.toggle("fic-camara--espera", esperando);
+    // También sin imagen todavía: lo que importa es que se vea que hay que esperar.
+    c.classList.toggle("hidden", !esperando && !stream);
+    c.querySelector("span").textContent = esperando ? "Un segundo, mira a la cámara" : "Se hará una foto al fichar";
   }
   function abrir() {
+    toma = null;
     if (stream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
     var vez = ++abriendo;
+    falla = false;
     video = document.getElementById("ficCamaraVideo");
     navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(function (s) {
       // Se fue de la pantalla mientras la cámara se encendía: no se queda abierta.
       if (vez !== abriendo) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
       stream = s; video.srcObject = s;
       caja().classList.remove("hidden");
-      return video.play();
-    }).catch(function () { /* sin permiso o sin cámara: se ficha igual */ });
+      return video.play().then(function () { if (vez === abriendo) desde = performance.now(); });
+    }).catch(function () { if (vez === abriendo) falla = true; /* sin permiso o sin cámara: se ficha igual */ });
   }
+  function lista() { return !!(stream && desde && performance.now() - desde > 250 && video.videoWidth && video.readyState >= 2); }
   function disparar() {
-    if (!stream || !video || !video.videoWidth || video.readyState < 2) return null;
+    if (!lista()) return null;
     var an = 480, al = Math.round(an * video.videoHeight / video.videoWidth), c = document.createElement("canvas");
     if (al > 640) { an = Math.round(an * 640 / al); al = 640; }
     c.width = an; c.height = al;
@@ -39,16 +52,27 @@
     }
     return null;
   }
-  /** Se llama al pulsar. Si la cámara aún se está encendiendo, espera un momento. */
-  function tomar(id) {
-    var hasta = Date.now() + ESPERA;
-    tomas[id] = new Promise(function (listo) {
+  /**
+   * LA FOTO SE HACE AL TOCAR, no después de hablar con el servidor: al marcar la última cifra del
+   * PIN y, en la salida, otra vez al tocar «He acabado». Si la cámara aún arranca, se espera.
+   */
+  function capturar() {
+    if (toma && !lista()) return;            // ya hay una en marcha: no se pierde
+    var hasta = Date.now() + ESPERA, vez = abriendo;
+    toma = new Promise(function (listo) {
       (function probar() {
         var f = disparar();
-        if (f || Date.now() > hasta) { cerrar(); return listo(f); }
-        setTimeout(probar, 120);
+        if (f || falla || vez !== abriendo || Date.now() > hasta) { decir(false); return listo(f); }
+        decir(true);
+        setTimeout(probar, 50);
       })();
     });
+  }
+  /** La foto pasa a ser la de este fichaje. Quien llama espera a la promesa antes de dar el «ya está». */
+  function usar(id) {
+    if (!toma) capturar();
+    var mia = tomas[id] = toma;
+    return mia.then(function () { if (toma === mia) cerrar(); });
   }
 
   function tienda(modo, fn) {
@@ -92,5 +116,5 @@
       }, Promise.resolve(true));
     }).then(function () { subiendo = false; }, function () { subiendo = false; });
   }
-  self.FicFoto = { abrir: abrir, cerrar: cerrar, tomar: tomar, guardar: guardar, olvidar: olvidar, subir: subir };
+  self.FicFoto = { abrir: abrir, cerrar: cerrar, capturar: capturar, usar: usar, guardar: guardar, olvidar: olvidar, subir: subir };
 })();

@@ -1,4 +1,5 @@
 import { ensureSchemaFotos } from "./fotos.js";
+import { ensureSchemaOtraPersona } from "./otra-persona.js";
 // Fichajes — esquema. Aditivo e idempotente, invocado desde initDB().
 //
 // ┌──────────────────────────────────────────────────────────────────────────┐
@@ -364,4 +365,6 @@ END $$`);
 
   // Foto al fichar (apagada por local; se borra a los 30 días).
   await ensureSchemaFotos(x);
+  // «Fichó otra persona»: la marca queda aunque la foto se borre.
+  await ensureSchemaOtraPersona(x);
 }

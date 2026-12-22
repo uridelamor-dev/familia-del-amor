@@ -255,6 +255,7 @@ import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/s
 import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
 import { ensureSchemaFichajes } from "./src/modules/fichajes/schema.js";
 import { crearFotos, fotosDeTramos, VEN_FOTOS } from "./src/modules/fichajes/fotos.js";
+import { crearOtraPersona, resumenPorPersona, INCIDENCIA as OTRA_PERSONA } from "./src/modules/fichajes/otra-persona.js";
 import { ensureSchemaPromos } from "./src/modules/promos/schema.js";
 // Vales impresos: cupones anónimos con QR para repartir en mano.
 import { sanearTirada, nombreVale, nombreZip, csvDeVales, leeme as valesLeeme,
@@ -15572,6 +15573,7 @@ app.post("/api/fichar/:token/deshacer", async (req, res) => {
 // La foto de la llegada o la salida. Llega DESPUÉS del fichaje y por su cuenta: si falla, el
 // fichaje ya está. Reglas en src/modules/fichajes/fotos.js; viene apagada por local.
 const ficFotos = crearFotos({ dbGet, dbAll, dbRun, auditar: ficAuditar });
+const ficOtra = crearOtraPersona({ dbGet, dbAll, dbRun, auditar: ficAuditar });
 app.post("/api/fichar/:token/foto", async (req, res) => {
   if (!kioscoCupo(req, res, "foto", 120) || !pulsoRateLimit(req, res, 240, "fichar-foto")) return;
   try {
@@ -20749,6 +20751,38 @@ app.get("/api/fichajes/foto/:id", requireAuth(VEN_FOTOS), async (req, res) => {
     res.type("image/jpeg").send(foto);
   } catch (e) { console.error("[fichajes] foto:", e.message); res.status(500).json({ ok: false, error: "No se pudo cargar la foto" }); }
 });
+// «Fichó otra persona»: se marca mirando la foto y queda aunque la foto se borre a los 30 días.
+app.get("/api/fichajes/otra-persona", requireAuth(VEN_FOTOS), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    const anio = /^20\d{2}$/.test(String(req.query.anio || "")) ? String(req.query.anio) : hoyISO().slice(0, 4);
+    res.json({ ok: true, anio, data: resumenPorPersona(await ficOtra.delAnio(ficLocales(local), anio)) });
+  } catch (e) { console.error("[fichajes] otra persona:", e.message); res.status(500).json({ ok: false, error: "No se pudo cargar" }); }
+});
+app.get("/api/fichajes/otra-persona/equipo", requireAuth(VEN_FOTOS), async (req, res) => {
+  try {
+    const local = horLocal(req, req.query.local);
+    if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
+    res.json({ ok: true, data: await dbAll(`SELECT id, nombre FROM users WHERE ${SQL_PLANTILLA} AND local = ANY(?) AND COALESCE(activo,1) = 1 ORDER BY nombre`, [personasDe(local)]) });
+  } catch (e) { console.error("[fichajes] otra persona equipo:", e.message); res.status(500).json({ ok: false, error: "No se pudo cargar" }); }
+});
+app.post("/api/fichajes/otra-persona", requireAuth(VEN_FOTOS), async (req, res) => {
+  try {
+    const r = await ficOtra.marcar({
+      eventoId: Number(req.body?.evento_id) || 0, fichoId: Number(req.body?.ficho_id) || null, nota: req.body?.nota,
+      autor: req.user.username, puede: (l) => rrhhPuedeLocal(req, l),
+      valeFicho: async (id, local) => personasDe(local).includes(String((await dbGet(`SELECT local FROM users WHERE id = ?`, [id]))?.local || "")),
+    });
+    res.status(r.http).json({ ok: r.http === 200, ...r });
+  } catch (e) { console.error("[fichajes] marcar otra persona:", e.message); res.status(500).json({ ok: false, error: "No se pudo marcar" }); }
+});
+app.post("/api/fichajes/otra-persona/:id/quitar", requireAuth(VEN_FOTOS), async (req, res) => {
+  try {
+    const r = await ficOtra.quitar(Number(req.params.id) || 0, { autor: req.user.username, puede: (l) => rrhhPuedeLocal(req, l) });
+    res.status(r.http).json({ ok: r.http === 200, error: r.error });
+  } catch (e) { console.error("[fichajes] quitar marca:", e.message); res.status(500).json({ ok: false, error: "No se pudo quitar" }); }
+});
 app.get("/api/fichajes/fotos", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
   try {
     const local = horLocal(req, req.query.local);
@@ -21130,6 +21164,12 @@ async function ficCalcularPeriodo(local, desde, hasta, { cfg = null, soloWorker 
   }
   const guardadaPorPar = new Map(guardadas.map((g) => [`${g.worker_id}|${g.dia_negocio}`, g]));
   const nombrePorId = new Map(nombres.map((u) => [u.id, u.nombre]));
+  // Un fichaje marcado como «lo hizo otra persona» pide decisión: nunca entra en el lote.
+  const marcasPorPar = new Map();
+  for (const m of await ficOtra.entre(ids, desde, hasta)) {
+    const k = `${m.worker_id}|${m.dia}`;
+    marcasPorPar.set(k, [...(marcasPorPar.get(k) || []), m]);
+  }
 
   // ── El cálculo, en memoria y con las funciones de siempre ────────────────────────────
   const filas = [];
@@ -21144,6 +21184,12 @@ async function ficCalcularPeriodo(local, desde, hasta, { cfg = null, soloWorker 
       horaCierreMin: conf?.hora_cierre_min ?? null,
       diaCerrado: dia < hoy.diaNegocio,
     });
+    const vivos = new Set(evs.filter((e) => !e.anulado_por).map((e) => Number(e.id)));
+    const marcas = (marcasPorPar.get(k) || []).filter((m) => vivos.has(Number(m.evento_id)));
+    if (marcas.length) {
+      j.incidencias = [...j.incidencias, { tipo: OTRA_PERSONA, nivel: "revisar", texto: "Fichó otra persona" }];
+      j.requiereRevision = true;
+    }
     const g = guardadaPorPar.get(k) || null;
     const validacion = g && g.min_validado != null
       ? { minutos: g.min_validado, firma: g.firma_eventos, en: g.validado_en, por: g.validado_por, nota: g.validado_nota }
@@ -21166,7 +21212,7 @@ async function ficCalcularPeriodo(local, desde, hasta, { cfg = null, soloWorker 
       minPausa: j.minPausa, minEfectivo: j.minEfectivo, minDesviacion: j.minDesviacion,
       minPausaDescontada: j.minPausaDescontada, minRetribuido: j.minRetribuido,
       minRetribuido: j.minRetribuido,
-      incidencias: j.incidencias,
+      incidencias: j.incidencias, marcas,
     });
   }
   return { filas, hoy, conf, cierres };
@@ -21265,9 +21311,12 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
     const conFoto = VEN_FOTOS.includes(req.user.rol)
       ? await ficFotos.conFoto(filas.flatMap((f) => f.jornada.fichado.flatMap((t) => [t.idInicio, t.idFin])).filter(Boolean).map(Number)).catch(() => new Set())
       : new Set();
+    const veFotos = VEN_FOTOS.includes(req.user.rol);
+    const anioOtra = desde.slice(0, 4);
+    const otraPersona = veFotos ? { anio: anioOtra, n: new Set((await ficOtra.delAnio(ficLocales(local), anioOtra)).map((m) => `${m.worker_id}|${m.dia}`)).size } : undefined;
 
     res.json({
-      ok: true, local, desde, hasta, nav,
+      ok: true, local, desde, hasta, nav, otraPersona,
       // El resumen sale de la MISMA clasificación que decide el lote: si el botón dice 184,
       // el lote toca 184. Dos reglas separadas acabarían diciendo números distintos.
       resumen: resumirRevision(filas),
@@ -21297,6 +21346,8 @@ app.get("/api/fichajes/revision", requireAuth(FICHAJES_ROLES), async (req, res) 
             plan: f.jornada.plan.map((t) => ({ inicio: t.inicio, fin: t.fin, abierto: !!t.abierto })),
             fichado: f.jornada.fichado.map((t) => ({ inicio: t.inicio, fin: t.fin, pausa: t.pausa || 0, idInicio: t.idInicio ?? null, idFin: t.idFin ?? null })),
             fotos: fotosDeTramos(f.jornada.fichado, conFoto),
+            // Quién era y la nota, solo para Dirección y RR. HH.
+            marcas: veFotos && f.marcas.length ? f.marcas.map((m) => ({ id: m.id, evento: m.evento_id, tipo: m.tipo, ficho: m.ficho, nota: m.nota, autor: m.autor })) : null,
             requiereRevision: f.jornada.requiereRevision,
             validado: f.validacion ? f.validacion.minutos : null,
             validadoPor: f.validacion ? f.validacion.por : null,
@@ -23803,6 +23854,7 @@ app.get("/api/rrhh/trabajador/:id/ficha-laboral", requireAuth(RRHH_ROLES), async
         semana: { lunes, domingo, planificadas: Number(semana?.min) || 0, turnos: Number(semana?.turnos) || 0 },
         periodo: { ...periodo, validadas: Number(delPeriodo?.min) || 0, dias: Number(delPeriodo?.dias) || 0 },
         sinValidar: Number(pendientes?.n) || 0,
+        otraPersona: VEN_FOTOS.includes(req.user.rol) ? await ficOtra.diasDe(w.id, hoy.slice(0, 4)) : 0,
       },
       bolsa: {
         saldo: Number(bolsa?.saldo) || 0, movimientos: Number(bolsa?.n) || 0,
