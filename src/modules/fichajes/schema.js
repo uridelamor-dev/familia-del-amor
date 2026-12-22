@@ -126,6 +126,8 @@ export async function ensureSchemaFichajes(x) {
     revocado_en TEXT,
     revocado_por TEXT
   )`);
+  // Otros locales cuya gente ficha en esta tablet (ver tablet-compartida.js).
+  await x.run(`ALTER TABLE fic_dispositivos ADD COLUMN IF NOT EXISTS locales_extra JSONB NOT NULL DEFAULT '[]'::jsonb`);
 
   await x.run(`CREATE TABLE IF NOT EXISTS fic_eventos (
     id SERIAL PRIMARY KEY,

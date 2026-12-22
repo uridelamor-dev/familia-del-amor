@@ -257,6 +257,7 @@ import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/s
 import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
 import { ensureSchemaFichajes } from "./src/modules/fichajes/schema.js";
 import { crearFotos, fotosDeTramos, VEN_FOTOS } from "./src/modules/fichajes/fotos.js";
+import { localesDeTablet, localDelFichaje, localesQueCompartenPin } from "./src/modules/fichajes/tablet-compartida.js";
 import { crearOtraPersona, resumenPorPersona, INCIDENCIA as OTRA_PERSONA } from "./src/modules/fichajes/otra-persona.js";
 import { ensureSchemaPromos } from "./src/modules/promos/schema.js";
 // Vales impresos: cupones anónimos con QR para repartir en mano.
@@ -15290,18 +15291,20 @@ async function ficRellenarBusqueda() {
 // Quién puede fichar con un PIN en la tablet de `local`: la gente de su CENTRO (las dos
 // barras de Blanes son un sitio), activa, sin baja ya pasada. La fecha de alta no se mira: a
 // quien empieza la semana que viene ya se le puede dar PIN, y tiene que ser distinto.
-async function ficCandidatosPin(local, { excepto = null } = {}) {
+async function ficCandidatosPin(locales, { excepto = null } = {}) {
   const hoy = hoyISO();
   return dbAll(`SELECT id, nombre, local, pin_hash, pin_busqueda, pin_len, pin_temporal, activo, fecha_alta, fecha_baja
                   FROM users WHERE local = ANY(?) AND pin_hash IS NOT NULL AND ${SQL_PLANTILLA}
                    AND COALESCE(activo,1) = 1 AND (fecha_baja IS NULL OR fecha_baja >= ?) AND id <> ?`,
-    [personasDe(local), hoy, Number(excepto) || 0]);
+    [locales, hoy, Number(excepto) || 0]);
 }
 
 // ¿Ya lo usa otra persona del mismo centro? Dos con el mismo PIN harían imposible saber
 // quién ficha, así que se exige que sea distinto al ponerlo.
 async function ficPinEnUso(pin, local, workerId) {
-  const otros = await ficCandidatosPin(local, { excepto: workerId });
+  // Si comparten tablet con otro local, tampoco puede repetirse con la gente de ese otro.
+  const tablets = await dbAll(`SELECT local, locales_extra FROM fic_dispositivos WHERE activo AND revocado_en IS NULL`, []);
+  const otros = await ficCandidatosPin(localesQueCompartenPin(local, tablets, personasDe), { excepto: workerId });
   if (!otros.length) return false;
   const { encontrados } = await elegirPorPin(pin, otros, { clave: await ficClaveBusqueda(), comparar: bcrypt.compare });
   return encontrados.length > 0;
@@ -15311,9 +15314,10 @@ const FIC_PIN_EN_USO = "Ese PIN ya lo usa otra persona de este local. Elige otro
 // ── Kiosco: público, sin sesión, con el token del dispositivo en la URL ──────
 // Mismo molde que el pulso: sin cookies, sin JWT, rate limit por IP y el token nunca
 // se guarda en claro (en la base solo su hash).
+const ficLocalDe = (worker, disp) => localDelFichaje(worker, disp, mismoCentroPersonal);
 async function ficDispositivo(token) {
   return dbGet(
-    `SELECT id, local, nombre, activo FROM fic_dispositivos WHERE token_hash = ? AND activo AND revocado_en IS NULL`,
+    `SELECT id, local, locales_extra, nombre, activo FROM fic_dispositivos WHERE token_hash = ? AND activo AND revocado_en IS NULL`,
     [ficHash(token)]);
 }
 
@@ -15345,18 +15349,18 @@ app.get("/api/fichar/:token", async (req, res) => {
 
     const ahora = Date.now();
     const m = await ficMomento(disp.local, ahora);
-    // Solo la plantilla de ESTE local: no se puede fichar en un local que no es el tuyo
+    // Solo la plantilla de ESTE local (y de los que tenga apuntados la tablet): no se puede fichar en un local que no es el tuyo
     // (si alguien cubre fuera, lo mete el encargado a mano con motivo).
     const equipo = await dbAll(
       // `fecha_baja IS NULL` dejaba fuera a quien tiene la baja puesta para dentro de una
       // semana: sigue viniendo a trabajar y no podía fichar. Ahora se compara con el día.
       `SELECT id, nombre, pin_hash IS NOT NULL AS tiene_pin, pin_len, pin_hash FROM users
        WHERE local = ANY(?) AND ${SQL_ACTIVO_EL_DIA}
-       ORDER BY nombre ASC`, [personasDe(disp.local), m.diaNegocio, m.diaNegocio]);
+       ORDER BY nombre ASC`, [localesDeTablet(disp, personasDe), m.diaNegocio, m.diaNegocio]);
 
     const eventos = await dbAll(
       `SELECT worker_id, id, tipo, ocurrido_en, epoch_ms, anulado_por FROM fic_eventos
-       WHERE local = ANY(?) AND dia_negocio = ? ORDER BY epoch_ms ASC, id ASC`, [ficLocales(disp.local), m.diaNegocio]);
+       WHERE local = ANY(?) AND dia_negocio = ? ORDER BY epoch_ms ASC, id ASC`, [localesDeTablet(disp, ficLocales), m.diaNegocio]);
     const porPersona = new Map();
     for (const e of eventos) {
       if (!porPersona.has(e.worker_id)) porPersona.set(e.worker_id, []);
@@ -15437,7 +15441,7 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
     // gente ficha en cualquiera de las dos tablets. Comparando la barra a pelo, quien está
     // dado de alta en la Cooperativa salía en la lista de la tablet de La Tapeta y su PIN se
     // rechazaba — que es peor que no salir, porque parece que el PIN está mal.
-    if (!worker || !mismoCentroPersonal(worker.local, disp.local) || !worker.pin_hash) {
+    if (!worker || !ficLocalDe(worker, disp) || !worker.pin_hash) {
       return res.status(401).json({ ok: false, error: "PIN incorrecto." });
     }
     // Quien está de baja o desactivado no ficha (antes el PIN seguía dando un ticket válido).
@@ -15487,7 +15491,7 @@ app.post("/api/fichar/:token/pin", async (req, res) => {
 // La respuesta a un PIN bueno: quién es, su ticket y cómo está hoy. La comparten «elegir el
 // nombre y teclear el PIN» y «teclear solo el PIN».
 async function ficRespuestaPin(worker, disp, ahora) {
-  const m = await ficMomento(disp.local, ahora);
+  const m = await ficMomento(ficLocalDe(worker, disp) || disp.local, ahora);
   const eventos = await ficEventosDe(worker.id, m.diaNegocio);
   const estado = estadoDe(eventos);
   const vivos = eventos.filter((e) => !e.anulado_por);
@@ -15524,7 +15528,7 @@ app.post("/api/fichar/:token/identificar", async (req, res) => {
 
     const pin = String(req.body?.pin || "");
     if (!/^\d{4,8}$/.test(pin)) return res.status(400).json({ ok: false, error: "PIN incorrecto. Vuelve a intentarlo." });
-    const candidatos = (await ficCandidatosPin(disp.local)).filter((c) => activoAhora(c, hoyISO()));
+    const candidatos = (await ficCandidatosPin(localesDeTablet(disp, personasDe))).filter((c) => activoAhora(c, hoyISO()));
     const { huella, encontrados } = await elegirPorPin(pin, candidatos, { clave: await ficClaveBusqueda(), comparar: bcrypt.compare });
 
     if (!encontrados.length) {
@@ -15638,7 +15642,9 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       return res.status(400).json({ ok: false, error: "Acción no válida" });
     }
     const worker = await dbGet(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja, pin_hash FROM users WHERE id = ?`, [sesion.workerId]);
-    if (!worker || !mismoCentroPersonal(worker.local, disp.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
+    // Donde cuenta el fichaje: el local de la persona, aunque la tablet sea de otro.
+    const localF = ficLocalDe(worker, disp);
+    if (!localF) return res.status(403).json({ ok: false, error: "Sin acceso" });
     if (pinEnTablet && !worker.pin_hash) return res.status(403).json({ ok: false, error: "Sin acceso" });
     // Un fichaje en diferido de cuando aún estaba en plantilla sí vale: se mira la fecha del fichaje.
     if (!activoAhora(worker, enDiferido && Number.isFinite(Number(req.body?.cliente_ms)) ? new Date(Number(req.body.cliente_ms)).toISOString().slice(0, 10) : hoyISO()))
@@ -15667,7 +15673,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       // el futuro— reescribiría la nómina, y eso es exactamente lo que hay que impedir.
       if (clienteMs > ahora + 5 * 60000 || clienteMs < ahora - FIC_TICKET_OFFLINE_MS) {
         console.warn(`[fichar] hora fuera de rango en dispositivo ${disp.id}: desfase ${Math.round((clienteMs - ahora) / 60000)} min`);
-        await ficAuditar("evento", null, "rechazado_hora_tablet", "kiosco", { local: disp.local, workerId: worker.id,
+        await ficAuditar("evento", null, "rechazado_hora_tablet", "kiosco", { local: localF, workerId: worker.id,
           detalle: { tipo, hora_tablet: new Date(clienteMs).toISOString(), desfase_min: Math.round((clienteMs - ahora) / 60000), dispositivo: disp.id } }).catch(() => {});
         return res.status(409).json({ ok: false, error: "La tablet tiene la hora mal. Avisa a tu encargado: el fichaje no se ha perdido, hay que meterlo a mano." });
       }
@@ -15676,14 +15682,14 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       // permitía meter fichajes con la hora que se quisiera durante 48 h (auditoría RR.HH.).
       const MARGEN = 10 * 60000;
       if (!sesion.sinTicket && (clienteMs > sesion.expMs + MARGEN || clienteMs < sesion.expMs - FIC_TICKET_MS - MARGEN)) {
-        await ficAuditar("evento", null, "rechazado_fuera_de_sesion", "kiosco", { local: disp.local, workerId: worker.id,
+        await ficAuditar("evento", null, "rechazado_fuera_de_sesion", "kiosco", { local: localF, workerId: worker.id,
           detalle: { tipo, hora_tablet: new Date(clienteMs).toISOString(), pin_valido_hasta: new Date(sesion.expMs).toISOString(), dispositivo: disp.id } }).catch(() => {});
         return res.status(409).json({ ok: false, error: "Ese fichaje no corresponde al momento en que se tecleó el PIN. Avisa a tu encargado para meterlo a mano." });
       }
       cuando = clienteMs; origen = "kiosco_offline";
     }
 
-    let m = await ficMomento(disp.local, cuando);
+    let m = await ficMomento(localF, cuando);
     // Leer el estado y escribir el fichaje van juntos y de uno en uno por persona: dos tablets
     // o un doble toque de botones distintos dejaban «pausa después de la salida» y dos salidas
     // (auditoría RR.HH., 18 dic 2026). Candado de transacción por trabajador; las dos filas
@@ -15696,7 +15702,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       await cx.query("SELECT pg_advisory_xact_lock(4242, $1::int)", [worker.id]);
       // La hora se toma DESPUÉS del candado: tomada antes, una petición que esperaba el candado
       // escribía una hora anterior a la del fichaje que acababa de entrar (auditoría final).
-      if (!enDiferido) { cuando = Date.now(); m = await ficMomento(disp.local, cuando); }
+      if (!enDiferido) { cuando = Date.now(); m = await ficMomento(localF, cuando); }
       const todos = (await cx.query(`SELECT id, tipo, ocurrido_en, epoch_ms, minuto_local, origen, motivo, autor, anulado_por
          FROM fic_eventos WHERE worker_id = $1 AND dia_negocio = $2 ORDER BY epoch_ms ASC, id ASC`, [worker.id, m.diaNegocio])).rows;
       // Un diferido se juzga con lo que había A SU HORA, no con lo que llegó después. Si hay
@@ -15719,7 +15725,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
             `INSERT INTO fic_eventos (worker_id, local, tipo, ocurrido_en, epoch_ms, dia_negocio, minuto_local,
                                       origen, dispositivo_id, autor, motivo, idempotencia_key, desfase_ms, creado_en)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, tipo, ocurrido_en`,
-            [worker.id, disp.local, f.tipo, m.iso, cuando, m.diaNegocio, m.minutoNegocio,
+            [worker.id, localF, f.tipo, m.iso, cuando, m.diaNegocio, m.minutoNegocio,
              origen, disp.id, null, f.motivo, f.clave, Number.isFinite(desfase) ? desfase : null,
              // `creado_en` es CUÁNDO LLEGÓ, no cuándo pasó: en un fichaje en diferido son
              // horas distintas, y esa diferencia es justo lo que hay que poder ver.
@@ -15732,7 +15738,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
       const v = respuestaNoRegistrada;
       // Un fichaje en diferido que no cabe se quita de la cola de la tablet: que quede escrito
       // aquí, para que el encargado lo meta a mano si hace falta.
-      if (enDiferido && !v.duplicado) await ficAuditar("evento", null, "rechazado_diferido", "kiosco", { local: disp.local, workerId: worker.id,
+      if (enDiferido && !v.duplicado) await ficAuditar("evento", null, "rechazado_diferido", "kiosco", { local: localF, workerId: worker.id,
         detalle: { tipo, hora_tablet: new Date(cuando).toISOString(), motivo: v.mensaje || null, dispositivo: disp.id } }).catch(() => {});
       return res.status(v.duplicado ? 200 : 409).json({
         ok: !!v.duplicado, duplicado: !!v.duplicado, error: v.duplicado ? undefined : v.mensaje,
@@ -15742,15 +15748,15 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
 
     if (pinEnTablet) {
       await ficAuditar("evento", ultimo?.id, "pin_en_tablet", "kiosco",
-        { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio, hora_tablet: new Date(cuando).toISOString(), dispositivo: disp.id } }).catch(() => {});
+        { local: localF, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio, hora_tablet: new Date(cuando).toISOString(), dispositivo: disp.id } }).catch(() => {});
     }
     if (fueraDeOrden) {
       await ficAuditar("evento", ultimo?.id, "diferido_fuera_de_orden", "kiosco",
-        { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio, posteriores: fueraDeOrden } }).catch(() => {});
+        { local: localF, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio, posteriores: fueraDeOrden } }).catch(() => {});
     }
     if (v.incidencia) {
       await ficAuditar("evento", ultimo?.id, "incidencia:" + v.incidencia, "kiosco",
-        { local: disp.local, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio } });
+        { local: localF, workerId: worker.id, detalle: { tipo, dia: m.diaNegocio } });
     }
 
     // ── Un fichaje que llega a un periodo YA CERRADO ────────────────────────────────────
@@ -15762,10 +15768,10 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
     // marcada como caducada.
     //
     // Lo único que faltaba era que se VIERA. Queda en auditoría, y se le dice a la persona.
-    const cerrado = await ficBloqueoPorCierre(disp.local, m.diaNegocio);
+    const cerrado = await ficBloqueoPorCierre(localF, m.diaNegocio);
     if (cerrado) {
       await ficAuditar("evento", ultimo?.id, "en_periodo_cerrado", "kiosco", {
-        local: disp.local, workerId: worker.id,
+        local: localF, workerId: worker.id,
         detalle: { tipo, dia: m.diaNegocio, diferido: enDiferido, llegado: isoConOffset(ahora) },
       });
       console.warn(`[fichar] fichaje de ${worker.nombre} del ${m.diaNegocio} llega con el periodo ya cerrado`);
@@ -15776,7 +15782,7 @@ app.post("/api/fichar/:token/evento", async (req, res) => {
     // La proyección del día se pone al día AL FICHAR (antes solo al abrir el panel), para que
     // «Mi registro» del trabajador y el panel enseñen lo mismo. Si falla, el fichaje ya está
     // guardado: no se le dice a la tablet que ha fallado.
-    ficCalcularJornada(disp.local, worker.id, m.diaNegocio).catch((e) => console.error("[fichar] jornada:", e.message));
+    ficCalcularJornada(localF, worker.id, m.diaNegocio).catch((e) => console.error("[fichar] jornada:", e.message));
     res.json({
       ok: true, evento: ultimo, eventos: [...insertados, ultimo?.id].filter(Boolean), hora: m.hora.slice(0, 5), estado,
       acciones: accionesPermitidas(estado), incidencia: v.incidencia || null,
@@ -15940,9 +15946,8 @@ app.post("/api/fichar/:token/cupon/canjear", async (req, res) => {
     if (!info.canjeable) return res.status(409).json({ ok: false, estado: info.estado, error: info.texto });
 
     const worker = await dbGet(`SELECT id, nombre, local, activo, fecha_alta, fecha_baja FROM users WHERE id = ?`, [sesion.workerId]);
-    if (!worker || !mismoCentroPersonal(worker.local, disp.local)) return res.status(403).json({ ok: false, error: "Sin acceso" });
-    // Un fichaje en diferido de cuando aún estaba en plantilla sí vale: se mira la fecha del fichaje.
-    if (!activoAhora(worker, enDiferido && Number.isFinite(Number(req.body?.cliente_ms)) ? new Date(Number(req.body.cliente_ms)).toISOString().slice(0, 10) : hoyISO()))
+    if (!ficLocalDe(worker, disp)) return res.status(403).json({ ok: false, error: "Sin acceso" });
+    if (!activoAhora(worker, hoyISO()))
       return res.status(403).json({ ok: false, error: "Esta persona no está en plantilla ahora mismo. Habla con tu encargado." });
 
     // Se gasta el uso ANTES de escribir el canje, y en una sola sentencia: el filtro va dentro
@@ -20824,8 +20829,9 @@ app.get("/api/fichajes/dispositivos", requireAuth(FICHAJES_SOLO_DIRECCION), asyn
     const local = horLocal(req, req.query.local);
     if (!local) return res.status(403).json({ ok: false, error: "Sin acceso a este establecimiento" });
     const filas = await dbAll(
-      `SELECT id, nombre, activo, ultimo_visto, creado_en, creado_por, revocado_en FROM fic_dispositivos
-       WHERE local = ? ORDER BY revocado_en IS NOT NULL, nombre ASC`, [local]);
+      `SELECT id, local, locales_extra, nombre, activo, ultimo_visto, creado_en, creado_por, revocado_en FROM fic_dispositivos
+       WHERE local = ? OR (revocado_en IS NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(locales_extra) x WHERE x = ?))
+       ORDER BY revocado_en IS NOT NULL, local <> ?, nombre ASC`, [local, local, local]);
     res.json({ ok: true, data: filas });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudieron cargar los dispositivos" }); }
 });
@@ -20872,6 +20878,24 @@ app.post("/api/fichajes/dispositivos/:id/regenerar", requireAuth(FICHAJES_SOLO_D
     if (!d || !rrhhPuedeLocal(req, d.local)) return res.status(404).json({ ok: false, error: "No encontrado" });
     await ficEmitirDispositivo(req, res, { id: d.id });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo regenerar el enlace" }); }
+});
+
+// De qué otros locales ficha gente en esta tablet. Si dos personas ya tenían el mismo PIN se dice:
+// la tablet les pregunta el nombre hasta que se cambie uno.
+app.put("/api/fichajes/dispositivos/:id/locales", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
+  try {
+    const d = await dbGet(`SELECT id, local FROM fic_dispositivos WHERE id = ? AND revocado_en IS NULL`, [Number(req.params.id) || 0]);
+    if (!d || !rrhhPuedeLocal(req, d.local)) return res.status(404).json({ ok: false, error: "No encontrado" });
+    const pedidos = [...new Set((Array.isArray(req.body?.locales) ? req.body.locales : []).map(String))];
+    if (pedidos.some((l) => !INV_LOCALES.includes(l) || !rrhhPuedeLocal(req, l))) return res.status(400).json({ ok: false, error: "Alguno de esos locales no existe" });
+    const extra = pedidos.filter((l) => !mismoCentroPersonal(l, d.local));
+    await dbRun(`UPDATE fic_dispositivos SET locales_extra = ?::jsonb WHERE id = ?`, [JSON.stringify(extra), d.id]);
+    await ficAuditar("dispositivo", d.id, "locales", req.user.username, { local: d.local, detalle: { locales: extra } });
+    const gente = await ficCandidatosPin(localesDeTablet({ local: d.local, locales_extra: extra }, personasDe));
+    const porPin = new Map();
+    for (const w of gente) if (w.pin_busqueda) porPin.set(w.pin_busqueda, [...(porPin.get(w.pin_busqueda) || []), w.nombre]);
+    res.json({ ok: true, locales: extra, repetidos: [...porPin.values()].filter((l) => l.length > 1) });
+  } catch (e) { console.error("[fichajes] locales de la tablet:", e.message); res.status(500).json({ ok: false, error: "No se pudo guardar" }); }
 });
 
 // Revocar, no borrar: los eventos que se ficharon en esa tablet siguen apuntando a ella y
@@ -20928,7 +20952,8 @@ async function ficArranqueDeLocal(centro, fecha) {
     dbAll(`SELECT c.worker_id, c.horas_semana FROM hor_contratos c JOIN users u ON u.id = c.worker_id
             WHERE u.local = ANY(?) AND c.desde <= ? AND (c.hasta IS NULL OR c.hasta >= ?)
             ORDER BY c.desde DESC`, [barras, fecha, fecha]).catch(() => []),
-    dbGet(`SELECT COUNT(*)::int AS n FROM fic_dispositivos WHERE local = ANY(?) AND revocado_en IS NULL`, [barras]).catch(() => ({ n: 0 })),
+    dbGet(`SELECT COUNT(*)::int AS n FROM fic_dispositivos WHERE revocado_en IS NULL AND (local = ANY(?)
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(locales_extra) x WHERE x = ANY(?)))`, [barras, barras]).catch(() => ({ n: 0 })),
     dbAll(`SELECT lunes, estado FROM hor_semanas WHERE local = ? AND lunes = ?`, [centro, lunes]).catch(() => []),
   ]);
   const nAreas = new Map(areas.map((a) => [a.worker_id, a.n]));
@@ -22671,7 +22696,10 @@ app.get("/api/mi-registro", requireAuth(), async (req, res) => {
       .sort((a, b) => b.dia.localeCompare(a.dia));
 
     res.json({
-      fotoFichaje: await ficFotos.activa(yo.local).catch(() => false),
+      // También si ficha en la tablet de otro local que la tenga encendida: manda la tablet.
+      fotoFichaje: !!(await dbGet(`SELECT 1 AS si FROM fic_dispositivos d JOIN hor_config c ON c.local = d.local AND c.foto_fichaje
+        WHERE d.activo AND d.revocado_en IS NULL AND (d.local = ANY(?) OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(d.locales_extra) x WHERE x = ANY(?))) LIMIT 1`,
+      [personasDe(yo.local), personasDe(yo.local)]).catch(() => null)),
       ok: true, local: yo.local, periodo: p, dias,
       totalFichado: dias.reduce((s, d) => s + (d.minFichado || 0), 0),
       totalValidado: dias.reduce((s, d) => s + (d.minValidado || 0), 0),

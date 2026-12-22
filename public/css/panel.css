@@ -3209,3 +3209,5 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .db-form .db-check{display:flex;align-items:center;gap:8px}.db-pie{display:flex;justify-content:space-between;gap:10px}
 .db-local{display:flex;align-items:center;gap:10px;margin-bottom:12px}.db-ancho{width:min(860px,calc(100vw - 24px))!important;max-width:none!important}.db-lista{margin:0;padding-left:20px;line-height:1.8}
 .db-res{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-radius:14px;background:var(--surface3)}.db-res div{display:grid}.db-res strong{font-size:26px;line-height:1.2}
+.tab-loc{display:grid;gap:4px}.tab-loc label{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+@media(max-width:760px){.tablets{min-width:0!important}.tablets thead{display:none}.tablets tr{display:block;padding:12px 0}.tablets td{display:block;text-align:left!important;padding:3px 0!important;border:0!important}.tablets td .btn{margin:6px 6px 0 0}}

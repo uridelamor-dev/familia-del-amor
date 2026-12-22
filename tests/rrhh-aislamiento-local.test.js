@@ -136,12 +136,15 @@ describe("Fichajes · cada endpoint comprueba el local en el servidor", () => {
     // Acotado sigue estando: `personasDe` son las barras del CENTRO de esa tablet —las dos de
     // Blanes, una sola para el resto— y nunca la gente de otro establecimiento.
     assert.match(b, /WHERE local = ANY\(\?\) AND \$\{SQL_ACTIVO_EL_DIA\}/);
-    assert.match(b, /personasDe\(disp\.local\)/);
+    // Dic 2026: más los locales que Dirección haya apuntado en ESA tablet, y ninguno más.
+    assert.match(b, /localesDeTablet\(disp, personasDe\)/);
+    assert.match(server, /const ficLocalDe = \(worker, disp\) => localDelFichaje\(worker, disp, mismoCentroPersonal\)/);
+    assert.match(server, /app\.put\("\/api\/fichajes\/dispositivos\/:id\/locales", requireAuth\(FICHAJES_SOLO_DIRECCION\)/);
     const pin = bloque('app.post("/api/fichar/:token/pin"', "// El fichaje. La hora sale de");
-    assert.match(pin, /mismoCentroPersonal\(worker\.local, disp\.local\)/, "un PIN de otro centro no vale en esta tablet");
+    assert.match(pin, /!worker \|\| !ficLocalDe\(worker, disp\)/, "un PIN de otro centro no vale en esta tablet");
     assert.match(server, /const mismoCentroPersonal = \(a, b\) => !!a && !!b && localCentro\(a, "personal"\) === localCentro\(b, "personal"\)/);
     const ev = bloque('app.post("/api/fichar/:token/evento"', "// ── Panel: quién está dentro");
-    assert.match(ev, /mismoCentroPersonal\(worker\.local, disp\.local\)/);
+    assert.match(ev, /const localF = ficLocalDe\(worker, disp\);\s*if \(!localF\) return res\.status\(403\)/);
   });
 
   test("el ticket del kiosco está atado a SU tablet", () => {

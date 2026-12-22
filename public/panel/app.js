@@ -10110,15 +10110,16 @@ async function ficPintarDispositivos() {
     <div class="card">
       <div class="ch"><h3>Tablets de ${esc(nombreCortoLocal(FIC.local))}</h3>
         <button class="btn primary" id="ficNueva">Dar de alta una tablet</button></div>
-      ${j.data.length ? `<div class="tw"><table class="tbl">
+      ${j.data.length ? `<div class="tw"><table class="tbl tablets">
         <thead><tr><th>Nombre</th><th>Último uso</th><th>Estado</th><th></th></tr></thead>
         <tbody>${j.data.map((d) => `<tr>
-          <td><b>${esc(d.nombre)}</b></td>
+          <td><b>${esc(d.nombre)}</b>${d.local !== FIC.local ? `<div class="mut">Es de ${esc(nombreCortoLocal(d.local))}</div>` : d.locales_extra?.length ? `<div class="mut">También ficha ${esc(d.locales_extra.map(nombreCortoLocal).join(", "))}</div>` : ""}</td>
           <td class="mut">${d.ultimo_visto ? esc(String(d.ultimo_visto).slice(0, 16).replace("T", " ")) : "nunca"}</td>
           <td>${d.revocado_en ? '<span class="fic-tag">revocada</span>' : '<span class="fic-tag ok">activa</span>'}</td>
-          <td style="text-align:right">
+          <td style="text-align:right">${d.local !== FIC.local ? "" : `
+            ${d.revocado_en ? "" : `<button class="btn sm" data-ficquien="${d.id}">Quién ficha aquí</button>`}
             <button class="btn sm" data-ficreg="${d.id}">${d.revocado_en ? "Reactivar" : "Nuevo enlace"}</button>
-            ${d.revocado_en ? "" : `<button class="btn sm danger" data-ficrev="${d.id}">Revocar</button>`}
+            ${d.revocado_en ? "" : `<button class="btn sm danger" data-ficrev="${d.id}">Revocar</button>`}`}
           </td></tr>`).join("")}</tbody></table></div>`
       : `<p class="mut" style="margin:0;line-height:1.6">Ninguna tablet dada de alta. Al crearla saldrá un enlace y un QR: se abre una vez en la tablet, se guarda en favoritos y ya se queda.</p>`}
     </div><div class="card" id="ficFotoCard" style="margin-top:12px" hidden></div>`;
@@ -10134,7 +10135,8 @@ async function ficPintarDispositivos() {
   // es el mismo nodo siempre: si no, cada repintado añadiría otro escuchador y acabaría
   // saliendo el mismo diálogo dos y tres veces.
   cont.firstElementChild.addEventListener("click", async (e) => {
-    const reg = e.target.closest("[data-ficreg]"), rev = e.target.closest("[data-ficrev]");
+    const reg = e.target.closest("[data-ficreg]"), rev = e.target.closest("[data-ficrev]"), quien = e.target.closest("[data-ficquien]");
+    if (quien) return ficTabletLocales(j.data.find((d) => String(d.id) === quien.getAttribute("data-ficquien")));
     if (reg) {
       if (!await confirmModal("Se generará un enlace nuevo y el anterior dejará de funcionar al momento. La tablet tendrá que abrir el nuevo.", { ok: "Generar" })) return;
       try { ficMostrarEnlace(await apiSend("POST", `/api/fichajes/dispositivos/${reg.getAttribute("data-ficreg")}/regenerar`, {})); }
@@ -10145,6 +10147,25 @@ async function ficPintarDispositivos() {
       catch { toast("No se pudo revocar"); }
     }
   });
+}
+
+// Una tablet para la gente de varios locales. Cada fichaje va al local de la persona.
+function ficTabletLocales(d) {
+  const suyos = new Set(d.locales_extra || []);
+  const otros = visiblesFE(null, LOCALES).filter((l) => l !== d.local);
+  const ov = modal("Quién ficha en " + d.nombre, `<p style="margin:0 0 12px">La gente de <b>${esc(nombreCortoLocal(d.local))}</b> y además la de:</p>
+    <div class="tab-loc">${otros.map((l) => `<label><input type="checkbox" value="${esc(l)}" ${suyos.has(l) ? "checked" : ""}> ${esc(nombreCortoLocal(l))}</label>`).join("")}</div>
+    <p class="fic-nota">Cada fichaje se guarda en el local de la persona, no en el de la tablet: sus horas y su cuadrante no se mezclan.</p>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>Guardar</button></div>`);
+  ov.querySelector("[data-ok]").onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await apiSend("PUT", `/api/fichajes/dispositivos/${d.id}/locales`, { locales: [...ov.querySelectorAll("input:checked")].map((x) => x.value) });
+      ov.remove(); ficPintarDispositivos();
+      if (r.repetidos.length) modal("Tienen el mismo PIN", `<p>La tablet les preguntará el nombre. Mejor cambia uno de los dos en su ficha:</p><ul class="db-lista">${r.repetidos.map((g) => `<li>${esc(g.join(" y "))}</li>`).join("")}</ul>`);
+      else toast("Guardado");
+    } catch (err) { e.target.disabled = false; toast(err.message); }
+  };
 }
 
 // ── Puesta en marcha ─────────────────────────────────────────────────────────
