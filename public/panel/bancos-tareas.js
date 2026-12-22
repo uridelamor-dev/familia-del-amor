@@ -140,7 +140,8 @@ function btPregunta(fuente){
   :!p?`<div class="bt-resp">${orden.slice(0,5).map(boton).join('')}<button type="button" class="btn" data-bt-resp="Otros">Otra cosa</button></div>
    <details class="bt-mas"><summary>Más respuestas</summary><div class="bt-resp">${orden.slice(5).filter(([,k])=>k!=='Otros').map(x=>boton(x,9)).join('')}</div></details>`
   :p.cat==='Otros'?`<form data-bt-nota class="bt-paso"><label for="btNota">Explica qué es</label><input id="btNota" maxlength="200" required autocomplete="off"><div class="bt-botones"><button type="submit" class="btn primary">Guardar</button><button type="button" class="btn" data-bt-atras>Atrás</button></div></form>`
-  :`<div class="bt-paso"><p><b>${esc(btNombre(p.cat))}.</b> ¿De qué local?</p><div class="bt-resp">${p.locales.map(l=>`<button type="button" class="btn" data-bt-local="${esc(l)}">${esc(l==='repartir-nominas'?'De varios locales':nombreCortoLocal(l))}</button>`).join('')}</div><button type="button" class="bt-volver" data-bt-atras>← Cambiar la respuesta</button></div>`;
+  :p.varios?`<div class="bt-paso"><p><b>${esc(btNombre(p.cat))}.</b> ¿De qué locales?</p>${btRepartoHtml(p.locales)}${otros.length?'<p class="mut">Con importes se guarda solo este movimiento: los otros tendrán otras cantidades.</p>':''}<button type="button" class="bt-volver" data-bt-un-local>← Es de un solo local</button></div>`
+  :`<div class="bt-paso"><p><b>${esc(btNombre(p.cat))}.</b> ¿De qué local?</p><div class="bt-resp">${p.locales.map(l=>`<button type="button" class="btn" data-bt-local="${esc(l)}">${esc(l==='repartir-nominas'?'De varios locales':nombreCortoLocal(l))}</button>`).join('')}${p.locales.filter(l=>l!=='repartir-nominas').length>1&&!p.locales.includes('repartir-nominas')?'<button type="button" class="btn" data-bt-varios>De varios locales</button>':''}</div><button type="button" class="bt-volver" data-bt-atras>← Cambiar la respuesta</button></div>`;
  return btCab('¿Qué es este dinero?',n===1?'Última pregunta':`Quedan ${n} preguntas`)+`<section class="bt-caja bt-q"><p class="mut">${Number(m.importe)>0?'Ha entrado':'Ha salido'} · ${esc(btDia(m.fecha))} · ${esc(btCuenta(m.cuenta_id))} · ${esc(m.empresa)}</p>
   <p class="bt-imp tnum">${btAbs(m.importe)}</p><p>El banco pone: <b>${esc(m.concepto)}</b></p>${m.referencia?`<p class="mut">Referencia: ${esc(m.referencia)}</p>`:''}${m.clasificacion_nota&&!m.revisado?`<p class="bt-aviso">${esc(m.clasificacion_nota)}</p>`:''}${(m.pistas||[]).map(t=>`<p class="bt-aviso">${esc(t)}</p>`).join('')}${m.pregunta?`<p class="bt-aviso">Lo pregunta ${esc(m.pregunta.autor)}</p>`:''}
   ${otros.length?`<label class="bt-igual"><input type="checkbox" id="btIgual" ${BT.igual?'checked':''}><span>Contestar lo mismo en ${otros.length===1?'el otro movimiento igual':`los otros <b>${otros.length}</b> iguales`}</span></label><details class="bt-mas"><summary>Ver ${otros.length===1?'cuál es':'cuáles son'}</summary><div class="bt-lista">${otros.map(x=>`<div><span>${esc(btDia(x.fecha))} · ${esc(x.concepto)}</span><b class="tnum">${btAbs(x.importe)}</b></div>`).join('')}</div></details>`:''}
@@ -192,6 +193,7 @@ function btPintar(arriba){
  const marco=view.closest('.content')||view,alto=marco.scrollTop;
  view.innerHTML=`<div class="bt" id="btRaiz">${BT.vista==='inicio'?btInicio():BT.vista==='ok'?btOk():BT.vista==='fac'?btFac():BT.vista==='sueltos'?btSueltos():BT.vista==='mov'?btMov():btPregunta(BT.vista)}</div>`;
  if(BT.vista==='mov')btListar();
+ const rep=view.querySelector('[data-bt-reparto]');if(rep)btRepartoActivar(rep,Math.abs(btPreguntaActual().m.importe),locales=>btResponder({locales}));
  const raiz=document.getElementById('btRaiz');
  raiz.onclick=btClic;raiz.onchange=btCambio;raiz.oninput=e=>{if(e.target.id==='btQ'){BT.q=e.target.value;btListar();}};
  raiz.onsubmit=e=>{e.preventDefault();if(e.target.matches('[data-bt-prov]'))btResponder({proveedor:raiz.querySelector('#btProv').value.trim()});if(e.target.matches('[data-bt-nota]'))btResponder({nota:raiz.querySelector('#btNota').value.trim()});};
@@ -233,9 +235,11 @@ function btPreguntaActual(){
  return {m,ms:BT.igual?L.filter(x=>x.igual===m.igual):[m]};
 }
 async function btResponder(extra={}){
- const {m,ms}=btPreguntaActual(),cat=BT.paso.cat,cl=BANCO.config.clasificacion;
+ const {m,ms:todos}=btPreguntaActual(),cat=BT.paso.cat,cl=BANCO.config.clasificacion;
+ // Un reparto con importes es de ESTE ingreso: los demás tendrán otras cantidades.
+ const ms=extra.locales?.some(l=>l.importe!=null)?[m]:todos;
  if(cat==='Otros'&&!extra.nota)return;
- const ok=await btGuardar(ms,x=>({tipo:'clasificar',categoria:cat,local:extra.local||null,nota:extra.nota||null,proveedor:extra.proveedor||null,
+ const ok=await btGuardar(ms,x=>({tipo:'clasificar',categoria:cat,local:extra.local||null,...(extra.locales?{locales:extra.locales}:{}),nota:extra.nota||null,proveedor:extra.proveedor||null,
   periodo:cl.conPeriodo.includes(cat)?x.sugerencia?.periodo||x.nomina_propuesta?.periodo||x.fecha.slice(0,7):null,modelo:cat==='Impuestos y tributos AEAT'?x.sugerencia?.modelo||'Pendiente':null,recordar:true}),
   btNombre(cat),'hecho');
  if(!ok){btPintar();return;}
@@ -264,6 +268,8 @@ async function btClic(e){
   BT.paso.locales=locales.length?locales:banLocales;return btPintar();
  }
  if('btLocal' in d)return btResponder({local:d.btLocal});
+ if('btVarios' in d){BT.paso.varios=true;return btPintar();}
+ if('btUnLocal' in d){BT.paso.varios=false;return btPintar();}
  if('btCopiar' in d){
   const texto=btTextoCorreo(btGrupoFac('toca|'+d.btCopiar));
   try{await navigator.clipboard.writeText(texto);toast('Copiado. Pégalo en el correo.');}
@@ -301,4 +307,44 @@ function btSinFactura(ms,ticket=false){
   ov.remove();
   if(await btGuardar(ms.filter(m=>ids.has(String(m.id))),()=>({tipo:'sin_factura',motivo}),'Cerrado sin factura'))btPintar();
  };
+}
+
+// ── Un movimiento de varios locales ───────────────────────────────────────────────────
+// Se marcan los locales y se escribe cuánto es de cada uno; el que se deja vacío se lleva el
+// resto. Si no se sabe, se guardan los locales sin repartir: aquí no se inventa ninguna cifra.
+function btRepartoHtml(locales,previo=[]){
+ const de=l=>previo.find(p=>p.local===l);
+ return `<form data-bt-reparto class="bt-reparto"><div class="bt-lista bt-caja">${locales.map(l=>`<label><input type="checkbox" name="local" value="${esc(l)}" ${de(l)?'checked':''}><span>${esc(nombreCortoLocal(l))}</span><input type="text" inputmode="decimal" autocomplete="off" aria-label="Importe de ${esc(nombreCortoLocal(l))}" data-imp value="${de(l)?.importe?esc((Math.abs(de(l).importe)/100).toFixed(2).replace('.',',')):''}" ${de(l)?'':'hidden'}></label>`).join('')}</div>
+  <p class="mut" data-resto aria-live="polite"></p><p role="alert"></p><div class="bt-botones"><button type="submit" class="btn primary">Guardar</button><button type="button" class="btn" data-sin-importes>No sé cuánto es de cada uno</button></div></form>`;
+}
+function btCentimos(t){
+ let s=String(t).replace(/[€\s]/g,'');if(!s)return null;
+ s=s.includes(',')?s.replace(/\./g,'').replace(',','.'):/^\d+\.\d{1,2}$/.test(s)?s:s.replace(/\./g,'');
+ return /^\d+(\.\d{1,2})?$/.test(s)?Math.round(Number(s)*100):NaN;
+}
+function btRepartoActivar(f,total,guardar){
+ const filas=[...f.querySelectorAll('label')].map(l=>({c:l.querySelector('[name=local]'),i:l.querySelector('[data-imp]')})),alerta=f.querySelector('[role=alert]');
+ function leer(){
+  const si=filas.filter(x=>x.c.checked).map(x=>({x,local:x.c.value,importe:btCentimos(x.i.value)})),vacios=si.filter(p=>p.importe===null);
+  const resto=total-si.reduce((s,p)=>s+(p.importe||0),0);
+  // El único que queda vacío se lleva lo que falta.
+  if(si.length>1&&vacios.length===1&&resto>0&&!si.some(p=>Number.isNaN(p.importe)))vacios[0].auto=resto;
+  return {si,vacios,resto};
+ }
+ function pintar(){
+  for(const x of filas){x.i.hidden=!x.c.checked;x.i.placeholder='0,00';}
+  const {si,vacios,resto}=leer(),r=f.querySelector('[data-resto]');alerta.textContent='';
+  if(vacios[0]?.auto)vacios[0].x.i.placeholder=(vacios[0].auto/100).toFixed(2).replace('.',',');
+  r.textContent=si.length<2?'Marca dos locales o más.':si.some(p=>Number.isNaN(p.importe))?'Hay un importe que no se entiende.':vacios[0]?.auto?`El resto, ${btEuro(vacios[0].auto)}, es de ${nombreCortoLocal(vacios[0].local)}.`:resto>0?`Faltan ${btEuro(resto)} por repartir.`:resto<0?`Te pasas ${btEuro(-resto)}.`:'Cuadra con el total.';
+ }
+ f.addEventListener('input',e=>{e.stopPropagation();pintar();});
+ f.addEventListener('change',e=>{e.stopPropagation();pintar();if(e.target.name==='local'&&e.target.checked)e.target.closest('label').querySelector('[data-imp]').focus();});
+ f.addEventListener('submit',e=>{
+  e.preventDefault();e.stopPropagation();const {si}=leer(),partes=si.map(p=>({local:p.local,importe:p.auto??p.importe}));
+  if(partes.length<2){alerta.textContent='Marca dos locales o más.';return;}
+  if(partes.some(p=>!p.importe||p.importe<0)||partes.reduce((s,p)=>s+p.importe,0)!==total){alerta.textContent='Los importes tienen que sumar '+btEuro(total)+'.';return;}
+  guardar(partes);
+ });
+ f.querySelector('[data-sin-importes]').onclick=()=>{const {si}=leer();if(si.length<2){alerta.textContent='Marca dos locales o más.';return;}guardar(si.map(p=>({local:p.local})));};
+ pintar();
 }

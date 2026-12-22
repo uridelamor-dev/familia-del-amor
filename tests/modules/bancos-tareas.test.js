@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tareaDe, unMesDespues, tocaPedir, pista, grupoIgual, proveedorDe, repartirTareas, facturasParaPedir, mensajeFacturas, accionSegura, seRecuerda } from '../../src/modules/bancos/tareas.js';
+import { repartoManual } from '../../src/modules/bancos/clasificacion.js';
 import { emparejarCuentas } from '../../src/modules/bancos/entre-cuentas.js';
 import { reciboConAbonos, faltaEnRecibo } from '../../src/modules/bancos/recibo-abonos.js';
 
@@ -145,4 +146,15 @@ test('el recibo que descuenta abonos cuadra al céntimo o no se propone', () => 
 test('dice cuánto falta cuando tenemos parte del recibo', () => {
   assert.deepEqual(faltaEnRecibo(rec('2026-11-18', -32921), NOV), { facturas: 2, tenemos: 7044, falta: 25877 });
   assert.equal(faltaEnRecibo(rec('2026-11-10', -1000), NOV), null);
+});
+
+test('de varios locales: suma al céntimo, o se anotan sin repartir; nunca se inventa', () => {
+  const B = 'La Tapeta - Blanes', L = 'La Tapeta - Lloret';
+  assert.deepEqual(repartoManual(1440000, [{ local: B, importe: 900000 }, { local: L, importe: 540000 }]).reparto, [{ local: B, importe: 900000 }, { local: L, importe: 540000 }]);
+  assert.deepEqual(repartoManual(-300, [{ local: B, importe: 100 }, { local: L, importe: 200 }]).reparto.map((p) => p.importe), [-100, -200]);
+  assert.match(repartoManual(300, [{ local: B, importe: 100 }, { local: L, importe: 199 }]).error, /no suman/);
+  assert.match(repartoManual(300, [{ local: B, importe: 100 }, { local: L }]).error, /cuánto/);
+  assert.match(repartoManual(300, [{ local: B, importe: 300 }]).error, /dos locales/);
+  assert.match(repartoManual(300, [{ local: B }, { local: B }]).error, /Revisa/);
+  assert.deepEqual(repartoManual(300, [{ local: B }, { local: L }]), { reparto: null, nota: `Varios locales, sin desglosar: ${B}, ${L}` });
 });

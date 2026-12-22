@@ -50,3 +50,7 @@ button.bt-tarea:hover{border-color:var(--brand)}
 .bs-lista{margin-top:14px}.bs-lista select{width:100%;min-height:46px;margin-top:8px;font-size:16px;border:1px solid var(--border2);border-radius:12px;background-color:var(--surface);color:var(--ink);padding:0 12px}
 .bs-mal small{color:var(--danger)}.bt .bs-lista .linkbtn{font-size:14px}
 .bt-tarea.falta ul{margin:6px 0 0;padding:0;list-style:none;font-size:15px;color:var(--ink2);line-height:1.6}
+/* Varios locales */
+.bt-reparto .bt-lista label{display:flex;align-items:center;gap:12px;min-height:56px;cursor:pointer;font-size:16px}
+.bt-paso .bt-reparto input[data-imp],.bt-reparto input[data-imp]{width:120px;flex:none;margin:0;min-height:44px;text-align:right;font-size:16px;border:1px solid var(--border2);border-radius:12px;background-color:var(--surface);color:var(--ink);padding:0 10px}
+.bt-paso .bt-reparto input[type=checkbox]{width:22px;min-height:22px;height:22px;margin:0;padding:0}.bt-reparto [hidden]{display:none}

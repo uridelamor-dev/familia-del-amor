@@ -1452,6 +1452,7 @@ async function banRevisar(m,{clasificarNomina=false}={}){
   ${config?`<div class="ban-periodo">
    <label>Local<select name="local"><option value="">Selecciona el local</option><option value="repartir-nominas" ${m.clasificacion_reparto?.length?'selected':''}>Varios locales / repartir según nóminas del periodo</option>${locales.map(l=>`<option ${l===(m.clasificacion_local||m.sugerencia?.local)?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
    <label>Nota<input name="nota" maxlength="300" value="${esc(m.clasificacion_nota||'')}"></label></div>
+   <button type="button" class="btn sm" data-ban-varios hidden>${m.clasificacion_reparto?.length?'Ver el reparto por locales':'Es de varios locales'}</button>
    <details class="ban-desplegable" data-ban-fiscal><summary>Más opciones</summary><div class="ban-desplegable-cuerpo ban-periodo"><label>Periodo (AAAA-MM o AAAA-Tn)<input name="periodo" placeholder="2026-11" value="${esc(m.clasificacion_periodo||m.sugerencia?.periodo||m.fecha.slice(0,7))}"></label>
    <label>Modelo AEAT<select name="modelo"><option value="">Selecciona el modelo</option>${config.modelos.map(x=>`<option value="${esc(x)}" ${x===(m.clasificacion_modelo||m.sugerencia?.modelo)?'selected':''}>${esc(x==='Pendiente'?'Modelo pendiente':x)}</option>`).join('')}</select></label>
    </div></details>
@@ -1474,6 +1475,7 @@ async function banRevisar(m,{clasificarNomina=false}={}){
    };
    const reparto=form.elements.local.querySelector('[value="repartir-nominas"]');
    reparto.hidden=reparto.disabled=!['Seguridad Social','Sueldos y nóminas'].includes(cat);
+   form.querySelector('[data-ban-varios]').hidden=!(usar.local&&reparto.disabled&&config.conLocal.includes(cat));
    if(cat==='Sueldos y nóminas'&&!m.revisado&&!form.elements.local.value)form.elements.local.value=reparto.value;
    if(reparto.disabled&&reparto.selected)form.elements.local.value='';
    if(usar.modelo&&!form.elements.modelo.value)form.elements.modelo.value='Pendiente';
@@ -1491,6 +1493,10 @@ async function banRevisar(m,{clasificarNomina=false}={}){
    }
   };
   form.onchange();
+  form.querySelector('[data-ban-varios]').onclick=()=>{
+   const cat=form.elements.categoria.value,rv=modal(cat+' · varios locales',`<p>${esc(m.concepto)} · <b>${banEuro(m.importe)}</b></p>${btRepartoHtml(btLocales(m.empresa).length>1?btLocales(m.empresa):locales,m.clasificacion_reparto||[])}`);
+   btRepartoActivar(rv.querySelector('[data-bt-reparto]'),Math.abs(Number(m.importe)),partes=>{rv.remove();accion('clasificar',{id:m.id,categoria:cat,periodo:form.elements.periodo.value||m.fecha.slice(0,7),locales:partes});});
+  };
  }
  form.onsubmit=async e=>{
   e.preventDefault();

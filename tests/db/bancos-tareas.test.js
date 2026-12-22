@@ -165,3 +165,18 @@ test('extracto: si se confirma que es el mes entero, los días sin movimientos n
   assert.deepEqual((await call('GET','/tareas',{}, {mes:'2026-11'})).faltan,[]);
  }finally{await db.fin();}
 });
+
+test('tareas: un ingreso de efectivo de dos locales se reparte en el resumen y se deshace',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {db,mov,call,fila}=await montar();
+ try{
+  const a=await mov(1,'2026-11-06','IMPOSICION EFECTIVO',50000),B='La Tapeta - Blanes',L='La Tapeta - Lloret';
+  const g=await call('POST','/tareas/guardar',{acciones:[{id:a,tipo:'clasificar',categoria:'Ingreso de efectivo',recordar:true,locales:[{local:B,importe:30000},{local:L,importe:20000}]}]});
+  assert.equal(g.guardados,1);
+  assert.deepEqual((await call('GET','/movimientos',{}, {cuenta:1,mes:'2026-11'})).resumenCategorias.map(r=>[r.local,Number(r.importe)]),[[B,30000],[L,20000]]);
+  assert.equal((await db.raw('SELECT count(*)::int AS n FROM banco_respuestas')).rows[0].n,0,'un reparto no se recuerda');
+  assert.equal((await call('POST','/tareas/deshacer',{lote:g.lote})).code,200);assert.equal((await fila(a)).revisado,false);
+  const s=await call('POST','/tareas/guardar',{acciones:[{id:a,tipo:'clasificar',categoria:'Ingreso de efectivo',locales:[{local:B},{local:L}]}]});
+  assert.equal(s.guardados,1);assert.match((await fila(a)).clasificacion_nota,/sin desglosar: La Tapeta - Blanes, La Tapeta - Lloret/);assert.equal((await fila(a)).revisado,true);
+ }finally{await db.fin();}
+});

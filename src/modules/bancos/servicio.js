@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {leerCSV,normalizarExtracto,huellasYaImportadas,hash,propuestas,gruposRecibo,propuestasAltaConfianza,proveedorEnConcepto,diasHabilesEntre,grupoElegido,normalizarBusqueda,categorias} from './importacion.js';
 import {estadoPropuestaNomina,destinoTitularGrupo} from '../rrhh/nominas-banco.js';
 import {instanteMadrid} from '../horarios/tiempo.js';
-import {CLASIFICACION_SCHEMA,categoriasMovimiento,conLocal,conPeriodo,criterioRegla,gastos,
+import {CLASIFICACION_SCHEMA,repartoManual,categoriasMovimiento,conLocal,conPeriodo,criterioRegla,gastos,
  modelos,REPARTIR_NOMINAS,repartirPorCoste,sePuedeBuscarFactura,sugerenciaMovimiento,traspaso,referenciaTpv,buscarOpuestoPorConcepto,proveedorFijo,tipoFijo,datosNomina,periodoRemesaSalarial,planClasificacionConocida} from './clasificacion.js';
 import {canonizarLocal} from '../facturas/local-canonico.js';
 import {TITULARES_LOCALES} from '../facturas/reglas-local-compra.js';
@@ -1377,19 +1377,22 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(categoria===traspaso)throw error('Revisa el movimiento opuesto antes de enlazar el traspaso.',409);
   const tpv=referenciaTpv(m);
   const repartir=[gastos[2],gastos[3]].includes(categoria)&&datos.local===REPARTIR_NOMINAS;
-  const local=datos.local&&!repartir?canonizarLocal(datos.local):null,periodo=String(datos.periodo||''),
+  // Efectivo (y lo demás que lleva local) de más de un local: lo reparte la persona, no una fórmula.
+  const varios=Array.isArray(datos.locales)&&conLocal.has(categoria)&&![gastos[2],gastos[3]].includes(categoria)?repartoManual(m.importe,datos.locales,canonizarLocal):null;
+  if(varios?.error)throw error(varios.error);
+  const local=datos.local&&!repartir&&!varios?canonizarLocal(datos.local):null,periodo=String(datos.periodo||''),
    modelo=String(datos.modelo||''),nota=String(datos.nota||'').trim();
-  if(!repartir&&(datos.local&&!local || conLocal.has(categoria)&&!local))throw error('Selecciona el local.');
+  if(!repartir&&!varios&&(datos.local&&!local || conLocal.has(categoria)&&!local))throw error('Selecciona el local.');
   if(conPeriodo.has(categoria)&&!(mesValido(periodo)||/^20\d{2}-T[1-4]$/.test(periodo)))throw error('Indica el mes o trimestre.');
   if(categoria===gastos[5]&&!modelos.includes(modelo))throw error('Selecciona el modelo de la AEAT.');
   if(nota.length>300||(categoria==='Otros'&&!nota))throw error('Escribe una nota de hasta 300 caracteres.');
   const detalleReparto=repartir&&mesValido(periodo)?await repartoDeNomina(c,m,periodo,{provisional:categoria===gastos[2],usarCostes:categoria!==gastos[2]||Boolean(periodoRemesaSalarial(m))}):null;
-  const reparto=detalleReparto?.reparto;
+  const reparto=varios?varios.reparto:detalleReparto?.reparto;
   if(repartir&&!reparto?.length)throw error('Faltan costes por local en Nóminas para ese mes.');
   await c.query(`UPDATE banco_movimientos SET categoria=$2,revisado=$3,clasificacion_local=$4,
    clasificacion_periodo=$5,clasificacion_modelo=$6,clasificacion_nota=$7,
    clasificacion_fecha=$8::date,clasificacion_comercio=$9,clasificacion_reparto=$10::jsonb WHERE id=$1`,
-    [id,categoria,categoria!=='Por revisar',local,periodo||null,modelo||null,detalleReparto?.provisional?'Reparto provisional':nota||null,
+    [id,categoria,categoria!=='Por revisar',local,periodo||null,modelo||null,detalleReparto?.provisional?'Reparto provisional':[varios?.nota,nota].filter(Boolean).join(' · ').slice(0,300)||null,
      tpv?.categoria===categoria?tpv.fecha:null,tpv?.categoria===categoria?tpv.comercio:null,reparto?JSON.stringify(reparto):null]);
   if(m.revisado&&(!local||categoria!==m.categoria||local!==m.clasificacion_local))
    await corregirReglaDeMovimiento(c,id,req.user.username);
@@ -1503,9 +1506,9 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
     }
    }
    const clave=grupoIgual(m),antesRecuerdo=(await c.query('SELECT categoria,local,autor FROM banco_respuestas WHERE clave=$1 FOR UPDATE',[clave])).rows[0]||null;
-   await clasificarMovimiento(c,req,{id,categoria:a.categoria,local:a.local||undefined,periodo:a.periodo||undefined,modelo:a.modelo||undefined,nota:a.nota||undefined});
+   await clasificarMovimiento(c,req,{id,categoria:a.categoria,local:a.local||undefined,periodo:a.periodo||undefined,modelo:a.modelo||undefined,nota:a.nota||undefined,locales:a.locales||undefined});
    // La misma respuesta el mes que viene sale ya en «Confirma lo que ya sabemos». Nunca se aplica sola.
-   if(a.recordar===true&&seRecuerda(m,a.categoria)){
+   if(a.recordar===true&&!a.locales&&seRecuerda(m,a.categoria)){
     guardado.recuerdo={clave,antes:antesRecuerdo};
     await c.query(`INSERT INTO banco_respuestas(clave,categoria,local,autor) VALUES($1,$2,$3,$4)
      ON CONFLICT(clave) DO UPDATE SET categoria=excluded.categoria,local=excluded.local,autor=excluded.autor,actualizado_en=now()`,

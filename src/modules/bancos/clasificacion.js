@@ -101,6 +101,21 @@ export function periodoClasificacion(categoria, fecha) {
   return mes===1 ? (ano-1)+'-T4' : ano+'-T'+((mes-1)/3);
  return null;
 }
+/**
+ * Un movimiento de varios locales, dicho por una persona. PURO.
+ * Con importes: tienen que sumar el movimiento al céntimo. Sin importes: se anotan los locales y
+ * NO se inventa un reparto. Devuelve {reparto, nota} o {error}.
+ */
+export function repartoManual(importe, partes, canonizar = (l) => l) {
+ if(!Array.isArray(partes)||partes.length<2||partes.length>12)return {error:'Elige al menos dos locales.'};
+ const filas=partes.map(p=>({local:canonizar(p?.local)||null,importe:p?.importe??null}));
+ if(filas.some(f=>!f.local)||new Set(filas.map(f=>f.local)).size!==filas.length)return {error:'Revisa los locales elegidos.'};
+ if(filas.every(f=>f.importe===null))
+  return {reparto:null,nota:'Varios locales, sin desglosar: '+filas.map(f=>f.local).join(', ')};
+ if(filas.some(f=>!Number.isSafeInteger(f.importe)||f.importe<=0))return {error:'Escribe cuánto es de cada local.'};
+ if(filas.reduce((s,f)=>s+f.importe,0)!==Math.abs(Number(importe)))return {error:'Los importes de los locales no suman el total.'};
+ return {reparto:filas.map(f=>({local:f.local,importe:f.importe*Math.sign(Number(importe))})),nota:null};
+}
 export function repartirPorCoste(importe, costes) {
  const total = costes.reduce((suma,x)=>suma+x.coste,0);
  if(!total || !Number.isSafeInteger(importe))return [];

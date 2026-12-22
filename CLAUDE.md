@@ -194,6 +194,7 @@ queda en `banco_auditoria`). La vista anterior sigue entera en «Ajustes» (`BAN
 - **Traspasos entre cuentas** (`entre-cuentas.js`): mismo importe y día; si un lado nombra al titular, la otra
   cuenta tiene que ser suya; si ninguno dice nada, solo sale como pista. Se clasifica con una nota de la otra cuenta.
 - **Se recuerda lo contestado** (`banco_respuestas`): otro mes sale en «Confirma», nunca se guarda solo.
+- **De varios locales** (`repartoManual`): importes que suman al céntimo, o los locales anotados «sin desglosar». No se inventa un reparto.
 - Dos cargos calcados el mismo día avisan de posible cobro repetido.
 - **Extractos** (`bancos-subir.js`): se sueltan varios a la vez y cada uno se identifica solo. El archivo solo dice qué
   días hubo movimientos: «Los he descargado con el mes entero» amplía el periodo al mes (`/confirmar` con `periodo`).
