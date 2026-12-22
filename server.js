@@ -12743,7 +12743,7 @@ registrarDocumentosMasivos(app,{
  trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local))
 });
 registrarDocumentosBase(app,{
- auth:requireAuth(['direccion','rrhh']),pool,
+ auth:requireAuth(['direccion','rrhh']),authUser:requireAuth(),pool,
  upload:multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:1,fields:5}}),
  personas:async req=>(await dbAll(`SELECT id,nombre,local,dni,activo,fecha_baja FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`))
   .filter(w=>marcadoActivo(w)&&!bajaEfectiva(w,hoyISO())&&rrhhPuedeLocal(req,w.local)),

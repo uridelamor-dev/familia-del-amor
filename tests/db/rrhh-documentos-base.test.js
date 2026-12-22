@@ -47,6 +47,9 @@ describe("documentos base y nóminas de cada uno", { skip: !(await disponible())
     const mios = (await pide("GET /api/mis-documentos", { user: { id: 1 } })).dato.data;
     assert.deepEqual(mios.map((x) => [x.tipo, x.estado]), [["normativa", "pendiente"]]);
     assert.equal((await pide("GET /api/mis-documentos/:id/archivo", { user: { id: 2 }, params: { id: mios[0].id } })).http, 404);
+    const t = (await pide("GET /api/mis-documentos/:id/texto", { user: { id: 1 }, params: { id: mios[0].id } })).dato.texto;
+    assert.match(t, /SLU, con NIF B1/); assert.doesNotMatch(t, /[{}]/);
+    assert.equal((await pide("GET /api/mis-documentos/:id/texto", { user: { id: 2 }, params: { id: mios[0].id } })).dato.texto, null);
     const f = await pide("POST /api/mis-documentos/:id/firmar", { user: { id: 1 }, params: { id: mios[0].id }, body: { consentimiento: true, trazos: [[[.1, .5], [.3, .2], [.5, .8], [.7, .2], [.9, .6]]] } });
     assert.equal(f.dato.ok, true);
     const x = (await lista()).data[0]; assert.deepEqual([x.repartidos, x.firmados, x.pendientes], [2, 1, ["Berta"]]);

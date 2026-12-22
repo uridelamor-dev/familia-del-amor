@@ -4,7 +4,7 @@
 // lo firmado no se toca.
 import { randomUUID, createHash } from "node:crypto";
 import { prepararFirma } from "./firmas/panel.js";
-import { crearPdfBase } from "./documentos-base-pdf.js";
+import { crearPdfBase, rellenar } from "./documentos-base-pdf.js";
 import { DOCUMENTOS_BASE } from "./documentos-base-textos.js";
 
 export const BASE_SCHEMA = `CREATE TABLE IF NOT EXISTS rrhh_doc_base(
@@ -13,7 +13,7 @@ export const BASE_SCHEMA = `CREATE TABLE IF NOT EXISTS rrhh_doc_base(
  autor TEXT, actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW());
 CREATE TABLE IF NOT EXISTS rrhh_doc_base_envios(
  base_id INTEGER NOT NULL, version INTEGER NOT NULL, worker_id INTEGER NOT NULL, documento_id INTEGER NOT NULL,
- autor TEXT, creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(base_id,version,worker_id));`;
+ texto TEXT, autor TEXT, creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(base_id,version,worker_id));`;
 
 export async function sembrarBase(query) {
   for (const d of DOCUMENTOS_BASE) await query("INSERT INTO rrhh_doc_base(clave,nombre,texto) VALUES($1,$2,$3) ON CONFLICT(clave) DO NOTHING", [d.clave, d.nombre, d.texto]);
@@ -28,7 +28,7 @@ export function empresaDe(w, { porDni = new Map(), porLocal = new Map(), nifs = 
 }
 const nombreArchivo = (n) => String(n).replace(/[\\/<>:"|?*\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) + ".pdf";
 
-export function registrarDocumentosBase(app, { auth, pool, upload, personas, empresas }) {
+export function registrarDocumentosBase(app, { auth, authUser, pool, upload, personas, empresas }) {
   const falla = (m, status = 400) => Object.assign(Error(m), { publico: true, status });
   const wrap = (fn) => async (req, res) => { res.set("Cache-Control", "no-store"); try { await fn(req, res); } catch (e) {
     if (!e.publico) console.error("[documentos base]", e.code || e.message);
@@ -84,6 +84,12 @@ export function registrarDocumentosBase(app, { auth, pool, upload, personas, emp
     const a = await base(req.params.id); await q("UPDATE rrhh_doc_base SET archivado=TRUE,autor=$2,actualizado_en=NOW() WHERE id=$1", [a.id, req.user.username]); res.json({ ok: true });
   }));
 
+  // Lo mismo que dice su PDF, en letra grande para leerlo en el móvil. Solo el suyo. Un PDF subido no
+  // tiene texto: se enseña el PDF.
+  app.get("/api/mis-documentos/:id/texto", authUser, wrap(async (req, res) => {
+    const [r] = await q("SELECT texto FROM rrhh_doc_base_envios WHERE documento_id=$1 AND worker_id=$2", [Number(req.params.id) || 0, req.user.id]);
+    res.json({ ok: true, texto: r?.texto || null });
+  }));
   app.post("/api/rrhh/documentos-base/:id/repartir", auth, wrap(async (req, res) => {
     const d = await base(req.params.id), datos = await empresas();
     // La pantalla dice qué versión se ha leído: si alguien la cambió entre medias, no se reparte otra.
@@ -100,7 +106,8 @@ export function registrarDocumentosBase(app, { auth, pool, upload, personas, emp
         await c.query("SELECT pg_advisory_xact_lock(4260,$1::int)", [w.id]);
         const { rows: ya } = await c.query("SELECT 1 FROM rrhh_doc_base_envios WHERE base_id=$1 AND version=$2 AND worker_id=$3", [d.id, d.version, w.id]);
         if (ya.length) { await c.query("COMMIT"); continue; }
-        const { bytes, posicion } = await crearPdfBase(d, { ...e, local: w.local, nombre: w.nombre, dni: w.dni });
+        const suyo = { ...e, local: w.local, nombre: w.nombre, dni: w.dni };
+        const { bytes, posicion } = await crearPdfBase(d, suyo), textoSuyo = d.pdf ? null : rellenar(d.texto, suyo);
         const id = randomUUID(), huella = createHash("sha256").update(`base:${d.id}:${d.version}:${w.id}`).digest("hex");
         await c.query("INSERT INTO rrhh_doc_archivos(id,worker_id,huella,contenido) VALUES($1,$2,$3,$4)", [id, w.id, huella, bytes]);
         const { rows: [doc] } = await c.query("INSERT INTO hr_documentos(worker_id,tipo,nombre,url,sensible,autor,creado_en) VALUES($1,'normativa',$2,$3,0,$4,$5) RETURNING id,worker_id,nombre",
@@ -109,7 +116,7 @@ export function registrarDocumentosBase(app, { auth, pool, upload, personas, emp
         // De la versión anterior sin firmar ya no hace falta la firma.
         await c.query(`UPDATE rrhh_firmas_panel SET estado='cancelado' WHERE estado='pendiente' AND documento_id IN
           (SELECT documento_id FROM rrhh_doc_base_envios WHERE base_id=$1 AND worker_id=$2 AND version<$3)`, [d.id, w.id, d.version]);
-        await c.query("INSERT INTO rrhh_doc_base_envios(base_id,version,worker_id,documento_id,autor) VALUES($1,$2,$3,$4,$5)", [d.id, d.version, w.id, doc.id, req.user.username]);
+        await c.query("INSERT INTO rrhh_doc_base_envios(base_id,version,worker_id,documento_id,autor,texto) VALUES($1,$2,$3,$4,$5,$6)", [d.id, d.version, w.id, doc.id, req.user.username, textoSuyo]);
         await c.query("COMMIT"); repartidos++;
       } catch (err) { await c.query("ROLLBACK").catch(() => {}); console.error("[documentos base] repartir:", err.code || err.message); fallos.push(w.nombre); } finally { c.release(); }
     }
