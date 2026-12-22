@@ -58,7 +58,7 @@ export function jornadaMediaMin(contrato) {
 // de lunes a viernes) es descanso pagado: descuenta una jornada media, como una ausencia. Si ese
 // día ya tenía una ausencia, no descuenta dos veces. En los locales los festivos no tocan nada.
 const diasDelContrato = (c) => {
-  const n = String(c?.dias_trabajo ?? "").split(/[,\s]+/).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6);
+  const n = String(c?.dias_trabajo ?? "").split(/[,\s]+/).filter(Boolean).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6);
   return n.length ? n : [1, 2, 3, 4, 5];
 };
 export const diaSemanaIso = (iso) => new Date(iso + "T00:00:00Z").getUTCDay();

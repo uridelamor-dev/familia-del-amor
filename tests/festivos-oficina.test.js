@@ -53,4 +53,11 @@ describe("festivos en la oficina (dic 2026)", () => {
     assert.deepEqual(con[0].festivos, [{ dia: "2026-12-25", min: 480 }], "el sábado no trabajan: no descuenta");
     assert.deepEqual(sin.map((p) => p.objetivo_min), [40 * 60, 32 * 60, 24 * 60]);
   });
+  test("un contrato que no dice sus días es de lunes a viernes, no de domingos", () => {
+    for (const dias_trabajo of [null, undefined, "", " "]) {
+      const c = [{ ...silvia[0], dias_trabajo }];
+      assert.equal(esperadoSemana({ lunes, contratos: c, festivos: [reyes] }), 32 * 60);
+      assert.equal(esperadoSemana({ lunes, contratos: c, festivos: ["2027-01-10"] }), 40 * 60, "un domingo no descuenta");
+    }
+  });
 });
