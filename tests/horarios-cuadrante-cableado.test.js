@@ -55,6 +55,7 @@ test("un partido enseña siempre sus dos franjas, también donde se cierra pront
     [[{ inicio_min: 480, fin_min: 960 }, { inicio_min: 960, fin_min: 1440 }], [[720, 960], [1200, 1440]]]]) {
     const { partido, lo, hi } = new Function("tramosTurno", `const P = { tipo: "partido" };${trozo}; const [lo, hi] = rangoLinea(); return { partido: partidoDeCasa(), lo, hi };`)(() => tramos);
     assert.deepEqual(partido, espera);
+    assert.deepEqual([lo, hi], [480, 1440], "la línea va de 8 a 00");
     assert.ok(partido.flat().every((m) => m >= lo && m <= hi), "hay una franja fuera de la línea");
   }
   const linea = js.slice(js.indexOf("  function linea() {"), js.indexOf("  // (#view.enter"));

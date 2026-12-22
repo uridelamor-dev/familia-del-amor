@@ -158,7 +158,7 @@
   function rangoLinea() {
     const [lo, hi] = rango();
     if (P.tipo !== "partido") return [Math.min(lo, 13 * 60), Math.max(hi, 16 * 60)];
-    return [Math.min(lo, 12 * 60), Math.max(hi, (cierraPronto() ? 20 : 24) * 60)];
+    return [Math.min(lo, 8 * 60), Math.max(hi, 24 * 60)]; // de 8 a 00 en todos los locales (Uriel)
   }
 
   // El tramo donde cae un trozo de horario: el que más se solapa con él.
