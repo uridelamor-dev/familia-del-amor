@@ -198,6 +198,11 @@ que nadie sabe, `activo = 0`) y su usuario, contraseña y permiso pasan a la fic
 encargados y oficina; es la que se instala en el móvil (`start_url` del manifest). El panel
 sigue en `/panel/`. Si caduca la sesión dentro de Mi app, vuelve al login de Mi app.
 
+**Teléfonos desde WhatsApp (dic 2026):** Equipo → Más. Lee los miembros de los grupos enlazados a cada local
+(`miembrosDeGrupos`, solo lectura) y **propone** el número de quien no lo tiene; se confirma de uno en uno, porque a ese
+número van el acceso y las nóminas. Los nombres (agenda o el que se ha puesto cada uno) viven solo en memoria y llegan al
+enlazar el QR. Puro en `src/modules/rrhh/telefonos-whatsapp.js`.
+
 ## Documentos de cada trabajador (dic 2026)
 - **Documentos base** (Equipo → «Documentos base», Dirección y RR. HH.): cámaras, foto al fichar, datos personales,
   confidencialidad, normas y los que se añadan (texto o PDF). Se **reparten con un botón** a quien le falte, con su nombre

@@ -523,6 +523,7 @@ export function setArchivoBandeja(fn) { onArchivoBandeja = fn; }
 // Serializar lotes evita carreras de metadatos; los mensajes son idempotentes por ID.
 let archivoPendiente = Promise.resolve();
 function archivarBandeja(datos) {
+ apuntarNombres(datos.contacts); apuntarNombresDeMensajes(datos.messages);
  archivoPendiente=archivoPendiente.catch(()=>{}).then(async()=>{
   if(!onArchivoBandeja)return;
   const internos={};
@@ -1917,6 +1918,43 @@ export async function sendModificacionGrupo(groupId, reserva, cambios = {}) {
   } catch (err) {
     console.error("Error enviando modificación al grupo:", err.message);
   }
+}
+
+// Cómo se llama cada número: el nombre de la agenda del móvil o, si no, el que se ha puesto la
+// persona. Solo en memoria: WhatsApp lo vuelve a mandar al enlazar el móvil.
+const nombresWA = new Map();
+function apuntarNombres(contactos) {
+  for (const c of contactos || []) for (const jid of [c.id, c.lid, c.phoneNumber, c.jid]) {
+    if (!jid || String(jid).endsWith("@g.us")) continue;
+    const v = nombresWA.get(jid) || {};
+    nombresWA.set(jid, { agenda: c.name || v.agenda, propio: c.notify || c.verifiedName || v.propio });
+  }
+}
+function apuntarNombresDeMensajes(mensajes) {
+  for (const m of mensajes || []) {
+    if (!m?.pushName || m.key?.fromMe) continue;
+    const quien = m.key?.participant || (String(m.key?.remoteJid || "").endsWith("@g.us") ? null : m.key?.remoteJid);
+    apuntarNombres([{ id: quien, phoneNumber: m.key?.participantAlt, notify: m.pushName }]);
+  }
+}
+/** Los miembros de unos grupos con su número real. No envía nada. `ocultos`: los que WhatsApp no deja ver. */
+export async function miembrosDeGrupos(ids) {
+  if (!clientReady || !sock) return { grupos: [], propio: null };
+  const grupos = [];
+  for (const id of ids) {
+    const g = await sock.groupMetadata(id).catch(() => null);
+    if (!g) continue;
+    const miembros = []; let ocultos = 0;
+    for (const p of g.participants || []) {
+      const jids = [p.phoneNumber, p.id, p.lid].filter(Boolean);
+      const telefono = (await resolverTelefono(jids.find((j) => j.endsWith("@s.whatsapp.net")) || jids[0])) || null;
+      if (!telefono) { ocultos++; continue; }
+      const v = [...jids, `${telefono}@s.whatsapp.net`].map((j) => nombresWA.get(j)).filter(Boolean);
+      miembros.push({ telefono, nombre: v.find((x) => x.agenda)?.agenda || v.find((x) => x.propio)?.propio || p.name || p.notify || "" });
+    }
+    grupos.push({ id, nombre: g.subject, miembros, ocultos });
+  }
+  return { grupos, propio: await resolverTelefono(sock.user?.id) };
 }
 
 export async function getGroups() {

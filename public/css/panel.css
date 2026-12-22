@@ -3243,3 +3243,9 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .rev-main .rev-tabla .rev-fila{grid-template-columns:30px minmax(0,1fr);grid-template-areas:"est quien" "movil movil"}
   .rev-main .rev-tabla .rev-fila>span.rev-c-est{display:flex}
 }
+
+/* Equipo → Teléfonos desde WhatsApp */
+.twa-p{padding:12px 0;border-top:1px solid var(--border)}.twa-p small{display:block;color:#8a5208;margin-top:2px}
+.twa-p>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.twa-p .inp{flex:1 1 180px;min-width:0}.twa-p .btn{min-height:40px}
+.twa-p.hecho{display:flex;justify-content:space-between;gap:10px}.twa-ok{color:var(--success,#2f7d4f);font-weight:600;white-space:nowrap}
+@media(max-width:760px){.twa-p .inp,.twa-p .btn{flex:1 1 100%;min-height:44px;justify-content:center;font-size:16px}}

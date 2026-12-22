@@ -101,7 +101,8 @@ import { BANCOS_SCHEMA, BANCOS_RECIBOS_SCHEMA, registrarBancos, crearRecordatori
 import { ATENCION_SCHEMA, crearAtencion } from './src/modules/messaging/atencion.js';
 import { registrarConversaciones } from './src/modules/messaging/conversaciones.js';
 import { conTurno } from './src/modules/messaging/turno.js';
-import { enviarConversacion, resolverTelefono } from './whatsapp.js';
+import { enviarConversacion, resolverTelefono, miembrosDeGrupos } from './whatsapp.js';
+import { registrarTelefonosWhatsapp } from './src/modules/rrhh/telefonos-whatsapp.js';
 import { recuperarRespuestaAutorizada } from './src/modules/messaging/recuperacion-autorizada.js';
 import { rutasTienda } from "./src/modules/tienda/rutas.js";
 import { tiendaDemoPersistente } from "./src/modules/tienda/preparar.js";
@@ -24297,6 +24298,19 @@ app.put("/api/rrhh/trabajador/:id", requireAuth(RRHH_ROLES), async (req, res) =>
     }
     res.json({ ok: true, avisoTurnos });
   } catch (e) { responderErrorPanel(req, res, e); }
+});
+
+// Teléfonos del equipo desde los grupos de los locales: solo propone, no manda ni guarda nada.
+registrarTelefonosWhatsapp(app, {
+  auth: requireAuth(["direccion", "rrhh"]), listo: isReady, grupos: miembrosDeGrupos,
+  vinculos: () => dbAll(`SELECT local, group_jid FROM wa_links`),
+  personas: async () => { const hoy = hoyISO();
+    return filtrarPorEstado(await dbAll(`SELECT id, nombre, local, telefono, fecha_alta, fecha_baja, activo FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`), "activos", hoy); },
+  // Quien ya nos ha escrito por privado tiene ahí su nombre.
+  nombres: async (tels) => new Map((await dbAll(
+    `SELECT right(split_part(COALESCE(telefono_jid, jid), '@', 1), 9) AS t, max(nombre) AS nombre FROM wa_bandeja_chats
+      WHERE COALESCE(telefono_jid, jid) LIKE '%@s.whatsapp.net' AND COALESCE(nombre,'') <> ''
+        AND right(split_part(COALESCE(telefono_jid, jid), '@', 1), 9) = ANY(?) GROUP BY 1`, [tels])).map((r) => [r.t, r.nombre])),
 });
 
 registrarBorradoresFirma(app, {
