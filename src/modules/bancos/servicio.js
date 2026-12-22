@@ -16,7 +16,7 @@ import {bancosAdmitidos,comprobarSaldos,detectarExtracto} from './deteccion.js';
 
 import {FACTURAS_PENDIENTES_SCHEMA,tiposFacturaPendiente,tipoFacturaPendiente} from './facturas-pendientes.js';
 import {coberturaExtractos,finMesExtracto,validarPeriodoExtracto,INICIO_HISTORIAL} from './cobertura.js';
-import {extractosQueFaltan,cuentasSinAlta,mensajeExtractos,mesAnterior,CUENTAS_ESPERADAS} from './recordatorio.js';
+import {extractosQueFaltan,cuentasSinAlta,mensajeExtractos,mesAnterior,diasDeAviso,CUENTAS_ESPERADAS} from './recordatorio.js';
 import {repartirTareas,facturasParaPedir,mensajeFacturas,INICIO_PEDIR_FACTURAS,unMesDespues,grupoIgual,seRecuerda} from './tareas.js';
 import {reciboConAbonos,faltaEnRecibo} from './recibo-abonos.js';
 export const BANCOS_SCHEMA=`
@@ -271,7 +271,10 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(n.errores.length)return {...rango,errores:n.errores.slice(0,50),totalErrores:n.errores.length};
   const {desde,hasta}=periodo, mes=desde.slice(0,7);
   const solapados=await periodosConfirmados(pool,cuenta_id,desde,hasta);
-  if(periodoYaImportado(solapados,desde,hasta))return {desde,hasta,solapados,bloqueado:true,razon:avisoPeriodoImportado};
+  // Si solo faltaban los días sin movimientos de los extremos, volver a subirlo sirve para cerrarlos.
+  const finMes=finMesExtracto(hasta.slice(0,7)),cierra=auto===true&&finMes<instanteMadrid(new Date()).fecha&&
+   !periodoYaImportado(await periodosConfirmados(pool,cuenta_id,desde.slice(0,8)+'01',finMes),desde.slice(0,8)+'01',finMes);
+  if(!cierra&&periodoYaImportado(solapados,desde,hasta))return {desde,hasta,solapados,bloqueado:true,razon:avisoPeriodoImportado};
   const existentes=await repetidosEnCuenta(pool,cuenta_id,desde,hasta,n.movimientos);
   const nuevos=n.movimientos.filter(m=>!existentes.has(m.huella)),id=randomUUID();
   await pool.query('INSERT INTO banco_importaciones(id,cuenta_id,mes,archivo,contenido,hash,mapa,autor,periodo_inicio,periodo_fin,formato,huella_plantilla) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[id,cuenta_id,mes,String(archivo||'extracto.csv').split(/[\\/]/).pop().slice(0,150),texto,hash(texto),JSON.stringify(mapa),req.user.username,desde,hasta,deteccion?.formato??null,deteccion?.huella??null]);
@@ -288,7 +291,16 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   if(!imp.periodo_inicio||!imp.periodo_fin)throw error('Indica el periodo en una nueva vista previa.',409);
   // Serializa dos extractos solapados de una misma cuenta.
   await c.query('SELECT id FROM banco_cuentas WHERE id=$1 FOR UPDATE',[imp.cuenta_id]);
-  const {desde,hasta}=imp;
+  // El archivo solo dice qué días hubo movimientos. Si la persona confirma que es el mes entero, los
+  // días sin movimientos de los extremos quedan cubiertos y no se le vuelven a pedir.
+  let {desde,hasta}=imp;
+  if(req.body?.periodo){
+   let p;try{p=validarPeriodoExtracto(req.body.periodo.desde,req.body.periodo.hasta);}catch(e){throw error(e.message);}
+   if(p.desde>desde||p.hasta<hasta||p.hasta>=instanteMadrid(new Date()).fecha||p.desde.slice(0,7)!==desde.slice(0,7)||p.hasta.slice(0,7)!==hasta.slice(0,7))
+    throw error('El periodo no corresponde a este extracto.');
+   ({desde,hasta}=p);
+   await c.query('UPDATE banco_importaciones SET periodo_inicio=$2::date,periodo_fin=$3::date WHERE id=$1',[imp.id,desde,hasta]);
+  }
   const solapados=await periodosConfirmados(c,imp.cuenta_id,desde,hasta);
   if(periodoYaImportado(solapados,desde,hasta))throw error(avisoPeriodoImportado,409);
   const n=normalizarExtracto(imp.contenido,imp.mapa);if(n.errores.length)throw error('El archivo contiene errores.');
@@ -1583,16 +1595,19 @@ export function crearRecordatorioFacturas({pool,enviar,listo,facturasSinLlegar})
  };
 }
 export function crearRecordatorioBancos({pool,enviar,listo}) {
- // Día 1 a partir de las 10:00: se pide lo que falte HASTA el fin del mes anterior, cuenta por
- // cuenta (y las cuentas que ni siquiera están dadas de alta). Día 5: se repite SOLO si sigue
- // faltando algo. Si el servidor estaba apagado, se manda al volver ese mismo mes. Una vez por
+ // Primer día laborable del mes a partir de las 10:00: se pide lo que falte HASTA el fin del mes
+ // anterior, cuenta por cuenta (y las que ni siquiera están dadas de alta). Cuatro días después
+ // se repite SOLO si sigue faltando algo. Si el servidor estaba apagado, se manda al volver ese mismo mes. Una vez por
  // mes y vuelta: la clave del registro es «AAAA-MM» (día 1) o «AAAA-MM#5» (repetición).
  return async (ahora=new Date())=>{
   const {fecha,hora}=instanteMadrid(ahora);if(hora<'10:00:00'||hora>='21:00:00'||!listo())return;
-  const mes=fecha.slice(0,7), dia=Number(fecha.slice(8,10));
+  const mes=fecha.slice(0,7);
   const cfg=(await pool.query('SELECT primer_mes FROM banco_config WHERE id=1')).rows[0];if(!cfg||mes<cfg.primer_mes)return;
   const anterior=mesAnterior(fecha);
-  const vueltas=[[mes,false]];if(dia>=5)vueltas.push([mes+'#5',true]);
+  const festivos=(await pool.query("SELECT dia FROM hor_festivos WHERE COALESCE(municipio,'')='' AND dia LIKE $1",[mes+'-%']).catch(()=>({rows:[]}))).rows.map(f=>f.dia);
+  const [primero,segundo]=diasDeAviso(mes,festivos);
+  if(fecha<primero)return;
+  const vueltas=[[mes,false]];if(fecha>=segundo)vueltas.push([mes+'#5',true]);
   for(const [clave,repeticion] of vueltas){
    const ya=(await pool.query('SELECT 1 FROM banco_recordatorios WHERE mes=$1',[clave])).rows.length;if(ya)continue;
    const cuentas=(await pool.query("SELECT id,nombre,empresa,banco,ultimos4 FROM banco_cuentas ORDER BY empresa,banco")).rows;

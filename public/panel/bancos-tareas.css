@@ -42,3 +42,11 @@ button.bt-tarea:hover{border-color:var(--brand)}
 @media(prefers-reduced-motion:reduce){.bt-barra i{transition:none}}
 .bt .bt-botones+.bt-lista{margin-top:12px}
 .modal .ban-form label[hidden]{display:none}.modal .ban-form .bt-lista label{display:flex;flex-direction:row;font-size:15px;cursor:pointer}
+/* Subir extractos */
+.bt.bt#banVarios{padding-bottom:0;max-width:none}
+.bs-soltar{display:block;text-align:center;border:2px dashed var(--border2);border-radius:16px;padding:22px 16px;cursor:pointer;background:var(--surface)}
+.bs-soltar:hover,.bs-soltar:focus-within{border-color:var(--brand)}.bs-soltar b{font-size:18px;color:var(--brand)}
+.bs-soltar input{position:absolute;opacity:0;width:1px;height:1px}
+.bs-lista{margin-top:14px}.bs-lista select{width:100%;min-height:46px;margin-top:8px;font-size:16px;border:1px solid var(--border2);border-radius:12px;background-color:var(--surface);color:var(--ink);padding:0 12px}
+.bs-mal small{color:var(--danger)}.bt .bs-lista .linkbtn{font-size:14px}
+.bt-tarea.falta ul{margin:6px 0 0;padding:0;list-style:none;font-size:15px;color:var(--ink2);line-height:1.6}

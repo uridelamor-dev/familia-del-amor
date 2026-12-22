@@ -288,9 +288,9 @@ test('bancos SQL: importación idempotente, conciliación confirmada, reversión
  await db.raw("UPDATE banco_config SET primer_mes='2026-11'");const enviados=[];
  const recordar=crearRecordatorioBancos({pool,listo:()=>true,enviar:async(...args)=>enviados.push(args)});
  await recordar(new Date('2026-10-20T12:00:00Z'));assert.equal(enviados.length,0);
- await recordar(new Date('2026-11-01T08:00:00Z'));assert.equal(enviados.length,0);
- await recordar(new Date('2026-11-01T09:00:00Z'));await recordar(new Date('2026-11-01T10:00:00Z'));assert.equal(enviados.length,1);assert.match(enviados[0][1],/octubre/);
- assert.match(enviados[0][1],/fechas desde y hasta/);
+ await recordar(new Date('2026-11-01T10:00:00Z'));assert.equal(enviados.length,0);
+ await recordar(new Date('2026-11-02T09:00:00Z'));await recordar(new Date('2026-11-02T10:00:00Z'));assert.equal(enviados.length,1);assert.match(enviados[0][1],/octubre/);
+ assert.match(enviados[0][1],/con el mes entero/);
  const intervalo={...body,desde:'2026-11-30',hasta:'2026-12-01',texto:'Fecha;Concepto;Importe\n30/11/2026;Entrada de noviembre;10,00\n01/12/2026;Entrada de diciembre;20,00'};
  const fuera=await call('POST','/previsualizar',{...intervalo,hasta:'2026-11-30'});
  assert.match(fuera.errores[0].error,/no pertenece al periodo/);

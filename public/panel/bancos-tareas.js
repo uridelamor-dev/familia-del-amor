@@ -56,7 +56,7 @@ function btAbrir(m){BANCO.empresa=m.empresa;BANCO.cuenta=m.cuenta_id;BT.sucio=tr
 function btSubir(cuenta,titular){
  BANCO.empresa=cuenta?.empresa||titular||'';BANCO.cuenta=cuenta?.id||'';BANCO.cuentaManual=cuenta?.id||'';
  if(titular&&!cuenta)return banCrearCuenta(true);
- banImportar(!!cuenta);
+ banSubirVarios();
 }
 function btIr(vista){BT.vista=vista;BT.paso=null;BT.igual=null;BT.abierto='';if(vista==='inicio'){BT.salta.clear();if(BT.sucio)btCargar();}btPintar(true);}
 
@@ -105,7 +105,7 @@ function btInicio(){
  return `<div class="bt-top"><h1>Bancos</h1><select id="btMes" aria-label="Mes">${opciones.map(m=>`<option value="${m}" ${m===r.mes?'selected':''}>${esc(btMes(m)+cuantos(m))}</option>`).join('')}</select></div>
  <section class="bt-caja bt-avance"><h2>${!tot?'Aún no hay movimientos en '+esc(btSoloMes(r.mes)):acabado?esc(btMes(r.mes).split(' ')[0])+' está terminado':hechos?'Vas por buen camino':'Vamos con '+esc(btSoloMes(r.mes))}</h2>
   ${tot?`<div class="bt-barra" role="progressbar" aria-valuemin="0" aria-valuemax="${tot}" aria-valuenow="${hechos}"><i style="width:${hechos/tot*100}%"></i></div><p class="mut">${hechos} de ${tot} movimientos hechos</p>`:''}</section>
- ${r.faltan.map(f=>{const c=r.cuentas.find(c=>String(c.id)===String(f.cuenta));return `<div class="bt-caja bt-tarea falta"><b>!</b><span><strong>Falta el extracto de ${esc(btCuenta(f.cuenta))}</strong><small>${esc(c.empresa)} · ${esc(f.huecos.map(h=>`del ${btDia(h.desde)} al ${btDia(h.hasta)}`).join(' y '))}</small></span><button type="button" class="btn primary" data-bt-subir="${esc(f.cuenta)}">Subirlo</button></div>`;}).join('')}
+ ${r.faltan.length?`<div class="bt-caja bt-tarea falta"><b>!</b><span><strong>${r.faltan.length===1?'Falta un extracto':`Faltan ${r.faltan.length} extractos`}</strong><ul>${r.faltan.map(f=>{const c=r.cuentas.find(c=>String(c.id)===String(f.cuenta));return `<li>${esc(btCuenta(f.cuenta))} · ${esc(c.empresa)}<small>${esc(f.huecos.map(h=>h.desde===h.hasta?'el '+btDia(h.desde):h.desde===r.mes+'-01'&&h.hasta===banFinMes(h.hasta)?'todo '+btSoloMes(r.mes):`del ${btDia(h.desde)} al ${btDia(h.hasta)}`).join(' y '))}</small></li>`;}).join('')}</ul></span><button type="button" class="btn primary" data-bt-subir="">${r.faltan.length===1?'Subirlo':'Subirlos'}</button></div>`:''}
  ${tot?`${uriel.length&&btEsDireccion()?btTarea('uriel',uriel.length,'Silvia te pregunta','No sabe qué es este dinero','Contestar'):''}
  ${btTarea('ok',btDe('ok').length,'Confirma lo que ya sabemos','Nóminas, comisiones, traspasos y facturas que cuadran','Revisar')}
  ${btTarea('que',que.length,'Dinos qué es este dinero',btPl(grupos,'pregunta','preguntas')+(grupos<que.length?': los iguales se contestan juntos':''),'Empezar')}
@@ -116,8 +116,8 @@ function btInicio(){
  ${acabado&&abiertas.length?(btEsDireccion()?`<button type="button" class="btn primary bt-ancho" data-bt-cerrar>Cerrar ${esc(btSoloMes(r.mes))}</button>`:'<p class="mut bt-nota">Ya está todo. Uriel puede cerrar el mes.</p>'):''}
  <h3 class="bt-h">Cuentas</h3><div class="bt-caja bt-lista">${r.cuentas.map(c=>{const x=r.data.filter(m=>String(m.cuenta_id)===String(c.id)),n=x.filter(m=>m.tarea!=='hecho').length,f=r.faltan.some(f=>String(f.cuenta)===String(c.id));
   return `<div><span><b>${esc(c.banco)} ${esc(c.ultimos4)}</b><small>${esc(c.empresa)}</small></span><span class="pill ${f?'bad':n?'warn':x.length?'ok':''}">${f?'Falta extracto':n?'Quedan '+n:x.length?'Al día':'Sin movimientos'}</span></div>`;}).join('')||'<div><span>Todavía no hay ninguna cuenta.</span></div>'}</div>
- ${r.sinAlta.length?`<details class="bt-caja bt-plegado"><summary>${btPl(r.sinAlta.length,'cuenta sin dar de alta','cuentas sin dar de alta')}</summary><p class="mut">Se dan de alta al subir su primer extracto.</p><div class="bt-botones">${r.sinAlta.map((x,i)=>`<button type="button" class="btn" data-bt-alta="${i}">${esc(x.banco)} · ${esc(x.corto)}</button>`).join('')}</div></details>`:''}
- <div class="bt-botones bt-pie"><button type="button" class="btn" data-bt-ir="mov">Buscar un movimiento</button><button type="button" class="btn" data-bt-subir="">Subir extracto</button><button type="button" class="btn" data-bt-ajustes>Ajustes y detalle por cuenta</button></div>`;
+ ${r.sinAlta.length?`<details class="bt-caja bt-plegado"><summary>${btPl(r.sinAlta.length,'cuenta sin dar de alta','cuentas sin dar de alta')}</summary><p class="mut">Al subir su primer extracto, el panel te ayuda a añadirla.</p><div class="bt-botones">${r.sinAlta.map((x,i)=>`<button type="button" class="btn" data-bt-alta="${i}">${esc(x.banco)} · ${esc(x.corto)}</button>`).join('')}</div></details>`:''}
+ <div class="bt-botones bt-pie"><button type="button" class="btn" data-bt-ir="mov">Buscar un movimiento</button><button type="button" class="btn" data-bt-subir="">Subir extractos</button><button type="button" class="btn" data-bt-ajustes>Ajustes y detalle por cuenta</button></div>`;
 }
 function btOk(){
  const filas=btFilasOk();if(!filas.length)return btFin('Todo confirmado');

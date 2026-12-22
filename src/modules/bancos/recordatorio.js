@@ -42,22 +42,42 @@ export function extractosQueFaltan({ cuentas, periodos, hoy, inicio = INICIO_HIS
   }).filter((x) => x.huecos.length);
 }
 
-const fCorta = (f) => new Date(f + "T12:00:00Z").toLocaleDateString("es-ES", { day: "numeric", month: "short", timeZone: "UTC" }).replace(".", "");
 const nombreMes = (mes) => new Date(mes + "-15T12:00:00Z").toLocaleDateString("es-ES", { month: "long", year: "numeric", timeZone: "UTC" });
-const textoHueco = (h) => {
-  const mesD = h.desde.slice(0, 7), mesH = h.hasta.slice(0, 7);
-  if (h.desde.endsWith("-01") && h.hasta === finDeMes(mesH)) return mesD === mesH ? nombreMes(mesD) : `${nombreMes(mesD)} a ${nombreMes(mesH)}`;
-  return `del ${fCorta(h.desde)} al ${fCorta(h.hasta)}`;
-};
+const soloMes = (mes) => nombreMes(mes).replace(/ de \d{4}$/, "");
+/** Los meses que hay que descargar: el banco da meses enteros, así que un hueco de un día es su mes. */
+export function mesesDe(huecos) {
+  const r = new Set();
+  for (const h of huecos) for (let m = h.desde.slice(0, 7); m <= h.hasta.slice(0, 7); m = mesSiguiente(m)) r.add(m);
+  return [...r].sort();
+}
+const mesSiguiente = (mes) => { const d = new Date(mes + "-15T12:00:00Z"); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 7); };
+const lista = (xs) => xs.length > 1 ? xs.slice(0, -1).join(", ") + " y " + xs.at(-1) : xs[0];
+const agrupar = (filas, clave) => { const g = new Map(); for (const f of filas) g.set(clave(f), [...(g.get(clave(f)) || []), f]); return [...g]; };
 
-/** El WhatsApp para Silvia, o null si no falta nada. `repeticion` = es el recordatorio del día 5. */
+/**
+ * El WhatsApp para Silvia, o null si no falta nada. `repeticion` = el segundo aviso del mes.
+ * Una línea por cuenta y UN solo enlace: allí suelta todos los archivos de una vez.
+ */
 export function mensajeExtractos({ faltan, sinAlta, mes, base, repeticion = false }) {
   if (!faltan.length && !sinAlta.length) return null;
-  const lineas = faltan.map(({ cuenta, huecos }) =>
-    `• *${cuenta.empresa}* · ${cuenta.banco} ${cuenta.ultimos4 ? "··" + cuenta.ultimos4 : ""}: ${huecos.map(textoHueco).join(", ")}\n  ${base}&cuenta=${cuenta.id}`);
-  const nuevas = sinAlta.map((e) => `• *${e.titular}* · ${e.banco}: esta cuenta aún no está en el panel; avisa a Uriel para darla de alta y poder subir su extracto.`);
-  const cab = repeticion
-    ? `Hola, Silvia 👋\n\nTodavía faltan estos extractos:`
-    : `Hola, Silvia 👋\n\nPara cerrar *${nombreMes(mes)}* necesito estos extractos (Excel o CSV, el mes completo):`;
-  return `${cab}\n\n${[...lineas, ...nuevas].join("\n\n")}\n\nSúbelos en *Contabilidad → Bancos* (cada enlace abre su cuenta). Si ya los has subido, ignora este mensaje.`;
+  const cuales = (hs) => { const ms = mesesDe(hs); return ms.length === 1 && ms[0] === mes ? "" : ": " + lista(ms.map(soloMes)); };
+  const bloques = agrupar(faltan, (f) => f.cuenta.empresa).map(([t, fs]) => `*${t}*\n` + fs.map(({ cuenta, huecos }) =>
+    `• ${cuenta.banco} ${cuenta.ultimos4 || ""}`.trimEnd() + cuales(huecos)).join("\n"));
+  const nuevas = sinAlta.length ? `Y de estas cuentas todavía no tenemos ninguno. Al subir el primero, el panel te ayuda a añadirla:\n${sinAlta.map((e) => `• ${e.banco} de ${e.corto}`).join("\n")}` : "";
+  const cab = faltan.length ? (repeticion ? `Todavía nos faltan estos extractos para cerrar *${nombreMes(mes)}*:` : `Nos faltan estos extractos para cerrar *${nombreMes(mes)}*:`) : "";
+  return ["Hola, Silvia 👋", cab, ...bloques, nuevas,
+    "Descárgalos en Excel, con el mes entero, y súbelos todos juntos aquí. El panel reconoce de qué cuenta es cada uno:\n" + base].filter(Boolean).join("\n\n");
+}
+
+/** Primer día laborable (ni fin de semana ni festivo) desde `fecha`. */
+export function laborableDesde(fecha, festivos = []) {
+  const d = new Date(fecha + "T12:00:00Z"), fest = new Set(festivos);
+  while ([0, 6].includes(d.getUTCDay()) || fest.has(d.toISOString().slice(0, 10))) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+/** Los dos avisos del mes: el primer laborable y, si sigue faltando algo, cuatro días después. */
+export function diasDeAviso(mes, festivos = []) {
+  const primero = laborableDesde(mes + "-01", festivos), d = new Date(primero + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + 4);
+  return [primero, laborableDesde(d.toISOString().slice(0, 10), festivos)];
 }

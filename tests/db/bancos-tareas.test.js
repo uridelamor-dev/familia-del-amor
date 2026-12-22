@@ -148,3 +148,20 @@ test('tareas: el traspaso entre titulares se propone en las dos cuentas y queda 
   assert.equal((await call('POST','/tareas/deshacer',{lote:g.lote})).code,200);assert.equal((await fila(a)).revisado,false);
  }finally{await db.fin();}
 });
+
+test('extracto: si se confirma que es el mes entero, los días sin movimientos no se vuelven a pedir',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const {db,call}=await montar();
+ try{
+  const texto='Fecha;Concepto;Importe\n03/11/2026;Uno;10,00\n28/11/2026;Dos;20,00',sube=()=>call('POST','/previsualizar',{auto:true,formato:'csv',archivo:'b.csv',texto,cuenta_id:2});
+  // Primero sin decir que es el mes entero; al volver a subirlo y decirlo, el hueco se cierra.
+  const u=await sube();assert.equal((await call('POST','/confirmar',{id:u.id})).nuevos,2);
+  assert.deepEqual((await call('GET','/tareas',{}, {mes:'2026-11'})).faltan[0].huecos,[{desde:'2026-11-01',hasta:'2026-11-02'},{desde:'2026-11-29',hasta:'2026-11-30'}]);
+  const v=await sube();assert.equal(v.nuevos,0);assert.equal(v.desde,'2026-11-03');assert.equal(v.hasta,'2026-11-28');
+  for(const periodo of [{desde:'2026-11-04',hasta:'2026-11-30'},{desde:'2026-10-01',hasta:'2026-11-30'},{desde:'2026-11-01',hasta:'2099-11-30'}])
+   assert.equal((await call('POST','/confirmar',{id:v.id,periodo})).code,400);
+  assert.equal((await call('POST','/confirmar',{id:v.id,periodo:{desde:'2026-11-01',hasta:'2026-11-30'}})).nuevos,0);
+  assert.equal((await sube()).bloqueado,true);
+  assert.deepEqual((await call('GET','/tareas',{}, {mes:'2026-11'})).faltan,[]);
+ }finally{await db.fin();}
+});

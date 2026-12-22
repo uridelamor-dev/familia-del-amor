@@ -195,6 +195,9 @@ queda en `banco_auditoria`). La vista anterior sigue entera en «Ajustes» (`BAN
   cuenta tiene que ser suya; si ninguno dice nada, solo sale como pista. Se clasifica con una nota de la otra cuenta.
 - **Se recuerda lo contestado** (`banco_respuestas`): otro mes sale en «Confirma», nunca se guarda solo.
 - Dos cargos calcados el mismo día avisan de posible cobro repetido.
+- **Extractos** (`bancos-subir.js`): se sueltan varios a la vez y cada uno se identifica solo. El archivo solo dice qué
+  días hubo movimientos: «Los he descargado con el mes entero» amplía el periodo al mes (`/confirmar` con `periodo`).
+  WhatsApp a Silvia el primer día laborable del mes y, si falta algo, cuatro días después (`diasDeAviso`).
 
 ## Vales impresos (cupones anónimos)
 Papeles con QR que se reparten en mano y canjea quien los traiga, sin datos. Un vale es un cupón

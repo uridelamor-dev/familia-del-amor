@@ -88,7 +88,7 @@ async function loadBancos(){
 
     </div>
    </section>
-   <div data-ban-en="revisiones"><div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div></div><details class="card ban-card" data-ban-en="extractos" open><summary>Subidas, cuentas y reglas</summary><div class="toolbar"><button class="btn sm" id="banCuentaNueva">Añadir cuenta</button><button class="btn sm" id="banReglasPrincipal">Reglas</button><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del día 1. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>
+   <div data-ban-en="revisiones"><div id="banMovimientos"></div><div id="banTpvDiario"></div><div id="banCategoriasResumen"></div></div><details class="card ban-card" data-ban-en="extractos" open><summary>Subidas, cuentas y reglas</summary><div class="toolbar"><button class="btn sm" id="banCuentaNueva">Añadir cuenta</button><button class="btn sm" id="banReglasPrincipal">Reglas</button><button class="btn sm" id="banReglas">Reglas por concepto</button><button class="btn sm" id="banReglasConciliacion">Reglas de conciliación</button><button class="btn sm" id="banPlantillas">Plantillas de extractos</button></div><div id="banHistorial"></div><p>Puedes subir Excel, CSV, Norma 43 o un PDF con movimientos y saldos separables.</p><p>Se comprueban coincidencias por fecha, concepto, importe, saldo y referencia. Revisa la vista previa si hay operaciones idénticas o exportaciones con un formato distinto.</p><p>Silvia recibirá un recordatorio mensual por WhatsApp a partir de las 10:00 del primer día laborable. Si WhatsApp está desconectado, se intentará al reconectar. ${c.recordatorio?'Último estado: '+esc(c.recordatorio.mes)+' · '+esc(c.recordatorio.estado)+'.':''}</p></details>
 `;
   // Dos apartados: Revisiones (lo del día a día) y Extractos (qué hay subido, qué falta y subir).
   if(enlace)BANCO.pestana=enlace[1]==='subir'?'extractos':'revisiones';
@@ -1202,7 +1202,8 @@ function banExtractoCubierto(r){
   <button class="btn" type="button" id="banOtroExtracto">Elegir otro archivo</button>`;
 }
 
-function banImportarAuto(desdeEnlace){
+// `previo`: un archivo ya elegido en «Subir extractos» que necesita una persona.
+function banImportarAuto(desdeEnlace,previo=null){
  const ov=modal('Subir extracto','<div id="banAuto"></div>');
  ov.classList.add('ban-modal');
  const box=ov.querySelector('#banAuto');
@@ -1221,7 +1222,10 @@ function banImportarAuto(desdeEnlace){
   mostrar('<label>Archivo Excel o CSV<input id="banAutoFile" type="file" accept=".xlsx,.xls,.csv,.txt"></label><p class="mut">Comprueba los datos que detecte el panel y confirma la importación.</p><button class="btn sm" id="banGuiado">Importar PDF o Norma 43</button>');
   accion('banGuiado',()=>{ov.remove();banImportarGuiado(desdeEnlace);});
   box.querySelector('input').onchange=async e=>{
-   const f=e.target.files[0];if(!f)return;
+   const f=e.target.files[0];if(f)await leer(f);
+  };
+ }
+ async function leer(f){
    mostrar('<p role="status">Leyendo el extracto…</p>');
    try{
     if(f.size>2000000)throw Error('El archivo supera los 2 MB. Exporta un intervalo más corto.');
@@ -1243,7 +1247,6 @@ function banImportarAuto(desdeEnlace){
     if(texto.includes('\uFFFD'))texto=new TextDecoder('windows-1252').decode(bytes);
     await detectar();
    }catch(err){inicio();error(err);}
-  };
  }
  async function detectar(resultado){
   lectura=resultado||await apiSend('POST','/api/bancos/detectar',{texto,formato,cuenta_id:cuenta});
@@ -1316,20 +1319,24 @@ function banImportarAuto(desdeEnlace){
    return;
   }
   const c=lectura.cuenta.cuenta;
+  const entero=typeof banMesEntero==='function'?banMesEntero(r,todayStr()):null,seguro=!!(entero&&r.periodoDeclarado&&r.periodoDeclarado.desde<=entero.desde&&r.periodoDeclarado.hasta>=entero.hasta);
   mostrar(`<h3>${esc(c.banco)} · •••• ${esc(c.ultimos4)}</h3><p>${esc(c.empresa)} · del ${esc(fechaCorta(r.desde))} al ${esc(fechaCorta(r.hasta))}</p>
    <p><b>${r.nuevos} movimientos se importarán</b> · ${r.duplicados} ya importados</p>
    ${banAvisoSolapamiento(r)}
    ${r.saldo?.cuadra?`<p>Saldo inicial ${banEuro(r.saldo.inicial)} → saldo final ${banEuro(r.saldo.final)} · Cuadra ✓</p>`:'<p class="mut">El archivo no incluye saldos que se puedan comprobar.</p>'}
    ${r.periodoDeclarado?`<p class="mut">Periodo indicado por el banco · ${esc(fechaCorta(r.periodoDeclarado.desde))} – ${esc(fechaCorta(r.periodoDeclarado.hasta))}</p>`:''}
    <div class="ban-scroll"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Importe</th><th>Estado</th></tr></thead><tbody>${r.muestra.map(m=>`<tr><td>${esc(fechaCorta(m.fecha))}</td><td>${esc(m.concepto)}</td><td>${banEuro(m.importe)}</td><td>${m.yaImportado?'Ya importado':'Nuevo'}</td></tr>`).join('')}</tbody></table></div>
+   ${entero?`<label class="bt-igual"><input type="checkbox" id="banEntero" ${seguro?'checked':''}><span>Es el mes entero, ${esc(banDias(entero))}</span></label>`:''}
    <div class="toolbar"><button class="btn" id="banEditarAuto">Revisar columnas</button><button class="btn primary" id="banGuardarAuto">Importar</button></div>`);
   accion('banEditarAuto',()=>columnas(mapa||lectura.mapa));
   accion('banGuardarAuto',async()=>{
-   const x=await apiSend('POST','/api/bancos/confirmar',{id:r.id});BANCO.empresa=c.empresa;BANCO.cuenta=c.id;BANCO.cuentaManual='';BANCO.mes=r.hasta.slice(0,7);
+   const x=await apiSend('POST','/api/bancos/confirmar',{id:r.id,...(entero&&box.querySelector('#banEntero')?.checked?{periodo:entero}:{})});
+   if(previo){ov.remove();previo.alGuardar({...x,cuenta:c.id});await loadBancos();return;}
+   BANCO.empresa=c.empresa;BANCO.cuenta=c.id;BANCO.cuentaManual='';BANCO.mes=r.hasta.slice(0,7);
    ov.remove();toast(`${x.nuevos} movimientos guardados · ${x.duplicados} ya importados.`);await loadBancos();
   });
  }
- inicio();
+ if(previo)leer(previo.fichero);else inicio();
 }
 async function banPlantillas(){
  const ov=modal('Plantillas de extractos','<div id="banListaPlantillas"></div><p role="alert"></p>');
