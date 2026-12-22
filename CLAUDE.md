@@ -166,6 +166,10 @@ siendo la desviación y no se toca. Validar otra cifra guarda como motivo lo ele
 primeros 20 min de descanso fichado cuentan como trabajados; solo se resta lo que pase de 20
 (`pausaQueSeResta` → `minPausaDescontada`). `minPausa` sigue siendo el descanso real fichado.
 «No vino» en la revisión valida el día a 0 con su motivo, sin abrir la ventana.
+**Validar no recarga (dic 2026):** la línea pasa a «validada» en su sitio (`ficRevMarcarValidada`) con lo que confirma el
+servidor; si guardó otra cifra o falla, se vuelve a pedir sin vaciar la pantalla (`ficPintarRevision({ callada: true })`).
+**«+» en Retribuido:** segundo turno a mano (partido sin planificar ni fichar); suma al primero y queda en el motivo.
+A medias o pisando al primero no deja validar (`ficRevSegundo`). No crea fichajes. Test `tests/fichajes-validar-en-sitio.test.js`.
 
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)
