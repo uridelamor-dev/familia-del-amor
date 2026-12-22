@@ -143,6 +143,7 @@
       $("ficDisp").textContent = r.datos.dispositivo || "";
       pintarReloj(); pintarFecha();
       pintarDia(r.datos.reservas);
+      pintarDentro(estado.equipo);
       guardarPlantilla({ foto: estado.foto, local: r.datos.local, dispositivo: r.datos.dispositivo, largos: estado.largos,
         equipo: estado.equipo.map(function (p) { return { id: p.id, nombre: p.nombre, tienePin: p.tienePin, pinLen: p.pinLen, pinVer: p.pinVer }; }) });
       if (!estado.equipo.some(function (p) { return p.tienePin; })) {
@@ -162,7 +163,40 @@
         // Las reservas NO se guardan para el modo sin línea: una agenda de ayer no se
         // distingue de la de hoy mirando la pantalla.
         pintarDia(null);
+        pintarDentro([]);   // lo mismo: diría que está dentro quien ya se ha ido
       });
+    });
+  }
+
+  // ── Quién está fichado ───────────────────────────────────────────────────
+  // Arriba, un icono por persona con su nombre de pila (Uriel, dic 2026). Solo informa: no se
+  // toca, no dice horas y quien no ha fichado no sale. En descanso, en ámbar.
+  var SVG = "http://www.w3.org/2000/svg";
+  function nombresCortos(gente) {
+    var partes = gente.map(function (p) { return String(p.nombre || "").trim().split(/\s+/); });
+    return partes.map(function (x) {
+      var repe = partes.filter(function (y) { return y[0].toLowerCase() === x[0].toLowerCase(); }).length > 1;
+      return x[0] + (repe && x[1] ? " " + x[1].charAt(0) + "." : "");
+    });
+  }
+  function pintarDentro(equipo) {
+    var fila = $("ficDentro");
+    var gente = (equipo || []).filter(function (p) { return p.estado === "dentro" || p.estado === "pausa"; });
+    var nombres = nombresCortos(gente);
+    fila.textContent = "";
+    fila.classList.toggle("hidden", !gente.length);
+    gente.forEach(function (p, i) {
+      var li = document.createElement("li");
+      li.className = p.estado === "pausa" ? "pausa" : "";
+      var ico = document.createElement("span"); ico.className = "fic-dentro-ico";
+      var svg = document.createElementNS(SVG, "svg"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+      var d = document.createElementNS(SVG, "path");
+      d.setAttribute("d", "M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z");
+      svg.appendChild(d); ico.appendChild(svg);
+      var nom = document.createElement("span"); nom.className = "fic-dentro-nom"; nom.textContent = nombres[i];
+      li.appendChild(ico); li.appendChild(nom);
+      if (p.estado === "pausa") li.setAttribute("aria-label", nombres[i] + ", en descanso");
+      fila.appendChild(li);
     });
   }
 
@@ -1127,6 +1161,11 @@
   });
   // Al despertar la tablet, la hora del servidor puede estar vieja: se recarga la lista.
   document.addEventListener("visibilitychange", function () { if (!document.hidden) volverAlInicio(); });
+
+  // Lo que se corrige desde el panel o se ficha en otra tablet del local llega solo.
+  setInterval(function () {
+    if (TOKEN && !document.hidden && document.body.classList.contains("fic-en-inicio")) cargarEquipo();
+  }, 120000);
 
   mostrar("ficPasoInicio");
   pintarFecha();

@@ -107,6 +107,9 @@ Salida → «Me voy al descanso» / «He acabado mi turno». **«¡No soy yo!»*
 lo recién fichado con su corrección (`/deshacer`, 5 min, misma tablet) — nunca se borra.
 Instalable como app: `/fichar.webmanifest?t=` (uno por tablet, con su token).
 
+**Quién está fichado (dic 2026, pedido de Uriel):** arriba, en una sola línea centrada, un icono y el nombre de pila de quien
+está dentro (ámbar = descanso). Solo informa (`pintarDentro`); no es la lista para elegir nombre, que sigue sin existir.
+
 **Una tablet para varios locales (dic 2026):** Fichajes → Tablets → «Quién ficha aquí» (`fic_dispositivos.locales_extra`; en la
 Oficina ficha también la tienda). El fichaje se guarda en el local de **la persona** (`localDelFichaje`), nunca en el de la tablet:
 son empresas distintas. El PIN no se repite entre locales que comparten tablet. Puro en `src/modules/fichajes/tablet-compartida.js`.

@@ -504,3 +504,17 @@
 .fic-claro .fic-bus-texto { background: #fff; color: var(--fc-texto); border-color: #2f7a52; }
 .fic-claro .fic-bus-cab button, .fic-claro .fic-bus-boton { border-color: var(--fc-borde); color: #33443c; } .fic-claro .fic-bus-boton--ya { background: #2f7a52; border-color: #2f7a52; color: #fff; }
 .fic-claro .fic-bus-fila { border-top-color: #e2ddd1; }
+
+/* ── Quién está fichado: siempre UNA línea centrada. Si son muchos, se estrechan; si ni así
+   caben (un móvil), se desliza. `safe center`: sin él, al deslizar no se llega al primero. */
+.fic-dentro { display: none; }
+.fic-en-inicio .fic-dentro:not(.hidden) { display: flex; }
+.fic-dentro { flex-wrap: nowrap; justify-content: safe center; gap: .35rem; margin: 0; padding: .9rem 1rem 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.fic-dentro::-webkit-scrollbar { display: none; }
+.fic-dentro li { flex: 0 1 88px; min-width: 60px; display: flex; flex-direction: column; align-items: center; gap: .35rem; }
+.fic-dentro-ico { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: #2f6b4a; color: #eafff2; }
+.fic-dentro-ico svg { width: 26px; height: 26px; fill: currentColor; }
+.fic-dentro-nom { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; font-weight: 600; color: #cfded7; }
+.fic-dentro .pausa .fic-dentro-ico { background: #8a6410; color: #fff3d1; }
+.fic-claro .fic-dentro-nom { color: #33443c; }
+.fic-claro .fic-dentro-ico { background: #2f7a52; color: #fff; } .fic-claro .fic-dentro .pausa .fic-dentro-ico { background: #b8860b; color: #fff; }
