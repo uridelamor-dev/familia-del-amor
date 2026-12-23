@@ -1958,10 +1958,10 @@ function resDiasSemana(lunes) { return Array.from({ length: 7 }, (_, i) => addDa
 function renderReservas(list) {
   if (!RESF.foco) RESF.foco = todayStr();
   const agenda = RESF.vista === "dia" || RESF.vista === "semana";
-  const seg = ["dia:Día", "semana:Semana"].map((p) => { const [v, t] = p.split(":"); return `<button class="${RESF.vista === v ? "on" : ""}" data-act="res-vista" data-vista="${v}" aria-pressed="${RESF.vista === v}">${t}</button>`; }).join("");
+  const seg = ["dia:Día", "semana:Semana", ...(USER.rol === "direccion" ? ["gasto:Gasto"] : [])].map((p) => { const [v, t] = p.split(":"); return `<button class="${RESF.vista === v ? "on" : ""}" data-act="res-vista" data-vista="${v}" aria-pressed="${RESF.vista === v}">${t}</button>`; }).join("");
   const mas = `<details class="res-more"><summary class="btn">Más ▾</summary><div class="res-more-panel"><button class="btn" data-act="res-vista" data-vista="lista">Próximas reservas</button><button class="btn" data-act="res-vista" data-vista="historial">Reservas pasadas</button><button class="btn" data-act="csv">Exportar CSV</button></div></details>`;
-  const toolbar = `<div class="res-controls">${agenda ? resNav() : `<b>${RESF.vista === "lista" ? "Próximas reservas" : "Reservas pasadas"}</b>`}<div class="res-view-controls"><div class="seg" aria-label="Vista de reservas">${seg}</div>${mas}</div></div>`;
-  const cuerpo = RESF.vista === "historial" ? renderResHistorial(list)
+  const toolbar = `<div class="res-controls">${agenda ? resNav() : RESF.vista === "gasto" ? resGastoPeriodos() : `<b>${RESF.vista === "lista" ? "Próximas reservas" : "Reservas pasadas"}</b>`}<div class="res-view-controls"><div class="seg" aria-label="Vista de reservas">${seg}</div>${mas}</div></div>`;
+  const cuerpo = RESF.vista === "gasto" ? renderResGasto(list) : RESF.vista === "historial" ? renderResHistorial(list)
     : RESF.vista === "lista" ? renderResLista(list)
     : RESF.vista === "semana" ? renderResSemana(list) : renderResDia(list);
   return `<div class="res-header"><h1>Reservas</h1><button class="btn primary" data-act="nueva">+ Nueva reserva</button></div>${toolbar}${cuerpo}`;
@@ -1982,9 +1982,40 @@ function resResRow(r) {
 }
 function renderResDia(list) {
   const a = resAgendaDia(list, RESF.foco);
-  const resumen = `<div class="sub" style="margin:-4px 0 12px">${a.totalReservas} reserva${a.totalReservas === 1 ? "" : "s"} · ${a.totalPersonas} personas${RESF.foco === todayStr() ? " · hoy" : ""}</div>`;
+  const resumen = `<div class="sub" style="margin:-4px 0 12px">${a.totalReservas} reserva${a.totalReservas === 1 ? "" : "s"} · ${a.totalPersonas} personas${RESF.foco === todayStr() ? " · hoy" : ""}${resGastoDe(list).total ? ` · <b>${esc(resEuros(resGastoDe(list).total))}</b>` : ""}</div>`;
   const cols = a.turnos.map((t) => `<div class="agturno"><div class="th"><span>${esc(t.label)} ${resCargaDot(t.carga)}</span><span class="mut" style="font-weight:500">${t.total} · ${t.personas} pax</span></div>${t.reservas.length ? t.reservas.map(resResRow).join("") : '<div class="mut" style="padding:14px">Sin reservas.</div>'}</div>`).join("");
   return `${resumen}<div class="agturnos">${cols || '<div class="card"><div class="mut" style="padding:8px">Sin reservas este día.</div></div>'}</div>`;
+}
+// ── Gasto: lo que han dejado las reservas enlazadas con su mesa. Solo Dirección, y solo lo ya cobrado.
+const RES_GASTO_PERIODOS = [["mes", "Este mes"], ["anterior", "Mes pasado"], ["30", "30 días"], ["año", "Este año"]];
+function resGastoRango(p, hoy) {
+  const ini = hoy.slice(0, 8) + "01";
+  if (p === "anterior") { const fin = addDaysStr(ini, -1); return [fin.slice(0, 8) + "01", fin]; }
+  if (p === "30") return [addDaysStr(hoy, -29), hoy];
+  if (p === "año") return [hoy.slice(0, 5) + "01-01", hoy];
+  return [ini, hoy];
+}
+function resGastoDe(list) {
+  const vinieron = (list || []).filter((r) => r.estado_sala !== "no_presentada");
+  const filas = vinieron.filter((r) => r.cuenta?.estado === "cobrada" && Number(r.cuenta.importe) > 0);
+  const total = filas.reduce((s, r) => s + Number(r.cuenta.importe), 0), pax = filas.reduce((s, r) => s + (Number(r.personas) || 0), 0);
+  return { filas, total, pax, reservas: vinieron.length };
+}
+function resGastoPeriodos() {
+  const p = RESF.gasto || "mes";
+  return `<div class="seg res-gasto-per" aria-label="Periodo">${RES_GASTO_PERIODOS.map(([v, t]) => `<button class="${p === v ? "on" : ""}" data-act="res-gasto" data-periodo="${v}" aria-pressed="${p === v}">${t}</button>`).join("")}</div>`;
+}
+function renderResGasto(list) {
+  const g = resGastoDe(list), n = g.filas.length, dato = (t, v) => `<div><span>${t}</span><b>${v}</b></div>`;
+  const nota = `<p class="mut">${num(n)} de ${num(g.reservas)} ${g.reservas === 1 ? "reserva tiene" : "reservas tienen"} su mesa enlazada y cobrada. Las demás no cuentan aquí.</p>`;
+  if (!n) return `<div class="card"><b>Todavía no hay gasto en este periodo</b>${nota}</div>`;
+  const por = new Map();
+  g.filas.forEach((r) => { const x = por.get(r.local) || { t: 0, n: 0 }; x.t += Number(r.cuenta.importe); x.n += 1; por.set(r.local, x); });
+  const locales = [...por].sort((a, b) => b[1].t - a[1].t).map(([l, x]) => `<div class="res-gasto-f"><span>${esc(nombreCortoLocal(l))}<small>${num(x.n)} ${x.n === 1 ? "reserva" : "reservas"}</small></span><b>${esc(resEuros(x.t))}</b></div>`).join("");
+  const filas = g.filas.slice().sort((a, b) => b.cuenta.importe - a.cuenta.importe).slice(0, 50)
+    .map((r) => `<button class="res-gasto-f" data-act="res-cuenta" data-id="${r.id}"><span>${esc(r.nombre_reserva || "(sin nombre)")}<small>${esc(fechaCorta(r.dia))} · ${esc(nombreCortoLocal(r.local))} · ${esc(r.personas)} pers.</small></span><b>${esc(resEuros(r.cuenta.importe))}</b></button>`).join("");
+  return `<div class="cli-ficha-metrics res-cuenta-m">${dato("Total", esc(resEuros(g.total)))}${dato("Por reserva", esc(resEuros(g.total / n)))}${dato("Por persona", g.pax ? esc(resEuros(g.total / g.pax)) : "—")}</div>${nota}
+    <div class="res-gasto-cols">${por.size > 1 ? `<div class="card"><h3>Por local</h3>${locales}</div>` : ""}<div class="card"><h3>${n > 50 ? "Las 50 que más han gastado" : "De más a menos"}</h3>${filas}</div></div>`;
 }
 function renderResSemana(list) {
   const lunes = resLunes(RESF.foco);
@@ -2057,6 +2088,7 @@ function resHistBuscar(q) {
 
 // Rango [from,to] según la vista activa.
 function resRango() {
+  if (RESF.vista === "gasto") return resGastoRango(RESF.gasto || "mes", todayStr());
   if (RESF.vista === "historial") {
     // Hasta AYER: lo de hoy no ha pasado todavía y se ve en la agenda del día.
     return [addDaysStr(todayStr(), -Number(RESH.periodo)), addDaysStr(todayStr(), -1)];
@@ -24277,6 +24309,7 @@ document.addEventListener("click", (e) => {
   else if (act === "res-dia") resDiaFoco(t.getAttribute("data-dia"));
   else if (act === "nueva") openNuevaReserva();
   else if (act === "csv") downloadCsv();
+  else if (act === "res-gasto") { RESF.gasto = t.getAttribute("data-periodo"); loadReservas(); }
   else if (act === "res-cuenta") resCuenta(t.getAttribute("data-id"));
   else if (act === "res-sala") resGestionar(t.getAttribute("data-id"));
   else if (act === "cancel") cancelReserva(t.getAttribute("data-id"), t.getAttribute("data-nombre"));

@@ -125,7 +125,8 @@ devuelta = `revisar`, sin puntos. Puro en `src/modules/reservas/mesas.js`, rutas
 Comprobado con facturas reales el 23-12-2026 (mesa, hora de cobro e importe). La hora en que se abrió la mesa es la de su primera
 línea (`Lines[].CreationDate`); si faltara, se apunta cuándo apareció (`mesas_vistas`, cada 2 min los días con reservas). Las cobradas antes de 15 min de la hora de la reserva no salen; máximo 12 y «Ver más».
 **Qué tomaron:** `reserva_cuentas.detalle` (producto, cantidad y céntimos, junto por producto; `platos`). Se ve en Reservas (botón «Mesa 4 · 186,90 €», solo Dirección) y en
-Clientes → nombre → «Qué ha tomado» (Dirección y Marketing). Si las líneas no suman la cuenta, la diferencia sale como «Descuentos y ajustes».
+Clientes → nombre → «Qué ha tomado» (Dirección y Marketing). Total de todas: Reservas → «Gasto»
+(`renderResGasto`, solo Dirección; solo cuenta lo enlazado y cobrado, y dice cuántas reservas faltan). Si las líneas no suman la cuenta, la diferencia sale como «Descuentos y ajustes».
 `GET /api/agora/mesas-campos?local=` (Dirección) lista los campos que manda Ágora, sin valores.
 
 **Una tablet para varios locales (dic 2026):** Fichajes → Tablets → «Quién ficha aquí» (`fic_dispositivos.locales_extra`; en la
