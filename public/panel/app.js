@@ -1978,7 +1978,7 @@ document.addEventListener("change", (e) => {
 function resCargaDot(carga) { return `<span class="dot" style="background:${CARGA_COL[carga]}" title="Carga ${carga}"></span>`; }
 function resResRow(r) {
   const tel = String(r.telefono || "").replace(/[^0-9+]/g, "");
-  return `<div class="agres"><span class="hh">${esc(r.hora || "")}</span><div class="who"><div class="t1">${esc(r.nombre_reserva || "(sin nombre)")}</div><div class="t2">${esBarraSecundariaFE(r.local) ? `<span class="pill barra">${esc(nombreCortoLocal(r.local))}</span> ` : ""}${esc(nombreCortoLocal(r.local || ""))} · ${esc(r.telefono || "")}</div></div><span class="pill">${esc(r.personas)} pax</span><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}${r.mesa ? " · " + esc(r.mesa) : ""}</span><button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button>${tel ? `<a class="btn sm" href="tel:${esc(tel)}" title="Llamar">Llamar</a>` : ""}<button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></div>`;
+  return `<div class="agres"><span class="hh">${esc(r.hora || "")}</span><div class="who"><div class="t1">${esc(r.nombre_reserva || "(sin nombre)")}</div><div class="t2">${esBarraSecundariaFE(r.local) ? `<span class="pill barra">${esc(nombreCortoLocal(r.local))}</span> ` : ""}${esc(nombreCortoLocal(r.local || ""))} · ${esc(r.telefono || "")}</div></div><span class="pill">${esc(r.personas)} pax</span><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}${r.mesa && !r.cuenta ? " · " + esc(r.mesa) : ""}</span>${resCuentaBoton(r)}<button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button>${tel ? `<a class="btn sm" href="tel:${esc(tel)}" title="Llamar">Llamar</a>` : ""}<button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></div>`;
 }
 function renderResDia(list) {
   const a = resAgendaDia(list, RESF.foco);
@@ -2034,7 +2034,7 @@ function renderResHistorial(list) {
       <td class="mut" style="white-space:nowrap">${tel ? `<a class="link" href="tel:${esc(tel)}">${esc(r.telefono)}</a>` : ""}</td>
       ${/* La ficha del cliente es del módulo Clientes: a quien no lo tenga, el 403 le sacaría
             del panel. Solo se ofrece a quien puede abrirla. */""}
-      <td class="r">${tel && puedeVer("clientes") ? `<button class="btn sm" data-act="cli-ficha" data-tel="${esc(tel)}">Ficha</button>` : ""}</td></tr>`;
+      <td class="r">${resCuentaBoton(r)} ${tel && puedeVer("clientes") ? `<button class="btn sm" data-act="cli-ficha" data-tel="${esc(tel)}">Ficha</button>` : ""}</td></tr>`;
   };
 
   const tabla = rows.length
@@ -2144,9 +2144,13 @@ async function loadReservas() {
       if (RESF.vista === "historial") { qs.set("orden", "desc"); qs.set("limit", "1500"); }
       return "/api/reservas?" + qs.toString();
     };
+    // Qué mesa y cuánto, solo para Dirección. Si falla, la agenda sale igual.
+    const cuentas = USER.rol === "direccion" ? apiRaw(`/api/reservas-cuentas?from=${from}&to=${to}`).catch(() => null) : null;
     const j = await pidePorLocales(montaUrl, { raw: true });
     RESH.hayMas = !!j.hayMas;
     const datos = j.data || [];
+    const cu = new Map(((await cuentas)?.data || []).map((c) => [c.reserva_id, c]));
+    datos.forEach((r) => { r.cuenta = cu.get(r.id) || null; });
     RES_DATOS = datos;
     if (RESF.vista === "historial") RESH.datos = datos;
     view.innerHTML = renderReservas(datos) + '<div id="resSeg"></div>';
@@ -2202,6 +2206,29 @@ function resGestionar(id) {
 // La mesa de Ágora de una reserva: cuál es, o el botón para unirla. En los locales sin la sala
 // conectada no sale nada. Si falla, tampoco: gestionar la reserva no depende de esto.
 const RES_MESA_ESTADO = { abierta: "Abierta", cobrada: "Cobrada", sin_factura: "Sin factura en Ágora" };
+function resCuentaBoton(r) {
+  const c = r.cuenta; if (!c) return "";
+  return `<button class="btn sm" data-act="res-cuenta" data-id="${r.id}">${esc(c.mesa)}${c.importe != null ? " · <b>" + esc(resEuros(c.importe)) + "</b>" : ""}</button>`;
+}
+/** Lo que tomaron, una línea por producto. La diferencia con la cuenta (descuentos, devoluciones) se dice. */
+function resPlatos(detalle, importe) {
+  if (!Array.isArray(detalle)) return '<p class="mut">Todavía no sabemos qué tomaron. Se mira cada dos minutos.</p>';
+  if (!detalle.length) return '<p class="mut">Ágora no ha mandado los productos de esta mesa.</p>';
+  const cant = (q) => String(q).replace(".", ","), linea = (q, n, t) => `<div class="res-plato"><span>${q}</span><span>${n}</span><b>${t}</b></div>`;
+  const resto = importe == null ? 0 : Math.round(importe - detalle.reduce((s, x) => s + x.t, 0));
+  return `<div class="res-platos">${detalle.map((x) => linea(esc(cant(x.q)), esc(x.n), x.t ? esc(resEuros(x.t)) : "")).join("")}${Math.abs(resto) > 1 ? linea("", "Descuentos y ajustes", esc(resEuros(resto))) : ""}</div>`;
+}
+/** La cuenta de una reserva: cuánto y qué tomaron. */
+async function resCuenta(id) {
+  const r = RES_DATOS.find((x) => String(x.id) === String(id)); if (!r) return;
+  let c; try { c = (await apiRaw(`/api/reservas/${r.id}/mesa`)).cuenta; } catch (e) { toast(e.message); return; }
+  if (!c) { toast("Esta reserva ya no tiene mesa"); return; }
+  const tel = String(r.telefono || "").replace(/[^0-9+]/g, ""), dato = (t, v) => `<div><span>${t}</span><b>${v}</b></div>`;
+  modal(r.nombre_reserva || "Reserva", `<p class="mut" style="margin-top:0">${esc(fechaCorta(r.dia))} · ${esc(r.hora)} · ${esc(nombreCortoLocal(r.local))} · ${esc(c.mesa)}</p>
+    <div class="cli-ficha-metrics res-cuenta-m">${dato(c.estado === "cobrada" ? "Total" : "De momento", c.importe != null ? esc(resEuros(c.importe)) : "—")}${dato("Personas", esc(r.personas))}${dato("Por persona", c.importe != null && Number(r.personas) ? esc(resEuros(c.importe / r.personas)) : "—")}</div>
+    <h3 class="res-cuenta-h">Qué tomaron</h3>${resPlatos(c.detalle, c.importe)}
+    <div class="toolbar" style="margin-top:14px"><button class="btn" data-close>Cerrar</button>${tel && puedeVer("clientes") ? `<button class="btn primary" data-close data-act="cli-ficha" data-tel="${esc(tel)}">Ver cliente</button>` : ""}</div>`);
+}
 const resEuros = (c) => (Number(c) / 100).toLocaleString("es-ES", { style: "currency", currency: "EUR" });
 async function resMesaBloque(ov, r) {
   const caja = ov.querySelector("#resMesa"); if (!caja) return;
@@ -3237,7 +3264,7 @@ function cliTable(rows) {
     const baja = c.baja === 1 || c.baja === true;
     const wa = c.es_contacto_wa ? '<span class="sdot" title="Tiene WhatsApp" style="display:inline-block;width:7px;height:7px;border-radius:999px;background:var(--success);margin-left:6px"></span>' : "";
     const acc = `<div style="display:flex;gap:4px;justify-content:flex-end">${tel ? `<button class="btn sm" data-act="cli-wa" data-tel="${esc(tel)}" data-nombre="${esc(nom)}" title="Escribir por WhatsApp">${ic("chat", 14)}</button><a class="btn sm" href="tel:${esc(tel)}" title="Llamar">${ic("bell", 14)}</a>` : ""}${c.correo ? `<a class="btn sm" href="mailto:${esc(c.correo)}" title="Enviar email">@</a>` : ""}<button class="btn sm" data-act="cli-ficha" data-tel="${esc(tel)}" title="Ver ficha">Ficha</button></div>`;
-    return `<tr><td>${esc(nom)}${wa}${baja ? ' <span class="pill bad" style="font-size:10px">Baja</span>' : ""}</td><td class="mut">${esc(tel)}</td><td class="mut">${esc(c.correo || "")}</td><td title="${esc(c.poblacion_original || c.poblacion || "")}">${esc(c.poblacion || "—")}${c.distancia_km != null ? `<div class="t2">≈ ${num(c.distancia_km)} km</div>` : c.poblacion && c.poblacion_identificada === false ? `<div class="t2">Sin identificar</div>` : ""}</td><td class="mut tnum">${esc(fechaNac(c.nacimiento))}</td><td>${cliOrigen(c)}</td><td class="mut">${esc((c.ultima_actividad || "").slice(0, 10))}</td><td>${acc}</td></tr>`;
+    return `<tr><td>${tel ? `<button class="linkbtn cli-nom" data-act="cli-ficha" data-tel="${esc(tel)}">${esc(nom)}</button>` : esc(nom)}${wa}${baja ? ' <span class="pill bad" style="font-size:10px">Baja</span>' : ""}<div class="t2" data-gasto="${esc(String(tel).replace(/\D/g, "").slice(-9))}"></div></td><td class="mut">${esc(tel)}</td><td class="mut">${esc(c.correo || "")}</td><td title="${esc(c.poblacion_original || c.poblacion || "")}">${esc(c.poblacion || "—")}${c.distancia_km != null ? `<div class="t2">≈ ${num(c.distancia_km)} km</div>` : c.poblacion && c.poblacion_identificada === false ? `<div class="t2">Sin identificar</div>` : ""}</td><td class="mut tnum">${esc(fechaNac(c.nacimiento))}</td><td>${cliOrigen(c)}</td><td class="mut">${esc((c.ultima_actividad || "").slice(0, 10))}</td><td>${acc}</td></tr>`;
   }).join("")}</tbody></table></div></div>`;
 }
 function cliFiltrosResumen() {
@@ -3360,6 +3387,12 @@ async function cliFidVer() {
   if (caja) caja.innerHTML = renderClientesFidCuerpo();
 }
 
+// Debajo del nombre, lo que lleva gastado con reserva. Llega después y, si falla, no sale.
+async function cliPintarGasto() {
+  let l; try { l = (await apiRaw("/api/clientes-gasto")).data || []; } catch { return; }
+  const g = new Map(l.map((x) => [x.tel9, x]));
+  document.querySelectorAll("[data-gasto]").forEach((e) => { const x = g.get(e.dataset.gasto); if (x) e.textContent = `${resEuros(x.total)} · ${x.visitas} ${x.visitas === 1 ? "visita" : "visitas"}`; });
+}
 async function loadClientes() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   try {
@@ -3373,6 +3406,7 @@ async function loadClientes() {
     const j=await apiRaw("/api/contactos"+(cliQS()?"?"+cliQS():""));
     if(!view.isConnected||CURRENT!=="clientes")return;
     view.innerHTML = renderClientes(j);
+    cliPintarGasto();
     cliAvisoPropuestas();   // no se espera: es un aviso, no un dato de la lista
   } catch (e) { if (e.message !== "noauth") view.innerHTML = errorCard(e.message); }
 }
@@ -3384,7 +3418,7 @@ async function refreshCliResults() {
     const j = await apiRaw("/api/contactos" + (cliQS() ? "?" + cliQS() : ""));
     if (version !== cliResultsVersion) return;
     const rows = j.data || []; const total = j.total != null ? j.total : rows.length; CLI_TOTAL = total;
-    const body = document.getElementById("cliBody"); if (body) body.innerHTML = cliActionsBar(total) + cliTable(rows);
+    const body = document.getElementById("cliBody"); if (body) body.innerHTML = cliActionsBar(total) + cliTable(rows); cliPintarGasto();
     const filtros = document.getElementById("cliFiltrosResumen"); if (filtros) filtros.textContent = cliFiltrosResumen() === "Sin filtros activos" ? "" : cliFiltrosResumen();
   } catch (e) { if (e.message !== "noauth") { const body = document.getElementById("cliBody"); if (body) body.innerHTML = errorCard(e.message); } }
 }
@@ -3667,10 +3701,10 @@ async function cliFicha(tel) {
     ${d.nacimiento ? `<div class="t2">Cumpleaños: ${esc(fechaNac(d.nacimiento))}</div>` : ""}
     <div class="toolbar"><button class="btn sm" id="fichaWa">Escribir por WhatsApp</button><button class="btn sm" id="fichaEmail">Enviar correo</button></div></div>
     ${d.carnet && USER.rol === "direccion" ? '<button class="btn" id="fichaConsumo">Ver tickets y consumo</button>' : ""}<div id="fichaResumen" class="cli-ficha-metrics">${d.carnet ? 'Consultando actividad del carnet…' : '<span class="mut">Sin carnet vinculado: no hay actividad de fidelización disponible.</span>'}</div>
+    <div id="fichaGasto"></div>
     ${d.carnet ? fold("Actividad del carnet", "Puntos y consumo", '<div id="fichaCarnetActividad">Cargando…</div><button class="btn sm" id="fichaReintentar" hidden>Reintentar</button>') : ""}
     ${proxima ? `<div class="card cli-next-reserva"><span class="t2">Próxima reserva registrada</span><b>${fecha(proxima.dia)} · ${esc(proxima.hora || "Hora sin indicar")}</b><span>${esc(proxima.local || "Local sin indicar")} · ${esc(String(proxima.personas ?? "—"))} personas</span></div>` : ""}
     ${fold("Reservas", String(reservas.length) + " registradas", '<p class="t2">Son reservas, no visitas confirmadas.</p>' + resv)}
-    <div id="fichaGasto"></div>
     <div id="fichaHechos"></div>
     ${fold("Comunicaciones", p.baja ? '<span class="pill bad">Baja</span>' : "Permisos", `<p id="fichaPermisosEstado">${permisos()}</p><button class="btn sm" id="fichaEditarPermisos">Editar permisos</button><div id="fichaPermisosEditor" hidden><p class="t2">Modifica estos permisos solo si el cliente lo ha solicitado.</p>${chk("opt_in_wa","Permite promociones por WhatsApp")}${chk("opt_in_email","Permite promociones por email")}${chk("baja","Baja: no contactar")}<button class="btn primary sm" id="fichaGuardarPermisos">Guardar permisos</button><button class="btn sm" id="fichaCancelarPermisos">Cancelar</button></div>`)}
     ${cliFichaOrigen(d) ? fold("Origen del cliente", "Captación", cliFichaOrigen(d)) : ""}
@@ -3680,9 +3714,13 @@ async function cliFicha(tel) {
   apiRaw("/api/contactos/" + encodeURIComponent(tel) + "/consumo-reservas").then(({ resumen: g, filas }) => {
     if (!filas.length) return;
     const dato = (t, v) => `<div><span>${t}</span><b>${v}</b></div>`;
-    const lineas = filas.map((f) => `<div class="row"><div class="grow"><b>${fecha(f.dia)} · ${esc(f.mesa)}</b><div class="t2">${esc(f.local)} · ${esc(String(f.personas))} personas</div></div><b>${f.estado === "cobrada" ? esc(resEuros(f.importe_centimos)) : f.estado === "abierta" ? "Sin cobrar" : "Sin factura"}</b></div>`).join("");
-    ov.querySelector("#fichaGasto").innerHTML = fold("Gasto con reserva", g.visitas ? `${g.visitas} ${g.visitas === 1 ? "visita" : "visitas"} · ${esc(resEuros(g.total))}` : "Sin cobrar",
-      `<div class="cli-ficha-metrics">${g.visitas ? dato("Por visita", esc(resEuros(g.media))) + (g.porPersona != null ? dato("Por persona", esc(resEuros(g.porPersona))) : "") : ""}</div><p class="t2">Es la cuenta de la mesa entera.</p>${lineas}`);
+    const lineas = filas.map((f, i) => `<details class="res-visita" ${i ? "" : "open"}><summary><span><b>${esc(fechaCorta(f.dia))} · ${esc(f.mesa)}</b><span class="t2">${esc(nombreCortoLocal(f.local))} · ${esc(String(f.personas))} personas</span></span><b>${f.estado === "cobrada" ? esc(resEuros(f.importe_centimos)) : f.estado === "abierta" ? "Sin cobrar" : "Sin factura"}</b></summary>${resPlatos(f.detalle, f.importe_centimos)}</details>`).join("");
+    if (!d.carnet && g.visitas) ov.querySelector("#fichaResumen").classList.add("res-cuenta-m");
+    if (!d.carnet && g.visitas) ov.querySelector("#fichaResumen").innerHTML = dato(g.visitas === 1 ? "1 visita" : `${g.visitas} visitas`, esc(resEuros(g.total))) + dato("Por visita", esc(resEuros(g.media))) + dato("Por persona", g.porPersona != null ? esc(resEuros(g.porPersona)) : "—");
+    const caja = ov.querySelector("#fichaGasto");
+    caja.innerHTML = fold("Qué ha tomado", g.visitas ? `${g.visitas} ${g.visitas === 1 ? "visita" : "visitas"} · ${esc(resEuros(g.total))}` : "Sin cobrar",
+      `${d.carnet && g.visitas ? `<div class="cli-ficha-metrics">${dato("Por visita", esc(resEuros(g.media)))}${dato("Por persona", g.porPersona != null ? esc(resEuros(g.porPersona)) : "—")}</div>` : ""}<p class="t2">Cuando ha venido con reserva. Es la cuenta de la mesa entera.</p>${lineas}`);
+    caja.querySelector("details").open = true;
   }).catch(() => {});
   if (ov.querySelector("#fichaConsumo")) ov.querySelector("#fichaConsumo").onclick = () => { ov.remove(); fidFacturas(null,d.carnet.id); };
   ov.querySelector("#fichaWa").onclick = () => { ov.remove(); cliWa(tel,nombre); };
@@ -24241,6 +24279,7 @@ document.addEventListener("click", (e) => {
   else if (act === "res-dia") resDiaFoco(t.getAttribute("data-dia"));
   else if (act === "nueva") openNuevaReserva();
   else if (act === "csv") downloadCsv();
+  else if (act === "res-cuenta") resCuenta(t.getAttribute("data-id"));
   else if (act === "res-sala") resGestionar(t.getAttribute("data-id"));
   else if (act === "cancel") cancelReserva(t.getAttribute("data-id"), t.getAttribute("data-nombre"));
   else if (act === "mant-nueva") openNuevaIncidencia();

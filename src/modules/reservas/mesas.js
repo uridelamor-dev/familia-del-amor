@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS reserva_cuentas (
  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_reserva_cuenta_ticket ON reserva_cuentas (local, ticket_gid);
+ALTER TABLE reserva_cuentas ADD COLUMN IF NOT EXISTS detalle JSONB;
 CREATE TABLE IF NOT EXISTS mesas_vistas (
  local TEXT NOT NULL,
  ticket_gid TEXT NOT NULL,
@@ -83,6 +84,20 @@ function sitio(t, centros) {
 }
 const mapaCentros = (m) => new Map((Array.isArray(m?.SaleCenters) ? m.SaleCenters : []).filter((c) => c?.Id != null).map((c) => [String(c.Id), c]));
 
+/** Qué tomaron: las líneas de la cuenta, juntas por producto. → [{ n: nombre, q: cantidad, t: céntimos }] */
+export function platos(lineas) {
+  const por = new Map();
+  for (const l of Array.isArray(lineas) ? lineas : []) {
+    const n = txt(l?.ProductName).slice(0, 80), q = Number(l?.Quantity), t = cent(l?.TotalAmount);
+    if (!n || !Number.isFinite(q)) continue;
+    const x = por.get(n) || { n, q: 0, t: 0 };
+    x.q = Math.round((x.q + q) * 1000) / 1000; x.t += t || 0;
+    por.set(n, x);
+  }
+  return [...por.values()].filter((x) => x.q > 0 || x.t !== 0);   // lo anulado en la cuenta suma cero
+}
+const juntar = (a, b) => platos([...a, ...b].map((x) => ({ ProductName: x.n, Quantity: x.q, TotalAmount: x.t / 100 })));
+
 /** La hora más temprana que lleve la cuenta por dentro (sus líneas). La jornada y las 00:00 no son horas. */
 function primeraHora(t) {
   let min = null;
@@ -106,7 +121,7 @@ export function leerAbiertas(json, maestro) {
     const id = txt(t?.GlobalId), s = id && !anulado(t) && !vistas.has(id) ? sitio(t, centros) : null;
     if (!s) continue;
     vistas.add(id);
-    salida.push({ id, ...s, abierta: primeraHora(t), importe: cent(t.Totals?.GrossAmount) });
+    salida.push({ id, ...s, abierta: primeraHora(t), importe: cent(t.Totals?.GrossAmount), detalle: platos(t.Lines) });
   }
   return salida;
 }
@@ -127,8 +142,8 @@ export function leerCobradas(json, maestro) {
       if (!s || importe == null) continue;
       const cobrada = horaAgora(f.Date), dela = primeraHora(it);
       const x = por.get(id);
-      if (x) { x.importe += importe; x.partes += 1; if (cobrada > x.cobrada) x.cobrada = cobrada; }
-      else por.set(id, { id, ...s, abierta: dela && cobrada && dela < cobrada ? dela : null, cobrada, importe, factura: num, partes: 1,
+      if (x) { x.importe += importe; x.partes += 1; x.detalle = juntar(x.detalle, platos(it.Lines)); if (cobrada > x.cobrada) x.cobrada = cobrada; }
+      else por.set(id, { id, ...s, abierta: dela && cobrada && dela < cobrada ? dela : null, cobrada, importe, detalle: platos(it.Lines), factura: num, partes: 1,
         varias: items.length > 1, enCaja: !!txt(it.LoyaltyProgram?.MemberId), devuelto: false, doc: f });
       if (items.length === 1) numero.set(num, id);
     }
@@ -258,11 +273,11 @@ export function crearMesas({ dbGet, dbAll, dbRun, configs, barras, darPuntos = a
       // Una reserva cancelada no se queda con la mesa. Si dio puntos no se repiten: la factura es la misma.
       await dbRun(`DELETE FROM reserva_cuentas c WHERE c.local = ? AND c.ticket_gid = ? AND NOT EXISTS (SELECT 1 FROM reservas r WHERE r.id = c.reserva_id)`, [t.local, x.id]);
       // La cuenta, la mesa de la reserva y su historial, en una sola sentencia.
-      f = await dbGet(`WITH c AS (INSERT INTO reserva_cuentas (reserva_id, local, dia, ticket_gid, mesa, estado, importe_centimos, estimado, abierta, cobrada, cobrada_ms, factura, autor)
-          SELECT r.id, ?, r.dia, ?, ?, ?, ?::bigint, ?::boolean, ?, ?, ?::bigint, ?, ? FROM reservas r WHERE r.id = ?
+      f = await dbGet(`WITH c AS (INSERT INTO reserva_cuentas (reserva_id, local, dia, ticket_gid, mesa, estado, importe_centimos, estimado, abierta, cobrada, cobrada_ms, factura, detalle, autor)
+          SELECT r.id, ?, r.dia, ?, ?, ?, ?::bigint, ?::boolean, ?, ?, ?::bigint, ?, ?::jsonb, ? FROM reservas r WHERE r.id = ?
           ON CONFLICT (reserva_id) DO UPDATE SET local = excluded.local, dia = excluded.dia, ticket_gid = excluded.ticket_gid, mesa = excluded.mesa, estado = excluded.estado,
             importe_centimos = excluded.importe_centimos, estimado = excluded.estimado, abierta = excluded.abierta, cobrada = excluded.cobrada,
-            cobrada_ms = excluded.cobrada_ms, factura = excluded.factura, puntos = NULL, autor = excluded.autor, actualizado_en = NOW()
+            cobrada_ms = excluded.cobrada_ms, factura = excluded.factura, detalle = excluded.detalle, puntos = NULL, autor = excluded.autor, actualizado_en = NOW()
             WHERE reserva_cuentas.puntos IS DISTINCT FROM 'dados'
           RETURNING reserva_id, mesa),
         a AS (SELECT r.* FROM reservas r JOIN c ON c.reserva_id = r.id),
@@ -271,7 +286,7 @@ export function crearMesas({ dbGet, dbAll, dbRun, configs, barras, darPuntos = a
                 sala_en = ?::bigint FROM c WHERE r.id = c.reserva_id RETURNING r.*),
         h AS (INSERT INTO reservas_sala_historial (reserva_id, autor, antes, despues) SELECT a.id, ?, to_jsonb(a), to_jsonb(d) FROM a, d RETURNING id)
         SELECT c.mesa FROM c, h`,
-      [t.local, x.id, nombreMesa(x.mesa), k.estado, k.importe, k.estado === "abierta", x.abierta, k.cobrada, pagada ? ahora() : null, k.factura, autor, reserva.id, ahora(), autor]);
+      [t.local, x.id, nombreMesa(x.mesa), k.estado, k.importe, k.estado === "abierta", x.abierta, k.cobrada, pagada ? ahora() : null, k.factura, JSON.stringify(x.detalle), autor, reserva.id, ahora(), autor]);
     } catch (e) {
       if (e.code === "23505") throw new ErrorMesa("Esa mesa ya está unida a otra reserva.");
       throw e;
@@ -293,14 +308,15 @@ export function crearMesas({ dbGet, dbAll, dbRun, configs, barras, darPuntos = a
     try {
       const limite = new Date(Date.parse(hoy + "T12:00:00Z") - DIAS_SIGUIENDO * 86400000).toISOString().slice(0, 10);
       const filas = await dbAll(`SELECT c.*, r.telefono FROM reserva_cuentas c JOIN reservas r ON r.id = c.reserva_id
-        WHERE (c.estado = 'abierta' OR c.puntos IS NULL) AND r.estado_sala NOT IN ('prevista','no_presentada') ORDER BY c.dia, c.local, c.reserva_id LIMIT 300`);
+        WHERE (c.estado = 'abierta' OR c.puntos IS NULL OR (c.estado = 'cobrada' AND c.detalle IS NULL AND c.dia >= ?)) AND r.estado_sala NOT IN ('prevista','no_presentada') ORDER BY c.dia, c.local, c.reserva_id LIMIT 300`, [limite]);
       for (const f of filas) {
         try {
           const t = await tpvDe(f.local);
           const c = t ? await cobradas(t, f.dia).catch(() => null) : null, x = c?.find((y) => y.id === f.ticket_gid);
           if (x) {
-            await dbRun(`UPDATE reserva_cuentas SET estado = 'cobrada', importe_centimos = ?::bigint, estimado = FALSE, abierta = COALESCE(abierta, ?), cobrada = ?, factura = ?,
-              cobrada_ms = COALESCE(cobrada_ms, ?::bigint), actualizado_en = NOW() WHERE reserva_id = ? AND ticket_gid = ?`, [x.importe, x.abierta, x.cobrada, x.factura, ahora(), f.reserva_id, f.ticket_gid]);
+            await dbRun(`UPDATE reserva_cuentas SET estado = 'cobrada', importe_centimos = ?::bigint, estimado = FALSE, abierta = COALESCE(abierta, ?), cobrada = ?, factura = ?, detalle = ?::jsonb,
+              cobrada_ms = COALESCE(cobrada_ms, ?::bigint), actualizado_en = NOW() WHERE reserva_id = ? AND ticket_gid = ?`, [x.importe, x.abierta, x.cobrada, x.factura, JSON.stringify(x.detalle), ahora(), f.reserva_id, f.ticket_gid]);
+            if (f.puntos != null) continue;      // solo faltaba saber qué tomaron
             if (f.cobrada_ms == null || ahora() - Number(f.cobrada_ms) < PUNTOS_TRAS_MS) continue;
             // Partida, juntada con otra o devuelta: no se adivina a quién le tocan los puntos.
             const puntos = x.enCaja ? "en_caja" : x.partes > 1 || x.varias || x.devuelto || x.importe <= 0 ? "revisar"
@@ -311,7 +327,7 @@ export function crearMesas({ dbGet, dbAll, dbRun, configs, barras, darPuntos = a
           }
           if (f.estado === "abierta" && f.dia === hoy && t) {
             const v = (await abiertas(t).catch(() => []))?.find((y) => y.id === f.ticket_gid);
-            if (v && v.importe != null && v.importe !== Number(f.importe_centimos)) await dbRun(`UPDATE reserva_cuentas SET importe_centimos = ?::bigint, actualizado_en = NOW() WHERE reserva_id = ? AND ticket_gid = ?`, [v.importe, f.reserva_id, f.ticket_gid]);
+            if (v && v.importe != null && v.importe !== Number(f.importe_centimos)) await dbRun(`UPDATE reserva_cuentas SET importe_centimos = ?::bigint, detalle = ?::jsonb, actualizado_en = NOW() WHERE reserva_id = ? AND ticket_gid = ?`, [v.importe, JSON.stringify(v.detalle), f.reserva_id, f.ticket_gid]);
           }
           // Tres días sin encontrar la factura: se queda con lo último visto, marcado como aproximado.
           if (f.dia < limite) await dbRun(`UPDATE reserva_cuentas SET estado = 'sin_factura', puntos = COALESCE(puntos, 'revisar'), actualizado_en = NOW() WHERE reserva_id = ? AND ticket_gid = ?`, [f.reserva_id, f.ticket_gid]);

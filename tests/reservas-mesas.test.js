@@ -1,7 +1,7 @@
 // Leer de Ágora las cuentas abiertas y cobradas, y ordenarlas para una reserva.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { leerAbiertas, leerCobradas, listaParaReserva, horaAgora, momentoReserva, resumenConsumo, nombreMesa, crearMesas } from "../src/modules/reservas/mesas.js";
+import { leerAbiertas, leerCobradas, listaParaReserva, horaAgora, momentoReserva, resumenConsumo, nombreMesa, crearMesas, platos } from "../src/modules/reservas/mesas.js";
 import { resumenDelDia } from "../src/modules/reservas/kiosco.js";
 
 const maestro = { SaleCenters: [{ Id: 1, Name: "Sala" }, { Id: 2, Name: "Barra" }, { Id: 3, Name: "Para llevar", StartTakeOutOrder: true }] };
@@ -11,7 +11,7 @@ const fac = (n, items, hora, x = {}) => ({ Serie: "T", Number: n, Date: `${DIA}T
 
 test("abiertas: fuera anuladas, repetidas, para llevar y sin sitio", () => {
   const l = leerAbiertas({ Tickets: [tk("a", "12", "21:04"), tk("a", "12", "21:04"), tk("b", "3", "20:00", 5, { Status: "Cancelled" }), tk("c", "", "20:00"), tk("d", "1", "20:00", 5, { SaleCenter: { Id: 3, Location: "1" } })] }, maestro);
-  assert.deepEqual(l, [{ id: "a", mesa: "12", centro: "Sala", abierta: `${DIA}T21:04`, importe: 1000 }]);
+  assert.deepEqual(l, [{ id: "a", mesa: "12", centro: "Sala", abierta: `${DIA}T21:04`, importe: 1000, detalle: [] }]);
   assert.equal(leerAbiertas({ Otro: 1 }), null);
 });
 test("cobradas: suma la cuenta partida, resta la devolución y marca lo que no está claro", () => {
@@ -40,6 +40,12 @@ test("la hora de apertura sale de las líneas; la jornada no vale, y la mesa de 
   const l = leerAbiertas([{ GlobalId: "a", BusinessDay: `${DIA}T00:00:00`, SaleCenter: { Id: 1, Location: "2" }, Lines: [{ CreationDate: `${DIA}T21:20:00` }, { CreationDate: `${DIA}T21:03:00` }] },
     { GlobalId: "b", BusinessDay: DIA, SaleCenter: { Id: 1, Location: "3" } }, { GlobalId: "c", SaleCenter: { Id: 1, Location: "Cancelaciones superv" } }], maestro);
   assert.deepEqual(l.map((x) => [x.mesa, x.abierta]), [["2", `${DIA}T21:03`], ["3", null]]);
+});
+test("qué tomaron: junto por producto, sin lo anulado y sumando las partes de una cuenta partida", () => {
+  const ln = (n, q, t) => ({ ProductName: n, Quantity: q, TotalAmount: t });
+  assert.deepEqual(platos([ln("Bravas", 1, 6.5), ln("Caña", 2, 5), ln("Bravas", 2, 13), ln("Vino", 1, 18), ln("Vino", -1, -18), { Quantity: 1 }]), [{ n: "Bravas", q: 3, t: 1950 }, { n: "Caña", q: 2, t: 500 }]);
+  const l = leerCobradas([fac(1, [tk("a", "1", "21:00", 6.5, { Lines: [ln("Bravas", 1, 6.5)] })], "22:00"), fac(2, [tk("a", "1", "21:00", 6.5, { Lines: [ln("Bravas", 1, 6.5)] })], "22:01")], maestro);
+  assert.deepEqual(l[0].detalle, [{ n: "Bravas", q: 2, t: 1300 }]);
 });
 test("sin horas no se inventa cuál está cerca", () => {
   const l = listaParaReserva({ abiertas: [{ id: "a", mesa: "1", centro: "Sala", abierta: null }], reserva: { dia: DIA, hora: "21:00" } });

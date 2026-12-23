@@ -3247,3 +3247,10 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
 .res-mzs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .res-mz { display: block; height: auto; padding: 10px; white-space: normal; text-align: center; }
 .res-mz b { display: block; font-size: 18px; } .res-mz span { font-size: 12.5px; }
+.res-cuenta-m { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; } .res-cuenta-m b { font-size: 18px; }
+.res-cuenta-h { margin: 18px 0 6px; font-size: 14px; }
+.res-plato { display: grid; grid-template-columns: 34px 1fr auto; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.res-plato:last-child { border-bottom: 0; } .res-plato span:first-child { color: var(--ink3); } .res-plato b { font-weight: 550; }
+.res-visita { border-top: 1px solid var(--border); } .res-visita summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; cursor: pointer; list-style: none; }
+.res-visita summary::-webkit-details-marker { display: none; } .res-visita summary .t2 { display: block; } .res-visita .res-platos { padding: 0 0 10px 10px; }
+.cli-nom { padding: 0; color: inherit; font: inherit; text-align: left; } .cli-nom:hover { text-decoration: underline; }

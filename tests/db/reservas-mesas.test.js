@@ -104,6 +104,13 @@ describe("la reserva y su mesa", { skip: HAY_BD ? false : motivoSalto() }, () =>
     const l = (await m.lista(await reserva(r1), DIA)).abiertas;
     assert.deepEqual(l.map((x) => [x.mesa, x.desde, x.cerca]), [["2", "21:02", true], ["1", null, false]]);
   });
+  test("lo que tomaron se guarda, y a lo ya enlazado antes de esto se le pone sin tocar los puntos", async () => {
+    facturas = [fac(1, { ...item("z", "3", 40), Lines: [{ ProductName: "Paella", Quantity: 2, TotalAmount: 40 }] })];
+    await unir(r1, "z"); const D = [{ n: "Paella", q: 2, t: 4000 }];
+    assert.deepEqual((await cuenta(r1)).detalle, D);
+    await db.run(`UPDATE reserva_cuentas SET detalle = NULL, puntos = 'sin_tarjeta'`); await pasada();
+    const c = await cuenta(r1); assert.deepEqual([c.detalle, c.puntos], [D, "sin_tarjeta"]);
+  });
   test("no vinieron: ni gasto ni puntos aunque estuviera unida", async () => {
     await carne(); await unir(r1, "a"); await db.run(`UPDATE reservas SET estado_sala='no_presentada' WHERE id=?`, [r1]);
     await cobrar(); T += PUNTOS_TRAS_MS; await pasada();
