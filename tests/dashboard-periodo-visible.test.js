@@ -4,17 +4,17 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const panel=readFileSync(new URL('../public/panel/app.js',import.meta.url),'utf8');
-const start=panel.indexOf('function renderLocalesAhora(');
+const start=panel.indexOf('const dashNombre =');
 const end=panel.indexOf('async function loadDashboard()',start);
 function render(from,to,per,estado='listo') {
- const env={DASH_AVANCE:[],DASH_GASTOS:null,DASH_GASTOS_ESTADO:'listo',DASH_COMPARAR:null,DASH_COMPARANDO:false,DASH_COMPARACION_ERROR:false,graficoVentasDashboard:()=>'',dashCategoriasEntrega:()=>'',eur2:String,DASH_RANGE:{from,to,label:from===to?'Ayer':'Periodo'},DASH_PERIODO:per,DASH_PERIODO_ESTADO:estado,USER:{},fijarPendientes(){},saludoHora:()=>'',esc:String,fechaLarga:String,fechaCorta:String,fechaMini:String,todayStr:()=> '2026-10-11',ic:()=>'',eur:n=>String(n),num:String,dec1:String,kpi:o=>JSON.stringify(o)};
+ const env={DASH_SEMANA:null,DASH_SEMANA_ESTADO:'cargando',puedeVer:()=>true,nombreCorto:String,nombreCortoLocal:String,DASH_GASTOS:null,DASH_GASTOS_ESTADO:'listo',DASH_COMPARAR:null,DASH_COMPARANDO:false,DASH_COMPARACION_ERROR:false,graficoVentasDashboard:()=>'',dashCategoriasEntrega:()=>'',eur2:String,DASH_RANGE:{from,to,label:from===to?'Ayer':'Periodo'},DASH_PERIODO:per,DASH_PERIODO_ESTADO:estado,USER:{},fijarPendientes(){},saludoHora:()=>'',esc:String,fechaLarga:String,fechaCorta:String,fechaMini:String,todayStr:()=> '2026-10-11',ic:()=>'',eur:n=>String(n),num:String,dec1:String,kpi:o=>JSON.stringify(o)};
  vm.runInNewContext(panel.slice(start,end),env);
  return env.renderDashboard({fecha:'2026-10-11',diario:{actual:{ventas:99999,tickets:99,ticketMedio:101},variacion:5,anterior:'2026-10-04'}});
 }
 test('ayer y rango muestran sus ventas, nunca las cifras de hoy',()=>{
  for(const [from,to] of [['2026-10-10','2026-10-10'],['2026-10-01','2026-10-05']]){
  const html=render(from,to,{ventas:{disponible:true,total:1234,tickets:10,ticket_medio:123.4},comparacion:{ventas:12,etiqueta:'periodo anterior',desde:'2026-09-26',hasta:'2026-09-30'}});
- assert.match(html,/1234/);assert.match(html,/123.4/);assert.match(html,/Locales ahora/);assert.doesNotMatch(html,/99999|Facturación hoy/);
+ assert.match(html,/Comparar/);assert.match(html,/1234/);assert.match(html,/123.4/);assert.match(html,/Locales ahora/);assert.doesNotMatch(html,/99999|Facturación hoy/);
  }
 });
 test('carga y fallo de un periodo no muestran las cifras de hoy',()=>{
@@ -23,7 +23,7 @@ test('carga y fallo de un periodo no muestran las cifras de hoy',()=>{
 test('hoy conserva las cifras en vivo',()=>assert.match(render('2026-10-11','2026-10-11',null),/99999/));
 
 function renderAhora(ocupacion, hoy) {
- const env={esc:String,num:String,nombreCortoLocal:String,eur2:n=>Number(n).toFixed(2)};
+ const env={esc:String,num:String,eur:String,dec1:String,fechaCorta:String,nombreCortoLocal:String,eur2:n=>Number(n).toFixed(2)};
  vm.runInNewContext(panel.slice(start,panel.indexOf('function renderDashboard(d)',start)),env);
  return env.renderLocalesAhora(ocupacion,undefined,hoy);
 }
@@ -38,14 +38,13 @@ test('facturación diaria y saldo abierto aparecen separados por local',()=>{
  ]};
  const html=renderAhora(ocupacion,hoy);
  assert.match(html,/Facturado hoy/);
- assert.match(html,/Blanes[^]*?3 \/ 20[^]*?2601\.52[^]*?245\.40/);
- assert.match(html,/Girona[^]*?—[^]*?0\.00[^]*?—/);
+ assert.match(html,/Blanes[^]*?2601\.52[^]*?3 de 20 ocupadas[^]*?245\.40 por cobrar/);
+ assert.match(html,/Girona[^]*?0\.00[^]*?Sin datos de sala/);
  assert.match(html,/Mesas 2 de 15 · Barra 1 de 5/);
 });
 test('una lectura de ventas parcial se conserva aunque falle la ocupación',()=>{
  const html=renderAhora(null,{actual:{ventas:102.35,parcial:true,localesDisponibles:['Lloret'],totalLocales:2},
   porLocal:[{local:'Lloret',ventas:102.35},{local:'Girona',ventas:null}]});
- assert.match(html,/102\.35[^]*?Facturado hoy[^]*?1 de 2 locales/);
  assert.match(html,/Lloret[^]*?102\.35/);
  assert.match(html,/Girona[^]*?—/);
  assert.doesNotMatch(html,/0\.00/);
@@ -57,9 +56,9 @@ test('Locales ahora distingue token pendiente, última lectura y cero en directo
   {local:'Blanes',disponible:true,capacidad:20,ocupadas:0,pendienteCentimos:0,
    actualizado:'2026-12-01T10:00:00Z',zonas:{mesas:{ocupadas:0,total:20},barra:{},otras:{}},tickets:[]},
  ]});
- assert.match(html,/Tribeca[^]*?Falta el token de ocupación/);
+ assert.match(html,/Tribeca[^]*?Sala sin conectar/);
  assert.match(html,/Can Mateu[^]*?El TPV no responde · Última lectura/);
- assert.match(html,/Blanes[^]*?0 \/ 20[^]*?0\.00/);
+ assert.match(html,/Blanes[^]*?0 de 20 ocupadas[^]*?0\.00 por cobrar/);
 });
 
 
@@ -68,9 +67,8 @@ test('Girona conserva su ocupación y distingue el subtotal parcial del total ge
   {local:'La Tapeta - Girona',disponible:true,capacidad:111,ocupadas:2,pendienteCentimos:null,saldoVerificadoCentimos:5310,
    ticketsSinSaldo:1,zonas:{mesas:{ocupadas:2,total:111},barra:{},otras:{}},tickets:[]},
  ]});
- assert.match(html,/Girona[^]*?1 ticket sin saldo verificado[^]*?2 \/ 111[^]*?53\.10 <small>parcial<\/small>/);
+ assert.match(html,/Girona[^]*?2 de 111 ocupadas[^]*?53\.10 <small>parcial<\/small>[^]*?1 ticket sin saldo verificado/);
  assert.match(html, /occupancy\?company=La%20tapeta%20girona/);
- assert.match(html,/—<\/strong><span>Pendiente de cobrar/);
 });
 
 test('el directo respeta Girona para Contabilidad global y conserva el aislamiento por local',()=>{
@@ -95,4 +93,19 @@ test('la Botiga se oculta del Dashboard y sigue disponible para Reservas',()=>{
  env.CURRENT='reservas';
  assert.deepEqual(Array.from(env.localesBase()),[blanes,botiga]);
  assert.equal(env.localActualFE(),botiga);
+});
+
+test('un total al que le falta un local dice cuál, y el orden de los locales no baila',()=>{
+ const env={esc:String,num:String,eur:String,dec1:String,fechaCorta:String,nombreCortoLocal:s=>s.replace('La Tapeta - ',''),eur2:n=>Number(n).toFixed(2)};
+ vm.runInNewContext(panel.slice(start,panel.indexOf('function renderDashboard(d)',start))+';this.falta=dashFaltan;',env);
+ assert.deepEqual(Array.from(env.falta([{local:'La Tapeta - Blanes',ventas:0},{local:'Tribeca - Palafolls',ventas:null}],f=>f.ventas==null)),['Tribeca']);
+ const z={mesas:{},barra:{},otras:{}},l=(local,ocupadas)=>({local,disponible:true,capacidad:10,ocupadas,pendienteCentimos:0,zonas:z,tickets:[]});
+ const orden=(...n)=>[...env.renderLocalesAhora({porLocal:n}).matchAll(/data-ahora-local="([^"]+)"/g)].map(m=>m[1]);
+ assert.deepEqual(orden(l('A',1),l('B',9)),orden(l('A',9),l('B',1)));
+});
+test('con un solo día se ven los 7 anteriores, y en el móvil el resumen no tiene barra de periodo aparte',()=>{
+ const css=readFileSync(new URL('../public/css/panel.css',import.meta.url),'utf8');
+ assert.match(panel,/addDaysStr\(from,-7\)}&to=\$\{addDaysStr\(from,-1\)}/);
+ assert.match(css,/\.main:has\(\.dashboard-view\)>\.mobile-period\{display:none\}/);
+ assert.match(render('2026-10-10','2026-10-10',null),/class="dash-periodo" data-act="period-custom"/);
 });

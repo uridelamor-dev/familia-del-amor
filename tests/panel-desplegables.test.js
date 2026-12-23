@@ -117,13 +117,14 @@ describe("los bloques que ocupaban sin aportar", () => {
     assert.doesNotMatch(panel.slice(i, i + 4000), /class="card hero"/);
   });
 
-  test("el Dashboard no abre nada solo; el estado por establecimiento queda plegado", () => {
+  test("el Dashboard no abre nada solo, y cada local se despliega en su tarjeta", () => {
     // Desde octubre de 2026 «Necesita tu atención» ya no está en el Dashboard: las críticas van a
-    // la campana. El estado de cada establecimiento sigue plegado.
+    // la campana. Desde diciembre el estado de cada local va dentro de su tarjeta de «Locales ahora».
     const i = panel.indexOf("function renderDashboard(d) {");
     const fn = panel.slice(i, panel.indexOf("async function loadDashboard() {", i));
     assert.doesNotMatch(fn, /<details[^>]*\bopen\b/);
-    assert.match(fn, /<details class="card fold c12 p0" data-dash-detail="establecimientos">/);
+    assert.match(panel, /<details class="dl" data-ahora-local=/);
+    assert.doesNotMatch(fn, /Estado por establecimiento/);
   });
 
   test("RR. HH. ya no pinta una tarjeta por local", () => {

@@ -37,7 +37,7 @@ function entornoDashboard() {
     dashCategoriasEntrega: () => '',
     DASH_GASTOS_ESTADO: "cargando",
     DASH_GASTOS: null,
-    DASH_AVANCE: [],
+    DASH_SEMANA: null, DASH_SEMANA_ESTADO: 'cargando', dashFaltan: () => [], addDaysStr: (s) => s,
     graficoVentasDashboard: () => '',
     DASH_COMPARACION_ERROR: false,
     DASH_COMPARANDO: false,
@@ -168,10 +168,10 @@ test('inicio: sin comensales solo se oculta esa nota, incluido cero de ventas v�
   ctx.DASH_PERIODO={...periodo(3),reservas:{total:3,personas:null,serie:[]},ventas:{disponible:true,total:0,tickets:2,ticket_medio:0}};
   ctx.DASH_PERIODO_ESTADO='listo';
   const html=ctx.renderDashboard(datos);
-  assert.match(html,/Facturación<\/div>\s*<div class="dash-metric-value tnum">0 €/);
+  assert.match(html,/Facturado<\/div>\s*<div class="dash-metric-value tnum">0 €/);
   assert.match(html,/Ticket medio<\/div>\s*<div class="dash-metric-value tnum">0 €/);
   assert.match(html,/Reservas<\/div>\s*<div class="dash-metric-value tnum">3/);
-  assert.doesNotMatch(html,/comensales/);
+  assert.doesNotMatch(html,/comensales|personas/);
 });
 test('inicio: un fallo del resumen no elimina las ventas que sí llegan', async () => {
   // Las ventas de ahora viven en «Locales ahora» y las del periodo en «Actividad»: si el
@@ -182,5 +182,5 @@ test('inicio: un fallo del resumen no elimina las ventas que sí llegan', async 
   ctx.local='Blanes';
   await ctx.loadDashboard();await turno();await turno();
   assert.match(view.innerHTML,/LOCALES-AHORA/);
-  assert.match(view.innerHTML,/Actividad del periodo/);
+  assert.match(view.innerHTML,/class="dash-hero"/);
 });

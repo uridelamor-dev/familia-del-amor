@@ -1119,7 +1119,8 @@ let DASH_PERIODO = null;
 let DASH_PERIODO_ESTADO = "cargando";
 let DASH_CARGA = 0;
 let DASH_COMPARAR = null, DASH_COMPARANDO = false, DASH_COMPARACION_ERROR = false;
-let DASH_AVANCE = [];
+// Los 7 días de antes del elegido: con un solo día no hay evolución que pintar.
+let DASH_SEMANA = null, DASH_SEMANA_ESTADO = "cargando";
 const DASH_VISTOS = new Map();
 // El parte del día de Sara, guardado para poder abrirlo desde el botón de la cabecera.
 let DASH_PARTE = null;
@@ -1408,13 +1409,12 @@ function dashDesgloseLocales(filas,formato=eur){
 }
 function dashCategoriasEntrega(desglose){
   if(!desglose)return '';
-  const filas=[...desglose.categorias,{categoria:'Sin clasificar',...desglose.sinClasificar}];
-  const porcentaje=n=>n==null?'—':dec1(n)+' %';
-  return `<div class="dash-local-breakdown">
-    <h4>En qué se va el dinero</h4>
-    <div class="rows">${filas.map(r=>`<div class="row dash-category-row"><div class="grow">${esc(r.categoria)}${r.estimado?`<div class="mut dash-category-note">${eur2(r.estimado)} estimados</div>`: ""}</div><span class="dash-category-meter${r.categoria==='Sin clasificar'?' unclassified':''}" aria-hidden="true"><i style="width:${Math.max(0,Math.min(100,Number(r.porcentaje)||0))}%"></i></span><b class="tnum">${eur2(r.importe)}</b><span class="dash-category-percent tnum mut">${porcentaje(r.porcentaje)}</span></div>`).join('')}</div>
-    <p class="mut"><b>${eur2(desglose.estimado)}</b> estimados por reparto entre categorías · IVA incluido</p>
-  </div>`;
+  const filas=[...desglose.categorias,{categoria:'Sin clasificar',...desglose.sinClasificar}].filter(r=>Number(r.importe)).sort((a,b)=>b.importe-a.importe);
+  const mayor=Math.max(...filas.map(r=>Number(r.importe)||0),1);
+  const fila=r=>`<div class="row dash-category-row" title="${r.porcentaje==null?'':esc(dec1(r.porcentaje)+' % del gasto')}"><div class="grow">${esc(r.categoria)}${r.estimado?`<div class="mut dash-category-note">${eur2(r.estimado)} estimados</div>`: ""}</div><span class="dash-category-meter${r.categoria==='Sin clasificar'?' unclassified':''}" aria-hidden="true"><i style="width:${Math.max(0,Math.min(100,(Number(r.importe)||0)/mayor*100))}%"></i></span><b class="tnum">${eur2(r.importe)}</b></div>`;
+  return `<div class="dash-local-breakdown"><div class="rows">${filas.slice(0,5).map(fila).join('')}</div>
+    ${filas.length>5?`<details class="dash-mas-categorias" data-dash-detail="categorias"><summary>Ver las otras ${num(filas.length-5)} categorías</summary><div class="rows">${filas.slice(5).map(fila).join('')}</div>
+    <p class="mut">${Number(desglose.estimado)?`<b>${eur2(desglose.estimado)}</b> estimados por reparto entre categorías · `:''}IVA incluido</p></details>`:''}</div>`;
 }
 function graficoVentasDashboard(per, mensaje) {
   const ventas=per?.ventas;
@@ -1424,142 +1424,166 @@ function graficoVentasDashboard(per, mensaje) {
   if(serie.length===1)return `<div class="dash-sales-trend"><b>Ventas del día</b><p>${esc(fechaCorta(serie[0].dia))} · ${eur(serie[0].ventas)}</p></div>`;
   return `<div class="dash-sales-trend"><div class="between"><b>Ventas por día</b><span class="mut">Importes en euros</span></div>${area({valores:serie.map(d=>Number(d.ventas)),etiquetas:serie.map(d=>fechaCorta(d.dia))},{h:140,fmt:eur})}<div class="between mut"><span>${esc(fechaCorta(serie[0].dia))}</span><span>${esc(fechaCorta(serie.at(-1).dia))}</span></div></div>`;
 }
+/** «La Tapa Ibérica - Tordera» → «La Tapa Ibérica»: en una tarjeta el pueblo no hace falta. */
+const dashNombre = (local) => String(nombreCortoLocal(local) || '').split(' - ')[0];
+/** Ventas de pocos días, en barras y en miles. Con más días se usa la línea de siempre. */
+function barrasVentasDashboard(serie) {
+  const max = Math.max(...serie.map((d) => d.ventas), 1);
+  const mejor = serie.findIndex((d) => d.ventas === max);
+  const dia = (iso) => new Intl.DateTimeFormat('es-ES', { weekday: 'short' }).format(new Date(iso + 'T12:00:00')).replace('.', '');
+  return `<div class="dash-barras" role="img" aria-label="${esc(serie.map((d) => fechaCorta(d.dia) + ' ' + eur(d.ventas)).join(', '))}">${serie.map((d, i) =>
+    `<div class="${i === mejor ? 'mejor' : ''}" title="${esc(fechaCorta(d.dia))} · ${esc(eur(d.ventas))}"><b class="tnum">${dec1(d.ventas / 1000)}</b><i style="height:calc((100% - 46px) * ${Math.max(.02, d.ventas / max).toFixed(3)})"></i><span>${esc(dia(d.dia))}</span></div>`).join('')}</div>`;
+}
+/** Los locales que han dejado la suma incompleta. Se dicen: un total al que le falta uno no es el total. */
+const dashFaltan = (filas, falta) => (filas || []).filter(falta).map((f) => dashNombre(f.local));
+
+/**
+ * «Locales ahora»: una tarjeta por local, siempre en el mismo orden para encontrarla sin buscar.
+ * En el móvil, la misma tarjeta es una línea y los seis caben en la pantalla. Al tocarla se ven
+ * los tickets abiertos. El hueco `data-dash-suena` lo rellena panel/musica.js.
+ */
 function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) {
-  const enlace = '<a href="https://my.agorapos.com/#/occupancy" target="_blank" rel="noopener">Ver en My Ágora</a>';
   const saldo = importe => importe == null ? '—' : eur2(importe / 100);
   const saldoLocal = datos => datos.pendienteCentimos == null && datos.saldoVerificadoCentimos != null
     ? `${saldo(datos.saldoVerificadoCentimos)} <small>parcial</small>` : saldo(datos.pendienteCentimos);
   const motivos = {
-    sin_configurar:'TPV sin configurar',sin_token:'Falta el token de ocupación',
+    sin_configurar:'TPV sin configurar',sin_token:'Sala sin conectar',
     tpv_compartido:'El TPV comparte varios locales',token_rechazado:'Ágora no acepta el token',
-    tpv_sin_respuesta:'El TPV no responde',respuesta_invalida:'Ágora devuelve datos sin formato de tickets',
+    tpv_sin_respuesta:'El TPV no responde',respuesta_invalida:'Ágora no da datos de sala',
   };
   const importe = valor => valor == null ? '—' : eur2(valor);
-  const hora = fecha => fecha ? new Date(fecha).toLocaleTimeString('es-ES', {
-    timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit',
-  }) : '';
-  const fechaHora = fecha => fecha ? new Date(fecha).toLocaleString('es-ES', {
-    timeZone:'Europe/Madrid',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',
-  }) : '';
-  const c = datos?.cobertura;
-  const cobertura = (n, total) => n < total ? `${num(n)} de ${num(total)} locales` : '';
+  const fmt = (fecha, op) => fecha ? new Date(fecha).toLocaleString('es-ES', { timeZone:'Europe/Madrid', ...op }) : '';
+  const hora = fecha => fmt(fecha, { hour:'2-digit', minute:'2-digit' });
+  const fechaHora = fecha => fmt(fecha, { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
   const porNombre = new Map((datos?.porLocal || []).map(local => [local.local, local]));
-  for (const { local, ventas } of diario?.porLocal || []) {
-    porNombre.set(local, { ...porNombre.get(local), local, ventas });
-  }
+  for (const { local, ventas } of diario?.porLocal || []) porNombre.set(local, { ...porNombre.get(local), local, ventas });
   const zonas = [['mesas','Mesas'],['barra','Barra'],['otras','Otras ubicaciones']];
-  const ocupacion = local => local.disponible && local.capacidad > 0 ? local.ocupadas / local.capacidad : -1;
-  const filas = [...porNombre.values()].sort((a,b)=>Number(!!b.disponible)-Number(!!a.disponible)
-    || ocupacion(b)-ocupacion(a) || (b.ocupadas || 0)-(a.ocupadas || 0));
-  const lista = filas.map((local,i)=>{
-    const clase = i >= 3 ? 'dash-live-extra' : '';
-    const ocupadas = local.disponible ? num(local.ocupadas) + (local.capacidad == null ? '' : ' / ' + num(local.capacidad)) : '—';
-    const avisoSaldo = local.ticketsSinSaldo
-      ? `${num(local.ticketsSinSaldo)} ${local.ticketsSinSaldo === 1 ? 'ticket sin saldo verificado' : 'tickets sin saldo verificado'}`
-      : local.pendienteCentimos == null ? 'Saldo sin verificar' : '';
-    const nota = local.disponible
-      ? [local.actualizado && 'Sala '+hora(local.actualizado),avisoSaldo].filter(Boolean).join(' · ')
-      : [datos===undefined?'Consultando sala…':motivos[local.motivo]||'Sin datos en directo',
-         local.ultimaLectura && 'Última lectura '+fechaHora(local.ultimaLectura)].filter(Boolean).join(' · ');
-    const resumen = `<span class="dash-live-name">${esc(nombreCortoLocal(local.local))}${nota?`<small class="dash-live-note">${esc(nota)}</small>`:''}</span>
-      <span class="dash-live-count tnum">${ocupadas}</span><span class="tnum">${importe(local.ventas)}</span>
-      <strong class="dash-live-amount tnum">${saldoLocal(local)}</strong>`;
-    if (!local.disponible) return `<div class="dash-live-row ${clase}">${resumen}</div>`;
-    const centros = local.porCentro?.filter(centro=>centro.nombre) || [];
-    const resumenCentros = centros.length > 1 ? `<ul class="dash-live-tickets dash-live-centros">${centros.map(centro=>`<li>
-      <span>${esc(centro.nombre)} · ${num(centro.ocupadas)} ocupadas</span><b>${saldoLocal(centro)}</b></li>`).join('')}</ul>` : '';
-    const detalle = local.tickets.length ? `<ul class="dash-live-tickets">${local.tickets.map(ticket=>`<li>
-      <span>${esc([ticket.centro,ticket.ubicacion].filter(Boolean).join(' · ') || 'Sin ubicación asignada')}</span>
-      <b>${saldo(ticket.pendienteCentimos)}</b></li>`).join('')}</ul>` : '<p>Sin tickets abiertos.</p>';
-    const resumenZonas = zonas.filter(([z])=>local.zonas[z].ocupadas || local.zonas[z].total)
-      .map(([z,etiqueta])=>`${etiqueta} ${num(local.zonas[z].ocupadas)}${local.zonas[z].total==null?'':` de ${num(local.zonas[z].total)}`}`).join(' · ');
-    const verificarGirona = local.local === 'La Tapeta - Girona' && local.pendienteCentimos == null
-      ? '<a href="https://my.agorapos.com/#/occupancy?company=La%20tapeta%20girona" target="_blank" rel="noopener">Ver total de Girona en My Ágora</a>' : '';
-    return `<details class="${clase}" data-ahora-local="${esc(local.local)}" ${abiertos.has(local.local)?'open':''}>
-      <summary class="dash-live-row">${resumen}</summary>
-      <div class="dash-live-detail">${resumenZonas?`<p>${resumenZonas}</p>`:''}${resumenCentros}${detalle}${verificarGirona}</div></details>`;
+  const tarjetas = [...porNombre.values()].map(local => {
+    const sala = !!local.disponible;
+    const ocupadas = !sala ? '' : local.capacidad == null ? `${num(local.ocupadas)} ocupadas` : `${num(local.ocupadas)} de ${num(local.capacidad)} ocupadas`;
+    const nivel = sala && local.capacidad > 0 ? Math.min(100, Math.round(local.ocupadas / local.capacidad * 100)) : null;
+    const aviso = datos === undefined ? 'Consultando sala…' : motivos[local.motivo] || 'Sin datos de sala';
+    const suma = `<summary><span class="dl-nombre">${esc(dashNombre(local.local))}</span>
+      <strong class="dl-ventas tnum" title="Facturado hoy">${importe(local.ventas)}</strong>
+      ${nivel == null ? '' : `<span class="dl-barra" aria-hidden="true"><i style="width:${nivel}%"></i></span>`}
+      <span class="dl-sala${sala || datos === undefined ? '' : ' falta'}">${sala ? ocupadas : aviso}</span>
+      ${sala ? `<span class="dl-cobrar tnum">${saldoLocal(local)} por cobrar</span>` : ''}
+      ${opciones.musica ? `<span class="dl-suena" data-dash-suena="${esc(local.local)}"></span>` : ''}</summary>`;
+    const lineas = [];
+    if (sala) {
+      const resumenZonas = zonas.filter(([z]) => local.zonas[z].ocupadas || local.zonas[z].total)
+        .map(([z,etiqueta]) => `${etiqueta} ${num(local.zonas[z].ocupadas)}${local.zonas[z].total==null?'':` de ${num(local.zonas[z].total)}`}`).join(' · ');
+      const centros = local.porCentro?.filter(centro => centro.nombre) || [];
+      if (resumenZonas) lineas.push(`<p>${resumenZonas}</p>`);
+      lineas.push(`<ul><li class="dl-total"><span>Por cobrar</span><b>${saldoLocal(local)}</b></li>`
+        + (centros.length > 1 ? centros.map(c => `<li><span>${esc(c.nombre)} · ${num(c.ocupadas)} ocupadas</span><b>${saldoLocal(c)}</b></li>`).join('') : '')
+        + local.tickets.map(t => `<li><span>${esc([t.centro,t.ubicacion].filter(Boolean).join(' · ') || 'Sin ubicación asignada')}</span><b>${saldo(t.pendienteCentimos)}</b></li>`).join('') + '</ul>');
+      if (!local.tickets.length) lineas.push('<p>Sin tickets abiertos.</p>');
+      if (local.ticketsSinSaldo) lineas.push(`<p>${num(local.ticketsSinSaldo)} ${local.ticketsSinSaldo === 1 ? 'ticket sin saldo verificado' : 'tickets sin saldo verificado'}</p>`);
+      if (local.local === 'La Tapeta - Girona' && local.pendienteCentimos == null)
+        lineas.push('<p><a href="https://my.agorapos.com/#/occupancy?company=La%20tapeta%20girona" target="_blank" rel="noopener">Ver total de Girona en My Ágora</a></p>');
+    } else {
+      lineas.push(`<p>${esc([aviso, local.ultimaLectura && 'Última lectura ' + fechaHora(local.ultimaLectura)].filter(Boolean).join(' · '))}</p>`,
+        '<p><a href="https://my.agorapos.com/#/occupancy" target="_blank" rel="noopener">Ver en My Ágora</a></p>');
+    }
+    const incidencias = opciones.radar?.find(r => r.local === local.local)?.incidenciasAbiertas;
+    if (incidencias) lineas.push(`<p>${num(incidencias)} ${incidencias === 1 ? 'incidencia abierta' : 'incidencias abiertas'}</p>`);
+    if (porNombre.size > 1) lineas.push(`<button type="button" class="btn sm" data-act="estab-pick" data-local="${esc(local.local)}">Ver solo ${esc(dashNombre(local.local))}</button>`);
+    return `<details class="dl" data-ahora-local="${esc(local.local)}" ${abiertos.has(local.local)?'open':''}>${suma}<div class="dl-detalle">${lineas.join('')}</div></details>`;
   }).join('');
-  const ocupacionHora = hora(datos?.actualizado);
-  const ventasHora = diario?.actual ? hora(diario.actualizado) : '';
-  const estado = ocupacionHora ? `Sala desde ${ocupacionHora}` : datos === undefined ? 'Consultando Ágora…' : 'Sin datos en directo de sala';
-  const lectura = ventasHora ? `${estado} · Ventas ${ventasHora}${diario.sinRespuesta?' (última lectura disponible)':''}` : estado;
-  const kpi = (valor, etiqueta, nota='') => `<div><strong class="tnum">${valor}</strong><span>${etiqueta}</span>${nota?`<small>${nota}</small>`:''}</div>`;
-  const actual = diario?.actual;
-  return `<div class="dash-live-main">
-    <div class="dash-live-head"><div><h3 id="dash-live-title">Locales ahora</h3><p>${esc(lectura)}</p></div>
-      <div class="dash-live-actions"><button type="button" class="btn sm" data-ahora-refrescar>Actualizar</button></div></div>
-    ${filas.length ? `<div class="dash-live-kpis">
-      ${kpi(saldo(datos?.pendienteCentimos),'Pendiente de cobrar',c?cobertura(c.saldo,c.total):'')}
-      ${kpi(importe(actual?.ventas),'Facturado hoy',actual?.parcial?cobertura(actual.localesDisponibles?.length || 0,actual.totalLocales):'')}
-      ${kpi(datos?.ocupadas==null?'—':num(datos.ocupadas),'Ubicaciones ocupadas',c?cobertura(c.ocupacion,c.total):'')}
-    </div>` : ''}
-    ${datos !== undefined && (!c || c.saldo < c.total || c.ocupacion < c.total) ? enlace : ''}
-  </div>
-  ${filas.length ? `<div class="dash-live-list${opciones.todos?' dash-live-all':''}" id="dash-live-locales"><div class="dash-live-row dash-live-cols">
-    <span>Local</span><span>Ocupadas</span><span title="Importe de los tickets cerrados hoy">Facturado hoy</span><span>Por cobrar</span>
-    </div>${lista}${filas.length > 3 ? `<button type="button" class="btn sm dash-live-more" data-ahora-locales aria-expanded="${!!opciones.todos}" aria-controls="dash-live-locales">${opciones.todos?'Ver menos locales':`Ver todos los locales (${filas.length})`}</button>` : ''}</div>` : ''}
-  ${c && !c.total ? '<p>El establecimiento seleccionado no tiene actividad de sala.</p>' : ''}`;
+  const lectura = hora(datos?.actualizado) || (diario?.actual ? hora(diario.actualizado) : '');
+  const estado = lectura ? `Actualizado a las ${lectura}` : datos === undefined ? 'Consultando Ágora…' : 'Sin datos en directo';
+  return `<div class="dl-cab"><h3 id="dash-live-title">Locales ahora</h3>
+      <button type="button" class="dl-refrescar" data-ahora-refrescar title="Volver a leer ahora">${esc(estado)}${diario?.sinRespuesta ? ' · ventas de la última lectura' : ''} ↻</button></div>
+    ${tarjetas ? `<div class="dl-lista">${tarjetas}</div>` : ''}
+    ${datos?.cobertura && !datos.cobertura.total ? '<p class="mut">El establecimiento seleccionado no tiene actividad de sala.</p>' : ''}`;
 }
 
+/**
+ * EL DASHBOARD (dic 2026). Un número grande con su comparación, los locales, y debajo ventas y
+ * compras. Cada cifra sale UNA vez. En el móvil el resumen cabe en una pantalla y lo demás va
+ * en las pestañas de abajo.
+ */
 function renderDashboard(d) {
   const localName = d.scope && d.scope.local;
   if (!d.resumenPendiente) fijarPendientes(d);
-  // ── Cabecera ejecutiva ──
-  // Con varios establecimientos, «todo el grupo» sería mentira: se dice cuáles son. El
-  // servidor manda la etiqueta ya hecha («Lloret y Girona») junto a los datos sumados.
+  // Con varios establecimientos, «todos» sería mentira: se dice cuáles son.
   const etiqueta = d.scope && d.scope.etiqueta;
-  const ambito = esc(localName ? nombreCortoLocal(localName) : etiqueta || "Todos los establecimientos");
+  const ambito = esc(localName ? nombreCortoLocal(localName) : etiqueta || "Todos los locales");
   // ── Sara: el parte del día, detrás de un botón ──
-  // Era una tarjeta de 94 px en lo más alto de la pantalla que casi siempre dice lo mismo. El
-  // parte no se ha perdido: se lee cuando se quiere leer, y mientras tanto el sitio lo ocupan
-  // las cifras.
   const contexto = [d.ayer && d.ayer.disponible ? d.ayer.texto : "", d.hoy && d.hoy.disponible ? d.hoy.texto : ""].filter(Boolean).join(" ");
   DASH_PARTE = { titular: d.titular || "", contexto };
-  const hayParte = !!(d.titular || contexto);
-  const fechaSeleccionada = DASH_RANGE.from === DASH_RANGE.to ? fechaLarga(DASH_RANGE.from) : fechaCorta(DASH_RANGE.from) + " – " + fechaCorta(DASH_RANGE.to);
-  const header = `<div class="ph"><div><div class="eyebrow">${saludoHora()}${USER.nombre ? ", " + esc(nombreCorto(USER.nombre)) : ""}</div><h1>Dashboard ejecutivo</h1><div class="sub">${ambito}</div></div><div class="acts">${hayParte ? `<button class="btn" data-act="dash-parte">${ic("chat", 15)} El parte de Sara</button>` : ""}</div></div>`;
+  const parte = d.titular || contexto ? `<button class="btn" data-act="dash-parte">${ic("chat", 15)} El parte de Sara</button>` : "";
+  const unDia = DASH_RANGE.from === DASH_RANGE.to;
+  const esHoy = unDia && DASH_RANGE.from === todayStr();
+  const fechaSeleccionada = unDia ? fechaLarga(DASH_RANGE.from) : fechaCorta(DASH_RANGE.from) + " – " + fechaCorta(DASH_RANGE.to);
+  const header = `<div class="ph"><div><h1>${saludoHora()}${USER.nombre ? ", " + esc(nombreCorto(USER.nombre)) : ""}</h1><div class="sub">${esc(fechaSeleccionada)} · ${ambito}</div></div><div class="acts">${parte}</div></div>`;
+  // Solo lo que impide trabajar y se arregla con un toque. Lo demás crítico va a la campana.
+  const aviso = d.whatsapp?.connected === false && puedeVer("whatsapp")
+    ? `<button type="button" class="dash-aviso" data-view="whatsapp"><i></i>WhatsApp desconectado<span>Conectar</span></button>` : "";
+
   // Ventas del día: sin sustituir datos ausentes por cero ni por reservas.
   const diario = d.diario, actual = diario?.actual;
-  const esHoy = DASH_RANGE.from === todayStr() && DASH_RANGE.to === todayStr();
-  const localesAhora = `<section id="dash-locales-ahora" class="card dash-live" aria-labelledby="dash-live-title">${renderLocalesAhora(undefined)}</section>${USER?.rol === "direccion" ? '<section id="dash-musica" class="card dash-musica" aria-labelledby="dash-musica-t" hidden></section>' : ""}`;
+  const localesAhora = `<section id="dash-locales-ahora" class="dash-live" aria-labelledby="dash-live-title">${renderLocalesAhora(undefined)}</section>`;
   if (d.errorResumen) return header + localesAhora + errorCard("No se ha podido cargar el resto del resumen. Puedes reintentarlo.");
 
-
-  // ── Actividad (reservas + ventas del PERIODO seleccionado) ──
   const per = DASH_PERIODO || null;
-  const winLbl = DASH_RANGE.label || "Hoy";
-  const totalPeriodo = per && per.reservas ? per.reservas.total : null;
   const periodoMensaje = DASH_PERIODO_ESTADO === "error" ? "No se han podido cargar los datos del periodo. Vuelve a elegir el periodo para reintentar." : "Cargando datos del periodo…";
   const vOk = per && per.ventas && per.ventas.disponible;
-  // La comparación con el periodo anterior la calcula el servidor (sabe que un mes se compara
-  // con el mes anterior, no con «los 31 días de antes»). Si no la manda, no se pinta nada.
+  // La comparación la calcula el servidor (un mes se compara con el mes anterior, no con «los 31
+  // días de antes»). Si no la manda, no se pinta nada.
   const cmp = (per && per.comparacion) || null;
   const ventas = esHoy && actual?.ventas != null ? {
     total:actual.ventas,tickets:actual.tickets,ticket_medio:actual.ticketMedio,parcial:actual.parcial,guardada:diario.sinRespuesta,
   } : vOk ? per.ventas : null;
-  const metrica = (lab, valor, nota='') => `<div class="dash-metric"><div class="dash-metric-label">${lab}</div>
+  const faltan = !ventas?.parcial ? [] : esHoy && actual?.ventas != null
+    ? dashFaltan(diario.porLocal, f => f.ventas == null) : dashFaltan(per?.ventas?.porLocal, f => f.disponible === false || f.parcial);
+  const notaVentas = [ventas?.parcial ? (faltan.length ? (esHoy ? 'sin ' : 'incompleto: ') + faltan.join(', ') : 'importe parcial') : '',
+    ventas?.guardada ? 'última lectura disponible' : ''].filter(Boolean).join(' · ');
+  const metrica = (lab, valor, nota='', extra='') => `<div class="dash-metric"${extra}><div class="dash-metric-label">${lab}</div>
     <div class="dash-metric-value tnum">${valor}</div>${nota ? `<div class="dash-metric-note">${esc(nota)}</div>` : ''}</div>`;
-  const metricas = metrica('Facturación',ventas ? eur(ventas.total) : '—',[ventas?.parcial?'Importe parcial':'',ventas?.guardada?'Última lectura disponible':''].filter(Boolean).join(' · '))
-    + metrica('Tickets cerrados',ventas?.tickets == null ? '—' : num(ventas.tickets))
-    + metrica('Ticket medio',ventas?.ticket_medio == null ? '—' : eur2(ventas.ticket_medio))
-    + metrica('Reservas',totalPeriodo == null ? '—' : num(totalPeriodo),
-      per?.reservas?.personas == null ? '' : num(per.reservas.personas) + ' comensales');
-  const diferencia=vOk&&!per.ventas.parcial&&!cmp?.ventasParcial&&cmp?.totales?.ventas!=null?per.ventas.total-cmp.totales.ventas:null;
-  const comparador=`<div class="dash-comparator"><div class="dash-comparator-head"><span class="dash-metric-label">Facturación de referencia</span><button class="btn sm" data-act="dash-compare">${ic('cal',14)} ${esc(DASH_COMPARAR?.label || 'Elegir periodo')} ▾</button></div><div class="dash-comparator-values"><b class="tnum">${cmp?.totales?.ventas!=null?eur(cmp.totales.ventas):'—'}</b><span class="mut">${DASH_COMPARANDO?'Cargando comparación…':cmp?esc([cmp.desde,cmp.hasta].map(f=>new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'short',year:'numeric'}).format(new Date(f+'T12:00:00'))).join(' – ')):'Comparación no disponible'}</span></div>${diferencia!=null?`<div class="dash-comparator-delta"><span>Diferencia</span> ${diferencia>=0?'+':'−'}${eur(Math.abs(diferencia))}${cmp.ventas!=null?' · '+(cmp.ventas>0?'+':'')+dec1(cmp.ventas)+' %':''}</div>`:''}${DASH_COMPARAR?'<button class="link" data-act="dash-compare-auto">Volver a la comparación habitual</button>':''}${esHoy && cmp && !DASH_COMPARAR ? '<small class="mut">Referencia de día completo</small>' : ''}${cmp?.ventasParcial?'<small class="mut">Referencia parcial: faltan datos de ventas.</small>':cmp&&cmp.totales?.ventas==null?'<small class="mut">No hay una lectura de ventas disponible para estas fechas.</small>':''}${cmp?.lectura?.actualizando?'<small class="mut">Actualizando referencia…</small>':''}${DASH_COMPARACION_ERROR?'<p role="status">No se pudo actualizar la comparación. <button class="link" data-act="dash-compare-retry">Reintentar</button></p>':''}</div>`;
-  const lecturaPeriodo=per?.lectura?`<div class="dash-reading" role="status">Datos guardados · ${esc(new Date(per.lectura.actualizado).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}))}${per.lectura.error?' · No se pudo actualizar':per.lectura.actualizando?' · Actualizando importes…':''}</div>`:'';
-  const grafico = graficoVentasDashboard(per, periodoMensaje);
 
+  // ── El comparador, siempre a la vista ──
+  const refVentas = cmp?.totales?.ventas;
+  const diferencia = vOk && !per.ventas.parcial && !cmp?.ventasParcial && refVentas != null ? per.ventas.total - refVentas : null;
+  const fechaRef = f => new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'short',year:'numeric'}).format(new Date(f+'T12:00:00'));
+  const fechasRef = cmp?.desde ? (cmp.desde === cmp.hasta ? fechaRef(cmp.desde) : fechaRef(cmp.desde) + ' – ' + fechaRef(cmp.hasta)) : '';
+  // «miércoles pasado» dice lo mismo que «el mismo día de la semana pasada» y cabe en el móvil.
+  const haceUnaSemana = unDia && cmp?.desde && cmp.desde === cmp.hasta && (new Date(DASH_RANGE.from) - new Date(cmp.desde)) === 7 * 86400000;
+  const conQue = DASH_COMPARAR?.label || (haceUnaSemana ? new Intl.DateTimeFormat('es-ES',{weekday:'long'}).format(new Date(cmp.desde+'T12:00:00')) + ' pasado' : cmp?.etiqueta || 'elegir periodo');
+  const notaRef = [cmp?.ventasParcial ? 'Faltan ventas en esas fechas' : cmp && refVentas == null ? 'Sin ventas guardadas de esas fechas' : '',
+    !cmp && !DASH_COMPARANDO && !DASH_COMPARACION_ERROR ? 'Comparación no disponible' : '',
+    cmp?.lectura?.actualizando ? 'Actualizando…' : ''].filter(Boolean).join(' · ');
+  const comparador = `<div class="dash-comparator">
+    <button type="button" class="dash-comp-boton" data-act="dash-compare" title="${esc(fechasRef)}"><span>Comparar<span class="dash-comp-con"> con</span> <b>${esc(conQue)} ▾</b></span>
+      <strong class="tnum">${refVentas != null ? eur(refVentas) : DASH_COMPARANDO ? '…' : '—'}${esHoy && refVentas != null && cmp.desde === cmp.hasta ? '<small>día entero</small>' : ''}</strong></button>
+    ${diferencia != null && !esHoy ? `<div class="dash-comp-dif ${diferencia < 0 ? 'baja' : 'sube'}"><span>Diferencia</span><b class="tnum">${diferencia >= 0 ? '+' : '−'}${eur(Math.abs(diferencia))}${cmp.ventas != null ? ' · ' + (cmp.ventas > 0 ? '+' : '') + dec1(cmp.ventas) + ' %' : ''}</b></div>` : ''}
+    ${notaRef || DASH_COMPARAR || DASH_COMPARACION_ERROR ? `<div class="dash-comp-nota">${esc(notaRef)}${DASH_COMPARACION_ERROR ? 'No se pudo actualizar la comparación. <button class="link" data-act="dash-compare-retry">Reintentar</button>' : ''}${DASH_COMPARAR ? '<button class="link" data-act="dash-compare-auto">Volver a la habitual</button>' : ''}</div>` : ''}</div>`;
+  const totalReservas = per?.reservas ? per.reservas.total : null;
+  const cifras = `<section class="dash-hero">
+    <button type="button" class="dash-periodo" data-act="period-custom" aria-label="Elegir periodo">${esc(DASH_RANGE.label || 'Hoy')} ▾</button>
+    <div class="dash-hero-main">${metrica(esHoy ? 'Facturado hoy' : 'Facturado', ventas ? eur(ventas.total) : '—', notaVentas)}${comparador}</div>
+    <div class="dash-business-metrics">${esHoy ? metrica('Por cobrar<span data-dash-cobrar-nota></span>', '<span data-dash-cobrar>—</span>') : ''}${metrica('Tickets', ventas?.tickets == null ? '—' : num(ventas.tickets))}${
+      metrica('Ticket medio', ventas?.ticket_medio == null ? '—' : eur2(ventas.ticket_medio))}${
+      metrica('Reservas', totalReservas == null ? '—' : num(totalReservas), per?.reservas?.personas ? num(per.reservas.personas) + ' personas' : '')}</div>
+    ${!per ? `<p class="dash-hero-estado" role="status">${esc(periodoMensaje)}</p>` : ''}</section>`;
+
+  // ── Ventas por día. Con un solo día no hay evolución que enseñar: se ven los 7 anteriores. ──
+  const semana = unDia ? DASH_SEMANA : null;
+  const deSerie = (unDia ? semana : per)?.ventas;
+  const serie = (deSerie?.serie || []).filter(x => x.ventas != null && Number.isFinite(Number(x.ventas))).map(x => ({ dia:x.dia, ventas:Number(x.ventas) })).sort((a,b) => String(a.dia).localeCompare(String(b.dia)));
+  const enBarras = deSerie?.disponible && serie.length > 1 && serie.length <= 10;
+  const faltanSerie = deSerie?.parcial ? dashFaltan(deSerie.porLocal, f => f.disponible === false || f.parcial) : [];
+  const grafico = enBarras
+    ? barrasVentasDashboard(serie) + (deSerie.parcial ? `<p class="dash-reading">Incompleto${faltanSerie.length ? ': faltan datos de ' + esc(faltanSerie.join(', ')) : ''}</p>` : '')
+    : unDia ? `<p class="mut">${DASH_SEMANA_ESTADO === 'cargando' ? 'Cargando los últimos días…' : 'No hay ventas guardadas de los últimos días.'}</p>` : graficoVentasDashboard(per, periodoMensaje);
+  const lecturaPeriodo = per?.lectura && (per.lectura.error || per.lectura.actualizando)
+    ? `<div class="dash-reading" role="status">${per.lectura.error ? 'No se pudo actualizar. Datos guardados.' : 'Actualizando importes…'}</div>` : '';
   const desgloseVentas = vOk && per.ventas.porLocal?.length > 1
-    ? `<details class="dash-sales-breakdown" data-dash-detail="ventas-local"><summary>Facturación por local</summary>${dashDesgloseLocales(per.ventas.porLocal)}</details>`
-    : !per && DASH_AVANCE.length ? '<p class="mut">Consultando la facturación por local…</p>' : '';
-  const actividad = `<section class="dash-period-metrics"><div class="between"><h3>Actividad del periodo</h3>
-    <span class="mut">${esc(fechaSeleccionada || winLbl)}</span></div>
-    <div class="dash-business-metrics">${metricas}</div>${!ventas && !per ? `<p class="mut" role="status">${esc(periodoMensaje)}</p>` : ''}</section>`;
-  const ventasPanel = `<section class="card dash-activity dash-sales-panel"><div class="ch"><h3>Evolución de ventas</h3></div>
-    <div class="dash-activity-trend">${grafico}</div>${lecturaPeriodo}
-    <details class="dash-sales-breakdown" data-dash-detail="comparacion"><summary><span>Comparar facturación</span>
-    ${cmp?.totales?.ventas!=null?`<b class="tnum">${eur(cmp.totales.ventas)}${cmp.ventasParcial?' · Parcial':''}</b>`:''}</summary>${comparador}</details>
-    ${desgloseVentas}</section>`;
+    ? `<details class="dash-sales-breakdown" data-dash-detail="ventas-local"><summary>Ventas por local</summary>${dashDesgloseLocales(per.ventas.porLocal)}</details>`
+    : '';
+  const ventasPanel = `<section class="card dash-sales-panel"><div class="ch"><h3>${unDia ? 'Los 7 días anteriores' : 'Ventas por día'}</h3><span class="mut">${enBarras ? eur(serie.reduce((s,x) => s + x.ventas, 0)) + ' · en miles' : ''}</span></div>
+    ${grafico}${lecturaPeriodo}${desgloseVentas}</section>`;
 
   // El gasto usa el mes actual por defecto y el rango elegido al cambiar el periodo.
   const compras = DASH_GASTOS;
@@ -1569,8 +1593,8 @@ function renderDashboard(d) {
   const fechasCompras = compras
     ? esc(fechaCorta(compras.from))+' – '+esc(fechaCorta(compras.to))
     : DASH_GASTOS_ESTADO==='error'?'No se pudieron cargar las compras.':'Consultando compras…';
-  const gasto = `<section class="card dash-spend-panel"><div class="ch"><div><h3>Compras registradas</h3>
-    <strong class="dash-spend-total tnum">${entregas?eur2(entregas.total):'—'}</strong></div><span class="mut">${fechasCompras}</span></div>
+  const gasto = `<section class="card dash-spend-panel"><div class="ch"><div><h3>${esHoy ? 'Compras del mes' : 'Compras'}</h3><span class="mut">${fechasCompras}</span></div>
+    <strong class="dash-spend-total tnum">${entregas?eur2(entregas.total):'—'}</strong></div>
     ${dashCategoriasEntrega(entregas?.porCategoria)}
     <details class="dash-buy-detail" data-dash-detail="compras"><summary>Facturas y albaranes pendientes</summary>
     <p class="mut">Facturas y tickets con IVA por fecha de emisión.${entregas?.sinImporte?' · '+num(entregas.sinImporte)+' documentos sin importe registrado':''}</p>
@@ -1583,19 +1607,12 @@ function renderDashboard(d) {
     ${pendientes?`<p class="mut">${num(pendientes.cantidad)} sin factura vinculada${pendientes.sinImporte?' · '+num(pendientes.sinImporte)+' sin importe registrado':''}. Este importe se muestra aparte del gasto.</p>`:''}
     </details></section>`;
 
-  // ── Estado por establecimiento (radar real) ──
-  const radar = d.radarLocales || [];
-  const estado = `<details class="card fold c12 p0" data-dash-detail="establecimientos"><summary style="padding:18px 18px 14px"><h3>Estado por establecimiento</h3><span class="foldr"><span class="mut">${radar.length ? num(radar.length) : "—"}</span><span class="car">${ic("chev", 16)}</span></span></summary>${radar.length ? `<div class="rows">${radar.map((e) => { const st = estadoState(e); return `<button class="row" data-act="estab-pick" data-local="${esc(e.local)}" style="width:100%;text-align:left"><span class="sdot st-${st.k}"></span><div class="grow"><div class="t1">${esc(nombreCortoLocal(e.local))}</div><div class="t2">${num(e.hoyPersonas)} comensales · ${e.incidenciasAbiertas} incid. · ${eur2(e.gastoMes)} en compras registradas</div></div><span class="pill ${st.k === "crit" ? "bad" : st.k === "warn" ? "warn" : st.k === "off" ? "" : "ok"}">${st.t}</span></button>`; }).join("")}</div>` : `<div style="padding:18px" class="mut">${localName ? "Estás viendo un solo establecimiento. Vuelve a «Todos» para comparar." : "Sin datos por establecimiento."}</div>`}</details>`;
-
   const pestañas = `<nav class="dash-tabs" aria-label="Secciones del dashboard">
     <button type="button" data-act="dash-tab" data-tab="resumen" aria-pressed="true">Resumen</button>
     <button type="button" data-act="dash-tab" data-tab="ventas" aria-pressed="false">Ventas</button>
     <button type="button" data-act="dash-tab" data-tab="compras" aria-pressed="false">Compras</button></nav>`;
-  const comprasAtajo = `<button type="button" class="dash-spend-shortcut" data-act="dash-tab" data-tab="compras">
-    <span>${esHoy?'Compras del mes':'Compras del periodo'}</span><strong class="tnum">${entregas?eur2(entregas.total):'—'} ›</strong></button>`;
-  return header + pestañas + localesAhora + actividad + comprasAtajo
-    + `<div class="dash-overview-grid">${ventasPanel}${gasto}</div>`
-    + (radar.length ? `<div class="dash-radar">${estado}</div>` : '');
+  return header + aviso + cifras + localesAhora
+    + `<div class="dash-overview-grid">${ventasPanel}${gasto}</div>${parte ? `<div class="dash-parte-movil">${parte}</div>` : ''}` + pestañas;
 }
 
 function seleccionarPestañaDashboard(view, pestaña) {
@@ -1628,9 +1645,10 @@ async function loadDashboard() {
     etiqueta:viendoVarios()?localesDelAmbito().map(nombreCortoLocal).join(" · "):null
   }};
   let diario;
-  DASH_AVANCE=[];
-  let ahora, actualizandoAhora = false, ventasAhora, mostrarTodos = false;
+  let ahora, actualizandoAhora = false, ventasAhora;
   const localesAbiertos = new Set();
+  // Qué suena en cada local (panel/musica.js). Aparte: si Spotify falla, el resto ni se entera.
+  const musica = typeof musInicio === "function" && USER?.rol === "direccion" ? musInicio(view, q, vigente) : null;
   const estadoAhora = () => {
     const bloque = view.querySelector('#dash-locales-ahora');
     if (!bloque) return;
@@ -1645,19 +1663,19 @@ async function loadDashboard() {
     const foco = document.activeElement?.closest?.('[data-ahora-local]')?.dataset.ahoraLocal;
     const control = bloque.contains(document.activeElement) ? document.activeElement : null;
     const focoActualizar = control?.hasAttribute('data-ahora-refrescar');
-    const focoMasLocales = control?.hasAttribute('data-ahora-locales');
-    bloque.innerHTML = renderLocalesAhora(ahora,localesAbiertos,ventasAhora,{todos:mostrarTodos});
-    const masLocales = bloque.querySelector('[data-ahora-locales]');
-    if (masLocales) masLocales.onclick = () => {
-      estadoAhora();
-      mostrarTodos = !mostrarTodos;
-      pintarAhora();
-      bloque.querySelector('[data-ahora-locales]')?.focus();
-    };
+    bloque.innerHTML = renderLocalesAhora(ahora,localesAbiertos,ventasAhora,{musica:!!musica,radar:d?.radarLocales});
+    const cobrar = view.querySelector('[data-dash-cobrar]');
+    if (cobrar) {
+      // Con algún local sin saldo se suma lo verificado y se dice que es parcial.
+      const filas = ahora?.porLocal || [], suma = filas.reduce((s,l) => s + (l.pendienteCentimos ?? l.saldoVerificadoCentimos ?? 0),0);
+      const total = ahora?.pendienteCentimos ?? (filas.some(l => l.pendienteCentimos != null || l.saldoVerificadoCentimos != null) ? suma : null);
+      cobrar.textContent = total == null ? '—' : eur2(total / 100);
+      view.querySelector('[data-dash-cobrar-nota]').textContent = total != null && filas.some(l => l.pendienteCentimos == null) ? ' · parcial' : '';
+    }
+    musica?.pintar();
     const boton = bloque.querySelector('[data-ahora-refrescar]');
     boton.onclick = actualizarAhora;
     if (focoActualizar) boton.focus({preventScroll:true});
-    else if (focoMasLocales) masLocales?.focus({preventScroll:true});
     else if (foco) [...bloque.querySelectorAll('[data-ahora-local]')]
       .find(el=>el.dataset.ahoraLocal===foco)?.querySelector('summary')?.focus({preventScroll:true});
   };
@@ -1705,11 +1723,8 @@ async function loadDashboard() {
       seleccionarPestañaDashboard(view,view.dataset.dashTab || 'resumen');
       for (const detalle of view.querySelectorAll('[data-dash-detail]')) detalle.open = detalles.has(detalle.dataset.dashDetail);
       pintarAhora();
-      musica?.pintar();
     }
   };
-  // Qué suena en cada local (panel/musica.js). Aparte: si Spotify falla, el resto ni se entera.
-  const musica = typeof musInicio === "function" && USER?.rol === "direccion" ? musInicio(view, q, vigente) : null;
   pintar();
   musica?.empezar();
   if (typeof view.querySelector === 'function') actualizarAhora();
@@ -1717,16 +1732,10 @@ async function loadDashboard() {
   const gastoDesde=mesPorDefecto?todayStr().slice(0,7)+'-01':from;
   const gastoHasta=mesPorDefecto?new Date(Number(todayStr().slice(0,4)),Number(todayStr().slice(5,7)),0,12).toISOString().slice(0,10):to;
   apiOptional(`/api/dashboard/gastos?from=${gastoDesde}&to=${gastoHasta}${q?'&'+q:''}`).then(g=>{if(!vigente())return;DASH_GASTOS=g&&Array.isArray(g.porLocal)?g:null;DASH_GASTOS_ESTADO=DASH_GASTOS?'listo':'error';pintar();});
+  DASH_SEMANA=null;DASH_SEMANA_ESTADO='cargando';
+  if(from===to)apiOptional(`/api/dashboard/periodo?from=${addDaysStr(from,-7)}&to=${addDaysStr(from,-1)}${q?'&'+q:''}`).then(sem=>{if(!vigente())return;DASH_SEMANA=sem?.ventas?sem:null;DASH_SEMANA_ESTADO=DASH_SEMANA?'listo':'error';pintar();});
   DASH_COMPARANDO=true;
   const basePeriodo=`/api/dashboard/periodo?from=${from}&to=${to}&preset=${encodeURIComponent(mesPorDefecto ? "hoy" : PERIOD || "")}${q ? "&" + q : ""}`;
-  const centros=viendoVarios()?localesDelAmbito():localActualFE()?[localActualFE()]:localesBase();
-  if(centros.length>1){
-    DASH_AVANCE=centros.filter(l=>!sinPublico(l)).map(local=>({local,disponible:false,cargando:true}));
-    for(const fila of DASH_AVANCE)apiOptional(`/api/dashboard/periodo?from=${from}&to=${to}&local=${encodeURIComponent(fila.local)}`).then(per=>{
-      if(!vigente())return;
-      Object.assign(fila,{cargando:false,disponible:!!per?.ventas?.disponible,total:per?.ventas?.total,parcial:!!per?.ventas?.parcial});pintar();
-    });
-  }
   const comparacionElegida=DASH_COMPARAR ? `&compararDesde=${DASH_COMPARAR.from}&compararHasta=${DASH_COMPARAR.to}` : '';
   let comparacionRecibida=null;
   const aplicar=per=>{if(!vigente())return;DASH_PERIODO=per?.reservas?per:null;if(DASH_PERIODO&&comparacionRecibida)DASH_PERIODO.comparacion=comparacionRecibida;DASH_PERIODO_ESTADO=DASH_PERIODO?'listo':'error';pintar();};

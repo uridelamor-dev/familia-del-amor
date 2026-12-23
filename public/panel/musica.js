@@ -77,32 +77,29 @@ async function ficTabletMusica(d) {
   };
 }
 
-/* Inicio → «Música»: qué suena en cada local (solo Dirección, solo mirar). Sigue el filtro de
-   establecimientos de la barra. Se pide cada 15 s y solo con la pantalla a la vista. */
-const MUS_ESTADOS = { pausa: "En pausa", nada: "Sin música", sin_datos: "Sonando", caducada: "Hay que volver a conectar", sin_respuesta: "Spotify no responde" };
+/* Inicio → qué suena en cada local (solo Dirección, solo mirar), dentro de su tarjeta de «Locales
+   ahora». Sigue el filtro de establecimientos. Se pide cada 15 s y solo con la pantalla a la vista. */
+const MUS_ESTADOS = { pausa: "En pausa", nada: "Sin música", sin_datos: "Sonando", caducada: "Hay que volver a conectar Spotify", sin_respuesta: "Spotify no responde" };
+const musSuena = (f) => f.estado === "sonando" || f.estado === "sin_datos";
+/** Lo que se dice de un local. Con varias tablets manda la que suena. */
 function musInicioHtml(filas) {
-  const cuantas = {};
-  for (const f of filas) cuantas[f.local] = (cuantas[f.local] || 0) + 1;
-  return `<div class="ch"><h3 id="dash-musica-t">Música</h3></div><ul class="dm-filas">${filas.map((f) => {
-    const suena = f.estado === "sonando" || f.estado === "sin_datos";
-    const nota = f.estado === "sin_datos" ? "Sin datos: cierra y abre Spotify en el iPad"
-      : f.estado === "caducada" ? "En Fichajes, Tablets, Música"
-      : [f.estado === "pausa" ? "En pausa" : "", f.artista].filter(Boolean).join(" · ");
-    return `<li class="dm-fila${suena ? " suena" : ""}">
-      <span class="dm-ondas" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="dm-local"><b>${esc(nombreCortoLocal(f.local))}</b>${cuantas[f.local] > 1 ? `<small>${esc(f.tablet)}</small>` : ""}</span>
-      <span class="dm-que"><b>${esc(f.titulo || MUS_ESTADOS[f.estado] || "Sin música")}</b>${nota ? `<small>${esc(nota)}</small>` : ""}</span>
-      ${f.lista ? `<span class="dm-lista">${esc(f.lista)}</span>` : ""}</li>`;
-  }).join("")}</ul>`;
+  const f = filas.find(musSuena) || filas.find((x) => x.estado === "pausa") || filas[0];
+  if (!f || (f.estado === "nada" && !f.titulo)) return "<span>Sin música</span>";
+  if (!musSuena(f) && f.estado !== "pausa") return `<span>${esc(MUS_ESTADOS[f.estado] || "Sin música")}</span>`;
+  const nota = f.estado === "sin_datos" ? "cierra y abre Spotify en el iPad para ver el título" : f.estado === "pausa" ? "en pausa" : "";
+  const artista = f.artista && !nota ? `<span class="dl-artista"> · ${esc(f.artista)}</span>` : "";
+  return `<span class="dl-ondas" aria-hidden="true"><i></i><i></i><i></i></span><span title="${esc([f.titulo, f.artista, f.lista].filter(Boolean).join(" · "))}"><b>${esc(f.titulo || MUS_ESTADOS[f.estado])}</b>${artista}${nota ? ` · ${esc(nota)}` : ""}</span>`;
 }
 function musInicio(view, q, vigente) {
-  let filas = null, html = "";
+  let filas = null;
   const pintar = () => {
-    const caja = view.querySelector("#dash-musica");
-    if (!caja) return;
-    caja.hidden = !filas?.length;
-    const nuevo = filas?.length ? musInicioHtml(filas) : "";
-    if (nuevo !== html || !caja.firstChild) caja.innerHTML = html = nuevo;   // igual que antes: no se toca
+    if (!filas) return;
+    for (const hueco of view.querySelectorAll("[data-dash-suena]")) {
+      const suyas = filas.filter((f) => f.local === hueco.dataset.dashSuena);
+      const nuevo = musInicioHtml(suyas);
+      hueco.classList.toggle("suena", suyas.some(musSuena));
+      if (hueco.innerHTML !== nuevo) hueco.innerHTML = nuevo;   // igual que antes: no se toca
+    }
   };
   const mirar = async () => {
     if (!vigente()) return;
