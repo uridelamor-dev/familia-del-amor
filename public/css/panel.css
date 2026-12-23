@@ -2510,8 +2510,10 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
   .dl+.dl{border-top:1px solid var(--border)}
   .dl>summary{padding:6px 13px 7px;gap:0 10px;font-size:12px;line-height:1.35}
   .dl-nombre,.dl-ventas{font-size:14.5px;letter-spacing:-.01em}
-  .dl-barra,.dl-cobrar{display:none}
-  .dl-sala,.dl-ventas+.dl-sala{padding:0;grid-row:2;grid-column:2;text-align:right;color:var(--ink3)}
+  /* Aquí manda el dinero: lo que queda por cobrar. Las mesas se ven al tocar el local. */
+  .dl-barra,.dl-sala:has(+.dl-cobrar){display:none}
+  .dl-sala,.dl-ventas+.dl-sala,.dl-cobrar{padding:0;grid-row:2;grid-column:2;text-align:right;color:var(--ink3)}
+  .dl-cobrar{color:var(--ink2);white-space:nowrap}
   .dl-sala.falta{color:var(--warning)}
   .dl-suena{grid-row:2;grid-column:1;min-height:0;margin:0;padding:0;border:0;gap:6px}
   .dl-suena b{font-weight:400;color:var(--ink2)}

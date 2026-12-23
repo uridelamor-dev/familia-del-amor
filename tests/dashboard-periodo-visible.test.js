@@ -109,3 +109,8 @@ test('con un solo día se ven los 7 anteriores, y en el móvil el resumen no tie
  assert.match(css,/\.main:has\(\.dashboard-view\)>\.mobile-period\{display:none\}/);
  assert.match(render('2026-10-10','2026-10-10',null),/class="dash-periodo" data-act="period-custom"/);
 });
+test('en el móvil cada local dice lo que tiene por cobrar, no las mesas',()=>{
+ const css=readFileSync(new URL('../public/css/panel.css',import.meta.url),'utf8');
+ assert.match(css,/\.dl-barra,\.dl-sala:has\(\+\.dl-cobrar\)\{display:none\}/);
+ assert.doesNotMatch(css,/\.dl-cobrar\{display:none\}/);
+});
