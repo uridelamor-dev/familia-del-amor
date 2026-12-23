@@ -3714,13 +3714,11 @@ async function cliFicha(tel) {
   apiRaw("/api/contactos/" + encodeURIComponent(tel) + "/consumo-reservas").then(({ resumen: g, filas }) => {
     if (!filas.length) return;
     const dato = (t, v) => `<div><span>${t}</span><b>${v}</b></div>`;
-    const lineas = filas.map((f, i) => `<details class="res-visita" ${i ? "" : "open"}><summary><span><b>${esc(fechaCorta(f.dia))} · ${esc(f.mesa)}</b><span class="t2">${esc(nombreCortoLocal(f.local))} · ${esc(String(f.personas))} personas</span></span><b>${f.estado === "cobrada" ? esc(resEuros(f.importe_centimos)) : f.estado === "abierta" ? "Sin cobrar" : "Sin factura"}</b></summary>${resPlatos(f.detalle, f.importe_centimos)}</details>`).join("");
+    const lineas = filas.map((f) => `<details class="res-visita"><summary><span><b>${esc(fechaCorta(f.dia))} · ${esc(f.mesa)}</b><span class="t2">${esc(nombreCortoLocal(f.local))} · ${esc(String(f.personas))} personas</span></span><b>${f.estado === "cobrada" ? esc(resEuros(f.importe_centimos)) : f.estado === "abierta" ? "Sin cobrar" : "Sin factura"}</b><span class="car">${ic("chev",16)}</span></summary>${resPlatos(f.detalle, f.importe_centimos)}</details>`).join("");
     if (!d.carnet && g.visitas) ov.querySelector("#fichaResumen").classList.add("res-cuenta-m");
     if (!d.carnet && g.visitas) ov.querySelector("#fichaResumen").innerHTML = dato(g.visitas === 1 ? "1 visita" : `${g.visitas} visitas`, esc(resEuros(g.total))) + dato("Por visita", esc(resEuros(g.media))) + dato("Por persona", g.porPersona != null ? esc(resEuros(g.porPersona)) : "—");
     const caja = ov.querySelector("#fichaGasto");
-    caja.innerHTML = fold("Qué ha tomado", g.visitas ? `${g.visitas} ${g.visitas === 1 ? "visita" : "visitas"} · ${esc(resEuros(g.total))}` : "Sin cobrar",
-      `${d.carnet && g.visitas ? `<div class="cli-ficha-metrics">${dato("Por visita", esc(resEuros(g.media)))}${dato("Por persona", g.porPersona != null ? esc(resEuros(g.porPersona)) : "—")}</div>` : ""}<p class="t2">Cuando ha venido con reserva. Es la cuenta de la mesa entera.</p>${lineas}`);
-    caja.querySelector("details").open = true;
+    caja.innerHTML = `<div class="card"><h3 style="margin:0 0 6px">Qué ha tomado</h3>${d.carnet && g.visitas ? `<div class="cli-ficha-metrics">${dato("Por visita", esc(resEuros(g.media)))}${dato("Por persona", g.porPersona != null ? esc(resEuros(g.porPersona)) : "—")}</div>` : ""}<p class="t2">Cuando ha venido con reserva. Es la cuenta de la mesa entera.</p>${lineas}</div>`;
   }).catch(() => {});
   if (ov.querySelector("#fichaConsumo")) ov.querySelector("#fichaConsumo").onclick = () => { ov.remove(); fidFacturas(null,d.carnet.id); };
   ov.querySelector("#fichaWa").onclick = () => { ov.remove(); cliWa(tel,nombre); };

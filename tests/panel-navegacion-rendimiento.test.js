@@ -14,7 +14,7 @@ test('diez cambios de apartado comparten avisos recientes; abrir campana fuerza 
  session='dos';await c.refrescarAvisosRR(false);assert.equal(peticiones,4,'otra sesión no hereda la vigencia');
 });
 test('Clientes se pinta aunque poblaciones siga cargando',async()=>{
- let completar;const view={isConnected:true,innerHTML:''};const c=vm.createContext({document:{getElementById:()=>view},CURRENT:'clientes',CLI_POBLACIONES:[],CLI_POB_CARGA:null,token:()=> 'uno',skeleton:()=> 'cargando',cliQS:()=>'',renderClientes:()=> 'clientes visibles',cliAvisoPropuestas:()=>{},errorCard:String,apiRaw:url=>url.includes('poblaciones')?new Promise(r=>completar=r):Promise.resolve({data:[]})});
+ let completar;const view={isConnected:true,innerHTML:''};const c=vm.createContext({document:{getElementById:()=>view},CURRENT:'clientes',CLI_POBLACIONES:[],CLI_POB_CARGA:null,token:()=> 'uno',skeleton:()=> 'cargando',cliQS:()=>'',renderClientes:()=> 'clientes visibles',cliPintarGasto(){}, cliAvisoPropuestas:()=>{},errorCard:String,apiRaw:url=>url.includes('poblaciones')?new Promise(r=>completar=r):Promise.resolve({data:[]})});
  vm.runInContext(s.slice(s.indexOf('async function loadClientes()'),s.indexOf('// Refresca SOLO los resultados')),c);
  await c.loadClientes();assert.equal(view.innerHTML,'clientes visibles');assert.equal(c.CLI_POBLACIONES.length,0);
  completar({data:['Blanes']});await c.CLI_POB_CARGA;assert.equal(c.CLI_POBLACIONES[0],'Blanes');

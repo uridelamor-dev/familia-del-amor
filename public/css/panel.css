@@ -3254,3 +3254,4 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
 .res-visita { border-top: 1px solid var(--border); } .res-visita summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; cursor: pointer; list-style: none; }
 .res-visita summary::-webkit-details-marker { display: none; } .res-visita summary .t2 { display: block; } .res-visita .res-platos { padding: 0 0 10px 10px; }
 .cli-nom { padding: 0; color: inherit; font: inherit; text-align: left; } .cli-nom:hover { text-decoration: underline; }
+.res-visita summary > span:first-child { flex: 1; min-width: 0; } .res-visita summary .car { color: var(--ink3); } .res-visita[open] summary .car { transform: rotate(180deg); }
