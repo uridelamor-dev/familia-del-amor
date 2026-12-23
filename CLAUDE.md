@@ -122,8 +122,8 @@ una sola reserva (`reserva_cuentas`). **Se enciende solo**: si el local tiene la
 se mira qué cuentas se han cobrado y se guarda el importe final. Con tarjeta, **30 min después del cobro** se dan puntos y visita con el mismo motor de la
 caja y una sola vez (`puntos-reserva.js`); sin tarjeta, solo queda el gasto («Gasto con reserva» en la ficha: Dirección y Marketing). Cuenta partida, juntada o
 devuelta = `revisar`, sin puntos. Puro en `src/modules/reservas/mesas.js`, rutas en `src/routes/reservas-mesas.js`; tests `reservas-mesas`.
-Comprobado con facturas reales el 23-12-2026 (mesa, hora de cobro e importe). Ágora **no manda cuándo se abrió la mesa**: se busca en sus líneas y, si no,
-se apunta cuándo apareció (`mesas_vistas`, cada 2 min los días con reservas). Las cobradas antes de 15 min de la hora de la reserva no salen; máximo 12 y «Ver más».
+Comprobado con facturas reales el 23-12-2026 (mesa, hora de cobro e importe). La hora en que se abrió la mesa es la de su primera
+línea (`Lines[].CreationDate`); si faltara, se apunta cuándo apareció (`mesas_vistas`, cada 2 min los días con reservas). Las cobradas antes de 15 min de la hora de la reserva no salen; máximo 12 y «Ver más».
 `GET /api/agora/mesas-campos?local=` (Dirección) lista los campos que manda Ágora, sin valores.
 
 **Una tablet para varios locales (dic 2026):** Fichajes → Tablets → «Quién ficha aquí» (`fic_dispositivos.locales_extra`; en la
