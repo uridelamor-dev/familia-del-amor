@@ -38,7 +38,7 @@ test('facturación diaria y saldo abierto aparecen separados por local',()=>{
  ]};
  const html=renderAhora(ocupacion,hoy);
  assert.match(html,/Facturado hoy/);
- assert.match(html,/Blanes[^]*?2601\.52[^]*?3 de 20 ocupadas[^]*?245\.40 por cobrar/);
+ assert.match(html,/Blanes[^]*?2601\.52[^]*?3 de 20 ocupadas[^]*?title="Por cobrar">245\.40/);
  assert.match(html,/Girona[^]*?0\.00[^]*?Sin datos de sala/);
  assert.match(html,/Mesas 2 de 15 · Barra 1 de 5/);
 });
@@ -58,7 +58,7 @@ test('Locales ahora distingue token pendiente, última lectura y cero en directo
  ]});
  assert.match(html,/Tribeca[^]*?Sala sin conectar/);
  assert.match(html,/Can Mateu[^]*?El TPV no responde · Última lectura/);
- assert.match(html,/Blanes[^]*?0 de 20 ocupadas[^]*?0\.00 por cobrar/);
+ assert.match(html,/Blanes[^]*?0 de 20 ocupadas[^]*?title="Por cobrar">0\.00/);
 });
 
 

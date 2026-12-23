@@ -2434,7 +2434,7 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
 .dl-ventas{font-size:20px;letter-spacing:-.03em;color:var(--ink);text-align:right}
 .dl-barra{grid-column:1/-1;height:5px;margin:9px 0 7px;border-radius:9px;background:var(--surface3);overflow:hidden}
 .dl-barra i{display:block;height:100%;min-width:5px;border-radius:9px;background:var(--success)}
-.dl-sala{padding-bottom:13px}.dl-cobrar{text-align:right}
+.dl-sala{padding-bottom:13px}.dl-cobrar{text-align:right;color:var(--ink3);white-space:nowrap}
 .dl-ventas+.dl-sala{padding-top:21px}
 .dl-sala.falta{color:var(--warning)}
 .dl-suena{grid-column:1/-1;display:flex;align-items:center;gap:9px;min-width:0;min-height:39px;margin:0 -16px;padding:9px 16px;border-top:1px solid var(--border);color:var(--ink3)}
@@ -2513,7 +2513,6 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
   /* Aquí manda el dinero: lo que queda por cobrar. Las mesas se ven al tocar el local. */
   .dl-barra,.dl-sala:has(+.dl-cobrar){display:none}
   .dl-sala,.dl-ventas+.dl-sala,.dl-cobrar{padding:0;grid-row:2;grid-column:2;text-align:right;color:var(--ink3)}
-  .dl-cobrar{color:var(--ink2);white-space:nowrap}
   .dl-sala.falta{color:var(--warning)}
   .dl-suena{grid-row:2;grid-column:1;min-height:0;margin:0;padding:0;border:0;gap:6px}
   .dl-suena b{font-weight:400;color:var(--ink2)}

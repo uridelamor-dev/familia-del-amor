@@ -1467,7 +1467,7 @@ function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) 
       <strong class="dl-ventas tnum" title="Facturado hoy">${importe(local.ventas)}</strong>
       ${nivel == null ? '' : `<span class="dl-barra" aria-hidden="true"><i style="width:${nivel}%"></i></span>`}
       <span class="dl-sala${sala || datos === undefined ? '' : ' falta'}">${sala ? ocupadas : aviso}</span>
-      ${sala ? `<span class="dl-cobrar tnum">${saldoLocal(local)} por cobrar</span>` : ''}
+      ${sala ? `<span class="dl-cobrar tnum" title="Por cobrar">${saldo(local.pendienteCentimos ?? local.saldoVerificadoCentimos)}</span>` : ''}
       ${opciones.musica ? `<span class="dl-suena" data-dash-suena="${esc(local.local)}"></span>` : ''}</summary>`;
     const lineas = [];
     if (sala) {
@@ -1563,7 +1563,7 @@ function renderDashboard(d) {
   const cifras = `<section class="dash-hero">
     <button type="button" class="dash-periodo" data-act="period-custom" aria-label="Elegir periodo">${esc(DASH_RANGE.label || 'Hoy')} ▾</button>
     <div class="dash-hero-main">${metrica(esHoy ? 'Facturado hoy' : 'Facturado', ventas ? eur(ventas.total) : '—', notaVentas)}${comparador}</div>
-    <div class="dash-business-metrics">${esHoy ? metrica('Por cobrar<span data-dash-cobrar-nota></span>', '<span data-dash-cobrar>—</span>') : ''}${metrica('Tickets', ventas?.tickets == null ? '—' : num(ventas.tickets))}${
+    <div class="dash-business-metrics">${esHoy ? metrica('Por cobrar', '<span data-dash-cobrar>—</span>') : ''}${metrica('Tickets', ventas?.tickets == null ? '—' : num(ventas.tickets))}${
       metrica('Ticket medio', ventas?.ticket_medio == null ? '—' : eur2(ventas.ticket_medio))}${
       metrica('Reservas', totalReservas == null ? '—' : num(totalReservas), per?.reservas?.personas ? num(per.reservas.personas) + ' personas' : '')}</div>
     ${!per ? `<p class="dash-hero-estado" role="status">${esc(periodoMensaje)}</p>` : ''}</section>`;
@@ -1666,11 +1666,10 @@ async function loadDashboard() {
     bloque.innerHTML = renderLocalesAhora(ahora,localesAbiertos,ventasAhora,{musica:!!musica,radar:d?.radarLocales});
     const cobrar = view.querySelector('[data-dash-cobrar]');
     if (cobrar) {
-      // Con algún local sin saldo se suma lo verificado y se dice que es parcial.
+      // Con algún local sin saldo se suma lo verificado; el detalle está al tocar cada local.
       const filas = ahora?.porLocal || [], suma = filas.reduce((s,l) => s + (l.pendienteCentimos ?? l.saldoVerificadoCentimos ?? 0),0);
       const total = ahora?.pendienteCentimos ?? (filas.some(l => l.pendienteCentimos != null || l.saldoVerificadoCentimos != null) ? suma : null);
       cobrar.textContent = total == null ? '—' : eur2(total / 100);
-      view.querySelector('[data-dash-cobrar-nota]').textContent = total != null && filas.some(l => l.pendienteCentimos == null) ? ' · parcial' : '';
     }
     musica?.pintar();
     const boton = bloque.querySelector('[data-ahora-refrescar]');
