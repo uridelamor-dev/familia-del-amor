@@ -158,7 +158,7 @@ cambia la operadora. Ágora → Salida → «Buscar la IP sola si cambia» (`ago
 por el mismo router, así que su IP es la del TPV. Solo se cambia si la vieja no contesta, en la nueva hay un Ágora que deja entrar y **sus ventas de
 días guardados coinciden** (que no sea otro local). Puro en `src/modules/agora/ip-tablet.js`; test `tests/db/agora-ip-tablet.test.js`.
 **Qué suena en cada local:** dentro de la tarjeta de cada local (solo Dirección, solo mira; `GET /api/dashboard/musica`,
-`musInicio` en `panel/musica.js` rellena los huecos `data-dash-suena`). Si el Spotify del iPad deja de informar (el segundo
+`musInicio` en `panel/musica.js` rellena los huecos `data-dash-suena`). Con varias tablets sonando, una línea por cada una. Si el Spotify del iPad deja de informar (el segundo
 no se mueve), se dice «Sonando», nunca un título viejo; se arregla cerrando y abriendo Spotify en ese iPad.
 
 **Bolsa contra contrato, por semanas (dic 2026).** El libro diario sigue apuntando

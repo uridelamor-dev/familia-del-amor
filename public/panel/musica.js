@@ -81,14 +81,24 @@ async function ficTabletMusica(d) {
    ahora». Sigue el filtro de establecimientos. Se pide cada 15 s y solo con la pantalla a la vista. */
 const MUS_ESTADOS = { pausa: "En pausa", nada: "Sin música", sin_datos: "Sonando", caducada: "Hay que volver a conectar Spotify", sin_respuesta: "Spotify no responde" };
 const musSuena = (f) => f.estado === "sonando" || f.estado === "sin_datos";
-/** Lo que se dice de un local. Con varias tablets manda la que suena. */
+/** «Tablet terrassa» → «Terrassa». La que se llama como su local es la principal: sin etiqueta. */
+function musZona(f) {
+  const z = String(f.tablet || "").replace(/^(la\s+)?(tablet|ipad)\s*/i, "").trim();
+  return !z || String(f.local || "").toLowerCase().includes(z.toLowerCase()) ? "" : z[0].toUpperCase() + z.slice(1);
+}
+/** Lo que se dice de un local: una línea por cada tablet que suena. Si no suena ninguna, una sola. */
 function musInicioHtml(filas) {
-  const f = filas.find(musSuena) || filas.find((x) => x.estado === "pausa") || filas[0];
+  const suenan = filas.filter(musSuena);
+  if (suenan.length > 1) return suenan.map((f) => `<span class="dl-linea">${musLinea(f, musZona(f))}</span>`).join("");
+  const f = suenan[0] || filas.find((x) => x.estado === "pausa") || filas[0];
   if (!f || (f.estado === "nada" && !f.titulo)) return "<span>Sin música</span>";
   if (!musSuena(f) && f.estado !== "pausa") return `<span>${esc(MUS_ESTADOS[f.estado] || "Sin música")}</span>`;
+  return musLinea(f, filas.length > 1 ? musZona(f) : "");
+}
+function musLinea(f, zona) {
   const nota = f.estado === "sin_datos" ? "cierra y abre Spotify en el iPad para ver el título" : f.estado === "pausa" ? "en pausa" : "";
   const artista = f.artista && !nota ? `<span class="dl-artista"> · ${esc(f.artista)}</span>` : "";
-  return `<span class="dl-ondas" aria-hidden="true"><i></i><i></i><i></i></span><span title="${esc([f.titulo, f.artista, f.lista].filter(Boolean).join(" · "))}"><b>${esc(f.titulo || MUS_ESTADOS[f.estado])}</b>${artista}${nota ? ` · ${esc(nota)}` : ""}</span>`;
+  return `<span class="dl-ondas" aria-hidden="true"><i></i><i></i><i></i></span><span title="${esc([zona, f.titulo, f.artista, f.lista].filter(Boolean).join(" · "))}">${zona ? `${esc(zona)}: ` : ""}<b>${esc(f.titulo || MUS_ESTADOS[f.estado])}</b>${artista}${nota ? ` · ${esc(nota)}` : ""}</span>`;
 }
 function musInicio(view, q, vigente) {
   let filas = null;
@@ -98,6 +108,7 @@ function musInicio(view, q, vigente) {
       const suyas = filas.filter((f) => f.local === hueco.dataset.dashSuena);
       const nuevo = musInicioHtml(suyas);
       hueco.classList.toggle("suena", suyas.some(musSuena));
+      hueco.classList.toggle("varias", suyas.filter(musSuena).length > 1);
       if (hueco.innerHTML !== nuevo) hueco.innerHTML = nuevo;   // igual que antes: no se toca
     }
   };
