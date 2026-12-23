@@ -23,7 +23,7 @@ export function registrarMesas(app, { mesas, dbGet, dbAll, requireAuth, kioscoCu
       res.json({ ok: true, ...(await hacer(req, r, hoy, `Tablet: ${disp.nombre}`.slice(0, 80))) });
     } catch (e) { fallo(res, e); }
   };
-  app.get("/api/fichar/:token/reserva/:id/mesas", deTablet("mesas", (_req, r, hoy) => mesas.lista(r, hoy)));
+  app.get("/api/fichar/:token/reserva/:id/mesas", deTablet("mesas", (req, r, hoy) => mesas.lista(r, hoy, { todas: req.query.todas === "1" })));
   app.post("/api/fichar/:token/reserva/:id/mesa", deTablet("mesa", (req, r, hoy, autor) => mesas.unir(r, String(req.body?.cuenta || ""), { hoy, autor })));
 
   // ── Panel: el mismo día o los tres siguientes, por si en el momento no dio tiempo.
@@ -45,8 +45,15 @@ export function registrarMesas(app, { mesas, dbGet, dbAll, requireAuth, kioscoCu
     return { cuenta: cuenta || null, puede: aTiempo && c?.puntos !== "dados" && await mesas.disponible(r.local, { esperar: true }) };
   }));
   const tarde = () => { throw new ErrorMesa("Solo se puede unir el mismo día o los tres siguientes."); };
-  app.get("/api/reservas/:id/mesas", ...dePanel((_req, r, hoy, aTiempo) => aTiempo ? mesas.lista(r, hoy) : tarde()));
+  app.get("/api/reservas/:id/mesas", ...dePanel((req, r, hoy, aTiempo) => aTiempo ? mesas.lista(r, hoy, { todas: req.query.todas === "1" }) : tarde()));
   app.post("/api/reservas/:id/mesa", ...dePanel((req, r, hoy, aTiempo) => aTiempo ? mesas.unir(r, String(req.body?.cuenta || ""), { hoy, autor: req.user.username }) : tarde()));
+
+  app.get("/api/agora/mesas-campos", requireAuth(["direccion"]), async (req, res) => {
+    try {
+      const local = String(req.query.local || "");
+      res.json({ ok: true, data: await mesas.campos(local, /^\d{4}-\d{2}-\d{2}$/.test(req.query.dia) ? req.query.dia : await hoyDe(local)) });
+    } catch (e) { fallo(res, e); }
+  });
 
   // Lo que consume un cliente cuando viene con reserva. Dirección y Marketing.
   app.get("/api/contactos/:telefono/consumo-reservas", requireAuth(["direccion", "marketing"]), async (req, res) => {

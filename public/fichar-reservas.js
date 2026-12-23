@@ -35,15 +35,19 @@ var FicReservas = (function () {
   function avisar(e) { $("ficResError").textContent = e instanceof TypeError || e instanceof SyntaxError ? "No hay conexión. Prueba otra vez." : e.message; }
 
   // La marca ya está guardada: si aquí algo falla o no se sabe, la reserva queda en ámbar y se une luego.
-  function mesas() {
+  function mesas(todas) {
     var id = reserva.id, caja = $("ficResMesasLista");
     paso("mesas"); aplazar(); caja.textContent = "";
     var espera = document.createElement("p"); espera.className = "fic-mz-nada"; espera.textContent = "Mirando las mesas…"; caja.appendChild(espera);
-    pedir("/mesas").then(function (j) {
+    pedir("/mesas" + (todas ? "?todas=1" : "")).then(function (j) {
       if (!reserva || reserva.id !== id) return;
       caja.textContent = "";
       grupo(caja, "Abiertas ahora", j.abiertas, false);
       grupo(caja, "Ya cobradas", j.cobradas, true);
+      if (j.masCobradas) {
+        var v = document.createElement("button"); v.type = "button"; v.className = "fic-resm-quitar fic-mz-mas";
+        v.textContent = "Ver " + j.masCobradas + " más"; v.addEventListener("click", function () { mesas(true); }); caja.appendChild(v);
+      }
       if (!caja.children.length) { espera.textContent = "Todavía no hay ninguna mesa abierta en Ágora."; caja.appendChild(espera); }
     }).catch(function (e) { if (reserva && reserva.id === id) { caja.textContent = ""; avisar(e); } });
   }

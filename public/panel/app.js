@@ -2209,20 +2209,22 @@ async function resMesaBloque(ov, r) {
   const c = j.cuenta;
   if (!c && !j.puede) return;
   caja.innerHTML = `<div class="res-mesa"><div><b>${c ? esc(c.mesa) : "Sin mesa de Ágora"}</b>${c ? `<span class="mut">${esc(RES_MESA_ESTADO[c.estado] || "")}${c.importe != null ? " · " + esc(resEuros(c.importe)) : ""}${c.puntos === "dados" ? " · puntos sumados" : ""}</span>` : ""}</div>${j.puede ? `<button type="button" class="btn sm">${c ? "Cambiar" : "Unir con su mesa"}</button>` : ""}</div>`;
-  caja.querySelector("button")?.addEventListener("click", async (e) => {
+  const elegir = async (e, todas) => {
     e.target.disabled = true;
     try {
-      const l = await apiRaw(`/api/reservas/${r.id}/mesas`);
+      const l = await apiRaw(`/api/reservas/${r.id}/mesas${todas ? "?todas=1" : ""}`);
       const boton = (m, cob) => `<button type="button" class="btn res-mz${m.cerca ? " primary" : ""}" data-cuenta="${esc(m.id)}"><b>${esc(m.mesa)}</b><span>${m.zona ? esc(m.zona) + " · " : ""}${cob ? `${m.desde ? esc(m.desde) + " a " : ""}${esc(m.hasta || "")} · ${esc(resEuros(m.importe))}` : m.desde ? "desde las " + esc(m.desde) : "abierta"}</span></button>`;
       const grupo = (t, x, cob) => x.length ? `<p class="mut">${t}</p><div class="res-mzs">${x.map((m) => boton(m, cob)).join("")}</div>` : "";
-      caja.innerHTML = `<div class="res-mesa-elegir"><b>¿En qué mesa estuvieron?</b>${grupo("Abiertas ahora", l.abiertas, false)}${grupo("Ya cobradas", l.cobradas, true)}${l.abiertas.length + l.cobradas.length ? "" : '<p class="mut">No hay ninguna mesa que cuadre.</p>'}</div>`;
+      caja.innerHTML = `<div class="res-mesa-elegir"><b>¿En qué mesa estuvieron?</b>${grupo("Abiertas ahora", l.abiertas, false)}${grupo("Ya cobradas", l.cobradas, true)}${l.masCobradas ? `<button type="button" class="btn sm" data-mas style="margin-top:8px">Ver ${l.masCobradas} más</button>` : ""}${l.abiertas.length + l.cobradas.length ? "" : '<p class="mut">No hay ninguna mesa que cuadre.</p>'}</div>`;
+      caja.querySelector("[data-mas]")?.addEventListener("click", (ev) => elegir(ev, true));
       caja.querySelectorAll("[data-cuenta]").forEach((b) => { b.onclick = async () => {
         caja.querySelectorAll("button").forEach((x) => { x.disabled = true; });
         try { const u = await apiSend("POST", `/api/reservas/${r.id}/mesa`, { cuenta: b.dataset.cuenta }); ov.remove(); toast("Unida a " + u.mesa); loadReservas(); }
         catch (err) { toast(err.message); resMesaBloque(ov, r); }
       }; });
     } catch (err) { toast(err.message); e.target.disabled = false; }
-  });
+  };
+  caja.querySelector("button")?.addEventListener("click", (e) => elegir(e));
 }
 async function cancelReserva(id, nombre) {
   if (!(await confirmModal(`¿Cancelar la reserva de ${nombre}? Se avisará al grupo de WhatsApp del local.`, { ok: "Cancelar reserva", danger: true }))) return;

@@ -33,10 +33,20 @@ CREATE TABLE IF NOT EXISTS reserva_cuentas (
  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_reserva_cuenta_ticket ON reserva_cuentas (local, ticket_gid);
+CREATE TABLE IF NOT EXISTS mesas_vistas (
+ local TEXT NOT NULL,
+ ticket_gid TEXT NOT NULL,
+ dia TEXT NOT NULL,
+ desde TEXT,
+ PRIMARY KEY (local, ticket_gid)
+);
 CREATE INDEX IF NOT EXISTS idx_reserva_cuenta_viva ON reserva_cuentas (dia) WHERE estado = 'abierta' OR puntos IS NULL;`;
 
 export const PUNTOS_TRAS_MS = 30 * 60000;   // margen para corregir una mesa equivocada
 export const CERCA_MIN = 60;
+export const MIN_EN_MESA = 15;              // nadie paga antes: lo cobrado al llegar la reserva es de otros
+export const HUECO_MS = 6 * 60000;          // sin mirar más rato que esto, no se sabe cuándo se abrió
+const MAX_COBRADAS = 12;
 const REINTENTO_MS = 5 * 60000;
 export const DIAS_SIGUIENDO = 3;
 
@@ -68,9 +78,24 @@ function sitio(t, centros) {
   const c = centros.get(txt(t.SaleCenter?.Id)) || t.SaleCenter || {};
   if (c.StartTakeOutOrder || /delivery|llevar|takeaway/i.test(txt(c.Name))) return null;
   const lugar = txt(t.SaleCenter?.Location);
+  if (/cancelaci|supervis|superv$/i.test(lugar)) return null;   // la «mesa» de anulaciones de Girona
   return lugar ? { mesa: lugar.replace(/^mesa\s+/i, ""), centro: txt(c.Name) } : null;
 }
 const mapaCentros = (m) => new Map((Array.isArray(m?.SaleCenters) ? m.SaleCenters : []).filter((c) => c?.Id != null).map((c) => [String(c.Id), c]));
+
+/** La hora más temprana que lleve la cuenta por dentro (sus líneas). La jornada y las 00:00 no son horas. */
+function primeraHora(t) {
+  let min = null;
+  const mira = (v, k, d) => {
+    if (d > 6 || v == null) return;
+    if (typeof v === "object") { for (const [kk, x] of Object.entries(v)) if (!/payment|invoice|related/i.test(kk)) mira(x, Array.isArray(v) ? k : kk, d + 1); return; }
+    if (typeof v !== "string" || !/date|time|hour/i.test(k) || /business|cancel|due|birth|modif|clos/i.test(k)) return;
+    const h = horaAgora(v);
+    if (h && !h.endsWith("T00:00") && (!min || h < min)) min = h;
+  };
+  mira(t, "", 0);
+  return min;
+}
 
 /** Respuesta de /tickets/ → cuentas abiertas con sitio. null si no es lo que esperábamos. */
 export function leerAbiertas(json, maestro) {
@@ -81,7 +106,7 @@ export function leerAbiertas(json, maestro) {
     const id = txt(t?.GlobalId), s = id && !anulado(t) && !vistas.has(id) ? sitio(t, centros) : null;
     if (!s) continue;
     vistas.add(id);
-    salida.push({ id, ...s, abierta: horaAgora(t.OpenDate ?? t.CreationDate ?? t.Date), importe: cent(t.Totals?.GrossAmount) });
+    salida.push({ id, ...s, abierta: primeraHora(t), importe: cent(t.Totals?.GrossAmount) });
   }
   return salida;
 }
@@ -100,7 +125,7 @@ export function leerCobradas(json, maestro) {
     for (const it of items) {
       const id = txt(it?.GlobalId), s = id ? sitio(it, centros) : null, importe = cent(it?.Totals?.GrossAmount);
       if (!s || importe == null) continue;
-      const cobrada = horaAgora(f.Date), dela = horaAgora(it.Date);
+      const cobrada = horaAgora(f.Date), dela = primeraHora(it);
       const x = por.get(id);
       if (x) { x.importe += importe; x.partes += 1; if (cobrada > x.cobrada) x.cobrada = cobrada; }
       else por.set(id, { id, ...s, abierta: dela && cobrada && dela < cobrada ? dela : null, cobrada, importe, factura: num, partes: 1,
@@ -117,20 +142,21 @@ export function leerCobradas(json, maestro) {
 }
 
 /** Lo que ve la tablet: las abiertas más cercanas a la hora primero, y las cobradas que cuadran. */
-export function listaParaReserva({ abiertas = [], cobradas = [], reserva, ocupadas = new Set() }) {
+export function listaParaReserva({ abiertas = [], cobradas = [], reserva, ocupadas = new Set(), max = MAX_COBRADAS }) {
   const r = momentoReserva(reserva.dia, reserva.hora);
   const lejos = (s) => (r == null || !s ? 1e6 : Math.abs(enMin(s) - r));
-  const cuantas = new Map();
-  for (const a of [...abiertas, ...cobradas]) { const k = a.mesa; cuantas.set(k, (cuantas.get(k) || new Set()).add(a.centro)); }
-  const base = (a) => ({ id: a.id, mesa: a.mesa, zona: cuantas.get(a.mesa).size > 1 ? a.centro : "", desde: a.abierta?.slice(11) || null });
+  // En Blanes la mesa 5 está en la Tapeta y en la Cooperativa: con más de una sala, se dice cuál.
+  const salas = new Set([...abiertas, ...cobradas].map((a) => a.centro));
+  const base = (a) => ({ id: a.id, mesa: a.mesa, zona: salas.size > 1 ? a.centro : "", desde: a.abierta?.slice(11) || null });
   const libres = (l) => l.filter((a) => !ocupadas.has(a.id));
   const ab = libres(abiertas).sort((a, b) => lejos(a.abierta) - lejos(b.abierta));
   const idsAb = new Set(abiertas.map((a) => a.id));
-  const co = libres(cobradas).filter((c) => !idsAb.has(c.id) && c.importe > 0 && (r == null || !c.cobrada || enMin(c.cobrada) >= r - 30))
-    .sort((a, b) => lejos(a.abierta || a.cobrada) - lejos(b.abierta || b.cobrada));
+  const co = libres(cobradas).filter((c) => !idsAb.has(c.id) && c.importe > 0 && (r == null || !c.cobrada || enMin(c.cobrada) >= r + MIN_EN_MESA))
+    .sort((a, b) => !a.abierta - !b.abierta || (a.abierta ? lejos(a.abierta) - lejos(b.abierta) : lejos(a.cobrada) - lejos(b.cobrada)));
   return {
     abiertas: ab.map((a, i) => ({ ...base(a), cerca: i === 0 && lejos(a.abierta) <= CERCA_MIN })),
-    cobradas: co.map((c) => ({ ...base(c), hasta: c.cobrada?.slice(11) || null, importe: c.importe })),
+    masCobradas: Math.max(0, co.length - max),
+    cobradas: co.slice(0, max).map((c) => ({ ...base(c), hasta: c.cobrada?.slice(11) || null, importe: c.importe })),
   };
 }
 
@@ -192,10 +218,33 @@ export function crearMesas({ dbGet, dbAll, dbRun, configs, barras, darPuntos = a
     if (!a && !c) throw new ErrorMesa("El TPV no contesta. Prueba otra vez en un momento.", 503);
     return { t, a: a || [], c: c || [], sinCobradas: !c };
   }
-  async function lista(reserva, hoy) {
+  // Ágora no siempre dice cuándo se abrió una mesa: se mira cada dos minutos y se apunta cuándo apareció.
+  const vista = new Map();      // local del TPV → última vez que se miró
+  async function vigilar(hoy) {
+    const con = await dbAll(`SELECT DISTINCT local FROM reservas WHERE dia = ? AND estado_sala <> 'no_presentada'`, [hoy]), hechos = new Set();
+    for (const { local } of con) {
+      const t = await tpvDe(local).catch(() => null);
+      if (!t || hechos.has(t.local)) continue;
+      hechos.add(t.local);
+      try {
+        const l = await abiertas(t), antes = vista.get(t.local), ms = ahora();
+        // Tras un reinicio, las que ya estaban se apuntan sin hora: inventarla sería peor que no decirla.
+        const desde = antes && ms - antes <= HUECO_MS ? horaAgora(new Date(ms).toISOString()) : null;
+        if (l.length) await dbRun(`INSERT INTO mesas_vistas (local, ticket_gid, dia, desde) SELECT ?, g, ?, ? FROM unnest(?::text[]) g ON CONFLICT DO NOTHING`, [t.local, hoy, desde, l.map((x) => x.id)]);
+        vista.set(t.local, ms);
+      } catch { /* TPV apagado: ya se volverá a mirar */ }
+    }
+  }
+  async function conHora(t, cuentas) {
+    const faltan = cuentas.filter((x) => !x.abierta).map((x) => x.id);
+    if (!faltan.length) return cuentas;
+    const v = new Map((await dbAll(`SELECT ticket_gid, desde FROM mesas_vistas WHERE local = ? AND ticket_gid = ANY(?) AND desde IS NOT NULL`, [t.local, faltan])).map((f) => [f.ticket_gid, f.desde]));
+    return cuentas.map((x) => (x.abierta || !v.has(x.id) ? x : { ...x, abierta: v.get(x.id) }));
+  }
+  async function lista(reserva, hoy, { todas = false } = {}) {
     const { t, a, c, sinCobradas } = await mirar(reserva, hoy);
     const otras = await dbAll(`SELECT c.ticket_gid FROM reserva_cuentas c JOIN reservas r ON r.id = c.reserva_id WHERE c.local = ? AND c.reserva_id <> ?`, [t.local, reserva.id]);
-    return { ...listaParaReserva({ abiertas: a, cobradas: c, reserva, ocupadas: new Set(otras.map((o) => o.ticket_gid)) }), sinCobradas };
+    return { ...listaParaReserva({ abiertas: await conHora(t, a), cobradas: await conHora(t, c), reserva, max: todas ? 500 : MAX_COBRADAS, ocupadas: new Set(otras.map((o) => o.ticket_gid)) }), sinCobradas };
   }
 
   const cobro = (x) => ({ estado: "cobrada", importe: x.importe, cobrada: x.cobrada, factura: x.factura });
@@ -270,7 +319,15 @@ export function crearMesas({ dbGet, dbAll, dbRun, configs, barras, darPuntos = a
       }
     } finally { pasando = false; }
   }
-  return { disponible, lista, unir, soltar, pasada };
+  /** Qué campos manda Ágora, sin un solo valor: para comprobar el formato con el TPV de verdad. */
+  async function campos(local, dia) {
+    const t = await tpvDe(local);
+    if (!t) return null;
+    const de = (x) => { const s = new Set(); const v = (o, p, d) => { if (d > 7 || o == null) return; if (Array.isArray(o)) return o.slice(0, 3).forEach((y) => v(y, p + "[]", d + 1)); if (typeof o === "object") return Object.entries(o).forEach(([k, y]) => v(y, p + "." + k, d + 1)); s.add(p); }; v(x, "", 0); return [...s]; };
+    const [a, f] = await Promise.all(["/api/export/tickets/", `/api/export/?business-day=${dia}&filter=Invoices`].map((r) => pedir(t, r, 20000).then(de, (e) => e.message)));
+    return { abiertas: a, cobradas: f };
+  }
+  return { disponible, vigilar, campos, lista, unir, soltar, pasada };
 }
 
 /** Lo que ha gastado un cliente en sus reservas con mesa: la mesa entera y solo lo ya cobrado. */

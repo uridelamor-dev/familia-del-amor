@@ -28,7 +28,18 @@ test("la más cercana a la hora de la reserva va la primera; las de otra reserva
   const cobradas = leerCobradas([fac(1, [tk("z", "3", "20:50", 64.2)], "22:10"), fac(2, [tk("y", "2", "13:00", 20)], "14:00")], maestro);
   const l = listaParaReserva({ abiertas, cobradas, reserva: { dia: DIA, hora: "21:00" }, ocupadas: new Set(["c"]) });
   assert.deepEqual(l.abiertas.map((x) => [x.mesa, x.cerca, x.desde]), [["12", true, "21:04"], ["4", false, "20:15"]]);
+  assert.equal(l.masCobradas, 0);
   assert.deepEqual(l.cobradas, [{ id: "z", mesa: "3", zona: "", desde: "20:50", hasta: "22:10", importe: 6420 }]);
+});
+test("lo cobrado al llegar la reserva es de otros; en Blanes se dice la sala y no salen cien", () => {
+  const c = (id, cobrada, centro = "TAPETA", abierta = null) => ({ id, mesa: "5", centro, abierta: abierta && `${DIA}T${abierta}`, cobrada: `${DIA}T${cobrada}`, importe: 500 });
+  const l = listaParaReserva({ cobradas: [c("a", "21:05"), c("b", "22:10", "COOPERATIVA"), c("c", "23:00", "TAPETA", "21:02"), c("d", "21:40")], reserva: { dia: DIA, hora: "21:00" }, max: 2 });
+  assert.deepEqual(l.cobradas.map((x) => [x.id, x.zona]), [["c", "TAPETA"], ["d", "TAPETA"]]); assert.equal(l.masCobradas, 1);
+});
+test("la hora de apertura sale de las líneas; la jornada no vale, y la mesa de anulaciones no es una mesa", () => {
+  const l = leerAbiertas([{ GlobalId: "a", BusinessDay: `${DIA}T00:00:00`, SaleCenter: { Id: 1, Location: "2" }, Lines: [{ CreationDate: `${DIA}T21:20:00` }, { CreationDate: `${DIA}T21:03:00` }] },
+    { GlobalId: "b", BusinessDay: DIA, SaleCenter: { Id: 1, Location: "3" } }, { GlobalId: "c", SaleCenter: { Id: 1, Location: "Cancelaciones superv" } }], maestro);
+  assert.deepEqual(l.map((x) => [x.mesa, x.abierta]), [["2", `${DIA}T21:03`], ["3", null]]);
 });
 test("sin horas no se inventa cuál está cerca", () => {
   const l = listaParaReserva({ abiertas: [{ id: "a", mesa: "1", centro: "Sala", abierta: null }], reserva: { dia: DIA, hora: "21:00" } });

@@ -559,6 +559,7 @@
 .fic-mz-m b { display: block; font-size: 2rem; line-height: 1.15; overflow-wrap: anywhere; } .fic-mz-m b.largo { font-size: 1.25rem; line-height: 1.84; }
 .fic-mz-m span { display: block; font-size: .98rem; } .fic-mz-m .imp { font-weight: 700; }
 .fic-mz-m.cerca { background: #2f7a52; } .fic-mz-m.cob { background: none; border-color: #40594e; }
+.fic-mz-mas { width: 100%; margin-bottom: 1.2rem; }
 .fic-mz-nada { margin: 1.6rem 0; text-align: center; font-size: 1.1rem; color: #9db3a9; }
 .fic-mz-pie { display: grid; grid-template-columns: 2fr 1fr; gap: .8rem; }
 @media (max-width: 520px) { .fic-mz-r { grid-template-columns: 1fr 1fr; } .fic-mz-pie { grid-template-columns: 1fr; gap: .6rem; } #ficResMesasLista { max-height: 44vh; } }

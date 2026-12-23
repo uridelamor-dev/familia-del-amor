@@ -30890,7 +30890,7 @@ const server = app.listen(PORT, async () => {
   // está caído, así que un despliegue no pierde nada — se recupera solo al reconectar.
   setInterval(() => { capVaciarCola().catch(() => {}); }, 30 * 1000);
   // Reservas unidas a una mesa: qué cuentas se han cobrado ya.
-  setInterval(() => { mesasAgora.pasada(hoyISO()).catch((e) => console.error('[mesas]', e.message)); }, 2 * 60 * 1000);
+  setInterval(() => { mesasAgora.pasada(hoyISO()).catch((e) => console.error('[mesas]', e.message)); mesasAgora.vigilar(hoyISO()).catch((e) => console.error('[mesas] vigilar', e.message)); }, 2 * 60 * 1000);
   // Foto + PDF de la misma factura: las seguras se juntan solas cada 10 minutos.
   setInterval(() => { fotoPdfSiToca().catch((e) => console.error('[foto-pdf]', e.message)); }, 10 * 60 * 1000);
   // La segunda red, cada cinco minutos y con el mismo ritmo que la de Wallet. No es el mecanismo

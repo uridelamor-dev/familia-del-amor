@@ -96,6 +96,14 @@ describe("la reserva y su mesa", { skip: HAY_BD ? false : motivoSalto() }, () =>
     const c = await cuenta(r1); assert.deepEqual([c.mesa, c.estado, c.factura, c.cobrada_ms], ["Mesa 7", "abierta", null, null]);
     await assert.rejects(unir(r1, "no-existe"), /ya no está/);
   });
+  test("si Ágora no dice la hora, se apunta cuándo apareció la mesa; lo de antes del arranque queda sin hora", async () => {
+    await db.run(`DELETE FROM mesas_vistas`);
+    const sin = (id, mesa) => ({ GlobalId: id, SaleCenter: { Id: 1, Location: mesa }, Totals: { GrossAmount: 5 } });
+    abiertas = [sin("v", "1")]; await m.vigilar(DIA);
+    T += 2 * 60000; abiertas = [sin("v", "1"), sin("n", "2")]; await m.vigilar(DIA); await m.vigilar(DIA);
+    const l = (await m.lista(await reserva(r1), DIA)).abiertas;
+    assert.deepEqual(l.map((x) => [x.mesa, x.desde, x.cerca]), [["2", "21:02", true], ["1", null, false]]);
+  });
   test("no vinieron: ni gasto ni puntos aunque estuviera unida", async () => {
     await carne(); await unir(r1, "a"); await db.run(`UPDATE reservas SET estado_sala='no_presentada' WHERE id=?`, [r1]);
     await cobrar(); T += PUNTOS_TRAS_MS; await pasada();
