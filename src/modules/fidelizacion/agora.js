@@ -67,7 +67,9 @@ export function claveDeFactura(local, tipo, globalId) {
 
 export const MAX_CUERPO = 4 * 1024 * 1024;
 export const MAX_POR_MINUTO = 120;      // una barra llena cierra muchas facturas seguidas
-export const VIDA_DIAS = 90;
+// La clave de un local NO caduca (Uriel, 23 dic 2026): vale hasta que Dirección la anule. Con 90 días
+// se apagaban solas y nadie se enteraba (Lloret, el 9 de diciembre). Avisa `avisos-conexion.js`.
+export const VIDA_DIAS = null;
 
 /** Estados en los que puede quedar una factura recibida. */
 export const ESTADOS = Object.freeze({
@@ -220,6 +222,7 @@ export function discrepanciaWorkplace(fila, observado) {
 }
 
 export function caducidadDesde(iso, dias = VIDA_DIAS) {
+  if (dias == null) return null;
   const d = new Date(iso);
   d.setDate(d.getDate() + dias);
   return d.toISOString();

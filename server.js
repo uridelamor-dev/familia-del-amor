@@ -27758,7 +27758,7 @@ app.get("/api/fidelizacion/agora/:token/member/:memberId", async (req, res) => {
   };
 
   const integ = await fidIntegracion(req.params.token);
-  if (!integ.ok) { await apunta(null, null, integ.motivo); return res.status(404).json({}); }
+  if (!integ.ok) { await apunta(integ.fila?.id ?? null, integ.fila?.local ?? null, integ.motivo); return res.status(404).json({}); }
 
   // LA MISMA función que usa «Buscar socio». Acepta el token, la URL entera de un QR y el código
   // de ocho dígitos —el que va impreso al lado y teclea el camarero—, siempre como TEXTO. Nunca

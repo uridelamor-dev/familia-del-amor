@@ -12,6 +12,7 @@ export const FUENTES_AVISOS={
  pendientes:{departamento:'Contabilidad',view:'facturas',roles:['contabilidad']},
  mantenimiento:{departamento:'Operación',view:'mantenimiento',roles:['encargado']},
  reviews:{departamento:'Marketing',view:'reviews',roles:['marketing']},
+ fidelizacion:{departamento:'Marketing',view:'promos',roles:[]},
  riesgos:{departamento:'Dirección',view:'dashboard',roles:[]},
  whatsapp:{departamento:'Atención al cliente',view:'whatsapp',roles:['encargado']},
 };

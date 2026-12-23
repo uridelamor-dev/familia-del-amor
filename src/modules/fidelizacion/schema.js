@@ -26,6 +26,9 @@ export async function ensureSchemaFidelizacion(x) {
   )`);
   await x.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_fid_integracion_local
     ON fid_integraciones (local) WHERE revocado_en IS NULL`);
+  // Las claves ya no caducan (Uriel, 23 dic 2026). Las que siguen puestas en un TPV vuelven a valer
+  // sin tocar nada allí; una anulada sigue anulada.
+  await x.run(`UPDATE fid_integraciones SET caduca_en = NULL WHERE caduca_en IS NOT NULL AND revocado_en IS NULL`);
 
   // ADITIVO. Verificación del local y vínculo con el Workplace de Ágora.
   //

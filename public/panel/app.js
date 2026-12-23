@@ -5507,6 +5507,8 @@ async function abrirAvisos(ocultos=false){
     if(!c)throw Error('La candidatura ya no está disponible');
     const ficha=modal('Candidatura · '+c.nombre,`<p>${esc(c.puesto||'Puesto sin indicar')} · ${esc(c.poblacion||'')}</p><p>${esc(c.telefono||'')} · ${esc(c.email||'')}</p><p>Estado: <b>${esc(cap(c.estado||'nuevo'))}</b></p>${c.cv_url?`<a class="btn" href="${esc(c.cv_url)}" target="_blank" rel="noopener">Ver currículum ↗</a>`:''}<div class="toolbar" style="margin-top:16px;flex-wrap:wrap">${['revisando','descartada'].filter(e=>e!==c.estado).map(e=>`<button class="btn" data-act="cand-estado" data-id="${esc(c.id)}" data-estado="${e}">${e==='revisando'?'Marcar en revisión':'Descartar'}</button>`).join('')}${c.estado!=='contratada'?`<button class="btn primary" data-act="cand-contratar" data-id="${esc(c.id)}" data-nombre="${esc(c.nombre)}">Contratar</button>`:''}</div>`);
     ficha.addEventListener('click',e=>{if(e.target.closest('[data-act="cand-estado"], [data-act="cand-contratar"]'))ficha.remove();});
+   } else if(aviso.fuente==='fidelizacion'){
+    modal(aviso.titulo,`<p>${esc(aviso.detalle||'')}</p>`);
    } else if(aviso.fuente==='riesgos'){
     modal(aviso.titulo,`<p>${esc(aviso.detalle||'')}</p><p class="mut">Este aviso resume una situación general, no un único documento.</p>`);
    }
@@ -18433,7 +18435,7 @@ function renderFidLocal(L) {
 
   const datos = !i ? "" : `<div class="rows" style="margin-top:8px">
       <div class="row"><div class="grow"><div class="t1">Token</div><div class="mut" style="font-size:12px">Creado ${fecha(i.creado_en)} · ${esc(i.creado_por || "")}</div></div><b class="tnum">${esc(i.token_pista || "••••")}</b></div>
-      <div class="row"><div class="grow"><div class="t1">Caduca</div></div><b>${esc(String(i.caduca_en || "—").slice(0, 10))}</b></div>
+      <div class="row"><div class="grow"><div class="t1">Caduca</div></div><b>${i.caduca_en ? esc(String(i.caduca_en).slice(0, 10)) : "No caduca"}</b></div>
       <div class="row"><div class="grow"><div class="t1">Versión de Ágora</div></div><b>${esc(v.version || "—")}</b></div>
       <div class="row"><div class="grow"><div class="t1">Validaciones</div><div class="mut" style="font-size:12px">${Number(v.ok || 0)} con socio · última ${fecha(v.ultima)}</div></div><b class="tnum">${Number(v.n || 0)}</b></div>
       <div class="row"><div class="grow"><div class="t1">Facturas</div><div class="mut" style="font-size:12px">${Number(f.conflictos || 0)} conflicto(s) · ${Number(f.devoluciones || 0)} devolución(es) · ${Number(f.pruebas || 0)} de prueba</div></div><b class="tnum">${Number(f.facturas || 0)}</b></div>

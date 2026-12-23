@@ -1,3 +1,4 @@
+import {SQL_CONEXIONES,avisosConexion} from '../fidelizacion/avisos-conexion.js';
 import { aPosicionales } from '../db/posicionales.js';
 import {getDashboard} from '../dashboard/dashboard.service.js';
 import {avisosDatos} from '../rrhh/avisos-datos.js';
@@ -42,6 +43,7 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
   const rows=await all("SELECT id,author,rating,location_name,fecha,creado_en FROM google_reviews r WHERE COALESCE(google_reply,'')='' AND COALESCE(fecha,creado_en)>=COALESCE((SELECT MAX(cutoff) FROM reviews_repaso),'') AND NOT EXISTS(SELECT 1 FROM reviews_repaso_items i WHERE i.review_id=r.id AND i.state='omitir')");
   return rows.filter(r=>!locales.length||locales.some(l=>localCoincideConReview(l,r.location_name))).map(r=>({id:`review:${r.id}`,documento_id:r.id,titulo:`Reseña de ${r.rating??'—'}★ · ${r.author||'Cliente'}`,detalle:'Pendiente de responder',local:locales.find(l=>localCoincideConReview(l,r.location_name))||r.location_name,sev:Number(r.rating)>0&&Number(r.rating)<=2?'imp':'info',desde:r.fecha||r.creado_en}));
  }
+ if(fuente==='fidelizacion')return avisosConexion(await all(SQL_CONEXIONES,[locales]));
  if(fuente==='riesgos'){
   // Conservar los riesgos críticos de negocio que ya detectaba el panel general.
   let fallo=false;

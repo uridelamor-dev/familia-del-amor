@@ -168,7 +168,7 @@ visita**; la clave `devolucion:<globalId>:<hash>` impide revertir dos veces.
 
 48 bytes aleatorios en base64url, en la URL porque no sabemos si Ágora admite cabeceras. En la base
 solo su **hash** y una pista de cuatro caracteres. Comparación en tiempo constante. Uno por local,
-revocable, desactivable y con caducidad a 90 días. **No se reutiliza `JWT_SECRET` ni `DATA_ENC_KEY`**,
+revocable, desactivable y sin caducidad (desde el 23/12/2026; antes, 90 días, y se apagaban sin avisar). **No se reutiliza `JWT_SECRET` ni `DATA_ENC_KEY`**,
 y no hace falta ningún Secret nuevo: se genera desde el panel.
 
 `DATA_ENC_KEY` sí se usa, con un dominio propio (`DOMINIOS.FIDELIZACION`), para cifrar el cuerpo de

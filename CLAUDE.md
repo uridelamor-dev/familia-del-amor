@@ -157,6 +157,8 @@ Prueba visual: servidor falso con Playwright a 1440, 820, 390 y 360.
 cambia la operadora. Ágora → Salida → «Buscar la IP sola si cambia» (`agora_locales.ip_auto`, por local, apagado de casa): la tablet de fichar sale
 por el mismo router, así que su IP es la del TPV. Solo se cambia si la vieja no contesta, en la nueva hay un Ágora que deja entrar y **sus ventas de
 días guardados coinciden** (que no sea otro local). Puro en `src/modules/agora/ip-tablet.js`; test `tests/db/agora-ip-tablet.test.js`.
+**Clave de fidelización de Ágora (dic 2026):** una por local (`fid_integraciones`) y **no caduca**: vale hasta que Dirección la anule. La campana avisa si
+la de un local ya estrenado deja de valer y si lleva 30 días sin tickets (`src/modules/fidelizacion/avisos-conexion.js`).
 **Qué suena en cada local:** dentro de la tarjeta de cada local (solo Dirección, solo mira; `GET /api/dashboard/musica`,
 `musInicio` en `panel/musica.js` rellena los huecos `data-dash-suena`). Con varias tablets sonando, una línea por cada una. Si el Spotify del iPad deja de informar (el segundo
 no se mueve), se dice «Sonando», nunca un título viejo; se arregla cerrando y abriendo Spotify en ese iPad.
