@@ -260,6 +260,8 @@ import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/mo
 import { ensureSchemaFichajes } from "./src/modules/fichajes/schema.js";
 import { crearFotos, fotosDeTramos, VEN_FOTOS } from "./src/modules/fichajes/fotos.js";
 import { leerMarca, marcarReserva } from "./src/modules/reservas/marcar-tablet.js";
+import { lookup as lookupIp } from "node:dns/promises";
+import { crearIpTablet, ensureSchemaIpTablet } from "./src/modules/agora/ip-tablet.js";
 import { crearMusica, ensureSchemaMusica, DOMINIO_SPOTIFY } from "./src/modules/musica/spotify.js";
 import { localesDeTablet, localDelFichaje, localesQueCompartenPin } from "./src/modules/fichajes/tablet-compartida.js";
 import { crearOtraPersona, resumenPorPersona, INCIDENCIA as OTRA_PERSONA } from "./src/modules/fichajes/otra-persona.js";
@@ -2660,6 +2662,8 @@ async function initDB() {
       console.error("[DB] Aviso: esquema de horarios no inicializado (no fatal):", e.message);
     }
     // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
+    try { await ensureSchemaIpTablet({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
+    catch (e) { console.error("[DB] ip por tablet:", e.message); }
     try { await ensureSchemaMusica({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
     catch (e) { console.error("[DB] Aviso: esquema de música no inicializado (no fatal):", e.message); }
 
@@ -11502,6 +11506,13 @@ app.get("/api/agora/informe/:tipo", requireAuth(["direccion", "contabilidad"]), 
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// La IP de los locales sin nombre fijo, encontrada con la tablet. Ver src/modules/agora/ip-tablet.js.
+const agoraIp = crearIpTablet({
+  get: dbGet, all: dbAll, run: dbRun, configs: () => loadAgoraConfigsActive(), crearCliente: createAgoraClient,
+  resolver: async (h) => (await lookupIp(h, { family: 4 })).address, hoy: () => hoyISO(),
+  alCambiar: (local) => { _tpvCaidos.delete(local); },
+});
+
 // Ventas de un RANGO consultadas EN VIVO a Ágora (getVentasRango, cualquier rango — SIN límite de
 // histórico; Ágora devuelve hasta donde haya datos). Caché 3 min por (local,rango) + timeout por
 // local para no colgar el dashboard si el TPV está cerrado. Devuelve serie por día, o null si no
@@ -11515,7 +11526,7 @@ async function ventasRangoLive(local, from, to, { soloReciente = false, saltarCa
   _ventasRangoPendientes.set(key,tarea);
   return tarea;
 }
-// Un TPV apagado (Tribeca, cada mañana) hacía esperar veinte segundos a CADA consulta. El
+// Un TPV que no responde (apagado, o con la IP cambiada) hacía esperar veinte segundos a CADA consulta. El
 // Dashboard lo recuerda tres minutos y mientras tira de lo guardado, diciendo qué falta. Solo él:
 // Contabilidad no pasa `saltarCaidas` y siempre pregunta.
 const _tpvCaidos = new Map();
@@ -11861,12 +11872,13 @@ app.get("/api/agora/locales", requireAuth(["direccion"]), async (req, res) => {
   try {
     const rows = await dbAll(`SELECT local, host, token, usuario, pass_enc, local_id, activo, updated_at FROM agora_locales ORDER BY local`);
     const lastSync = await getConfig("agora_last_sync");
+    const ips = await agoraIp.estado().catch(() => ({}));
     const out = [];
     for (const r of rows || []) {
       const tok = agoraDecToken(r.token);
       let estado = null;
       try { const raw = await getConfig("agora_estado_" + r.local); if (raw) estado = JSON.parse(raw); } catch { /* ignore */ }
-      out.push({ local: r.local, host: r.host, local_id: r.local_id || null, activo: r.activo !== 0 && r.activo !== false, tokenSet: !!tok, tokenHint: tok ? "••••" + String(tok).slice(-4) : null, usuario: r.usuario || null, passSet: !!r.pass_enc, updated_at: r.updated_at || null, estado });
+      out.push({ local: r.local, host: r.host, local_id: r.local_id || null, activo: r.activo !== 0 && r.activo !== false, tokenSet: !!tok, tokenHint: tok ? "••••" + String(tok).slice(-4) : null, usuario: r.usuario || null, passSet: !!r.pass_enc, updated_at: r.updated_at || null, estado, ip: ips[r.local] || null });
     }
     res.json({ ok: true, data: out, lastSync: lastSync || null });
   } catch (e) {
@@ -11906,6 +11918,15 @@ app.post("/api/agora/locales", requireAuth(["direccion"]), async (req, res) => {
   } catch (e) {
     res.status(500).json({ ok: false, error: "Error guardando config Ágora" });
   }
+});
+
+// Buscar la IP sola con la tablet de fichar, local a local.
+app.post("/api/agora/ip-auto", requireAuth(["direccion"]), async (req, res) => {
+  try {
+    const f = await agoraIp.activar(String(req.body?.local || ""), req.body?.activa === true);
+    if (!f) return res.status(404).json({ ok: false, error: "Ese local no está configurado" });
+    res.json({ ok: true, activa: f.ip_auto });
+  } catch (e) { console.error("[agora-ip]", e.message); res.status(500).json({ ok: false, error: "No se pudo cambiar" }); }
 });
 
 app.delete("/api/agora/locales/:local", requireAuth(["direccion"]), async (req, res) => {
@@ -15390,6 +15411,7 @@ app.get("/api/fichar/:token", async (req, res) => {
     }
 
     dbRun(`UPDATE fic_dispositivos SET ultimo_visto = ? WHERE id = ?`, [m.iso, disp.id]).catch(() => {});
+    agoraIp.visto(disp, req.headers["x-forwarded-for"]);   // sin await: fichar no espera al TPV
 
     // LAS RESERVAS DEL DÍA. Se ven al llegar, sin tener que meter el PIN ni sacar el móvil: la
     // tablet está en la zona de trabajo y saber cómo viene el día es lo primero que se mira.

@@ -18163,6 +18163,20 @@ function resumenVentasPorLocal(rows, desde) {
   return Object.values(porLocal).sort((a, b) => (b.ultimoDia || "").localeCompare(a.ultimoDia || ""));
 }
 function agoraResumenFor(local) { return (AGORA._resumen || []).find((x) => x.local === local) || null; }
+/** Buscar la IP sola con la tablet de fichar. Con nombre (chickenkiller.com) no hace falta. */
+function renderAgoraIp(c) {
+  if (!c || !c.ip || c.ip.conNombre) return "";
+  const p = c.ip, cuando = (x) => new Date(x).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const info = !p.tablet ? "La tablet de fichar de este local todavía no se ha conectado."
+    : p.ultima ? `${p.ultima.texto} · ${cuando(p.ultima.en)}` : `Tablet conectada desde ${p.tablet.ip} · ${cuando(p.tablet.en)}`;
+  return `<div style="margin:2px 0 12px"><label class="chip" style="cursor:pointer"><input type="checkbox" data-act="ag-ipauto" data-local="${esc(c.local)}" ${p.activa ? "checked" : ""} style="margin-right:6px">Buscar la IP sola si cambia</label>
+    ${p.activa ? `<div class="mut" style="font-size:12px;margin-top:4px">${esc(info)}</div>` : ""}</div>`;
+}
+async function agoraIpAuto(local, activa) {
+  try { await apiSend("POST", "/api/agora/ip-auto", { local, activa }); toast(activa ? "Activado" : "Desactivado"); }
+  catch (e) { if (e.message !== "noauth") toast("Error: " + e.message); }
+  loadAgora();
+}
 function renderAgoraRow(local, i) {
   const c = agoraCfgFor(local);
   const est = c && c.estado;
@@ -18179,6 +18193,7 @@ function renderAgoraRow(local, i) {
       <div class="field grow"><label>Usuario de Ágora</label><input id="agUser_${i}" autocomplete="off" value="${esc(c && c.usuario ? c.usuario : "")}" placeholder="Ej. integracion / Admin web"></div>
       <div class="field grow"><label>Contraseña de Ágora</label><input id="agPass_${i}" type="password" autocomplete="off" placeholder="${esc(passPh)}"></div>
     </div>
+    ${renderAgoraIp(c)}
     <div class="field" style="width:100%"><label>apiToken (opcional · solo para diagnóstico/Haddock)</label><input id="agTok_${i}" type="password" autocomplete="off" placeholder="${esc(c && c.tokenSet ? c.tokenHint + " · guardado" : "—")}"></div>
     <div class="toolbar" style="align-items:center">
       <label class="chip" style="cursor:pointer"><input type="checkbox" id="agAct_${i}" ${(!c || c.activo) ? "checked" : ""} style="margin-right:6px">Activo</label>
@@ -24423,6 +24438,7 @@ document.addEventListener("click", (e) => {
   else if (act === "ag-diag") agoraDiagnostico(t.getAttribute("data-local"));
   else if (act === "ag-vivo-refresh") { const c = document.getElementById("agVivo"); if (c) c.innerHTML = '<div class="card"><div class="mut" style="font-size:13px">Actualizando ventas…</div></div>'; loadAgoraVivo(true); }
   else if (act === "ag-descubrir") agoraDescubrir(t.getAttribute("data-local"));
+  else if (act === "ag-ipauto") agoraIpAuto(t.getAttribute("data-local"), t.checked);
   else if (act === "ag-del") agoraDel(t.getAttribute("data-local"));
   else if (act === "ag-sync") agoraSyncNow();
   else if (act === "fid-generar") fidGenerar(t.getAttribute("data-local"));

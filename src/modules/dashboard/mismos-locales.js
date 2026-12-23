@@ -1,5 +1,5 @@
-// Dos periodos se comparan con LOS MISMOS locales. Si a uno le falta Tribeca (su TPV está
-// apagado por la mañana), restar los totales daría una bajada que no existe; y no enseñar nada
+// Dos periodos se comparan con LOS MISMOS locales. Si a uno le falta Tribeca (su TPV no
+// contesta: le cambia la IP), restar los totales daría una bajada que no existe; y no enseñar nada
 // dejaba el comparador sin diferencia por un solo local. Se quita de los dos lados y se dice.
 import { variacion } from './periodos.js';
 
