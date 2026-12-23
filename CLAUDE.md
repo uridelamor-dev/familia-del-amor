@@ -115,6 +115,15 @@ está dentro (ámbar = descanso). Solo informa (`pintarDentro`); no es la lista 
 Marcada se queda 5 min en verde o rojo (`sala_en`); sin marcar, 3 h desde su hora. Puro en `src/modules/reservas/marcar-tablet.js` y
 `kiosco.js`. El botón de validar cupones ya no sale en la tablet (el código sigue).
 
+**La reserva y su mesa de Ágora (dic 2026, pedido de Uriel):** al marcar «Ya han venido» (o «Son otros») la tablet pregunta **en qué mesa
+están**: abiertas (en verde la más cercana a la hora) y ya cobradas. «Ahora no lo sé» la deja en ámbar, «Falta la mesa», hasta que alguien la
+una; también desde Reservas → Gestionar, hasta 3 días después. Se une a la **cuenta** (`GlobalId`), no al número de mesa, y una cuenta es de
+una sola reserva (`reserva_cuentas`). **Se enciende solo**: si el local tiene la clave de la API de Ágora y contesta; si no, todo sigue como antes. Cada 2 min
+se mira qué cuentas se han cobrado y se guarda el importe final. Con tarjeta, **30 min después del cobro** se dan puntos y visita con el mismo motor de la
+caja y una sola vez (`puntos-reserva.js`); sin tarjeta, solo queda el gasto («Gasto con reserva» en la ficha: Dirección y Marketing). Cuenta partida, juntada o
+devuelta = `revisar`, sin puntos. Puro en `src/modules/reservas/mesas.js`, rutas en `src/routes/reservas-mesas.js`; tests `reservas-mesas`.
+⚠️ El formato de `/api/export/?business-day=…&filter=Invoices` está hecho según la guía: comprobarlo con facturas reales al publicar.
+
 **Una tablet para varios locales (dic 2026):** Fichajes → Tablets → «Quién ficha aquí» (`fic_dispositivos.locales_extra`; en la
 Oficina ficha también la tienda). El fichaje se guarda en el local de **la persona** (`localDelFichaje`), nunca en el de la tablet:
 son empresas distintas. El PIN no se repite entre locales que comparten tablet. Puro en `src/modules/fichajes/tablet-compartida.js`.

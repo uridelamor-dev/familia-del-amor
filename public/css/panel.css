@@ -3239,3 +3239,11 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
 .mus-cuenta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.mus-dir{overflow-wrap:anywhere;user-select:all}
 .mus-filas{display:grid;gap:8px}.mus-fila{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px}.mus-pie{display:flex;justify-content:flex-end;gap:10px}
 
+
+/* La mesa de Ágora de una reserva (Reservas → Gestionar). */
+.res-mesa { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
+.res-mesa b, .res-mesa .mut { display: block; }
+.res-mesa-elegir { margin: 4px 0 12px; }
+.res-mzs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.res-mz { display: block; height: auto; padding: 10px; white-space: normal; text-align: center; }
+.res-mz b { display: block; font-size: 18px; } .res-mz span { font-size: 12.5px; }

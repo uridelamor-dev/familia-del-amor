@@ -19,7 +19,7 @@ const endpoint = server.slice(
 describe("las reservas del día en la pantalla previa al PIN", () => {
   test("el endpoint público las trae", () => {
     assert.ok(endpoint.length > 0, "no se ha encontrado GET /api/fichar/:token");
-    assert.match(endpoint, /FROM reservas WHERE local = ANY\(\?\) AND dia = \?/);
+    assert.match(endpoint, /FROM reservas r LEFT JOIN reserva_cuentas c ON c\.reserva_id = r\.id WHERE r\.local = ANY\(\?\) AND r\.dia = \?/);
     assert.match(endpoint, /resumenDelDia\(/);
   });
 
@@ -27,7 +27,7 @@ describe("las reservas del día en la pantalla previa al PIN", () => {
     const ruta = server.slice(server.indexOf('app.post("/api/fichar/:token/reserva/:id"'), server.indexOf("// PIN. Rate limit MUY corto"));
     assert.match(ruta, /ficDispositivo\(req\.params\.token\)/);
     assert.match(ruta, /locales: barrasDelCentro\(disp\.local, "reservas"\),\s*dia: m\.diaNegocio/);
-    assert.match(ruta, /res\.json\(\{ ok: true \}\)/);
+    assert.match(ruta, /res\.json\(\{ ok: true, mesas: marca\.estado === "llegada" && await mesasAgora\.disponible\([^)]*\)\.catch\(\(\) => false\) \}\)/);
     assert.doesNotMatch(ruta, /telefono/);
   });
 

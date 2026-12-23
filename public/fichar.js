@@ -227,7 +227,7 @@
     (resumen.lista || []).forEach(function (r) {
       var fila = document.createElement("button");
       fila.type = "button";
-      fila.className = "fic-res" + (r.marca === "vino" ? " vino" : r.marca === "no_vino" ? " no-vino" : "");
+      fila.className = "fic-res" + (r.faltaMesa ? " vino sinmesa" : r.marca === "vino" ? " vino" : r.marca === "no_vino" ? " no-vino" : "");
       fila.addEventListener("click", function () { FicReservas.abrir(r, cargarEquipo); });
       var hora = document.createElement("span");
       hora.className = "fic-res-hora";
@@ -248,7 +248,8 @@
       // El turno solo viene cuando quedan mesas de más de uno; la barra, solo en Blanes.
       // «Cooperativa - Blanes» → «Cooperativa»: en la tablet de Blanes, el pueblo sobra.
       // Ni «Cena» ni «Comida»: con la hora en grande delante, ya se sabe.
-      var eti = r.barra ? String(r.barra).split(" - ")[0] : "";
+      // Ya han venido: importa la mesa, no la barra.
+      var eti = r.faltaMesa ? "Falta la mesa" : r.mesa || (r.barra ? String(r.barra).split(" - ")[0] : "");
       if (eti) {
         var e = document.createElement("span");
         e.className = "fic-res-eti";

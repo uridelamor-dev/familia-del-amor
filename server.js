@@ -148,6 +148,9 @@ import { WEB_SCHEMA } from "./src/modules/web/borradores.js";
 import { registrarBorradoresWeb } from "./src/routes/web-borradores.js";
 import { SALA_SCHEMA, visitaCompatibleConSeguimiento } from "./src/modules/reservas/sala.js";
 import { registrarSala } from "./src/routes/reservas-sala.js";
+import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
+import { registrarMesas } from "./src/routes/reservas-mesas.js";
+import { crearPuntosReserva } from "./src/modules/fidelizacion/puntos-reserva.js";
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -1076,6 +1079,7 @@ async function initDB() {
     `);
 
     await client.query(SALA_SCHEMA);
+    await client.query(MESAS_SCHEMA);
 
     await client.query(`
       CREATE TABLE IF NOT EXISTS bloqueos_reservas (
@@ -15430,18 +15434,19 @@ app.get("/api/fichar/:token", async (req, res) => {
       // «reservas» y no «personal»: en Blanes las dos barras llevan una sola agenda, y la fila
       // guarda de cuál es cada mesa. Es el mismo ámbito que usa la pantalla de Reservas.
       reservas = await dbAll(
-        `SELECT id, local, hora, personas::int AS personas, nombre_reserva, estado_sala, sala_en
-           FROM reservas WHERE local = ANY(?) AND dia = ? ORDER BY hora ASC, id ASC`,
+        `SELECT r.id, r.local, r.hora, r.personas::int AS personas, r.nombre_reserva, r.estado_sala, r.sala_en, c.mesa AS mesa_agora
+           FROM reservas r LEFT JOIN reserva_cuentas c ON c.reserva_id = r.id WHERE r.local = ANY(?) AND r.dia = ? ORDER BY r.hora ASC, r.id ASC`,
         [barrasDelCentro(disp.local, "reservas"), m.diaNegocio]);
     } catch { /* si falla, el kiosco sigue sirviendo para fichar, que es a lo que viene */ }
 
+    const conMesas = await mesasAgora.disponible(disp.local).catch(() => false);   // no espera al TPV
     res.json({
       ok: true,
       local: disp.local, dispositivo: disp.nombre,
       foto: await ficFotos.activa(disp.local).catch(() => false),
       dia: m.diaNegocio, hora: m.hora.slice(0, 5), servidorMs: ahora,
       reservas: resumenDelDia(reservas.map((r) => ({
-        id: r.id, estado: r.estado_sala, marcadaMs: r.sala_en,
+        id: r.id, estado: r.estado_sala, marcadaMs: r.sala_en, mesa: r.mesa_agora, faltaMesa: conMesas && !r.mesa_agora,
         hora: String(r.hora || "").slice(0, 5),
         personas: Number(r.personas) || 0,
         nombre: String(r.nombre_reserva || "").trim(),
@@ -15489,12 +15494,21 @@ app.post("/api/fichar/:token/reserva/:id", async (req, res) => {
     const r = await marcarReserva(dbGet, { id: Number(req.params.id), locales: barrasDelCentro(disp.local, "reservas"),
       dia: m.diaNegocio, marca, autor: `Tablet: ${disp.nombre}`.slice(0, 80) });
     if (!r) return res.status(404).json({ ok: false, error: "Esa reserva ya no está. Puede que la hayan cancelado." });
-    res.json({ ok: true });
+    if (marca.estado !== "llegada") await mesasAgora.soltar(r.id);
+    // «mesas»: este local sabe leer su Ágora, así que ahora se pregunta en cuál están.
+    res.json({ ok: true, mesas: marca.estado === "llegada" && await mesasAgora.disponible(disp.local).catch(() => false) });
   } catch (e) {
     console.error("[fichar] reserva:", e.message);
     res.status(500).json({ ok: false, error: "No se ha podido guardar" });
   }
 });
+
+// Unir la reserva con su cuenta de Ágora (tablet y panel). Ver src/modules/reservas/mesas.js.
+const mesasAgora = crearMesas({ dbGet, dbAll, dbRun, configs: loadAgoraConfigsActive, barras: (l) => barrasDelCentro(l, "reservas"),
+  darPuntos: (x) => darPuntosReserva(x) });
+registrarMesas(app, { mesas: mesasAgora, dbGet, dbAll, requireAuth, kioscoCupo, pulsoRateLimit, ficDispositivo, MATCH_TEL9: (c) => MATCH_TEL9(c),
+  hoyDe: async (local) => (await ficMomento(local, Date.now())).diaNegocio, barras: (l) => barrasDelCentro(l, "reservas"),
+  localesPermitidos: (req) => { const s = localScope(req); return s ? barrasDelCentro(s, "reservas") : (req.user.rol === "direccion" ? null : []); } });
 
 // PIN. Rate limit MUY corto: es el único sitio del sistema sin sesión que acepta un secreto.
 app.post("/api/fichar/:token/pin", async (req, res) => {
@@ -28604,6 +28618,13 @@ app.post("/api/fidelizacion/integracion/:id/workplace", requireAuth(["direccion"
 });
 
 // Operational reading: explicit direction permission, scoped records, no raw payload.
+// Los puntos de una reserva unida a su mesa: el mismo motor que la factura que manda la caja.
+const darPuntosReserva = crearPuntosReserva({ dbGet, dbAll, dbRun, transaccion: fidTransaccion, hash: fidHash, normalizar: proNormalizar, idemV: FID_IDEM_V,
+  interruptores: fidInterruptores, promociones: fidPromoInterruptores, matchTel: (c) => MATCH_TEL9(c), ahoraIso: () => isoConOffset(Date.now()),
+  regla: async (local, ahora) => fidReglaVigente(await fidReglasDe(local), { local, ahora }),
+  cifrar: (t) => LLAVERO.puedeCifrar ? secCifrar(t, LLAVERO, DOMINIOS.FIDELIZACION) : null,
+  alAcabar: (qrId, facturaId, local) => { marcarPaseActualizado(qrId, "factura").catch(() => {});
+    ficAuditar("fidelizacion", facturaId, "puntos_por_reserva", "panel", { local, detalle: { qr_id: qrId } }).catch(() => {}); } });
 app.get("/api/fidelizacion/tickets", requireAuth(["direccion"]), async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
@@ -30868,6 +30889,8 @@ const server = app.listen(PORT, async () => {
   // llegaría: media hora de retraso ya es una promesa rota. La pasada no hace nada si WhatsApp
   // está caído, así que un despliegue no pierde nada — se recupera solo al reconectar.
   setInterval(() => { capVaciarCola().catch(() => {}); }, 30 * 1000);
+  // Reservas unidas a una mesa: qué cuentas se han cobrado ya.
+  setInterval(() => { mesasAgora.pasada(hoyISO()).catch((e) => console.error('[mesas]', e.message)); }, 2 * 60 * 1000);
   // Foto + PDF de la misma factura: las seguras se juntan solas cada 10 minutos.
   setInterval(() => { fotoPdfSiToca().catch((e) => console.error('[foto-pdf]', e.message)); }, 10 * 60 * 1000);
   // La segunda red, cada cinco minutos y con el mismo ritmo que la de Wallet. No es el mecanismo

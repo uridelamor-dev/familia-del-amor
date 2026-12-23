@@ -528,6 +528,7 @@
 .fic-res-pax::before { content: ""; width: 15px; height: 15px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; }
 .fic-res.vino { --r-fondo: #2f7a52; --r-hora: #23613f; --r-texto: #fff; --r-suave: #d5efe0; }
 .fic-res.no-vino { --r-fondo: #b0473a; --r-hora: #8f3429; --r-texto: #fff; --r-suave: #f7d9d4; }
+.fic-res.vino.sinmesa { --r-fondo: #a06f0c; --r-hora: #7d5709; --r-suave: #fff; }
 .fic-res.no-vino .fic-res-nom { text-decoration: line-through; }
 .fic-res-mas { flex: 0 0 auto; align-self: center; padding: 0 .5rem; font-size: .9rem; color: #7d968a; }
 
@@ -548,6 +549,22 @@
 .fic-claro .fic-resm-op:not(.fic-resm-op--si):not(.fic-resm-op--no) { background: #dcc79a; color: #3a2f16; }
 .fic-claro .fic-resm-quitar { border-color: var(--fc-borde); color: #33443c; }
 .fic-claro .fic-resm .fic-tecla--ok { background: #2f7a52; border-color: #2f7a52; color: #fff; }
+
+/* En qué mesa están. Verde: la que se abrió más cerca de la hora de la reserva. */
+.fic-resm.fic-mz { max-width: 760px; } #ficResMesas.hidden { display: none; }
+#ficResMesasLista { max-height: 56vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.fic-mz h3 { margin: .2rem 0 .7rem; font-family: inherit; font-size: 1.02rem; font-weight: 600; color: #9db3a9; }
+.fic-mz-r { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .8rem; margin-bottom: 1.3rem; }
+.fic-mz-m { min-width: 0; padding: .95rem .5rem; border: 2px solid transparent; border-radius: 18px; background: #54472a; color: #fff; font: inherit; line-height: 1.3; text-align: center; cursor: pointer; }
+.fic-mz-m b { display: block; font-size: 2rem; line-height: 1.15; overflow-wrap: anywhere; } .fic-mz-m b.largo { font-size: 1.25rem; line-height: 1.84; }
+.fic-mz-m span { display: block; font-size: .98rem; } .fic-mz-m .imp { font-weight: 700; }
+.fic-mz-m.cerca { background: #2f7a52; } .fic-mz-m.cob { background: none; border-color: #40594e; }
+.fic-mz-nada { margin: 1.6rem 0; text-align: center; font-size: 1.1rem; color: #9db3a9; }
+.fic-mz-pie { display: grid; grid-template-columns: 2fr 1fr; gap: .8rem; }
+@media (max-width: 520px) { .fic-mz-r { grid-template-columns: 1fr 1fr; } .fic-mz-pie { grid-template-columns: 1fr; gap: .6rem; } #ficResMesasLista { max-height: 44vh; } }
+.fic-claro .fic-mz h3, .fic-claro .fic-mz-nada { color: var(--fc-suave); }
+.fic-claro .fic-mz-m { background: #efe4cb; color: #3a2f16; } .fic-claro .fic-mz-m.cerca { background: #2f7a52; color: #fff; }
+.fic-claro .fic-mz-m.cob { background: #fff; border-color: #d9d2c2; }
 
 /* El icono de la música: barras que se mueven si suena; la nota, quieta y apagada, si no. */
 .fic-musica .fic-mus-ico { background: #40594e; transition: background .2s; }

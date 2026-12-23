@@ -153,7 +153,7 @@
     <!-- Foto al fichar: solo si está encendida en este local. Se ve la imagen: nadie sale sin saberlo. -->
     <div class="fic-camara hidden" id="ficCamara"><video id="ficCamaraVideo" muted playsinline></video><span>Se hará una foto al fichar</span></div>
 
-    <!-- Tocar una reserva. -->
+    <!-- Tocar una reserva: si han venido y, después, en qué mesa. -->
     <div class="fic-buscar hidden" id="ficRes">
       <div class="fic-bus-caja fic-resm" role="dialog" aria-modal="true" aria-labelledby="ficResNombre">
         <div class="fic-bus-cab"><div class="fic-resm-tit"><b id="ficResNombre"></b><span id="ficResDatos"></span></div><button type="button" id="ficResCerrar">Cerrar</button></div>
@@ -167,6 +167,11 @@
           <p>¿Cuántos han venido?</p>
           <div class="fic-resm-num" id="ficResNum" aria-live="polite">–</div>
           <div class="fic-teclado" id="ficResTeclado"></div>
+        </div>
+        <!-- Solo en los locales con la sala conectada a Ágora: en qué cuenta están. -->
+        <div class="hidden" id="ficResMesas">
+          <div id="ficResMesasLista"></div>
+          <div class="fic-mz-pie"><button type="button" class="fic-resm-quitar" id="ficResNoSe">Ahora no lo sé</button><button type="button" class="fic-resm-quitar" id="ficResOtra">Cambiar la marca</button></div>
         </div>
         <p class="fic-error" id="ficResError" role="alert"></p>
       </div>

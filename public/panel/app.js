@@ -2187,7 +2187,8 @@ function openNuevaReserva() {
 function resGestionar(id) {
   const r = RES_DATOS.find((x) => String(x.id) === String(id));
   if (!r) return;
-  const ov = modal("Gestionar · " + r.nombre_reserva, `<form id="resSala"><p class="mut">${esc(fechaCorta(r.dia))} · ${esc(r.hora)} · ${esc(r.personas)} personas · ${esc(r.local)}</p><div class="form-grid"><div class="field full"><label>Nombre</label><input name="nombre_reserva" maxlength="160" required value="${esc(r.nombre_reserva)}"></div><div class="field"><label>Día</label><input name="dia" type="date" required value="${esc(r.dia)}"></div><div class="field"><label>Hora</label><input name="hora" type="time" required value="${esc(r.hora)}"></div><div class="field"><label>Personas</label><input name="personas" type="number" min="1" max="100" required value="${esc(r.personas)}"></div><div class="field"><label>Estado de sala</label><select name="estado_sala">${Object.entries(RES_ESTADOS).map(([v,l]) => `<option value="${v}" ${v === (r.estado_sala || "prevista") ? "selected" : ""}>${l}</option>`).join("")}</select></div><div class="field"><label>Mesa o zona</label><input name="mesa" maxlength="80" value="${esc(r.mesa || "")}" placeholder="Ej. terraza, mesa 4"></div><div class="field full"><label>Notas para el equipo</label><textarea name="notas_sala" maxlength="2000" rows="4">${esc(r.notas_sala || "")}</textarea></div></div><p class="mut">Guardar actualiza la agenda y no envía mensajes. Si cambias día, hora o personas, acuerda el cambio con el cliente. Los grupos de 9 o más requieren aceptación del local.</p><div role="alert" id="resSalaError"></div><div class="toolbar"><button type="button" class="btn" data-close>Cerrar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
+  const ov = modal("Gestionar · " + r.nombre_reserva, `<form id="resSala"><p class="mut">${esc(fechaCorta(r.dia))} · ${esc(r.hora)} · ${esc(r.personas)} personas · ${esc(r.local)}</p><div class="form-grid"><div class="field full"><label>Nombre</label><input name="nombre_reserva" maxlength="160" required value="${esc(r.nombre_reserva)}"></div><div class="field"><label>Día</label><input name="dia" type="date" required value="${esc(r.dia)}"></div><div class="field"><label>Hora</label><input name="hora" type="time" required value="${esc(r.hora)}"></div><div class="field"><label>Personas</label><input name="personas" type="number" min="1" max="100" required value="${esc(r.personas)}"></div><div class="field"><label>Estado de sala</label><select name="estado_sala">${Object.entries(RES_ESTADOS).map(([v,l]) => `<option value="${v}" ${v === (r.estado_sala || "prevista") ? "selected" : ""}>${l}</option>`).join("")}</select></div><div class="field"><label>Mesa o zona</label><input name="mesa" maxlength="80" value="${esc(r.mesa || "")}" placeholder="Ej. terraza, mesa 4"></div><div class="field full"><label>Notas para el equipo</label><textarea name="notas_sala" maxlength="2000" rows="4">${esc(r.notas_sala || "")}</textarea></div></div><div id="resMesa"></div><p class="mut">Guardar actualiza la agenda y no envía mensajes. Si cambias día, hora o personas, acuerda el cambio con el cliente. Los grupos de 9 o más requieren aceptación del local.</p><div role="alert" id="resSalaError"></div><div class="toolbar"><button type="button" class="btn" data-close>Cerrar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
+  resMesaBloque(ov, r);
   ov.querySelector("form").addEventListener("submit", async (e) => {
     e.preventDefault(); const btn = e.target.querySelector('[type="submit"]'); btn.disabled = true;
     try {
@@ -2196,6 +2197,31 @@ function resGestionar(id) {
         reserva: { nombre_reserva:data.nombre_reserva, personas:Number(data.personas), dia:data.dia, hora:data.hora, original: {nombre_reserva:r.nombre_reserva,personas:r.personas,dia:r.dia,hora:r.hora} } });
       ov.remove(); toast("Gestión de sala guardada"); loadReservas();
     } catch (err) { ov.querySelector("#resSalaError").textContent = err.message; btn.disabled = false; }
+  });
+}
+// La mesa de Ágora de una reserva: cuál es, o el botón para unirla. En los locales sin la sala
+// conectada no sale nada. Si falla, tampoco: gestionar la reserva no depende de esto.
+const RES_MESA_ESTADO = { abierta: "Abierta", cobrada: "Cobrada", sin_factura: "Sin factura en Ágora" };
+const resEuros = (c) => (Number(c) / 100).toLocaleString("es-ES", { style: "currency", currency: "EUR" });
+async function resMesaBloque(ov, r) {
+  const caja = ov.querySelector("#resMesa"); if (!caja) return;
+  let j; try { j = await apiRaw(`/api/reservas/${r.id}/mesa`); } catch { return; }
+  const c = j.cuenta;
+  if (!c && !j.puede) return;
+  caja.innerHTML = `<div class="res-mesa"><div><b>${c ? esc(c.mesa) : "Sin mesa de Ágora"}</b>${c ? `<span class="mut">${esc(RES_MESA_ESTADO[c.estado] || "")}${c.importe != null ? " · " + esc(resEuros(c.importe)) : ""}${c.puntos === "dados" ? " · puntos sumados" : ""}</span>` : ""}</div>${j.puede ? `<button type="button" class="btn sm">${c ? "Cambiar" : "Unir con su mesa"}</button>` : ""}</div>`;
+  caja.querySelector("button")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try {
+      const l = await apiRaw(`/api/reservas/${r.id}/mesas`);
+      const boton = (m, cob) => `<button type="button" class="btn res-mz${m.cerca ? " primary" : ""}" data-cuenta="${esc(m.id)}"><b>${esc(m.mesa)}</b><span>${m.zona ? esc(m.zona) + " · " : ""}${cob ? `${m.desde ? esc(m.desde) + " a " : ""}${esc(m.hasta || "")} · ${esc(resEuros(m.importe))}` : m.desde ? "desde las " + esc(m.desde) : "abierta"}</span></button>`;
+      const grupo = (t, x, cob) => x.length ? `<p class="mut">${t}</p><div class="res-mzs">${x.map((m) => boton(m, cob)).join("")}</div>` : "";
+      caja.innerHTML = `<div class="res-mesa-elegir"><b>¿En qué mesa estuvieron?</b>${grupo("Abiertas ahora", l.abiertas, false)}${grupo("Ya cobradas", l.cobradas, true)}${l.abiertas.length + l.cobradas.length ? "" : '<p class="mut">No hay ninguna mesa que cuadre.</p>'}</div>`;
+      caja.querySelectorAll("[data-cuenta]").forEach((b) => { b.onclick = async () => {
+        caja.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+        try { const u = await apiSend("POST", `/api/reservas/${r.id}/mesa`, { cuenta: b.dataset.cuenta }); ov.remove(); toast("Unida a " + u.mesa); loadReservas(); }
+        catch (err) { toast(err.message); resMesaBloque(ov, r); }
+      }; });
+    } catch (err) { toast(err.message); e.target.disabled = false; }
   });
 }
 async function cancelReserva(id, nombre) {
@@ -3642,11 +3668,20 @@ async function cliFicha(tel) {
     ${d.carnet ? fold("Actividad del carnet", "Puntos y consumo", '<div id="fichaCarnetActividad">Cargando…</div><button class="btn sm" id="fichaReintentar" hidden>Reintentar</button>') : ""}
     ${proxima ? `<div class="card cli-next-reserva"><span class="t2">Próxima reserva registrada</span><b>${fecha(proxima.dia)} · ${esc(proxima.hora || "Hora sin indicar")}</b><span>${esc(proxima.local || "Local sin indicar")} · ${esc(String(proxima.personas ?? "—"))} personas</span></div>` : ""}
     ${fold("Reservas", String(reservas.length) + " registradas", '<p class="t2">Son reservas, no visitas confirmadas.</p>' + resv)}
+    <div id="fichaGasto"></div>
     <div id="fichaHechos"></div>
     ${fold("Comunicaciones", p.baja ? '<span class="pill bad">Baja</span>' : "Permisos", `<p id="fichaPermisosEstado">${permisos()}</p><button class="btn sm" id="fichaEditarPermisos">Editar permisos</button><div id="fichaPermisosEditor" hidden><p class="t2">Modifica estos permisos solo si el cliente lo ha solicitado.</p>${chk("opt_in_wa","Permite promociones por WhatsApp")}${chk("opt_in_email","Permite promociones por email")}${chk("baja","Baja: no contactar")}<button class="btn primary sm" id="fichaGuardarPermisos">Guardar permisos</button><button class="btn sm" id="fichaCancelarPermisos">Cancelar</button></div>`)}
     ${cliFichaOrigen(d) ? fold("Origen del cliente", "Captación", cliFichaOrigen(d)) : ""}
   </div>`);
   ov.classList.add("cli-ficha-modal");
+  // Lo que gasta cuando viene con reserva: solo sale si hay alguna unida a su mesa.
+  apiRaw("/api/contactos/" + encodeURIComponent(tel) + "/consumo-reservas").then(({ resumen: g, filas }) => {
+    if (!filas.length) return;
+    const dato = (t, v) => `<div><span>${t}</span><b>${v}</b></div>`;
+    const lineas = filas.map((f) => `<div class="row"><div class="grow"><b>${fecha(f.dia)} · ${esc(f.mesa)}</b><div class="t2">${esc(f.local)} · ${esc(String(f.personas))} personas</div></div><b>${f.estado === "cobrada" ? esc(resEuros(f.importe_centimos)) : f.estado === "abierta" ? "Sin cobrar" : "Sin factura"}</b></div>`).join("");
+    ov.querySelector("#fichaGasto").innerHTML = fold("Gasto con reserva", g.visitas ? `${g.visitas} ${g.visitas === 1 ? "visita" : "visitas"} · ${esc(resEuros(g.total))}` : "Sin cobrar",
+      `<div class="cli-ficha-metrics">${g.visitas ? dato("Por visita", esc(resEuros(g.media))) + (g.porPersona != null ? dato("Por persona", esc(resEuros(g.porPersona))) : "") : ""}</div><p class="t2">Es la cuenta de la mesa entera.</p>${lineas}`);
+  }).catch(() => {});
   if (ov.querySelector("#fichaConsumo")) ov.querySelector("#fichaConsumo").onclick = () => { ov.remove(); fidFacturas(null,d.carnet.id); };
   ov.querySelector("#fichaWa").onclick = () => { ov.remove(); cliWa(tel,nombre); };
   ov.querySelector("#fichaEmail").onclick = () => correoEditor({tipo:"cliente",telefono:tel});

@@ -80,7 +80,9 @@ export function resumenDelDia(reservas, { ahora = null, ahoraMs = null, max = MA
       // Sin marcar aguanta tres horas: casi nadie llega clavado y alguien tiene que decir si ha
       // venido. Marcada se queda cinco minutos, por si ha sido un error, y se va.
       const marca = marcaDe(r.estado);
-      const pasada = marca
+      // Ha venido y nadie ha dicho en qué mesa: se queda hasta que alguien la una.
+      const faltaMesa = marca === "vino" && r.faltaMesa === true;
+      const pasada = faltaMesa ? false : marca
         ? !(ahoraMs != null && Number(r.marcadaMs) > 0 && ahoraMs - Number(r.marcadaMs) < MARCADA_MIN * 60000)
         : min != null && h != null && h < min - SIN_MARCAR_MIN;
       if (!pasada && !marca && h != null && (!proxima || h < horaAMin(proxima.hora))) proxima = { hora: r.hora, nombre: r.nombre, personas: r.personas };
@@ -90,6 +92,8 @@ export function resumenDelDia(reservas, { ahora = null, ahoraMs = null, max = MA
       return {
         id: Number(r.id) || null,
         marca,
+        faltaMesa,
+        mesa: marca === "vino" && r.mesa ? String(r.mesa) : null,
         hora: r.hora,
         personas: Number(r.personas) || 0,
         nombre: r.nombre,
@@ -110,7 +114,9 @@ export function resumenDelDia(reservas, { ahora = null, ahoraMs = null, max = MA
   // El turno solo se dice si en lo que queda hay más de uno. A las ocho de la tarde, poner
   // «CENA» encima de las ocho mesas que quedan no añade nada: ya se ve en las horas.
   const variosTurnos = new Set(quedan.map((r) => r.turno)).size > 1;
-  const lista = quedan.slice(0, tope).map((r) => ({ ...r, turno: variosTurnos ? r.turno : null }));
+  // Las que esperan mesa no le quitan el sitio a las que están por llegar.
+  let caben = tope;
+  const lista = quedan.filter((r) => r.faltaMesa || caben-- > 0).map((r) => ({ ...r, turno: variosTurnos ? r.turno : null }));
 
   return {
     totalReservas: dia.totalReservas,
