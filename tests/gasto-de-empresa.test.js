@@ -39,7 +39,7 @@ describe("el gasto de empresa se imputa por local en todas las pantallas", () =>
   });
 
   test("el reparto del periodo se calcula una vez, no una por local", async () => {
-    const inicio = server.indexOf("const calcularLocales = async (q)");
+    const inicio = server.indexOf("const calcularLocales = async (q, opciones)");
     const fin = server.indexOf("const compararDesde=", inicio);
     assert.ok(inicio > 0 && fin > inicio);
     let repartos = 0;

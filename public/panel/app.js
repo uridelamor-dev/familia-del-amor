@@ -1494,7 +1494,7 @@ function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) 
   const lectura = hora(datos?.actualizado) || (diario?.actual ? hora(diario.actualizado) : '');
   const estado = lectura ? `Actualizado a las ${lectura}` : datos === undefined ? 'Consultando Ágora…' : 'Sin datos en directo';
   return `<div class="dl-cab"><h3 id="dash-live-title">Locales ahora</h3>
-      <button type="button" class="dl-refrescar" data-ahora-refrescar title="Volver a leer ahora">${esc(estado)}${diario?.sinRespuesta ? ' · ventas de la última lectura' : ''} ↻</button></div>
+      <button type="button" class="dl-refrescar" data-ahora-refrescar title="Volver a leer ahora">${esc(estado)} ↻</button></div>
     ${tarjetas ? `<div class="dl-lista">${tarjetas}</div>` : ''}
     ${datos?.cobertura && !datos.cobertura.total ? '<p class="mut">El establecimiento seleccionado no tiene actividad de sala.</p>' : ''}`;
 }
@@ -1539,25 +1539,29 @@ function renderDashboard(d) {
   const faltan = !ventas?.parcial ? [] : esHoy && actual?.ventas != null
     ? dashFaltan(diario.porLocal, f => f.ventas == null) : dashFaltan(per?.ventas?.porLocal, f => f.disponible === false || f.parcial);
   const notaVentas = [ventas?.parcial ? (faltan.length ? (esHoy ? 'sin ' : 'incompleto: ') + faltan.join(', ') : 'importe parcial') : '',
-    ventas?.guardada ? 'última lectura disponible' : ''].filter(Boolean).join(' · ');
+    ventas?.guardada ? 'última lectura' : ''].filter(Boolean).join(' · ');
   const metrica = (lab, valor, nota='', extra='') => `<div class="dash-metric"${extra}><div class="dash-metric-label">${lab}</div>
     <div class="dash-metric-value tnum">${valor}</div>${nota ? `<div class="dash-metric-note">${esc(nota)}</div>` : ''}</div>`;
 
   // ── El comparador, siempre a la vista ──
-  const refVentas = cmp?.totales?.ventas;
-  const diferencia = vOk && !per.ventas.parcial && !cmp?.ventasParcial && refVentas != null ? per.ventas.total - refVentas : null;
+  // La resta la hace el servidor con LOS MISMOS locales en los dos lados: si falta uno, se dice.
+  const mismos = cmp?.mismos || null;
+  const sinLocales = (mismos?.sin || []).map(dashNombre);
+  const refVentas = sinLocales.length ? mismos.anterior : cmp?.totales?.ventas;
+  const leyendoRef = !!cmp?.lectura?.actualizando;
+  const diferencia = mismos && !(leyendoRef && sinLocales.length) ? mismos.diferencia : null;
   const fechaRef = f => new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'short',year:'numeric'}).format(new Date(f+'T12:00:00'));
   const fechasRef = cmp?.desde ? (cmp.desde === cmp.hasta ? fechaRef(cmp.desde) : fechaRef(cmp.desde) + ' – ' + fechaRef(cmp.hasta)) : '';
   // «miércoles pasado» dice lo mismo que «el mismo día de la semana pasada» y cabe en el móvil.
   const haceUnaSemana = unDia && cmp?.desde && cmp.desde === cmp.hasta && (new Date(DASH_RANGE.from) - new Date(cmp.desde)) === 7 * 86400000;
-  const conQue = DASH_COMPARAR?.label || (haceUnaSemana ? new Intl.DateTimeFormat('es-ES',{weekday:'long'}).format(new Date(cmp.desde+'T12:00:00')) + ' pasado' : cmp?.etiqueta || 'elegir periodo');
-  const notaRef = [cmp?.ventasParcial ? 'Faltan ventas en esas fechas' : cmp && refVentas == null ? 'Sin ventas guardadas de esas fechas' : '',
+  const conQue = DASH_COMPARAR?.label || (haceUnaSemana ? new Intl.DateTimeFormat('es-ES',{weekday:'long'}).format(new Date(cmp.desde+'T12:00:00')) + ' pasado' : cmp?.etiqueta || (DASH_COMPARANDO ? 'cargando' : 'elegir periodo'));
+  const notaRef = [sinLocales.length && !leyendoRef ? 'Sin ' + sinLocales.join(', ') + ' en las dos fechas' : cmp && !mismos && refVentas != null ? 'Faltan ventas en esas fechas' : cmp && refVentas == null ? 'Sin ventas guardadas de esas fechas' : '',
     !cmp && !DASH_COMPARANDO && !DASH_COMPARACION_ERROR ? 'Comparación no disponible' : '',
-    cmp?.lectura?.actualizando ? 'Actualizando…' : ''].filter(Boolean).join(' · ');
+    leyendoRef ? 'Actualizando…' : ''].filter(Boolean).join(' · ');
   const comparador = `<div class="dash-comparator">
     <button type="button" class="dash-comp-boton" data-act="dash-compare" title="${esc(fechasRef)}"><span>Comparar<span class="dash-comp-con"> con</span> <b>${esc(conQue)} ▾</b></span>
       <strong class="tnum">${refVentas != null ? eur(refVentas) : DASH_COMPARANDO ? '…' : '—'}${esHoy && refVentas != null && cmp.desde === cmp.hasta ? '<small>día entero</small>' : ''}</strong></button>
-    ${diferencia != null && !esHoy ? `<div class="dash-comp-dif ${diferencia < 0 ? 'baja' : 'sube'}"><span>Diferencia</span><b class="tnum">${diferencia >= 0 ? '+' : '−'}${eur(Math.abs(diferencia))}${cmp.ventas != null ? ' · ' + (cmp.ventas > 0 ? '+' : '') + dec1(cmp.ventas) + ' %' : ''}</b></div>` : ''}
+    ${diferencia != null && !esHoy ? `<div class="dash-comp-dif ${diferencia < 0 ? 'baja' : 'sube'}"><span>Diferencia</span><b class="tnum">${diferencia >= 0 ? '+' : '−'}${eur(Math.abs(diferencia))}${mismos.variacion != null ? ' · ' + (mismos.variacion > 0 ? '+' : '') + dec1(mismos.variacion) + ' %' : ''}</b></div>` : ''}
     ${notaRef || DASH_COMPARAR || DASH_COMPARACION_ERROR ? `<div class="dash-comp-nota">${esc(notaRef)}${DASH_COMPARACION_ERROR ? 'No se pudo actualizar la comparación. <button class="link" data-act="dash-compare-retry">Reintentar</button>' : ''}${DASH_COMPARAR ? '<button class="link" data-act="dash-compare-auto">Volver a la habitual</button>' : ''}</div>` : ''}</div>`;
   const totalReservas = per?.reservas ? per.reservas.total : null;
   const cifras = `<section class="dash-hero">
@@ -1732,7 +1736,12 @@ async function loadDashboard() {
   const gastoHasta=mesPorDefecto?new Date(Number(todayStr().slice(0,4)),Number(todayStr().slice(5,7)),0,12).toISOString().slice(0,10):to;
   apiOptional(`/api/dashboard/gastos?from=${gastoDesde}&to=${gastoHasta}${q?'&'+q:''}`).then(g=>{if(!vigente())return;DASH_GASTOS=g&&Array.isArray(g.porLocal)?g:null;DASH_GASTOS_ESTADO=DASH_GASTOS?'listo':'error';pintar();});
   DASH_SEMANA=null;DASH_SEMANA_ESTADO='cargando';
-  if(from===to)apiOptional(`/api/dashboard/periodo?from=${addDaysStr(from,-7)}&to=${addDaysStr(from,-1)}${q?'&'+q:''}`).then(sem=>{if(!vigente())return;DASH_SEMANA=sem?.ventas?sem:null;DASH_SEMANA_ESTADO=DASH_SEMANA?'listo':'error';pintar();});
+  if(from===to){
+    const urlSemana=`/api/dashboard/periodo?from=${addDaysStr(from,-7)}&to=${addDaysStr(from,-1)}${q?'&'+q:''}`;
+    const ponerSemana=sem=>{if(!vigente())return;if(sem?.ventas)DASH_SEMANA=sem;DASH_SEMANA_ESTADO=DASH_SEMANA?'listo':'error';pintar();};
+    // Recién arrancado el servidor llega primero lo guardado y, cuando responden los TPV, lo bueno.
+    apiOptional(urlSemana).then(sem=>{ponerSemana(sem);if(sem?.lectura?.actualizando)apiOptional(urlSemana+'&esperar=1').then(ponerSemana);});
+  }
   DASH_COMPARANDO=true;
   const basePeriodo=`/api/dashboard/periodo?from=${from}&to=${to}&preset=${encodeURIComponent(mesPorDefecto ? "hoy" : PERIOD || "")}${q ? "&" + q : ""}`;
   const comparacionElegida=DASH_COMPARAR ? `&compararDesde=${DASH_COMPARAR.from}&compararHasta=${DASH_COMPARAR.to}` : '';

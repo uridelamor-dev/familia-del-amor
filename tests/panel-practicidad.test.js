@@ -37,7 +37,7 @@ function entornoDashboard() {
     dashCategoriasEntrega: () => '',
     DASH_GASTOS_ESTADO: "cargando",
     DASH_GASTOS: null,
-    DASH_SEMANA: null, DASH_SEMANA_ESTADO: 'cargando', dashFaltan: () => [], addDaysStr: (s) => s,
+    DASH_SEMANA: null, DASH_SEMANA_ESTADO: 'cargando', dashFaltan: () => [], dashNombre: String, addDaysStr: (s) => s,
     graficoVentasDashboard: () => '',
     DASH_COMPARACION_ERROR: false,
     DASH_COMPARANDO: false,

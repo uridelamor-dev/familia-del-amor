@@ -106,7 +106,7 @@ describe("rangoAnterior — el resto", () => {
     assert.deepEqual(rangoAnterior("2026-08-11", "2026-08-11", "hoy"),
       { from: "2026-08-04", to: "2026-08-04", etiqueta: "el mismo día de la semana pasada" });
     assert.deepEqual(rangoAnterior("2026-08-11", "2026-08-11", "custom"),
-      { from: "2026-08-10", to: "2026-08-10", etiqueta: "ayer" });
+      { from: "2026-08-10", to: "2026-08-10", etiqueta: "el día anterior" });
   });
 
   test("un rango a mano se compara con el trozo de antes del mismo tamaño", () => {
@@ -157,5 +157,5 @@ test("semana en lunes compara con lunes anterior, no con domingo", () => {
   assert.deepEqual(rangoAnterior("2026-10-12", "2026-10-12", "semana"),
     { from: "2026-10-05", to: "2026-10-05", etiqueta: "la semana pasada" });
   assert.deepEqual(rangoAnterior("2026-10-12", "2026-10-12", "custom"),
-    { from: "2026-10-11", to: "2026-10-11", etiqueta: "ayer" });
+    { from: "2026-10-11", to: "2026-10-11", etiqueta: "el día anterior" });
 });

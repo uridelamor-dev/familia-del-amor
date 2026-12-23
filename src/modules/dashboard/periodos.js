@@ -100,7 +100,7 @@ export function rangoAnterior(from, to, preset) {
     };
   }
 
-  if (dias === 1) return { from: addDays(from, -1), to: addDays(to, -1), etiqueta: "ayer" };
+  if (dias === 1) return { from: addDays(from, -1), to: addDays(to, -1), etiqueta: "el día anterior" };
 
   return { from: addDays(from, -dias), to: addDays(from, -1), etiqueta: "el periodo anterior" };
 }

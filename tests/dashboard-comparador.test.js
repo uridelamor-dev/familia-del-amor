@@ -1,9 +1,10 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
 import {crearCachePeriodo} from '../src/modules/dashboard/cache-periodo.js';
+import {compararMismosLocales} from '../src/modules/dashboard/mismos-locales.js';
 import {rangoAnterior,variacion} from '../src/modules/dashboard/periodos.js';
 const source=readFileSync(new URL('../server.js',import.meta.url),'utf8');
 function entorno(){let handler;const consultas=[];
-const ctx={app:{get:(_p,_auth,h)=>{handler=h;}},requireAuth:()=>{},localesScope:()=>['Girona'],gastoDeEmpresaPorLocal:async()=>null,cachePeriodoDashboard:crearCachePeriodo(),rangoAnterior,variacion,
+const ctx={app:{get:(_p,_auth,h)=>{handler=h;}},requireAuth:()=>{},localesScope:()=>['Girona'],gastoDeEmpresaPorLocal:async()=>null,cachePeriodoDashboard:crearCachePeriodo(),rangoAnterior,variacion,compararMismosLocales,
 periodoDeLocal:async(q,local)=>{consultas.push([q.from,q.to,local]);const n=q.from==='2026-10-01'?200:100;return {reservas:{total:2,personas:5},ventas:{total:n,disponible:true},gastos:{total:20,disponible:true},resultado:n-20};}};
 vm.runInNewContext(source.slice(source.indexOf('app.get("/api/dashboard/periodo",'),source.indexOf('// El gasto que es de toda una empresa')),ctx);
 return {consultas,async pedir(query){let status=200,body;await handler({query,user:{id:1,rol:'direccion'}},{status:n=>{status=n;return {json:b=>{body=b;}};},json:b=>{body=b;}});return {status,body};}};}

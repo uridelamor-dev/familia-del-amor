@@ -48,6 +48,7 @@ import {crearCompletarPaginas} from './src/modules/facturas/paginas-completar.js
 import {referenciasAlbaran,estadoAlbaran} from './src/modules/facturas/albaranes.js';
 import {filtrosLineas} from './src/modules/facturas/filtros-lineas.js';
 import { crearCachePeriodo } from './src/modules/dashboard/cache-periodo.js';
+import { compararMismosLocales } from './src/modules/dashboard/mismos-locales.js';
 import {agruparDesglose,gastoDesglosado,categoriasGastoEntrega} from './src/modules/dashboard/desglose.js';
 import {AVISOS_SCHEMA,registrarBandeja} from './src/modules/avisos/bandeja.js';
 import {cargarAvisosFuente} from './src/modules/avisos/fuentes.js';
@@ -11507,14 +11508,18 @@ app.get("/api/agora/informe/:tipo", requireAuth(["direccion", "contabilidad"]), 
 // hay credenciales / el TPV no responde (para que el endpoint use ventas_diarias de respaldo).
 const _ventasRangoCache = new Map();
 const _ventasRangoPendientes = new Map();
-async function ventasRangoLive(local, from, to, { soloReciente = false } = {}) {
-  const key=JSON.stringify([local,from,to,soloReciente]);
+async function ventasRangoLive(local, from, to, { soloReciente = false, saltarCaidas = false } = {}) {
+  const key=JSON.stringify([local,from,to,soloReciente,saltarCaidas]);
   if(_ventasRangoPendientes.has(key))return _ventasRangoPendientes.get(key);
-  const tarea=leerVentasRangoLive(local,from,to,soloReciente).finally(()=>_ventasRangoPendientes.delete(key));
+  const tarea=leerVentasRangoLive(local,from,to,soloReciente,saltarCaidas).finally(()=>_ventasRangoPendientes.delete(key));
   _ventasRangoPendientes.set(key,tarea);
   return tarea;
 }
-async function leerVentasRangoLive(local, from, to, soloReciente) {
+// Un TPV apagado (Tribeca, cada mañana) hacía esperar veinte segundos a CADA consulta. El
+// Dashboard lo recuerda tres minutos y mientras tira de lo guardado, diciendo qué falta. Solo él:
+// Contabilidad no pasa `saltarCaidas` y siempre pregunta.
+const _tpvCaidos = new Map();
+async function leerVentasRangoLive(local, from, to, soloReciente, saltarCaidas = false) {
   const key = `${local || "*"}|${from}_${to}`;
   const nowIso = new Date().toISOString();
   const cached = _ventasRangoCache.get(key);
@@ -11530,7 +11535,13 @@ async function leerVentasRangoLive(local, from, to, soloReciente) {
   const configs = (await loadAgoraConfigsActive()).filter((c) => c.usuario && c.password && (!local || c.local === local));
   if (!configs.length) return null;
   const conTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
-  const results = await Promise.all(configs.map((cfg) => conTimeout(createAgoraClient(cfg).getVentasRango(from, addDaysISO(to, 1)), 20000).then((d) => d).catch(() => null)));
+  const corto = to <= addDaysISO(from, 8);   // un mes entero puede tardar sin que el TPV esté caído
+  const results = await Promise.all(configs.map((cfg) => {
+    if (saltarCaidas && Date.now() - (_tpvCaidos.get(cfg.local) || 0) < 3 * 60 * 1000) return null;
+    return conTimeout(createAgoraClient(cfg).getVentasRango(from, addDaysISO(to, 1)), 20000)
+      .then((d) => { _tpvCaidos.delete(cfg.local); return d; })
+      .catch(() => { if (corto) _tpvCaidos.set(cfg.local, Date.now()); return null; });
+  }));
   const ok = results.filter(Boolean);
   if (!ok.length) {
     // Ningún TPV ha respondido. Si hay algo guardado y no está rancio, mejor eso que nada: un
@@ -11635,22 +11646,24 @@ app.get("/api/dashboard/periodo", requireAuth(["direccion", "encargado", "contab
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f0) || !/^\d{4}-\d{2}-\d{2}$/.test(t0) || f0 > t0) {
       return res.status(400).json({ ok: false, error: "Rango inválido" });
     }
-    const calcularLocales = async (q) => {
+    // `rapido`: solo lo guardado en la base, sin preguntar a ningún TPV.
+    const calcularLocales = async (q, opciones) => {
       const desde = String(q.from || "").slice(0, 10), hasta = String(q.to || "").slice(0, 10);
       // Una sola vez para todos los locales del ámbito, y solo si alguno mira un local concreto.
       const empresaPartes = locales.length ? await gastoDeEmpresaPorLocal(desde, hasta) : null;
       if (locales.length > 1) {
         // Consultar los locales en paralelo y sumar sus resultados (ver fusion.js).
-        const partes = await Promise.all(locales.map(l => periodoDeLocal(q, l, empresaPartes)));
+        const partes = await Promise.all(locales.map(l => periodoDeLocal(q, l, empresaPartes, opciones)));
         return fusionarPeriodo(partes);
       }
-      return periodoDeLocal(q, locales[0] || null, empresaPartes);
+      return periodoDeLocal(q, locales[0] || null, empresaPartes, opciones);
     };
 
     const compararDesde=String(req.query.compararDesde||''), compararHasta=String(req.query.compararHasta||'');
     const fechaValida=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
     if ((compararDesde||compararHasta) && (!fechaValida(compararDesde)||!fechaValida(compararHasta)||compararDesde>compararHasta))return res.status(400).json({ok:false,error:'Periodo de comparación inválido'});
-    const deLosLocales=q=>cachePeriodoDashboard(JSON.stringify([req.user.id,req.user.rol,[...locales].sort(),q.from,q.to]),()=>calcularLocales(q),{esperar:req.query.esperar==='1'});
+    const deLosLocales=q=>cachePeriodoDashboard(JSON.stringify([req.user.id,req.user.rol,[...locales].sort(),q.from,q.to]),()=>calcularLocales(q),{esperar:req.query.esperar==='1',
+      rapido:async()=>{const r=await calcularLocales(q,{rapido:true});return r?.ventas?.disponible?r:null;}});
     const quiereComparar=["1", "true", "si", "sí"].includes(String(req.query.comparar || "").toLowerCase());
     const prev=quiereComparar ? (compararDesde ? {from:compararDesde,to:compararHasta,etiqueta:'periodo elegido'} : rangoAnterior(f0,t0,req.query.preset)) : null;
     const [data,ant]=await Promise.all([deLosLocales(req.query),prev?deLosLocales({...req.query,from:prev.from,to:prev.to}):null]);
@@ -11667,7 +11680,9 @@ app.get("/api/dashboard/periodo", requireAuth(["direccion", "encargado", "contab
       // fechas no hay forma de saberlo.
       if (prev && data) {
         data.comparacion = {
-          desde: prev.from, hasta: prev.to, etiqueta: prev.etiqueta, lectura: ant?.lectura, ventasParcial: !!ant?.ventas?.parcial,
+          desde: prev.from, hasta: prev.to, etiqueta: prev.etiqueta,
+          lectura: ant?.lectura && {...ant.lectura, actualizando: !!(ant.lectura.actualizando || data.lectura?.actualizando)},
+          mismos: compararMismosLocales(data.ventas, ant?.ventas), ventasParcial: !!ant?.ventas?.parcial,
           reservas: variacion(data?.reservas?.total, ant?.reservas?.total),
           personas: variacion(data?.reservas?.personas, ant?.reservas?.personas),
           ventas: data?.ventas?.disponible && ant?.ventas?.disponible && !data.ventas.parcial && !ant.ventas.parcial ? variacion(data.ventas.total, ant.ventas.total) : null,
@@ -11736,8 +11751,9 @@ async function repartirEntregasDashboard(filas,from,to) {
 }
 
 // El cuerpo de arriba, por local, para poder pedirlo una vez por establecimiento.
-async function periodoDeLocal(query, local, empresaPartes = null) {
+async function periodoDeLocal(query, local, empresaPartes = null, { rapido = false } = {}) {
   {
+    const leerTpv = (l, desde, hasta, op) => rapido ? null : ventasRangoLive(l, desde, hasta, { ...op, saltarCaidas: true });
     const req = { query };
     const from = String(req.query.from || "").slice(0, 10);
     const to = String(req.query.to || "").slice(0, 10);
@@ -11757,11 +11773,11 @@ async function periodoDeLocal(query, local, empresaPartes = null) {
     // Iniciar el histórico sin esperar al TPV de los días recientes.
     const finHistorico = to < inicioReciente ? to : addDaysISO(inicioReciente, -1);
     const lecturasHistoricas = new Map(from < inicioReciente ? barras.map(l =>
-      [l, Promise.resolve().then(() => ventasRangoLive(l, from, finHistorico)).catch(() => null)]) : []);
+      [l, Promise.resolve().then(() => leerTpv(l, from, finHistorico)).catch(() => null)]) : []);
     if (to >= inicioReciente) {
       const instantanea = await instantaneaVentasDashboard(hoy);
       const vivo = await completarVentasRecientes({vivo:instantanea,locales:barras,from:recientesDesde,to,hoy,
-        leer:(local,desde,hasta)=>ventasRangoLive(local,desde,hasta,{soloReciente:true})});
+        leer:async(local,desde,hasta)=>leerTpv(local,desde,hasta,{soloReciente:true})});
       const respaldo = await dbAll(`SELECT local, dia, ventas::float ventas, tickets::int tickets FROM ventas_diarias WHERE dia >= ? AND dia <= ? AND local = ANY(?)`, [recientesDesde, to, barras]);
       const recientes = ventasRecientes({ vivo, respaldo, locales: barras, from: recientesDesde, to, hoy });
       ventasSerie = recientes.serie;

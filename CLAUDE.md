@@ -149,7 +149,10 @@ locales; Uriel lo sabe y lo ha decidido (22 dic 2026). Puro en `src/modules/musi
 **Dashboard (dic 2026):** cada cifra sale una vez. Cuadro verde (facturado, **comparador siempre a la vista**: Uriel lo usa mucho,
 por cobrar, tickets, reservas), una tarjeta por local en orden fijo, los 7 días anteriores y las 5 categorías mayores de compras.
 **En el móvil el Resumen cabe en una pantalla** (390×750) y Ventas y Compras van en las pestañas de abajo: no añadir bloques ahí.
-Si a un total le falta un local se dice cuál. Prueba visual: servidor falso con Playwright a 1440, 820, 390 y 360.
+Si a un total le falta un local se dice cuál. **Se comparan los mismos locales** en las dos fechas (`mismos-locales.js`): el TPV de Tribeca
+está apagado por las mañanas y sin esto no había diferencia. Recién arrancado sale primero lo guardado en la base (`rapido` en
+`cache-periodo.js`) y luego lo de los TPV; el que no contesta no se vuelve a esperar en 3 min (`saltarCaidas`, solo el Dashboard).
+Prueba visual: servidor falso con Playwright a 1440, 820, 390 y 360.
 **Qué suena en cada local:** dentro de la tarjeta de cada local (solo Dirección, solo mira; `GET /api/dashboard/musica`,
 `musInicio` en `panel/musica.js` rellena los huecos `data-dash-suena`). Si el Spotify del iPad deja de informar (el segundo
 no se mueve), se dice «Sonando», nunca un título viejo; se arregla cerrando y abriendo Spotify en ese iPad.
