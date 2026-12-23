@@ -200,6 +200,13 @@ const VIEW_ROLES = { nominas: ["direccion", "rrhh", "contabilidad"], bancos: ["d
 // Módulos cuyos datos varían por local (espejo de CATALOGO_MODULOS.porLocal del backend).
 const MODULOS_POR_LOCAL = new Set(["subirfactura", "dashboard", "reservas", "mantenimiento", "inventarios", "facturas", "productos", "reviews", "analitica", "rrhh", "contratacion", "pulso", "horarios", "fichajes", "usuarios"]);
 // Módulos que un rol puede ver (su máximo teórico), para el editor de usuarios.
+// Espejo de mandaEnContabilidad (src/modules/usuarios/contabilidad-global.js).
+function mandaContaFE() {
+  if (USER?.rol === "direccion") return true;
+  if (USER?.rol !== "contabilidad" || !puedeVer("facturas") || !puedeVer("bancos")) return false;
+  const m = misLocales();
+  return !m.length || (String(USER.username).toLowerCase() === "silvia" && LOCALES.every((l) => m.includes(l)));
+}
 function modulosDeRolFE(rol) { return Object.keys(VIEW_ROLES).filter((v) => VIEW_ROLES[v].includes(rol) && !["proveedores", "fidelizacion"].includes(v)); }
 // ¿El usuario actual puede entrar a `view`? Respeta rol + allowlist efectiva (USER.modulos del token).
 function puedeVer(view) {
@@ -10633,7 +10640,7 @@ function facHeader() {
       <button class="btn" data-act="fac-empresa-eventos">${FACF.empresa===EMPRESA_COMPRAS_EVENTOS?'Volver a los establecimientos':esc(EMPRESA_COMPRAS_EVENTOS)}</button></details>`:''}
     <button class="btn" data-act="fac-filtros">${ic("filtro", 16)} Filtros${facFiltrosActivos().length ? `<span class="filter-count">${facFiltrosActivos().length}</span>` : ""}</button>
     ${['direccion','contabilidad'].includes(USER?.rol) ? '<details class="fac-review-other-actions"><summary>Más opciones</summary><div><button class="btn" data-act="fac-repaso-unico">Revisar lecturas antiguas</button><button class="btn" data-act="fac-calidad-lectura">Comprobar documentos ya guardados</button><button class="btn" data-act="fac-cambios-total">Qué cambió en el total</button></div></details>' : ''}
-    ${USER?.rol==='direccion'?'<button class="btn" data-act="fac-reglas-local">Reglas de local</button>':''}
+    ${mandaContaFE()?'<button class="btn" data-act="fac-reglas-local">Reglas de local</button>':''}
     `;
   return `<div class="ph"><div class="eyebrow">Contabilidad</div>${contabilidadTitulo("Compras","Compras")}<div class="sub">Facturas y albaranes${donde ? ` · <b>${esc(donde)}</b>` : ""}</div></div><div class="fac-nav-actions"><div class="toolbar tabstrip">${pestanas}</div>${listado?'<div class="fac-file-actions"><button class="btn primary" data-act="fac-subir">+ Subir</button><button class="btn" data-act="fac-export">Exportar</button></div>':""}</div>${acciones?`<div class="toolbar filter-toolbar">${acciones}</div>`:""}`;
 }
@@ -15227,7 +15234,7 @@ async function abrirCierreCompras(config) {
         ${vista("Abonos esperados",j.incidencias,i=>`<p>${esc(i.proveedor)} · ${esc(i.nota)}</p>`)}
         <p>Inventario final · ${j.final?"Recuento guardado por "+esc(j.final.autor):"Sin recuento de cierre"}</p>
         <p class="mut">Cerrar bloquea los cambios contables y el recuento del mes. Las incidencias quedan visibles para que puedas resolverlas.</p>
-        ${j.estado?.cerrado&&USER.rol!=="direccion"?`<p class="mut">Mes cerrado. Solo Dirección puede reabrirlo. Los pagos de sus facturas se pueden registrar con la fecha en que se pagan.</p>`:`<button class="btn primary" data-cierre-guardar>${j.estado?.cerrado?"Reabrir mes":"Cerrar mes"}</button>`}<p role="alert"></p>`;
+        ${j.estado?.cerrado&&!mandaContaFE()?`<p class="mut">Mes cerrado. Solo Dirección puede reabrirlo. Los pagos de sus facturas se pueden registrar con la fecha en que se pagan.</p>`:`<button class="btn primary" data-cierre-guardar>${j.estado?.cerrado?"Reabrir mes":"Cerrar mes"}</button>`}<p role="alert"></p>`;
       cuerpo.querySelectorAll('a[href^="#bancos/"]').forEach(a=>a.addEventListener("click",()=>ov.remove()));
       const boton=cuerpo.querySelector("[data-cierre-guardar]");
       if(boton) boton.onclick=async()=>{
@@ -15611,7 +15618,7 @@ async function refrescarConciliacion() {
   try { j = await apiRaw("/api/facturas/conciliacion?" + qs); } catch (e) { if(vigente())cont.innerHTML = errorCard(e.message); return; }
   if(!vigente())return;
   let historico='';
-  if (CONC.filtro==='historico' && USER.rol==='direccion') {
+  if (CONC.filtro==='historico' && mandaContaFE()) {
     try {
       const {resumen}=await apiRaw('/api/facturas/referencias-historicas');
       historico=concResumenReferencias(resumen);
@@ -16839,7 +16846,7 @@ function compCantidadCelda(g) {
 }
 function compPrecioCelda(g) {
   if (g.ultimoPrecio != null) return esc(compPrecioUnidad(g.ultimoPrecio, g.unidad)) + compChipPrecio(g)+
-    (USER?.rol==="direccion" && g.clave && !g.clave.startsWith("p:") ? ` <button class="linkbtn" data-act="comp-umbral" data-clave="${esc(g.clave)}">Cambiar aviso de precio</button>`:"");
+    (mandaContaFE() && g.clave && !g.clave.startsWith("p:") ? ` <button class="linkbtn" data-act="comp-umbral" data-clave="${esc(g.clave)}">Cambiar aviso de precio</button>`:"");
   const l = g.ultimaLectura;
   if (l?.precio == null) return '<span class="mut">Sin precio fiable</span>';
   return `${esc(compPrecioUnidad(l.precio, l.unidad))}<div class="t2">Última compra${l.dudosa ? ' · revisar lectura' : ' · sin comparar'}</div>`;

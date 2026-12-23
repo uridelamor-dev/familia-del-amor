@@ -17,6 +17,14 @@ export function puedeAccederComprasGrupo(user) {
   return !locales.length || LOCALES.every(local => locales.includes(local));
 }
 
+// Quien decide en Contabilidad: Dirección y, por decisión de Uriel (23 dic 2026), quien lleva la
+// contabilidad de TODO el grupo (Silvia). Reglas de local y de pago, aviso de precio, registro
+// automático, albaranes históricos, cierre y reglas de Bancos, y reabrir un mes cerrado.
+// Una cuenta de contabilidad con solo algunos locales sigue sin poder.
+export function mandaEnContabilidad(user) {
+  return user?.rol === 'direccion' || (puedeAccederComprasGrupo(user) && puedeAccederBancos(user));
+}
+
 // Silvia lleva la contabilidad bancaria del grupo y tiene todos los centros asignados.
 export function puedeAccederBancos(user) {
   if (!user || !puedeAccederModulo('bancos', user)) return false;

@@ -195,7 +195,7 @@ import { extraerScripts, extraerRutasApi, clasificarRutas, extraerClrTypes, clas
 import { getInforme, listaInformes, calcularTotales } from "./src/integrations/agora/reports.js";
 import { CATALOGO_MODULOS, modulosDeRol, modulosEfectivos, sanearModulos, moduloDeRuta, moduloPermitido } from "./src/modules/usuarios/permisos.js";
 import { localesDe, localPermitido, localesPermitidos, puedeLocal, sanearLocalesExtra, parseLocales } from "./src/modules/usuarios/locales.js";
-import { contabilidadGlobal, puedeAccederBancos, puedeAccederComprasGrupo } from "./src/modules/usuarios/contabilidad-global.js";
+import { contabilidadGlobal, mandaEnContabilidad, puedeAccederBancos, puedeAccederComprasGrupo } from "./src/modules/usuarios/contabilidad-global.js";
 // Centros: dos barras que son un mismo negocio (Blanes + Cooperativa). Traduce el local
 // UNA vez, en los helpers de ámbito, y las ~190 consultas con `local = ?` operan solas sobre
 // el centro sin tocar ninguna. src/modules/locales/centros.js explica qué se junta y qué no.
@@ -4853,10 +4853,10 @@ app.post("/api/facturas/recepciones/:id/espera", requireAuth(["direccion", "cont
     res.json({ok:true});
   }catch(e){next(e);}
 });
-app.get('/api/facturas/reglas-local',requireAuth(['direccion']),async (req,res,next)=>{
+app.get('/api/facturas/reglas-local',requireAuth(['direccion','contabilidad']),soloMandaContabilidad,async (req,res,next)=>{
  try {res.json({ok:true,reglas:await leerReglasLocal(dbGet),titulares:TITULARES_LOCALES});}catch(e){next(e);}
 });
-app.put('/api/facturas/reglas-local',requireAuth(['direccion']),async (req,res,next)=>{
+app.put('/api/facturas/reglas-local',requireAuth(['direccion','contabilidad']),soloMandaContabilidad,async (req,res,next)=>{
  let reglas;
  try {reglas=validarReglasLocal(req.body?.reglas);}catch(e){return responderErrorContable(req, res, e, { status: 400 });}
  try {
@@ -6084,6 +6084,12 @@ function requireAuth(roles = []) {
   };
 }
 
+// Las opciones de Contabilidad que mandan sobre todo el grupo (ver contabilidad-global.js).
+function soloMandaContabilidad(req, res, next) {
+  if (mandaEnContabilidad(req.user)) return next();
+  return res.status(403).json({ ok: false, error: "Esto afecta a todo el grupo: lo cambia Dirección o quien lleva la contabilidad de todos los locales." });
+}
+
 // Ámbito por local a nivel de servidor: un usuario con `local` asignado y rol ≠ dirección solo
 // puede ver/tocar los datos de SU local. Dirección y roles sin local → null (sin restricción).
 // Se aplica en los listados y mutaciones por local (belt-and-suspenders, independiente de flags).
@@ -7204,12 +7210,12 @@ app.get("/api/leads", requireAuth(["direccion", "marketing"]), async (req, res) 
   }
 });
 
-app.get("/api/facturas/umbral-producto",requireAuth(["direccion"]),async(req,res,next)=>{
+app.get("/api/facturas/umbral-producto",requireAuth(['direccion','contabilidad']),soloMandaContabilidad,async(req,res,next)=>{
   const clave=String(req.query.clave||"").slice(0,200);
   try {const r=await dbGet("SELECT margen FROM facturas_umbral_producto WHERE clave=?",[clave]);res.json({ok:true,margen:r?Number(r.margen):null});}
   catch(e) {next(e);}
 });
-app.put("/api/facturas/umbral-producto",requireAuth(["direccion"]),async(req,res,next)=>{
+app.put("/api/facturas/umbral-producto",requireAuth(['direccion','contabilidad']),soloMandaContabilidad,async(req,res,next)=>{
   const clave = String(req.body?.clave||"").trim(), margen = req.body?.margen;
   if (!clave || clave.length>200 || !(margen===null || typeof margen==="number" && margen>=0 && margen<=1000))
     return res.status(400).json({error:"Introduce un porcentaje válido."});
@@ -8293,10 +8299,10 @@ app.get('/api/facturas/proveedor-pago-local', requireAuth(['direccion','contabil
    return {empresa,local,datos:guardada?.datos||(local!=='*'&&resto&&pred.origen!=='Decisión de dirección 01/12/2026'?
     {...resto.datos,origen:'Regla del resto de locales'}:pred),version:guardada?.version||0};
   });
-  res.json({ok:true,filas,editable:req.user.rol==='direccion',historial:historial.filter(r=>puedeVerAmbitoPago(req,r.local))});
+  res.json({ok:true,filas,editable:mandaEnContabilidad(req.user),historial:historial.filter(r=>puedeVerAmbitoPago(req,r.local))});
  }catch(e){next(e);}
 });
-app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion']), async(req,res,next)=>{
+app.put('/api/facturas/proveedor-pago-local', requireAuth(['direccion','contabilidad']),soloMandaContabilidad, async(req,res,next)=>{
  try {
   const {empresa,local}=req.body;
   const proveedor=String(req.body.proveedor||'').trim();
@@ -9170,8 +9176,7 @@ async function prepararPasadaReferencias(db, bloquear = false) {
   return {plan,disputados,facturas,facturasPorId,descartes,vistaPrevia};
 }
 
-app.get('/api/facturas/referencias-historicas',requireAuth(['direccion']),async (req,res,next)=>{
-  if (localesScope(req).length) return res.status(403).json({error:'La pasada histórica requiere acceso a todos los locales.'});
+app.get('/api/facturas/referencias-historicas',requireAuth(['direccion','contabilidad']),soloMandaContabilidad,async (req,res,next)=>{
   try {
     const fila=await dbGet('SELECT value FROM config WHERE key=?',[CLAVE_PASADA_REFERENCIAS]);
     res.setHeader('Cache-Control','private, no-store');
@@ -9181,8 +9186,7 @@ app.get('/api/facturas/referencias-historicas',requireAuth(['direccion']),async 
   }catch(e){next(e);}
 });
 
-app.post('/api/facturas/referencias-historicas',requireAuth(['direccion']),async (req,res,next)=>{
-  if (localesScope(req).length) return res.status(403).json({error:'La pasada histórica requiere acceso a todos los locales.'});
+app.post('/api/facturas/referencias-historicas',requireAuth(['direccion','contabilidad']),soloMandaContabilidad,async (req,res,next)=>{
   try {
     const resumen=await transaccionPaginas(async db=>{
       await db.get('SELECT pg_advisory_xact_lock(70799135, 40526)');

@@ -1,7 +1,7 @@
 import {EMPRESA_EVENTOS} from '../facturas/imputacion-compras.js';
 import {REGLAS_CONCILIACION_SCHEMA, reglaTpv, reglaFactura, registrarResultadoRegla, corregirReglaDeMovimiento, combinacionExactaUnica, sinAvisosParaAutomatico, validarCriterioConciliacion, sugerenciaReglaEditada} from './reglas-conciliacion.js';
 import {leerNorma43,leerExtractoPdf,mapaFormatos,detectarPeriodoExtracto} from "./formatos.js";
-import {puedeAccederBancos} from '../usuarios/contabilidad-global.js';
+import {mandaEnContabilidad,puedeAccederBancos} from '../usuarios/contabilidad-global.js';
 import {randomUUID} from 'node:crypto';
 import {leerCSV,normalizarExtracto,huellasYaImportadas,hash,propuestas,gruposRecibo,propuestasAltaConfianza,proveedorEnConcepto,diasHabilesEntre,grupoElegido,normalizarBusqueda,categorias} from './importacion.js';
 import {estadoPropuestaNomina,destinoTitularGrupo} from '../rrhh/nominas-banco.js';
@@ -1198,7 +1198,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   return {};
  }
  app.post(ruta+'/cierre-conciliacion',permiso,wrap(async req=>transaccion(pool,async c=>{
-  if(req.user.rol!=='direccion')throw error('Solo Dirección puede cerrar una cuenta.',403);
+  if(!mandaEnContabilidad(req.user))throw error('Solo Dirección o quien lleva toda la contabilidad puede cerrar una cuenta.',403);
   const cuenta=entero(req.body?.cuenta),mes=req.body?.mes;
   if(!cuenta||!mesValido(mes))throw error('Selecciona cuenta y mes.');
   await c.query('SELECT id FROM banco_cuentas WHERE id=$1 FOR UPDATE',[cuenta]);
@@ -1208,7 +1208,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   return {};
  })));
  app.post(ruta+'/limite-automaticos',permiso,wrap(async req=>transaccion(pool,async c=>{
-  if(req.user.rol!=='direccion')throw error('Solo Dirección puede modificar los límites.',403);
+  if(!mandaEnContabilidad(req.user))throw error('Solo Dirección o quien lleva toda la contabilidad puede modificar los límites.',403);
   const cuenta=entero(req.body?.cuenta),limite=entero(req.body?.limite);
   if(!cuenta||!limite)throw error('Indica la cuenta y el límite diario en céntimos.');
   await c.query(`UPDATE banco_cuentas SET maximo_automatico=$2,
@@ -1222,7 +1222,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
     (SELECT max(a.creado_en) FROM banco_automaticos a WHERE a.regla=r.clave) AS ultima_aplicacion
     FROM banco_reglas_conciliacion r WHERE r.archivada_en IS NULL ORDER BY r.nombre`)).rows})));
  app.post(ruta+'/reglas-conciliacion/estado',permiso,wrap(async req=>transaccion(pool,async c=>{
-  if(req.user.rol!=='direccion')throw error('Solo Dirección puede cambiar el modo.',403);
+  if(!mandaEnContabilidad(req.user))throw error('Solo Dirección o quien lleva toda la contabilidad puede cambiar el modo.',403);
   const {clave,activar}=req.body||{};
   if(typeof clave!=='string'||typeof activar!=='boolean')throw error('Indica la regla y su modo.');
   const guardada=await c.query(`UPDATE banco_reglas_conciliacion SET estado=$2,
@@ -1234,7 +1234,7 @@ export function registrarBancos(app,{pool,auth,estadoNominas,costesNominas,recal
   return {};
  })));
  app.post(ruta+'/reglas-conciliacion/configurar',permiso,wrap(async req=>transaccion(pool,async c=>{
-  if(req.user.rol!=='direccion')throw error('Solo Dirección puede editar las reglas.',403);
+  if(!mandaEnContabilidad(req.user))throw error('Solo Dirección o quien lleva toda la contabilidad puede editar las reglas.',403);
   const {clave,accion,nombre}=req.body||{};
   if(typeof clave!=='string'||!['editar','pausar','reanudar','borrar'].includes(accion)||
      accion==='editar'&&(!String(nombre||'').trim()||String(nombre).length>120))throw error('Indica la regla y la acción.');

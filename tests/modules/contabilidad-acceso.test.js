@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {moduloDeRuta,moduloPermitido,modulosDeRol,localForzado} from '../../src/modules/usuarios/permisos.js';
+import {mandaEnContabilidad} from '../../src/modules/usuarios/contabilidad-global.js';
+import {LOCALES} from '../../src/modules/facturas/local-canonico.js';
 const server=fs.readFileSync(new URL('../../server.js',import.meta.url),'utf8');
 const source=server.slice(server.indexOf('function requireAuth(roles'),server.indexOf('// Ámbito por local a nivel de servidor'));
 function acceso(roles,path,payload={rol:'contabilidad'}){
@@ -13,11 +15,21 @@ function acceso(roles,path,payload={rol:'contabilidad'}){
  return {status,passed};
 }
 const routes=[...server.matchAll(/app\.(get|post|put|patch|delete)\(['"](\/api\/facturas[^'"]*)['"],\s*requireAuth\((\[[^\]]*\])/g)].map(m=>({method:m[1],path:m[2],roles:vm.runInNewContext(m[3])}));
-// Reservadas a Dirección A PROPÓSITO: deciden cómo y cuándo se paga (reglas de pago por local,
-// pago de Dirección) o reescriben históricos de precios. Contabilidad las ve aplicadas, no las fija.
-const SOLO_DIRECCION=new Set(['post /api/facturas/reset-test','get /api/facturas/incidencias','patch /api/facturas/:id/pago-direccion','get /api/facturas/reglas-local','put /api/facturas/reglas-local',
- 'get /api/facturas/umbral-producto','put /api/facturas/umbral-producto','put /api/facturas/proveedor-pago-local',
- 'get /api/facturas/referencias-historicas','post /api/facturas/referencias-historicas']);
+// Reservadas a Dirección: borrar pruebas, el registro técnico y el arreglo puntual de pagos históricos.
+const SOLO_DIRECCION=new Set(['post /api/facturas/reset-test','get /api/facturas/incidencias','patch /api/facturas/:id/pago-direccion']);
+// Mandan sobre todo el grupo: Dirección y quien lleva la contabilidad de TODOS los locales (Silvia).
+const TODO_EL_GRUPO=['get /api/facturas/reglas-local','put /api/facturas/reglas-local','get /api/facturas/umbral-producto','put /api/facturas/umbral-producto',
+ 'put /api/facturas/proveedor-pago-local','get /api/facturas/referencias-historicas','post /api/facturas/referencias-historicas'];
+test('lo que manda sobre todo el grupo pasa además por soloMandaContabilidad',()=>{
+ for(const r of TODO_EL_GRUPO){const [m,p]=r.split(' ');
+  assert.match(server,new RegExp(`app\\.${m}\\(['"]${p}['"], ?requireAuth\\(\\['direccion','contabilidad'\\]\\),soloMandaContabilidad,`),r);}
+});
+test('manda en Contabilidad Dirección y Silvia con todos los locales; nadie más',()=>{
+ const s={username:'silvia',rol:'contabilidad',local:'Oficina',locales_extra:JSON.stringify(LOCALES)};
+ assert.equal(mandaEnContabilidad(s),true); assert.equal(mandaEnContabilidad({rol:'direccion'}),true);
+ for(const u of [null,{...s,locales_extra:null},{...s,username:'otra'},{...s,rol:'marketing'},{...s,rol:'encargado'},{...s,modulos:['facturas']},{...s,modulos:['bancos']}])
+  assert.equal(Boolean(mandaEnContabilidad(u)),false,JSON.stringify(u));
+});
 test('Contabilidad supera el middleware real en todas las acciones de facturas',()=>{
  assert.ok(routes.length>90);
  for(const r of routes){

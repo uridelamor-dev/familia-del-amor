@@ -163,8 +163,8 @@ test('el cliente del panel acepta las respuestas reales de las nuevas rutas de C
  const registrada={pares:[],vinculados:0};
  let listaVacia=false;
  runInNewContext(servidor.slice(servidor.indexOf('const CLAVE_PASADA_REFERENCIAS='),servidor.indexOf('app.get("/api/facturas/:id/albaranes-vinculos"')),{
-  app:Object.fromEntries(['get','post','put'].map(m=>[m,(ruta,_auth,fn)=>rutas.set(m+' '+ruta,fn)])),
-  requireAuth:()=>null,localesScope:()=>[],puedeAccederLocal:()=>true,compraParaConciliacion:(_,id)=>id===1124?f:null,
+  app:Object.fromEntries(['get','post','put'].map(m=>[m,(ruta,...fns)=>rutas.set(m+' '+ruta,fns.at(-1))])),
+  requireAuth:()=>null,soloMandaContabilidad:()=>null,localesScope:()=>[],puedeAccederLocal:()=>true,compraParaConciliacion:(_,id)=>id===1124?f:null,
   dbGet:async sql=>sql.includes('FROM config')?{value:JSON.stringify(registrada)}:null,dbAll:async()=>listaVacia?[]:[t],
   transaccionPaginas:fn=>fn({get:async sql=>sql.includes('FROM config')?{value:JSON.stringify(registrada)}:null}),
   claveProveedor:String,proveedorAgrupaTickets,admiteTickets,esMesTickets,ticketDeFactura,RESERVADA_CONCILIACION:'FALSE',
@@ -282,8 +282,8 @@ test('la pasada muestra una vista previa de solo lectura y rechaza confirmarla s
  const db={get:async()=>null,all:async sql=>sql.includes('FROM facturas f')?filas:[],
   run:async(...args)=>mutaciones.push(args)};
  runInNewContext(servidor.slice(servidor.indexOf('const CLAVE_PASADA_REFERENCIAS='),servidor.indexOf('async function vincularAlbaranesAlRegistrar')),{
-  app:{get:(_ruta,_auth,fn)=>rutas.set('GET',fn),post:(_ruta,_auth,fn)=>rutas.set('POST',fn)},
-  requireAuth:()=>null,localesScope:()=>[],dbGet:db.get,dbAll:db.all,
+  app:{get:(_ruta,...fns)=>rutas.set('GET',fns.at(-1)),post:(_ruta,...fns)=>rutas.set('POST',fns.at(-1))},
+  requireAuth:()=>null,soloMandaContabilidad:()=>null,localesScope:()=>[],dbGet:db.get,dbAll:db.all,
   transaccionPaginas:fn=>fn(db),crypto,compararBases,diferenciaAlbaranesRelevante,facturaVinculable,planificarReferenciasHistoricas,RESERVADA_CONCILIACION:'FALSE',
   conciliarCompra:async()=>{throw new Error('No debe escribir');},
  });

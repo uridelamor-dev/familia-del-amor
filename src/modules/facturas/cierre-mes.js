@@ -1,3 +1,4 @@
+import { mandaEnContabilidad } from "../usuarios/contabilidad-global.js";
 import { finMes, mesValido } from "./seguimiento-compras.js";
 import { alertasCoberturaBancaria } from "../bancos/cobertura.js";
 
@@ -146,9 +147,10 @@ export function registrarCierreMes(app,{auth,dbGet,dbAll,transaccion,puedeAccede
     const {empresa,local,mes}=await datos(req,req.body);
     const cerrado=req.body?.cerrado;
     if (typeof cerrado!=="boolean" || (cerrado&&finMes(mes)>=hoy())) throw Object.assign(new Error("El mes debe haber terminado."),{status:409});
-    // Reabrir un mes cerrado cambia cifras ya dadas por buenas: solo Dirección (decisión 18 dic 2026).
-    if (!cerrado && req.user?.rol!=="direccion" && (await dbGet("SELECT cerrado FROM facturas_cierres_mes WHERE empresa=? AND local=? AND mes=?",[empresa,local,mes]))?.cerrado)
-      throw Object.assign(new Error("Solo Dirección puede reabrir un mes cerrado. No se ha cambiado nada."),{status:403,accion:"Pide a Dirección que lo reabra."});
+    // Reabrir un mes cerrado cambia cifras ya dadas por buenas: Dirección o quien lleva
+    // la contabilidad de todo el grupo (decisión de Uriel, 23 dic 2026).
+    if (!cerrado && !mandaEnContabilidad(req.user) && (await dbGet("SELECT cerrado FROM facturas_cierres_mes WHERE empresa=? AND local=? AND mes=?",[empresa,local,mes]))?.cerrado)
+      throw Object.assign(new Error("Solo Dirección o quien lleva toda la contabilidad puede reabrir un mes cerrado. No se ha cambiado nada."),{status:403,accion:"Pide a Dirección que lo reabra."});
     return transaccion(async db=>{
       await db.get("SELECT pg_advisory_xact_lock(hashtext(?))",["cierre:"+local+":"+mes]);
       const autor=req.user.username||req.user.nombre;

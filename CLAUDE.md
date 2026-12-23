@@ -243,6 +243,10 @@ manda nada. Los nombres viven en memoria y llegan al enlazar el QR. Puro en `src
   PDF sigue cifrado y se descifra al abrirlo. **Solo por DNI exacto y recibos aceptados**, desde 2026-01; si el DNI de la ficha
   cambia, deja de verse. En `/api/mis-documentos` llevan **id negativo**. Puro en `src/modules/rrhh/nominas-repartir.js`.
 
+**Quién manda en Contabilidad (dic 2026, decisión de Uriel):** `mandaEnContabilidad` (`src/modules/usuarios/contabilidad-global.js`): Dirección y Silvia
+(contabilidad con TODOS los locales en su ficha). Reglas de local y de pago, aviso de precio, registro automático, albaranes históricos, cerrar y reglas
+de Bancos y reabrir un mes cerrado. En el panel, `mandaContaFE()`. Si a Silvia se le quita un local de la ficha, pierde esto y Bancos entero.
+
 ## Bancos: las tres tareas de Silvia (dic 2026)
 Bancos se abre en `public/panel/bancos-tareas.js`: un mes, todas las cuentas juntas, y tres montones
 —confirmar (`ok`), decir qué es (`que`) y conseguir la factura (`fac`)—. El reparto es puro, en

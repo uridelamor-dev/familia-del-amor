@@ -92,7 +92,7 @@ test('cierre muestra compras, cargos y huecos del ámbito y omite bancos sin per
  }finally{await db.fin();}
 });
 
-test('reabrir un mes cerrado es solo de Dirección; cerrarlo, de Contabilidad también',async t=>{
+test('reabrir un mes cerrado: Dirección o Silvia con todos los locales; cerrarlo, Contabilidad también',async t=>{
  if(!await disponible())return t.skip(motivoSalto());
  const db=await conEsquema();
  try {
@@ -110,11 +110,13 @@ test('reabrir un mes cerrado es solo de Dirección; cerrarlo, de Contabilidad ta
   let put;
   registrarCierreMes({get(){},put(_r,_a,h){put=h;}},{auth:()=>{},dbGet:db.get,dbAll:db.all,puedeAccederLocal:()=>true,
     puedeVerBancos:()=>false,hoy:()=>'2026-12-18',transaccion:async fn=>fn({get:db.get,run:db.run})});
-  const llamar=(rol,cerrado)=>new Promise(r=>{const res={status(s){this.s=s;return this;},json(b){r({s:this.s||200,b});}};
-    put({user:{rol,username:rol},body:{empresa:'A',local:'Lloret',mes:'2026-11',cerrado}},res,e=>r({s:500,e}));});
+  const llamar=(rol,cerrado,mas={username:rol,local:'Lloret'})=>new Promise(r=>{const res={status(s){this.s=s;return this;},json(b){r({s:this.s||200,b});}};
+    put({user:{rol,...mas},body:{empresa:'A',local:'Lloret',mes:'2026-11',cerrado}},res,e=>r({s:500,e}));});
   assert.equal((await llamar('contabilidad',true)).s,200);
   const r=await llamar('contabilidad',false);
   assert.equal(r.s,403); assert.match(r.b.error,/Solo Dirección/);
+  assert.equal((await llamar('contabilidad',false,{username:'silvia'})).s,200);
+  assert.equal((await llamar('contabilidad',true)).s,200);
   assert.equal((await llamar('direccion',false)).s,200);
  }finally{await db.fin();}
 });

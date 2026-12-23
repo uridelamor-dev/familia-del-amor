@@ -1,3 +1,4 @@
+import {mandaEnContabilidad} from '../usuarios/contabilidad-global.js';
 import {lecturaRecepcionAgotada} from './error-recepcion.js';
 import {randomUUID} from 'node:crypto';
 import { aplicarEvidenciaCompra, avisosEvidenciaCabecera, claseNoCompra } from './evidencia-cabecera.js';
@@ -314,7 +315,7 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
   res.json({ok:true,resumen:resultado});
  }));
  app.put(ruta+'/ajustes',auth,wrap(async(req,res)=>{
-  if(req.user?.rol!=='direccion')return res.status(403).json({error:'Solo Dirección puede cambiar el registro automático.'});
+  if(!mandaEnContabilidad(req.user))return res.status(403).json({error:'Solo Dirección o quien lleva toda la contabilidad puede cambiar el registro automático.'});
   const {activo,maximo}=req.body||{};
   if(typeof activo!=='boolean'||!Number.isInteger(maximo)||maximo<1||maximo>500)
    return res.status(400).json({error:'Indica un límite de 1 a 500 documentos al día.'});
@@ -341,7 +342,7 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
      FROM facturas_recepciones WHERE estado IN('registrado','duplicado','descartado','provisional') AND resultado->'autoRegistro' IS NOT NULL
      AND id NOT IN(3147,3025) ${filtro} ORDER BY actualizado DESC LIMIT 20`,params)
   ]);
-  res.json({ok:true,semanas,causas,recientes,ajustes:req.user?.rol==='direccion'?await ajustesRegistroTrabajador(db):null});
+  res.json({ok:true,semanas,causas,recientes,ajustes:mandaEnContabilidad(req.user)?await ajustesRegistroTrabajador(db):null});
  }));
  app.post(ruta+'/:id/deshacer',auth,wrap(async(req,res)=>{
   const id=req.params.id, locales=scope(req);
