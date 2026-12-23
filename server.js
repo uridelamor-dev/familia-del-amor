@@ -15653,7 +15653,7 @@ if (!process.env.SOLO_ESQUEMA) {
 // La música del local desde la tablet. Reglas en src/modules/musica/spotify.js. Rutas aparte: si
 // Spotify falla, fichar no se entera. La tablet solo puede poner lo elegido en el panel.
 const musica = crearMusica({
-  dbGet, dbRun, auditar: ficAuditar,
+  dbGet, dbAll, dbRun, auditar: ficAuditar,
   cifrar: (v) => secCifrar(v, LLAVERO, DOMINIO_SPOTIFY),
   descifrar: (v) => leerSecreto(v, DOMINIO_SPOTIFY, "spotify"),
   puedeCifrar: () => LLAVERO.puedeCifrar,
@@ -20974,6 +20974,12 @@ app.post("/api/fichajes/dispositivos/:id/musica/conectar", requireAuth(FICHAJES_
 }));
 app.put("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => { await musica.guardar(d.id, req.body || {}, req.user.username); return {}; }));
 app.delete("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => { await musica.desconectar(d.id, req.user.username); return {}; }));
+// Inicio del panel: qué suena ahora en cada local. Mismos locales que «Ahora en los locales».
+app.get("/api/dashboard/musica", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try { res.json({ ok: true, data: await musica.resumen(localesDashboardEnDirecto(req)) }); }
+  catch (e) { musicaFallo(res, e); }
+});
 // Vuelta de Spotify. Sin sesión (es una redirección del navegador): quien la autoriza es el
 // `state`, de un solo uso, que solo se da a Dirección y dura diez minutos.
 app.get("/auth/spotify/callback", async (req, res) => {

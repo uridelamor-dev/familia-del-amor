@@ -14,6 +14,7 @@ export const DIAS_PERMISO = 180;
 const API = "https://api.spotify.com/v1";
 const CUENTAS = "https://accounts.spotify.com";
 const ESPERA_MS = 7000;
+const CLAVADO_MS = 20000;
 const CACHE_ESTADO_MS = 3000, CACHE_CANCIONES_MS = 5 * 60000;
 const RE_ID = /^[A-Za-z0-9]{10,40}$/;
 const RE_CANCION = /^spotify:track:[A-Za-z0-9]{10,40}$/;
@@ -58,7 +59,7 @@ export function diasDePermiso(conectadoMs, ahora) {
   return Math.ceil((Number(conectadoMs) + DIAS_PERMISO * 86400000 - ahora) / 86400000);
 }
 
-export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCifrar, claves,
+export function crearMusica({ dbGet, dbAll, dbRun, auditar, cifrar, descifrar, puedeCifrar, claves,
   pedir = fetch, ahora = Date.now, dormir = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const accesos = new Map();      // tablet → { token, hasta }
   const renovando = new Map();    // tablet → promesa (una sola renovación a la vez)
@@ -66,13 +67,13 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
   const canciones = new Map();    // tablet → { ms, lista }
   const enCola = new Map();       // tablet → canciones pedidas «después de esta» que aún no han sonado
   const frenos = new Map();       // tablet → hasta cuándo no molestar a Spotify (429)
-  const fuentes = new Map();      // tablet → { player: {uri, ms}, cola: {uri, ms} }: cuándo cambió cada una
-  const ordenes = new Map();      // tablet → { sonando, contexto }: lo último que se le ha mandado
+  const huellas = new Map();      // tablet → { huella, ms }: canción y segundo que dice Spotify, y desde cuándo
+  const ordenes = new Map();      // tablet → { sonando, contexto, ms }: lo último que se le ha mandado
   const permisos = new Map();     // state → { id, redirect, autor, hasta }
 
   const configurado = () => { const c = claves(); return !!(c.id && c.secreto); };
   const fila = (id) => dbGet(`SELECT * FROM mus_tablets WHERE dispositivo_id = ?`, [id]);
-  const olvidarMemoria = (id) => { for (const m of [accesos, estados, canciones, enCola, frenos, fuentes, ordenes]) m.delete(id); };
+  const olvidarMemoria = (id) => { for (const m of [accesos, estados, canciones, enCola, frenos, huellas, ordenes]) m.delete(id); };
 
   async function llamar(url, opciones) {
     try { return await pedir(url, { ...opciones, signal: AbortSignal.timeout(ESPERA_MS) }); }
@@ -150,33 +151,36 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
   }
 
   /**
-   * Qué suena. Se pregunta en DOS sitios porque `/me/player` a veces se queda clavado en una canción
-   * vieja mientras suena otra (fallo conocido de Spotify; en Blanes, dic 2026, no cambiaba nunca).
-   * La cola también dice qué suena. Si no coinciden, vale la que ha cambiado más tarde: la que
-   * está clavada, por definición, no cambia. A la par (recién arrancado), la cola.
+   * Qué suena. A veces el Spotify del iPad deja de informar y `/me/player` se queda clavado en una
+   * canción vieja mientras suena otra (Blanes, 22 dic 2026: hora y media en «A tientas»; la cola,
+   * igual de clavada). Se nota en que el segundo por el que va no se mueve aunque diga que suena.
+   * Entonces no se da el título: mejor «sin datos» que un nombre equivocado. Se arregla cerrando y
+   * abriendo Spotify en el iPad.
    */
   async function mirar(id) {
-    const [j, c] = await Promise.all([
-      api(id, "GET", "/me/player"),
-      api(id, "GET", "/me/player/queue").catch((e) => { if (e.codigo === "freno" || e.codigo === "caducado") throw e; return null; }),
-    ]);
-    const antes = fuentes.get(id) || {};
-    const nota = (clave, uri) => (antes[clave]?.uri === uri ? antes[clave] : { uri, ms: ahora() });
-    const f = { player: nota("player", j?.item?.uri || null), cola: nota("cola", c?.currently_playing?.uri || null) };
-    f.clavado = !!f.cola.uri && f.cola.uri !== f.player.uri && f.cola.ms >= f.player.ms;
-    if (f.clavado && !antes.clavado) console.log(`[musica] tablet ${id}: /me/player va atrasado; se usa la cola (aparato ${j?.device?.type || "?"})`);
-    fuentes.set(id, f);
-    const t = f.clavado ? c.currently_playing : j?.item;
-    const mandado = f.clavado ? ordenes.get(id) : null;   // si el estado es viejo, manda lo que se le pidió
+    const j = await api(id, "GET", "/me/player");
+    const t = j?.item;
+    const resta = t ? Math.max(0, (Number(t.duration_ms) || 0) - (Number(j.progress_ms) || 0)) : 0;
+    const huella = j?.is_playing && t?.uri ? `${t.uri}|${j.progress_ms}` : null;
+    const antes = huellas.get(id);
+    const h = huella && antes?.huella === huella ? antes : { huella, ms: ahora() };
+    huellas.set(id, h);
+    const o = ordenes.get(id);
+    // Quieto más de lo que le quedaba a la canción, o quieto pese a haberle mandado algo.
+    const quieto = ahora() - h.ms;
+    const clavado = !!huella && (quieto > resta + CLAVADO_MS || (o?.ms > h.ms && ahora() - o.ms > CLAVADO_MS));
+    if (clavado && !h.avisado) { h.avisado = true; console.log(`[musica] tablet ${id}: Spotify no informa de lo que suena`); }
+    const mandado = clavado && o?.ms > h.ms ? o : null;   // si el estado es viejo, manda lo que se le pidió
     const pendientes = enCola.get(id);
-    if (t?.uri && pendientes?.includes(t.uri)) enCola.set(id, pendientes.filter((u) => u !== t.uri));
+    if (!clavado && t?.uri && pendientes?.includes(t.uri)) enCola.set(id, pendientes.filter((u) => u !== t.uri));
     return {
       sonando: mandado?.sonando ?? !!j?.is_playing,
+      sinDatos: clavado,
       uri: t?.uri || null,
-      titulo: t?.name || null,
-      artista: (t?.artists || []).map((x) => x.name).join(", ") || null,
-      restaMs: t && !f.clavado ? Math.max(0, (Number(t.duration_ms) || 0) - (Number(j.progress_ms) || 0)) : null,
-      contexto: f.clavado ? mandado?.contexto || null : j?.context?.uri || null,
+      titulo: clavado ? null : t?.name || null,
+      artista: clavado ? null : (t?.artists || []).map((x) => x.name).join(", ") || null,
+      restaMs: t && !clavado ? resta : null,
+      contexto: clavado ? mandado?.contexto || null : j?.context?.uri || null,
     };
   }
 
@@ -229,12 +233,12 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
     configurado,
 
     /** Lo que pinta la tablet. Sin conectar, `{ conectada: false }` y no se ve nada. */
-    async estado(id) {
+    async estado(id, { cacheMs = CACHE_ESTADO_MS } = {}) {
       const f = await conectada(id);
       if (!f) return { conectada: false };
       const listas = f.listas || [];
       let e = estados.get(id);
-      if (!e || e.ms < ahora() - CACHE_ESTADO_MS) {
+      if (!e || e.ms < ahora() - cacheMs) {
         try { e = { ms: ahora(), valor: await mirar(id) }; estados.set(id, e); }
         catch (err) {
           if (err.codigo === "caducado" || err.codigo === "sin_conectar") return { conectada: false };
@@ -244,10 +248,32 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
       const v = e.valor;
       const suena = listas.findIndex((l) => v.contexto === `spotify:playlist:${l.id}`);
       return {
-        conectada: true, sonando: v.sonando, titulo: v.titulo, artista: v.artista, restaMs: v.restaMs,
+        conectada: true, sonando: v.sonando, sinDatos: v.sinDatos, titulo: v.titulo, artista: v.artista, restaMs: v.restaMs,
         listas: listas.map((l, i) => ({ n: i, nombre: l.nombre, suena: i === suena })),
         peticiones: !!f.peticiones_id,
       };
+    },
+
+    /** El inicio del panel: qué suena en cada tablet de esos locales. Solo mira, no manda nada.
+     *  Aprovecha lo que la tablet acaba de preguntar, para no gastar peticiones de Spotify. */
+    async resumen(locales) {
+      if (!configurado() || !locales?.length) return [];
+      const filas = await dbAll(`SELECT d.id, d.local, d.nombre, m.refresh_enc IS NOT NULL AS viva FROM mus_tablets m
+        JOIN fic_dispositivos d ON d.id = m.dispositivo_id
+        WHERE d.revocado_en IS NULL AND d.local IN (${locales.map(() => "?").join(",")}) ORDER BY d.local, d.nombre, d.id`, locales);
+      return Promise.all(filas.map(async (f) => {
+        const base = { id: f.id, local: f.local, tablet: f.nombre };
+        if (!f.viva) return { ...base, estado: "caducada" };
+        try {
+          const e = await this.estado(f.id, { cacheMs: 14000 });
+          if (!e.conectada) return { ...base, estado: "caducada" };
+          return { ...base, estado: e.sinDatos ? (e.sonando ? "sin_datos" : "pausa") : !e.titulo ? "nada" : e.sonando ? "sonando" : "pausa",
+            titulo: e.titulo, artista: e.artista, lista: e.listas.find((l) => l.suena)?.nombre || null };
+        } catch (err) {
+          if (!err.http) console.error("[musica] resumen:", err.message);
+          return { ...base, estado: "sin_respuesta" };
+        }
+      }));
     },
 
     async canciones(id) {
@@ -279,6 +305,7 @@ export function crearMusica({ dbGet, dbRun, auditar, cifrar, descifrar, puedeCif
       } else throw new ErrorMusica("Orden desconocida.", { http: 400, codigo: "no_permitida" });
       const o = ordenes.get(id) || {};
       ordenes.set(id, {
+        ms: ahora(),
         sonando: orden === "despues" ? o.sonando : orden !== "pausa",
         contexto: orden === "lista" ? `spotify:playlist:${f.listas[lista].id}` : o.contexto,
       });

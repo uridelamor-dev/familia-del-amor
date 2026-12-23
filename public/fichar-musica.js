@@ -45,8 +45,8 @@
     var ver = !!(estado && estado.conectada);
     caja.classList.toggle("hidden", !ver);
     if (!ver) return cerrar();
-    $("ficMusTitulo").textContent = estado.titulo || "Sin música";
-    $("ficMusArtista").textContent = !estado.titulo ? "Toca una lista para empezar"
+    $("ficMusTitulo").textContent = estado.titulo || (estado.sinDatos ? (estado.sonando ? "Sonando" : "En pausa") : "Sin música");
+    $("ficMusArtista").textContent = estado.sinDatos ? "Spotify no dice qué canción es" : !estado.titulo ? "Toca una lista para empezar"
       : (estado.sonando ? "" : "En pausa · ") + (estado.artista || "");
     caja.classList.toggle("sonando", estado.sonando);   // el icono se mueve solo si suena
     var p = $("ficMusPlay");

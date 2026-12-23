@@ -2529,8 +2529,8 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
   .dash-business-metrics>.dash-metric{padding:6px 9px}
   .dash-overview-grid{grid-template-columns:minmax(0,1fr)}
   .dashboard-view:not([data-dash-tab="ventas"]):not([data-dash-tab="compras"]) .dash-overview-grid,
-  .dashboard-view[data-dash-tab="ventas"] :is(.dash-live,.dash-spend-panel,.dash-radar),
-  .dashboard-view[data-dash-tab="compras"] :is(.dash-live,.dash-period-metrics,.dash-sales-panel,.dash-radar){display:none}
+  .dashboard-view[data-dash-tab="ventas"] :is(.dash-live,.dash-musica,.dash-spend-panel,.dash-radar),
+  .dashboard-view[data-dash-tab="compras"] :is(.dash-live,.dash-musica,.dash-period-metrics,.dash-sales-panel,.dash-radar){display:none}
   .dashboard-view:not([data-dash-tab="ventas"]):not([data-dash-tab="compras"]) .dash-spend-shortcut{
     display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%;min-height:42px;padding:8px 10px;
     background:var(--surface);border:1px solid var(--border);border-radius:9px;color:var(--ink);font:inherit;text-align:left;cursor:pointer
@@ -3248,3 +3248,24 @@ details[open]>summary .dash-live-name::before{transform:rotate(90deg)}
 .mus{display:grid;gap:14px}.mus p,.mus h4{margin:0}.mus>.btn{justify-self:start}.mus label{display:grid;gap:6px;font-weight:600}.mus .inp{width:100%;font-weight:400}
 .mus-cuenta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.mus-dir{overflow-wrap:anywhere;user-select:all}
 .mus-filas{display:grid;gap:8px}.mus-fila{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px}.mus-pie{display:flex;justify-content:flex-end;gap:10px}
+
+/* Inicio → Música: qué suena en cada local */
+.dash-musica .dm-filas{list-style:none;margin:0;padding:0}
+.dm-fila{display:grid;grid-template-columns:18px minmax(110px,190px) minmax(0,1fr) auto;align-items:center;gap:14px;padding:12px 0}
+.dm-fila+.dm-fila{border-top:1px solid var(--border)}
+.dm-local,.dm-que{display:grid;gap:2px;min-width:0}
+.dm-fila b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-fila small{font-size:12px;opacity:.7;overflow-wrap:anywhere}
+.dm-fila:not(.suena) .dm-que b{font-weight:500;opacity:.7}
+.dm-lista{font-size:12px;padding:4px 10px;border:1px solid var(--border);border-radius:99px;white-space:nowrap}
+.dm-ondas{display:flex;align-items:flex-end;gap:3px;height:16px}
+.dm-ondas i{flex:1;height:4px;border-radius:2px;background:currentColor;opacity:.3}
+.suena .dm-ondas i{height:100%;opacity:1;background:#2f7d4f;transform-origin:bottom;animation:dm-onda 1.1s ease-in-out infinite alternate}
+.suena .dm-ondas i:nth-child(2){animation-delay:-.45s}.suena .dm-ondas i:nth-child(3){animation-delay:-.8s}
+@keyframes dm-onda{from{transform:scaleY(.25)}to{transform:scaleY(1)}}
+@media(prefers-reduced-motion:reduce){.suena .dm-ondas i{animation:none}}
+@media(max-width:700px){
+  .dm-fila{grid-template-columns:18px minmax(0,1fr) auto;gap:4px 12px}
+  .dm-que{grid-column:2/-1;grid-row:2}.dm-que b{white-space:normal}
+  .dm-local{display:flex;gap:6px;align-items:baseline}.dm-ondas{grid-row:1/3}
+}

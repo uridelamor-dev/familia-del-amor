@@ -146,6 +146,10 @@ fichar (`public/fichar-musica.js`): si falla, se esconde. Secrets `SPOTIFY_CLIEN
 ve nada. **El permiso caduca a los 6 meses** (lo impone Spotify): el panel avisa un mes antes. Spotify no permite el uso en
 locales; Uriel lo sabe y lo ha decidido (22 dic 2026). Puro en `src/modules/musica/spotify.js`, tests `musica-*`.
 
+**Qué suena en cada local (dic 2026):** tarjeta «Música» en el Dashboard (solo Dirección, solo mira; `GET /api/dashboard/musica`,
+`musInicio` en `panel/musica.js`), con el filtro de establecimientos de la barra. Si el Spotify del iPad deja de informar (el segundo
+no se mueve), se dice «Sonando», nunca un título viejo; se arregla cerrando y abriendo Spotify en ese iPad.
+
 **Bolsa contra contrato, por semanas (dic 2026).** El libro diario sigue apuntando
 validado − planificado; además, cada semana acabada (desde `BOLSA_SEMANAL_DESDE`, 2027-01-01)
 apunta `semana` = Σ planificado validado − lo que tocaba por contrato, así que el saldo es

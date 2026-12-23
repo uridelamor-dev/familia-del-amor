@@ -1521,7 +1521,7 @@ function renderDashboard(d) {
   // Ventas del día: sin sustituir datos ausentes por cero ni por reservas.
   const diario = d.diario, actual = diario?.actual;
   const esHoy = DASH_RANGE.from === todayStr() && DASH_RANGE.to === todayStr();
-  const localesAhora = `<section id="dash-locales-ahora" class="card dash-live" aria-labelledby="dash-live-title">${renderLocalesAhora(undefined)}</section>`;
+  const localesAhora = `<section id="dash-locales-ahora" class="card dash-live" aria-labelledby="dash-live-title">${renderLocalesAhora(undefined)}</section>${USER?.rol === "direccion" ? '<section id="dash-musica" class="card dash-musica" aria-labelledby="dash-musica-t" hidden></section>' : ""}`;
   if (d.errorResumen) return header + localesAhora + errorCard("No se ha podido cargar el resto del resumen. Puedes reintentarlo.");
 
 
@@ -1705,9 +1705,13 @@ async function loadDashboard() {
       seleccionarPestañaDashboard(view,view.dataset.dashTab || 'resumen');
       for (const detalle of view.querySelectorAll('[data-dash-detail]')) detalle.open = detalles.has(detalle.dataset.dashDetail);
       pintarAhora();
+      musica?.pintar();
     }
   };
+  // Qué suena en cada local (panel/musica.js). Aparte: si Spotify falla, el resto ni se entera.
+  const musica = typeof musInicio === "function" && USER?.rol === "direccion" ? musInicio(view, q, vigente) : null;
   pintar();
+  musica?.empezar();
   if (typeof view.querySelector === 'function') actualizarAhora();
   const mesPorDefecto=from===todayStr()&&to===todayStr();
   const gastoDesde=mesPorDefecto?todayStr().slice(0,7)+'-01':from;

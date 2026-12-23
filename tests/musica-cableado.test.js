@@ -28,3 +28,9 @@ test("listas: máximo cinco, con nombre y con id de verdad", () => {
   assert.equal(listasValidas(Array(9).fill({ nombre: "x", id: "lista0000000001" })).length, 5);
   assert.deepEqual(listasValidas([{ nombre: "", id: "lista0000000001" }, { nombre: "a", id: "../me" }, null]), []);
 });
+test("qué suena en cada local, en el inicio del panel: solo Dirección, y solo mira", () => {
+  assert.match(server, /app\.get\("\/api\/dashboard\/musica", requireAuth\(FICHAJES_SOLO_DIRECCION\)/);
+  const inicio = lee("public/panel/musica.js").split("Inicio →")[1];
+  assert.doesNotMatch(inicio, /apiSend|POST/);
+  assert.match(inicio, /esc\(f\.titulo/);
+});

@@ -11,7 +11,7 @@ const cancion = (n) => ({ uri: uri(n), name: "Canción " + n, artists: [{ name: 
 
 function spotifyFalso() {
   const s = { pedidas: [], cola: [], suena: cancion(1), sonando: true, contexto: `spotify:playlist:${L1}`, siguienteLista: 5,
-    aparatos: [{ id: "ipad", name: "iPad", is_active: true }], cuenta: "coope", refresco: "ok", forzar: null, tokens: 0 };
+    aparatos: [{ id: "ipad", name: "iPad", is_active: true }], cuenta: "coope", refresco: "ok", forzar: null, tokens: 0, van: 0 };
   const r = (status, j, h = {}) => new Response(j === undefined ? null : JSON.stringify(j), { status, headers: h });
   s.pedir = async (u, o = {}) => {
     const url = new URL(u), m = o.method || "GET", k = `${m} ${url.pathname.replace("/v1", "")}`;
@@ -27,9 +27,7 @@ function spotifyFalso() {
     if (k === "GET /me/playlists") return r(200, { items: [{ id: L1, name: "Uno", owner: { id: "coope" } }, { id: L2, name: "Ajena", owner: { id: "otro" } }], next: null });
     if (k === `GET /playlists/${PET}/items`) return r(200, { items: [2, 3, 4].map((n) => ({ item: cancion(n) })).concat({ item: null }), next: null });
     if (k === "GET /me/player/devices") return r(200, { devices: s.aparatos });
-    if (k === "GET /me/player/queue") return s.sinCola ? r(403, {}) : r(200, { currently_playing: s.suena, queue: [] });
-    if (k === "GET /me/player" && s.clavado) return r(200, { is_playing: true, item: s.clavado, progress_ms: 50000, context: { uri: s.contexto }, device: { type: "Tablet" } });
-    if (k === "GET /me/player") return s.suena ? r(200, { is_playing: s.sonando, item: s.suena, progress_ms: 50000, context: { uri: s.contexto } }) : r(204);
+    if (k === "GET /me/player") return s.suena ? r(200, { is_playing: s.sonando, item: s.suena, progress_ms: 50000 + (s.clavado || !s.sonando ? 0 : s.van++), context: { uri: s.contexto } }) : r(204);
     if (k === "POST /me/player/queue") { s.cola.push(url.searchParams.get("uri")); return r(204); }
     if (k === "POST /me/player/next") { const q = s.cola.shift(); s.suena = q ? { ...cancion(0), uri: q } : cancion(s.siguienteLista++); return r(204); }
     if (k.startsWith("PUT /me/player/") || k === "POST /me/player/previous") return r(204);
@@ -40,7 +38,7 @@ function spotifyFalso() {
 
 describe("música en la tablet", { skip: HAY_BD ? false : motivoSalto() }, () => {
   let db, sp, mus, ahora, auditado;
-  const nueva = () => crearMusica({ dbGet: db.get, dbRun: db.run, auditar: async (...a) => auditado.push(a),
+  const nueva = () => crearMusica({ dbGet: db.get, dbAll: db.all, dbRun: db.run, auditar: async (...a) => auditado.push(a),
     cifrar: (v) => "enc:" + Buffer.from(v).toString("base64"), descifrar: (v) => Buffer.from(v.slice(4), "base64").toString(), puedeCifrar: () => true,
     claves: () => ({ id: "cid", secreto: "sec" }), pedir: (...a) => sp.pedir(...a), ahora: () => ahora, dormir: async () => {} });
   const conectar = async (id = 1) => {
@@ -48,7 +46,7 @@ describe("música en la tablet", { skip: HAY_BD ? false : motivoSalto() }, () =>
     await mus.terminar({ state: u.searchParams.get("state"), code: "c" });
     return u;
   };
-  before(async () => { db = await conEsquema(); await ensureSchemaMusica(db); await ensureSchemaMusica(db); });
+  before(async () => { db = await conEsquema(); await ensureSchemaMusica(db); await ensureSchemaMusica(db); await db.run(`CREATE TABLE fic_dispositivos (id INTEGER, local TEXT, nombre TEXT, revocado_en TEXT)`); });
   after(async () => { if (db) await db.fin(); });
   beforeEach(async () => {
     await db.run(`DELETE FROM mus_tablets`); ahora = Date.UTC(2026, 11, 22); auditado = []; sp = spotifyFalso(); mus = nueva();
@@ -133,31 +131,44 @@ describe("música en la tablet", { skip: HAY_BD ? false : motivoSalto() }, () =>
     sp.forzar = null; ahora += 61000;
     assert.equal((await mus.estado(1)).conectada, true);
   });
-  test("/me/player clavado en una canción vieja: se enseña la que suena de verdad", async () => {
-    sp.clavado = cancion(1);                         // siempre contesta la 1
+  test("Spotify clavado en una canción vieja: no se dice un nombre equivocado", async () => {
+    sp.clavado = true;                               // suena, pero el segundo no se mueve
     assert.equal((await mus.estado(1)).titulo, "Canción 1");
-    ahora += 10000; await mus.orden(1, { orden: "lista", lista: 1 }); sp.suena = cancion(6);
-    let e = await mus.estado(1);
-    assert.equal(e.titulo, "Canción 6"); assert.equal(e.restaMs, null);
-    assert.deepEqual(e.listas.map((l) => l.suena), [false, true], "y la lista encendida es la que se ha pedido");
-    ahora += 10000; await mus.orden(1, { orden: "pausa" });
-    assert.equal((await mus.estado(1)).sonando, false, "si está clavado, vale lo último que se mandó");
-    ahora += 10000; await mus.orden(1, { orden: "siguiente" });
-    e = await mus.estado(1);
-    assert.equal(e.titulo, "Canción 5"); assert.equal(e.sonando, true);
-    // Y cuando Spotify se arregla solo, se vuelve a su respuesta.
-    ahora += 10000; sp.clavado = null; assert.equal((await mus.estado(1)).restaMs, 150000);
+    ahora += 60000; assert.equal((await mus.estado(1)).titulo, "Canción 1", "aún podría estar sonando");
+    ahora += 120000; let e = await mus.estado(1);
+    assert.equal(e.titulo, null); assert.equal(e.artista, null); assert.equal(e.sinDatos, true); assert.equal(e.sonando, true);
+    sp.clavado = false; sp.van = 9; ahora += 5000;               // reabren Spotify: vuelve solo
+    e = await mus.estado(1); assert.equal(e.titulo, "Canción 1"); assert.equal(e.sinDatos, false);
   });
-  test("recién arrancado y sin coincidir, vale la cola; y si la cola falla, lo de siempre", async () => {
-    sp.clavado = cancion(1); sp.suena = cancion(6);
-    assert.equal((await mus.estado(1)).titulo, "Canción 6");
-    sp.sinCola = true; mus = nueva();
-    assert.equal((await mus.estado(1)).titulo, "Canción 1");
+  test("clavado y mandando órdenes: se nota antes, y vale lo último que se pidió", async () => {
+    sp.clavado = true; await mus.estado(1);
+    ahora += 5000; await mus.orden(1, { orden: "lista", lista: 1 });
+    ahora += 1000; assert.equal((await mus.estado(1)).titulo, "Canción 1", "recién mandada aún no se sabe");
+    ahora += 25000; let e = await mus.estado(1);
+    assert.equal(e.titulo, null); assert.deepEqual(e.listas.map((l) => l.suena), [false, true]);
+    await mus.orden(1, { orden: "pausa" }); ahora += 25000;
+    assert.equal((await mus.estado(1)).sonando, false);
   });
-  test("la que va atrasada es la cola: vale /me/player", async () => {
-    await mus.estado(1); ahora += 10000;
-    sp.clavado = cancion(7);                         // el player ya ha cambiado; la cola sigue en la 1
-    assert.equal((await mus.estado(1)).titulo, "Canción 7");
+  test("en pausa mucho rato no es estar clavado", async () => {
+    sp.sonando = false; await mus.estado(1); ahora += 3600000;
+    const e = await mus.estado(1); assert.equal(e.titulo, "Canción 1"); assert.equal(e.sinDatos, false);
+  });
+  test("inicio del panel: cada tablet con su local, solo los pedidos, sin claves y sin gastar de más", async () => {
+    await db.run(`DELETE FROM fic_dispositivos`);
+    for (const [id, l, n, r] of [[1, "Blanes", "iPad", null], [2, "Lloret", "Terraza", null], [3, "Lloret", "Vieja", "2026-01-01"], [4, "Lloret", "Sin música", null]])
+      await db.run(`INSERT INTO fic_dispositivos (id, local, nombre, revocado_en) VALUES (?,?,?,?)`, [id, l, n, r]);
+    await conectar(2); await conectar(3);
+    await mus.estado(1); ahora += 10000; const n = sp.pedidas.length;
+    const b = await mus.resumen(["Blanes"]);
+    assert.deepEqual(b, [{ id: 1, local: "Blanes", tablet: "iPad", estado: "sonando", titulo: "Canción 1", artista: "Artista", lista: "Tarde" }]);
+    assert.equal(sp.pedidas.length, n, "vale lo que acaba de preguntar la tablet");
+    assert.deepEqual((await mus.resumen(["Blanes", "Lloret"])).map((x) => x.id), [1, 2]);
+    assert.deepEqual(await mus.resumen([]), []);
+    ahora += 60000; sp.sonando = false; assert.equal((await mus.resumen(["Blanes"]))[0].estado, "pausa");
+    ahora += 60000; sp.suena = null; assert.equal((await mus.resumen(["Blanes"]))[0].estado, "nada");
+    ahora += 60000; sp.forzar = () => [500, {}]; assert.equal((await mus.resumen(["Blanes"]))[0].estado, "sin_respuesta");
+    sp.forzar = null; sp.refresco = "invalid_grant"; mus = nueva();
+    assert.deepEqual((await mus.resumen(["Blanes", "Lloret"])).map((x) => x.estado), ["caducada", "caducada"]);
   });
   test("token vencido: se renueva una vez, aunque pidan varios a la vez", async () => {
     mus = nueva(); sp.tokens = 0;
