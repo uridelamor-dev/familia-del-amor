@@ -215,7 +215,10 @@ primeros 20 min de descanso fichado cuentan como trabajados; solo se resta lo qu
 **Validar no recarga (dic 2026):** la línea pasa a «validada» en su sitio (`ficRevMarcarValidada`) con lo que confirma el
 servidor; si guardó otra cifra o falla, se vuelve a pedir sin vaciar la pantalla (`ficPintarRevision({ callada: true })`).
 **«+» en Retribuido:** segundo turno a mano (partido sin planificar ni fichar); suma al primero y queda en el motivo.
-A medias o pisando al primero no deja validar (`ficRevSegundo`). No crea fichajes. Test `tests/fichajes-validar-en-sitio.test.js`.
+A medias o pisando al primero no deja validar (`ficRevSegundo`). No crea fichajes.
+**«Retribuido» sale SIEMPRE (24 dic 2026):** un renglón por turno, haya o no planificado y con los fichajes que sean; con varios, cada uno se puede
+dejar fuera («×» → «No cuenta»). Pura en `public/panel/fichajes-turnos.js`, que empareja igual que `emparejar` del servidor (test `fichajes-turnos`, los compara).
+Columnas: Planificado (azul), Fichado (ocre), Retribuido (verde). Las fotos, solo al PULSAR el ojo. El menú lateral se pliega (`barraAlternar`, se recuerda en cada navegador). Test `tests/fichajes-validar-en-sitio.test.js`.
 
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)

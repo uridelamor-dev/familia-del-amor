@@ -3114,7 +3114,7 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
   .rev-main .rev-tabla .rev-fila>span.rev-c-pausa,.rev-main .rev-tabla .rev-fila>span.rev-c-dif{display:none}
   .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl,.rev-main .rev-tabla .rev-fila>span.rev-c-fich .rev-lbl{display:inline-block;width:14px;font-size:10px;font-weight:700;color:var(--ink3);margin:0}
   .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl{font-size:0}
-  .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl::after{content:"C";font-size:10px}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl::after{content:"P";font-size:10px}
   .rev-main .rev-tabla .rev-fila>span.rev-c-fich .rev-lbl{font-size:0}
   .rev-main .rev-tabla .rev-fila>span.rev-c-fich .rev-lbl::after{content:"F";font-size:10px}
   .rev-main .rev-tabla .rev-cab>span.rev-c-plan::after{content:" / fichado"}
@@ -3182,7 +3182,6 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
 .rev-fotos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
 .rev-fotos figure{margin:0}.rev-fotos figure>div{aspect-ratio:4/3;border-radius:12px;background:var(--surface3);display:grid;place-items:center;overflow:hidden;color:var(--ink2);font-size:13px}
 .rev-fotos img{width:100%;height:100%;object-fit:cover}.rev-fotos figcaption{margin-top:6px;font-size:14px}
-.rev-fotos-pop{position:fixed;z-index:80;width:min(640px,calc(100vw - 16px));padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.28);pointer-events:none}
 @media(max-width:760px){.rev-ojo{width:44px;height:36px}}
 .rev-ojo.marcado{color:var(--danger)}
 .rev-fotos figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.rev-fotos figcaption .btn{margin-left:auto}.rev-fotos figcaption small{flex-basis:100%;color:var(--ink2)}
@@ -3259,3 +3258,39 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
 .res-gasto-f { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 11px 0; border: 0; border-top: 1px solid var(--border); background: none; color: inherit; font: inherit; text-align: left; font-variant-numeric: tabular-nums; }
 button.res-gasto-f { cursor: pointer; } .res-gasto-f small { display: block; color: var(--ink3); font-size: 12px; } h3 + .res-gasto-f { border-top: 0; }
 @media (max-width: 720px) { .res-gasto-per { display: grid; grid-template-columns: repeat(4, auto); width: 100%; } .res-gasto-per button { padding: 0 6px; white-space: nowrap; } }
+
+/* Barra lateral plegable: el botón va junto al logo; plegada queda en iconos y el contenido ocupa el resto. */
+.brand:has(.barra-btn){flex-wrap:nowrap}.brand .logo{flex:none}.brand .bt{flex:1 1 0;padding:0;margin:0;max-width:none}
+.barra-btn{margin-left:auto;flex:none;width:30px;height:30px;color:var(--ink3)}.barra-btn svg{transform:rotate(90deg)}
+.app.collapsed .barra-btn{margin:0}.app.collapsed .barra-btn svg{transform:rotate(-90deg)}
+.app.collapsed .brand{flex-direction:column;gap:8px;padding:14px 0 6px}
+.app.collapsed .wrap{max-width:1760px}
+@media (max-width:820px){.barra-btn{display:none}}
+
+/* Revisión de fichajes: Planificado (azul), Fichado (ocre) y Retribuido (verde), cada uno con su color. */
+.rev-tabla{--c-plan:var(--info);--c-fich:var(--warning);--c-ret:var(--success)}
+.rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-plan{background:color-mix(in srgb,var(--c-plan) 9%,transparent)}
+.rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-fich{background:color-mix(in srgb,var(--c-fich) 11%,transparent)}
+.rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-ret{background:color-mix(in srgb,var(--c-ret) 13%,transparent)}
+.rev-tabla .rev-cab>span.rev-c-plan{background:color-mix(in srgb,var(--c-plan) 24%,transparent);color:var(--ink);box-shadow:inset 0 3px 0 var(--c-plan)}
+.rev-tabla .rev-cab>span.rev-c-fich{background:color-mix(in srgb,var(--c-fich) 26%,transparent);color:var(--ink);box-shadow:inset 0 3px 0 var(--c-fich)}
+.rev-tabla .rev-cab>span.rev-c-ret{background:color-mix(in srgb,var(--c-ret) 26%,transparent);color:var(--ink);box-shadow:inset 0 3px 0 var(--c-ret)}
+/* La última columna, de ancho fijo: si no, las filas validadas no casan con la cabecera. */
+@container (min-width:801px){.rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(96px,1.05fr) minmax(118px,1fr) minmax(118px,1fr) 52px minmax(116px,1fr) minmax(92px,.8fr) minmax(92px,.7fr) 104px}}
+@container (min-width:801px) and (max-width:860px){.rev-main .rev-tabla .rev-fila{grid-template-columns:34px minmax(88px,1fr) minmax(114px,1fr) minmax(114px,1fr) minmax(112px,1fr) minmax(84px,.8fr) minmax(86px,.7fr) 100px}}
+/* Varios turnos en el día: un renglón cada uno, a la misma altura en las tres columnas. */
+.rev-tabla .rev-fila.varios>span.rev-c-plan,.rev-tabla .rev-fila.varios>span.rev-c-fich,.rev-tabla .rev-fila.varios>span.rev-c-ret{justify-content:flex-start;gap:6px}
+.rev-tabla .varios .rev-c-plan>:not(.rev-lbl),.rev-tabla .varios .rev-c-fich>.rev-tramo,.rev-tabla .varios .rev-c-fich>.rev-linea,.rev-tabla .varios .rev-c-ret>.rev-linea{height:28px;display:flex;align-items:center}
+.rev-tabla .varios .rev-c-ret .rev-in{padding:0;height:26px}
+.rev-fuera{flex:1;font-size:12.5px;color:var(--ink3);text-decoration:line-through}
+.rev-hturno{display:flex;align-items:center;justify-content:space-between;margin:4px 0 10px}
+.rev-m-comp>span,.rev-m-cuenta{padding:8px 10px;border-radius:10px}
+.rev-m-comp>.es-plan{background:color-mix(in srgb,var(--info) 13%,transparent)}.rev-m-comp>.es-fich{background:color-mix(in srgb,var(--warning) 15%,transparent)}
+.rev-m-cuenta{background:color-mix(in srgb,var(--success) 18%,transparent)}.rev-m-cuenta>:last-child{white-space:nowrap}
+/* Pantalla estrecha (Planificado y Fichado comparten columna): los turnos partidos, uno debajo de otro. */
+@container (max-width:800px){
+  .rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-plan,.rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-fich{position:relative;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;padding:5px 4px 5px 22px}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-plan .rev-lbl,.rev-main .rev-tabla .rev-fila>span.rev-c-fich .rev-lbl{position:absolute;left:8px;top:50%;transform:translateY(-50%);width:auto;line-height:1}
+  .rev-main .rev-tabla .rev-cab>span.rev-c-plan{flex-direction:column;align-items:flex-start;justify-content:center;gap:0;padding-left:8px;background:linear-gradient(90deg,color-mix(in srgb,var(--c-plan) 24%,transparent),color-mix(in srgb,var(--c-fich) 26%,transparent))}
+}
+@media (max-width:760px){.rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-plan,.rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-fich{display:none}}

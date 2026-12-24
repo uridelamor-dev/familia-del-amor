@@ -30,7 +30,7 @@ describe("el menú plegable no puede esconder nada de forma irrecuperable", () =
   });
 
   test("en modo icono se abren todos: ahí no hay rótulo que pulsar", () => {
-    assert.match(fn, /return COLLAPSED \|\| NAV_ABIERTO === nombre/);
+    assert.match(fn, /return barraPlegada\(\) \|\| NAV_ABIERTO === nombre/);
     // Y el CSS lo respalda, por si el estado se quedara en `off`.
     assert.match(css, /\.app\.collapsed \.ngrp \.nitems\{display:block\}/);
   });

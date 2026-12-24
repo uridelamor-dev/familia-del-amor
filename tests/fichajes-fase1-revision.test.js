@@ -221,14 +221,14 @@ describe("la pantalla", () => {
     assert.equal(app.indexOf('seccionPlegada(["abierta"]'), -1);
   });
   test("la comparación plan vs realidad se ve sin abrir la jornada", () => {
-    assert.match(app, /Cuadrante <b>\$\{esc\(ficTramos\(f\.plan\)\)\}<\/b> · Fichado <b>\$\{esc\(ficTramos\(f\.fichado\)\)\}<\/b>/);
+    assert.match(app, /Planificado <b>\$\{esc\(ficTramos\(f\.plan\)\)\}<\/b> · Fichado <b>\$\{esc\(ficTramos\(f\.fichado\)\)\}<\/b>/);
   });
   test("y el detalle enseña plan, fichado, pausas, efectivo y diferencia", () => {
     // Dic 2026: desde la revisión tipo Skello va escondido (`simple`) y lo sustituye una frase.
     const i = app.indexOf('<div class="fic-comp ${simple ? "hidden" : ""}">');
     assert.ok(i > 0, "falta el bloque de comparación");
     const b = app.slice(i, i + 1200);
-    for (const t of ["Cuadrante", "Fichado", "Pausas", "Efectivo", "Contra el plan"]) {
+    for (const t of ["Planificado", "Fichado", "Pausas", "Efectivo", "Contra el plan"]) {
       assert.ok(b.includes(t), `falta «${t}» en el detalle`);
     }
   });

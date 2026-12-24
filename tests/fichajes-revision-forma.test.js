@@ -199,7 +199,7 @@ describe("las ausencias se ven, pero no tapan nada", () => {
 
 describe("las tres magnitudes, en la fila", () => {
   test("cuadrante, reloj y lo que cuenta", () => {
-    assert.match(app, /Cuadrante <b>\$\{esc\(ficTramos\(f\.plan\)\)\}<\/b> · Fichado <b>\$\{esc\(ficTramos\(f\.fichado\)\)\}<\/b>/);
+    assert.match(app, /Planificado <b>\$\{esc\(ficTramos\(f\.plan\)\)\}<\/b> · Fichado <b>\$\{esc\(ficTramos\(f\.fichado\)\)\}<\/b>/);
     // La tercera va destacada y con su rótulo, no repetida dentro del texto: el mismo
     // número dos veces en la misma fila hace dudar de si son dos cosas distintas.
     const ficha = app.slice(app.indexOf("const ficha = (f) =>"), app.indexOf("const filaCorta = (f) =>"));

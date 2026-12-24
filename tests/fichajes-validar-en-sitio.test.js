@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 // Validar en Revisión cambia la línea en su sitio: ni se vacía la pantalla ni se salta de día.
-const app = readFileSync(new URL("../public/panel/app.js", import.meta.url), "utf8");
-const cuerpo = (nombre) => { const i = app.indexOf(`function ${nombre}(`); assert.ok(i > 0, nombre); return app.slice(i, app.indexOf("\n}\n", i) + 2); };
+const panel = readFileSync(new URL("../public/panel/app.js", import.meta.url), "utf8");
+const turnos = readFileSync(new URL("../public/panel/fichajes-turnos.js", import.meta.url), "utf8");
+const cuerpo = (nombre) => { const app = turnos.includes(`function ${nombre}(`) ? turnos : panel; const i = app.indexOf(`function ${nombre}(`); assert.ok(i > 0, nombre); return app.slice(i, app.indexOf("\n}\n", i) + 2); };
 
 function montar({ filas, tab = "revision" }) {
   const j = { data: filas, resumen: {} }, vistas = [];
