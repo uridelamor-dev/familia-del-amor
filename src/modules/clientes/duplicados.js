@@ -107,9 +107,9 @@ export const SQL_APLICAR = [
 //     blanco. El «no» explícito ya lo recoge `baja`.
 const PREF_GRUPOS = `
   SELECT ${TEL9("telefono")} AS tel9, MIN(telefono) AS conservar,
-         MAX(baja::int)::boolean AS baja,
-         MAX(opt_in_wa::int)::boolean AS opt_in_wa,
-         MAX(opt_in_email::int)::boolean AS opt_in_email,
+         MAX(COALESCE(baja, 0)) AS baja,
+         MAX(COALESCE(opt_in_wa, 0)) AS opt_in_wa,
+         MAX(COALESCE(opt_in_email, 0)) AS opt_in_email,
          (array_agg(correo ORDER BY updated_at DESC) FILTER (WHERE COALESCE(correo, '') <> ''))[1] AS correo,
          (array_agg(idioma ORDER BY updated_at DESC) FILTER (WHERE COALESCE(idioma, '') <> ''))[1] AS idioma
   FROM marketing_prefs

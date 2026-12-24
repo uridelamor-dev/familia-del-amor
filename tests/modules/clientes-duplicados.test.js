@@ -39,14 +39,14 @@ describe("duplicados — las reglas que no pueden cambiar sin querer", () => {
   });
 
   test("LA BAJA MANDA: si en alguna fila pidió no recibir, se respeta", () => {
-    assert.match(TODO, /MAX\(baja::int\)::boolean/);
+    assert.match(TODO, /MAX\(COALESCE\(baja, 0\)\)/);
   });
 
   test("un consentimiento real no se pierde por existir otra fila en blanco", () => {
     // Con MIN, alguien que dijo que sí en una ficha y tiene otra recién creada (con el
     // valor por defecto `false`) se quedaría sin el consentimiento que llegó a dar.
-    assert.match(TODO, /MAX\(opt_in_wa::int\)::boolean/);
-    assert.match(TODO, /MAX\(opt_in_email::int\)::boolean/);
+    assert.match(TODO, /MAX\(COALESCE\(opt_in_wa, 0\)\)/);
+    assert.match(TODO, /MAX\(COALESCE\(opt_in_email, 0\)\)/);
   });
 
   test("el móvil superviviente queda en formato canónico ('34' + 9 dígitos)", () => {
