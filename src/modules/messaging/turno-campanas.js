@@ -1,6 +1,6 @@
 // CADA CUÁNTO SALE UN MENSAJE COMERCIAL.
 //
-// Tope: 40 al día. Empezó en 150 y el 24 dic 2026, con 95 mensajes en menos de seis horas, WhatsApp
+// Tope: 60 al día (decisión de Uriel, 24 dic 2026). Empezó en 150 y el 24 dic 2026, con 95 mensajes en menos de seis horas, WhatsApp
 // restringió la cuenta 24 h (sin chats nuevos y sin dispositivos vinculados, o sea, sin Sara). No subirlo
 // sin que lo diga Uriel.
 //
@@ -11,13 +11,13 @@
 // La espera sale del tiempo que queda hasta las 22:00 y de los mensajes que faltan: si se empieza tarde
 // va más deprisa, pero nunca por debajo de MEDIA_MIN; lo que no quepa sale al día siguiente a las 9:00.
 // Nunca es fija: se sortea con las proporciones que dio Uriel (6, 3, 9, 2, 3, 19, 4, 5, 9, 1, 12, 13).
-// La campaña de noviembre fue diez días a 40 y no pasó nada: es el único ritmo que sabemos que aguanta.
+// La campaña de noviembre fue diez días a 40 y no pasó nada; a 60 está por ver.
 // Cada 22-28 mensajes, una pausa de 15 a 26 minutos.
 import { SILENCIO_DESDE } from "./horario-silencio.js";
 
 export const WA_TURNO = "wa_turno";
-export const MAX_DIA = 40;                  // si `wa_max_diario` no dice otra cosa
-export const MEDIA_MIN = 6, MEDIA_MAX = 18; // minutos de media: 40 mensajes repartidos por las trece horas
+export const MAX_DIA = 60;                  // si `wa_max_diario` no dice otra cosa
+export const MEDIA_MIN = 4, MEDIA_MAX = 13; // minutos de media: 60 mensajes repartidos por las trece horas
 const MINUTO = 60000;
 const ESPERAS = [6, 3, 9, 2, 3, 19, 4, 5, 9, 1, 12, 13];
 const MEDIA_LISTA = ESPERAS.reduce((a, b) => a + b, 0) / ESPERAS.length;

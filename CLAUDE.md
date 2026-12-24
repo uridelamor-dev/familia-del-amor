@@ -269,11 +269,11 @@ manda nada. Los nombres viven en memoria y llegan al enlazar el QR. Puro en `src
   PDF sigue cifrado y se descifra al abrirlo. **Solo por DNI exacto y recibos aceptados**, desde 2026-01; si el DNI de la ficha
   cambia, deja de verse. En `/api/mis-documentos` llevan **id negativo**. Puro en `src/modules/rrhh/nominas-repartir.js`.
 
-**WhatsApp restringió la cuenta el 24-12-2026** (24 h, a los 95 mensajes en menos de 6 h, con el tope en 150). A 40 al día, la de noviembre aguantó diez días. Por eso el tope es **40**, repartido
+**WhatsApp restringió la cuenta el 24-12-2026** (24 h, a los 95 mensajes en menos de 6 h, con el tope en 150). A 40 al día, la de noviembre aguantó diez días. El tope es **60** (Uriel, por ver si aguanta), repartido
 por el día, primero a quien ya ha hablado con nosotros. Restringida no deja dispositivos vinculados: Sara cae y el QR no se escanea hasta que acabe. Si la sesión se corta con una campaña saliendo, se para
 sola y no sigue hasta que alguien pulse «Seguir enviando» (`setOnSesionCortada`, 48 h de freno). No subir el tope sin que lo diga Uriel.
 
-**Ritmo de las campañas de WhatsApp:** 40 al día (`MAX_DIA`; `wa_max_diario` manda), de 9:00 a 22:00, espera
+**Ritmo de las campañas de WhatsApp:** 60 al día (`MAX_DIA`; `wa_max_diario` manda), de 9:00 a 22:00, espera
 al azar entre mensajes según el tiempo que quede y pausa de 15-26 min cada 22-28. **Un solo turno** para todas las campañas y lo comercial de la cola (`config.wa_turno`,
 `src/modules/messaging/turno-campanas.js`; `turno.js` es otra cosa, de Sara). Las altas no esperan turno. Freno: 5 fallos seguidos = 1 h; muchas bajas = hasta mañana; sale en la campana. Sin
 WhatsApp se espera, no se da por fallido (si se cae mientras sale uno, no se apunta y sale luego; al apagarse, `SALIENDO_WA` termina el que esté saliendo). Tras publicar se retoma sola a los 30 min del último mensaje, con el QR escaneado. Varias versiones del texto separadas por `---` (`versiones.js`); sin pie de baja en estas campañas (decisión de Uriel), pero quien contesta BAJA se da de baja. Tests `campanas-turno`.
