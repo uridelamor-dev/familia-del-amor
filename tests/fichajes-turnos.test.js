@@ -62,3 +62,8 @@ test("la columna se llama Planificado, las fotos salen al pulsar y el menú se p
   assert.ok(app.includes('data-act="barra"') && app.includes('act === "barra"'));
   for (const c of ["plan", "fich", "ret"]) assert.ok(css.includes(`.rev-tabla .rev-cab>span.rev-c-${c}{background:`));
 });
+test("lo que se está escribiendo no se pierde al redibujar, y la pausa que se resta se ve", () => {
+  const i = app.indexOf("function ficPintarRevisionDatos("), b = app.slice(i, app.indexOf("cont.onclick = ", i));
+  assert.ok(b.indexOf("ficRevGuardarEscritura(cont)") > 0 && b.indexOf("ficRevGuardarEscritura(cont)") < b.indexOf("cont.innerHTML = ") && b.indexOf("reponer()") > b.indexOf("cont.innerHTML = "));
+  assert.match(app, /rev-c-dur">[^\n]*\n[^\n]*\$\{ficRevDescanso\(f\)\}/);
+});

@@ -3294,3 +3294,26 @@ button.res-gasto-f { cursor: pointer; } .res-gasto-f small { display: block; col
   .rev-main .rev-tabla .rev-cab>span.rev-c-plan{flex-direction:column;align-items:flex-start;justify-content:center;gap:0;padding-left:8px;background:linear-gradient(90deg,color-mix(in srgb,var(--c-plan) 24%,transparent),color-mix(in srgb,var(--c-fich) 26%,transparent))}
 }
 @media (max-width:760px){.rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-plan,.rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-fich{display:none}}
+
+/* TODO CENTRADO (24 dic 2026, Uriel): títulos, horas y botones, en el eje de su columna. El ojo de las fotos y el «+» van
+   colocados aparte para no empujar las horas fuera del centro ni de la altura de las otras columnas. */
+.rev-desc{display:block;font-size:10.5px;letter-spacing:-.01em;font-weight:500;color:var(--ink3);white-space:nowrap;margin-top:2px}
+@media (min-width:761px){
+  .rev-tabla .rev-fila>span.rev-c-plan,.rev-tabla .rev-fila>span.rev-c-fich,.rev-tabla .rev-fila>span.rev-c-ret,.rev-tabla .rev-fila>span.rev-c-dur,.rev-tabla .rev-fila>span.rev-c-dif,.rev-tabla .rev-fila>span.rev-c-acc{align-items:center;justify-content:center;text-align:center;padding-left:6px;padding-right:6px}
+  .rev-tabla .rev-fila.varios>span.rev-c-plan,.rev-tabla .rev-fila.varios>span.rev-c-fich,.rev-tabla .rev-fila.varios>span.rev-c-ret{justify-content:center}
+  .rev-tabla .rev-fila>span.rev-c-acc{justify-self:stretch}.rev-tabla .rev-c-acc .mut{text-align:center}
+  .rev-tabla .rev-c-fich{position:relative}
+  .rev-tabla .rev-c-fich .rev-ojo{position:absolute;left:50%;bottom:2px;transform:translateX(-50%);width:32px;height:24px}
+  .rev-tabla .rev-fila>span.rev-c-fich:has(.rev-ojo){padding-top:28px;padding-bottom:28px}
+  .rev-tabla .rev-c-ret .rev-linea{position:relative;width:100%;justify-content:center}
+  .rev-tabla .rev-c-ret .rev-linea .rev-in{width:38px}
+  .rev-tabla .rev-c-ret .rev-linea .rev-mas{position:absolute;right:-3px;top:50%;transform:translateY(-50%);width:18px}
+  .rev-tabla .rev-c-ret .rev-fuera{flex:none}
+}
+@container (max-width:800px){
+  .rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-plan,.rev-main .rev-tabla .rev-fila:not(.rev-cab)>span.rev-c-fich{align-items:center;padding:5px 4px 5px 20px}
+  .rev-main .rev-tabla .rev-fila>span.rev-c-fich:has(.rev-ojo){padding:5px 4px 28px 20px}
+  .rev-main .rev-tabla .rev-c-fich .rev-ojo{left:calc(50% + 8px)}
+  .rev-main .rev-tabla .rev-cab>span.rev-c-plan{align-items:center;padding-left:4px}
+}
+@media (max-width:760px){.rev-m-h{text-align:right}.rev-m-h .rev-desc{font-size:11.5px}}

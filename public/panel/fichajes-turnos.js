@@ -125,3 +125,34 @@ function ficRevRetribuido(f, el) {
     : `<span class="rev-linea"><span class="rev-tramo rev-ret">${ficRevInput(k, t, "inicio")}<i>–</i>${ficRevInput(k, t, "fin")}</span>${el.varios ? `<button type="button" class="rev-mas" data-revfuera="${k}|${t.i}|1" title="No contar este turno" aria-label="No contar este turno">×</button>` : mas}</span>`).join("")
     + (d ? `<span class="rev-linea"><span class="rev-tramo rev-ret">${ficRevInput2(k, "inicio", d.ini, d.mal)}<i>–</i>${ficRevInput2(k, "fin", d.fin, false)}</span><button type="button" class="rev-mas" data-revmenos="${k}" title="Quitar el segundo turno" aria-label="Quitar el segundo turno">×</button></span>` : "");
 }
+
+/* Validar a una persona y ponerse a escribir en la siguiente: cuando llega la respuesta la tabla se redibuja, y lo que
+ * se estaba escribiendo se perdía. Se guarda antes de redibujar y se repone después, con el cursor donde estaba. */
+function ficRevGuardarEscritura(cont) {
+  const a = document.activeElement;
+  if (!a || !cont.contains(a) || a.dataset.hecho) return () => {};
+  const at = ["data-revin", "data-revin2"].find((x) => a.hasAttribute(x));
+  if (!at) return () => {};
+  const id = a.getAttribute(at), v = a.value, tocado = v !== a.defaultValue, i = a.selectionStart, f = a.selectionEnd;
+  return () => {
+    const n = [...cont.querySelectorAll(`[${at}]`)].find((x) => x.getAttribute(at) === id);
+    if (!n) return;
+    if (tocado) {
+      n.value = v;
+      // El navegador no avisa del cambio en un campo repuesto: se avisa al salir de él.
+      n.addEventListener("blur", () => { if (n.isConnected && !n.dataset.hecho && n.value !== n.defaultValue) n.dispatchEvent(new Event("change", { bubbles: true })); }, { once: true });
+    }
+    n.focus({ preventScroll: true });
+    try { n.setSelectionRange(i, f); } catch { /* da igual */ }
+  };
+}
+/* Escribir la hora y pulsar «Validar» de una: al salir del campo la tabla se redibuja con el botón a medio pulsar y el
+ * clic se perdía. Si el dedo se levanta sobre el mismo «Validar» ya redibujado, cuenta. */
+function ficRevPulsar(cont) {
+  const boton = (e) => e.target.closest?.("[data-revok]");
+  cont.onpointerdown = (e) => { FIC.revPulsa = boton(e); };
+  cont.onpointerup = (e) => {
+    const a = FIC.revPulsa, b = boton(e); FIC.revPulsa = null;
+    if (a && b && a !== b && !a.isConnected && a.getAttribute("data-revok") === b.getAttribute("data-revok")) b.click();
+  };
+}
