@@ -273,7 +273,7 @@ describe("lo que se guarda", () => {
   });
 
   test("un envío repetido no crea una segunda cuenta ni un segundo carnet", () => {
-    assert.match(POST, /SELECT id, nombre FROM leads WHERE telefono = \?/);
+    assert.match(POST, /SELECT id, nombre FROM leads WHERE \$\{MATCH_TEL9\("telefono"\)\}/);
     // El carnet se REUTILIZA si ya existe y solo se emite si no hay ninguno. Antes era
     // `if (!token) { … proEmitir }`; ahora la misma decisión, en una línea y dentro de la
     // transacción: `previoQr || await proEmitir(...)`.

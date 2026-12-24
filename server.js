@@ -17431,11 +17431,12 @@ app.post("/api/publico/formulario/:clave", async (req, res) => {
         `SELECT id FROM fid_consentimientos WHERE telefono = ? AND formulario_clave = ? LIMIT 1`,
         [tel, clave]);
       const anterior = await x.get(
-        `SELECT id FROM leads WHERE telefono = ? AND (campana = ? OR fuente = ?) LIMIT 1`,
+        `SELECT id FROM leads WHERE ${MATCH_TEL9("telefono")} AND (campana = ? OR fuente = ?) LIMIT 1`,
         [tel, clave, `form:${clave}`]);
       altaNueva = !inscrito && !anterior;
       // 1. EL LEAD. Se busca por teléfono normalizado y se completa lo que falte, sin pisar.
-      const previo = await x.get(`SELECT id, nombre FROM leads WHERE telefono = ? ORDER BY id DESC LIMIT 1`, [tel]);
+      // Por los 9 últimos dígitos: con el texto exacto, «645…» y «+34645…» eran dos fichas (18 sep 2026).
+      const previo = await x.get(`SELECT id, nombre FROM leads WHERE ${MATCH_TEL9("telefono")} ORDER BY id LIMIT 1`, [tel]);
       if (previo) {
         avisoNombre = !!previo.nombre && previo.nombre.trim().toLowerCase() !== nombre.toLowerCase();
         // Se anota POR DÓNDE VUELVE, sin tocar de dónde vino la primera vez: `creado_en` y la

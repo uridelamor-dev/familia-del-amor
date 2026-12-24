@@ -23,6 +23,9 @@ describe("una campaña parada se puede cambiar y seguir (24 dic 2026)", () => {
     const { aptos } = filtrarEnviablesWA([{ telefono: "600111222" }, { telefono: "+34 600 111 222" }, { telefono: "600111223" }]);
     assert.equal(aptos.length, 2);
   });
+  test("apuntarse por un formulario con otro formato de teléfono no crea otra ficha", () => {
+    assert.doesNotMatch(s, /FROM leads WHERE telefono = \?/);
+  });
   test("un lote con el texto o la foto de antes ya no vale", () => {
     assert.equal(loteCaducado({ mensaje: "a", adjunto_url: null }, { mensaje: "a", adjunto_url: "" }), false);
     assert.equal(loteCaducado({ mensaje: "a", adjunto_url: null }, { mensaje: "a", adjunto_url: "/uploads/x.jpg" }), true);

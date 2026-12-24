@@ -310,7 +310,7 @@ describe("el formulario público", () => {
   test("UN TELÉFONO ES UNA CUENTA: se busca antes de crear", () => {
     const alta = ruta('app.post("/api/publico/formulario/:clave"');
     assert.match(alta, /const tel = proTel9\(b\.telefono\)/);
-    assert.match(alta, /FROM leads WHERE telefono = \?/);
+    assert.match(alta, /FROM leads WHERE \$\{MATCH_TEL9\("telefono"\)\}/);
     assert.match(alta, /FROM pro_qr\s+WHERE clase = 'carnet' AND telefono = \?/,
       "el alta ya no busca el carnet que la persona ya tenga: crearía uno nuevo cada vez");
     // Y si el nombre no coincide, se REUTILIZA y se anota; no se pisa.
