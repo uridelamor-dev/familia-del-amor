@@ -36,8 +36,8 @@ describe("las rutas están registradas y en orden", () => {
     assert.match(server, /app\.get\("\/api\/captacion\/cola", requireAuth\(PROMOS_ROLES\)/);
   });
 
-  test("el interruptor de pánico solo lo toca dirección", () => {
-    assert.match(server, /app\.post\("\/api\/captacion\/cola\/parada", requireAuth\(\["direccion"\]\)/);
+  test("el interruptor de pánico solo lo toca quien manda en marketing", () => {
+    assert.match(server, /app\.post\("\/api\/captacion\/cola\/parada", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
   });
 
   test("todo lo público lleva freno por IP", () => {

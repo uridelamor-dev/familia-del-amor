@@ -39,7 +39,7 @@ test('si falla el cargador, el selector no abre un editor con datos antiguos',as
  vm.runInContext(fn('marketingCrearCampana'),c);c.marketingCrearCampana();await click({target:{closest:()=>({dataset:{objetivo:'mensaje'}})}});assert.equal(opened,0);
 });
 test('los canjes de una promoción compartida no se presentan como conversión del anuncio',()=>{
- const c=vm.createContext({PROMO:{cap:{data:[{nombre:'Anuncio A',clave:'a',promocion:'Compartida',estado:'activa',altas:2,canjeados:9}],cupo:{}},capCola:[]},USER:{rol:'marketing'},CAP_EST:{activa:['ok','Activa'],no_existe:['','']},CAP_COLA_EST:{},esc:String,num:n=>String(n||0),promoPct:(n,d)=>Math.round(n/d*100)});
+ const c=vm.createContext({PROMO:{cap:{data:[{nombre:'Anuncio A',clave:'a',promocion:'Compartida',estado:'activa',altas:2,canjeados:9}],cupo:{}},capCola:[]},USER:{rol:'marketing'},mandaMktFE:()=>false,CAP_EST:{activa:['ok','Activa'],no_existe:['','']},CAP_COLA_EST:{},esc:String,num:n=>String(n||0),promoPct:(n,d)=>Math.round(n/d*100)});
  vm.runInContext(fn('promoCaptacion'),c);const html=c.promoCaptacion();assert.match(html,/Canjes de la promoción/);assert.doesNotMatch(html,/450%/);assert.match(html,/pueden incluir otras campañas/);
 });
 test('un fallo de formularios no aparece como una lista vacía lista para editar',async()=>{

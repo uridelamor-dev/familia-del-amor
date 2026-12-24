@@ -259,6 +259,12 @@ manda nada. Los nombres viven en memoria y llegan al enlazar el QR. Puro en `src
   PDF sigue cifrado y se descifra al abrirlo. **Solo por DNI exacto y recibos aceptados**, desde 2026-01; si el DNI de la ficha
   cambia, deja de verse. En `/api/mis-documentos` llevan **id negativo**. Puro en `src/modules/rrhh/nominas-repartir.js`.
 
+**Quién manda en Marketing (24 dic 2026, decisión de Uriel):** `mandaEnMarketing` (`src/modules/usuarios/marketing-global.js`): Dirección y quien lleva el
+marketing con TODOS los locales en su ficha (Laura). Puede todo lo de Marketing: reseñas y fichas de Google, fichas repetidas, aprobar y encolar envíos, puntos y promociones
+en marcha, tarjeta, captación, píxel y Tienda. Candado: `soloMandaMarketing`; en el panel, `mandaMktFE()`. Sigue siendo de Dirección: claves de los TPV, certificados de
+wallet, cuenta bancaria de la Tienda y permisos. Si se le quita un local, lo pierde. **Permisos por ficha concreta** (reseña, reserva, incidencia): mirar TODOS los locales de
+la persona (`puedeAccederLocal`, `puedeResena`), nunca `localScope(req)` a secas, que da el principal.
+
 **Quién manda en Contabilidad (dic 2026, decisión de Uriel):** `mandaEnContabilidad` (`src/modules/usuarios/contabilidad-global.js`): Dirección y Silvia
 (contabilidad con TODOS los locales en su ficha). Reglas de local y de pago, aviso de precio, registro automático, albaranes históricos, cerrar y reglas
 de Bancos y reabrir un mes cerrado. En el panel, `mandaContaFE()`. Si a Silvia se le quita un local de la ficha, pierde esto y Bancos entero.

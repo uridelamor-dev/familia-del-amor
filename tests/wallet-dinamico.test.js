@@ -985,12 +985,12 @@ describe("seguridad", () => {
     assert.match(bloque, /cert = \{ caduca_en: [^;]*caducado: [^;]*dias,/);
   });
 
-  test("administrar es SOLO de Dirección", () => {
+  test("administrar es de quien manda en marketing", () => {
     for (const r of ["/api/wallet/dinamico", "/api/wallet/dinamico/puerta",
                      "/api/wallet/dinamico/interruptores", "/api/wallet/dinamico/reintentar"]) {
       const i = s.indexOf(`"${r}"`);
       assert.ok(i > 0, `falta ${r}`);
-      assert.match(s.slice(i, i + 90), /requireAuth\(\["direccion"\]\)/, r);
+      assert.match(s.slice(i, i + 110), /requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/, r);
     }
   });
 

@@ -315,10 +315,9 @@ describe("no se ha perdido ninguna ruta por el camino", () => {
     assert.equal(tpv.length, 2, "han aparecido rutas nuevas sin sesión en la zona del TPV");
   });
 
-  test("activar la puerta sigue siendo SOLO de Dirección", () => {
-    // Marketing prepara reglas y campañas; empezar a mover dinero de clientes no es comercial.
-    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta", requireAuth\(\["direccion"\]\)/);
-    assert.match(server, /app\.post\("\/api\/fidelizacion\/comunicaciones\/:id\/cancelar", requireAuth\(\["direccion"\]\)/);
+  test("activar la puerta es de quien manda en marketing", () => {
+    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
+    assert.match(server, /app\.post\("\/api\/fidelizacion\/comunicaciones\/:id\/cancelar", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
   });
 });
 

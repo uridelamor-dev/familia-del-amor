@@ -201,6 +201,13 @@ const VIEW_ROLES = { nominas: ["direccion", "rrhh", "contabilidad"], bancos: ["d
 const MODULOS_POR_LOCAL = new Set(["subirfactura", "dashboard", "reservas", "mantenimiento", "inventarios", "facturas", "productos", "reviews", "analitica", "rrhh", "contratacion", "pulso", "horarios", "fichajes", "usuarios"]);
 // Módulos que un rol puede ver (su máximo teórico), para el editor de usuarios.
 // Espejo de mandaEnContabilidad (src/modules/usuarios/contabilidad-global.js).
+// Quien manda en Marketing: Dirección y quien lleva el de todos los locales (espejo de marketing-global.js).
+function mandaMktFE() {
+  if (USER?.rol === "direccion") return true;
+  if (USER?.rol !== "marketing") return false;
+  const m = misLocales();
+  return !m.length || LOCALES.every((l) => m.includes(l));
+}
 function mandaContaFE() {
   if (USER?.rol === "direccion") return true;
   if (USER?.rol !== "contabilidad" || !puedeVer("facturas") || !puedeVer("bancos")) return false;
@@ -3352,7 +3359,7 @@ function cliAbrirFiltros() { return listFilterOpen("clientes"); }
 function renderClientes(j) {
   const rows = j.data || []; const total = j.total != null ? j.total : rows.length; CLI_TOTAL = total;
   const toolbar = `<div id="cliFilterBar">${listFilterBar("clientes",cliFilterConfig())}</div>`;
-  const head = `<div class="ph"><div class="eyebrow">Base de clientes</div><div class="cli-heading"><h1>Clientes</h1><details class="cli-settings"><summary class="btn cli-settings-toggle" aria-label="Opciones de clientes" title="Opciones de clientes"><span aria-hidden="true">⚙</span></summary><div class="cli-settings-menu">${USER.rol === "direccion" ? `<button class="cli-settings-item" data-act="cli-dup">Fichas repetidas</button>` : ""}<button class="cli-settings-item" data-act="cli-csv">Exportar CSV</button><a class="cli-settings-credit t2" href="https://www.geonames.org/" target="_blank" rel="noopener">Datos geográficos: GeoNames</a></div></details></div></div>`;
+  const head = `<div class="ph"><div class="eyebrow">Base de clientes</div><div class="cli-heading"><h1>Clientes</h1><details class="cli-settings"><summary class="btn cli-settings-toggle" aria-label="Opciones de clientes" title="Opciones de clientes"><span aria-hidden="true">⚙</span></summary><div class="cli-settings-menu">${mandaMktFE() ? `<button class="cli-settings-item" data-act="cli-dup">Fichas repetidas</button>` : ""}<button class="cli-settings-item" data-act="cli-csv">Exportar CSV</button><a class="cli-settings-credit t2" href="https://www.geonames.org/" target="_blank" rel="noopener">Datos geográficos: GeoNames</a></div></details></div></div>`;
   return `${head}${toolbar}<div id="cliBody">${cliActionsBar(total)}${cliTable(rows)}</div>`;
 }
 
@@ -3732,7 +3739,7 @@ async function cliFicha(tel) {
     <div class="cli-ficha-contact"><a href="tel:${esc(tel)}">${esc(tel)}</a>${d.correo ? `<a href="mailto:${esc(d.correo)}">${esc(d.correo)}</a>` : '<span class="mut">Email sin indicar</span>'}</div>
     ${d.nacimiento ? `<div class="t2">Cumpleaños: ${esc(fechaNac(d.nacimiento))}</div>` : ""}
     <div class="toolbar"><button class="btn sm" id="fichaWa">Escribir por WhatsApp</button><button class="btn sm" id="fichaEmail">Enviar correo</button></div></div>
-    ${d.carnet && USER.rol === "direccion" ? '<button class="btn" id="fichaConsumo">Ver tickets y consumo</button>' : ""}<div id="fichaResumen" class="cli-ficha-metrics">${d.carnet ? 'Consultando actividad del carnet…' : '<span class="mut">Sin carnet vinculado: no hay actividad de fidelización disponible.</span>'}</div>
+    ${d.carnet && mandaMktFE() ? '<button class="btn" id="fichaConsumo">Ver tickets y consumo</button>' : ""}<div id="fichaResumen" class="cli-ficha-metrics">${d.carnet ? 'Consultando actividad del carnet…' : '<span class="mut">Sin carnet vinculado: no hay actividad de fidelización disponible.</span>'}</div>
     <div id="fichaGasto"></div>
     ${d.carnet ? fold("Actividad del carnet", "Puntos y consumo", '<div id="fichaCarnetActividad">Cargando…</div><button class="btn sm" id="fichaReintentar" hidden>Reintentar</button>') : ""}
     ${proxima ? `<div class="card cli-next-reserva"><span class="t2">Próxima reserva registrada</span><b>${fecha(proxima.dia)} · ${esc(proxima.hora || "Hora sin indicar")}</b><span>${esc(proxima.local || "Local sin indicar")} · ${esc(String(proxima.personas ?? "—"))} personas</span></div>` : ""}
@@ -3942,12 +3949,12 @@ function renderReviews() {
   const puedeActualizar = USER.rol === "direccion" || USER.rol === "marketing";
   const st = REV_STATUS;
   const fuenteTxt = (s) => s === "places" ? "Places" : s === "business_profile" ? "Business Profile" : (!s || s === "none") ? "Ninguna" : esc(s);
-  const opciones = puedeActualizar && revPuedeResponder() ? `<details class="cli-settings"><summary class="btn cli-settings-toggle" aria-label="Opciones de reseñas" title="Opciones de reseñas"><span aria-hidden="true">⚙</span></summary><div class="cli-settings-menu">${USER.rol === "direccion" && revPuedeResponder() ? `<button class="cli-settings-item" data-act="rev-vincular">Vincular fichas de Google</button><button class="cli-settings-item" data-act="rev-informes">Informes mensuales</button>` : ""}${puedeActualizar && revPuedeResponder() ? `<button class="cli-settings-item" data-act="rev-refresh">Actualizar ahora</button><button class="cli-settings-item" data-act="rev-repaso">Repaso del histórico</button>` : ""}</div></details>` : "";
+  const opciones = puedeActualizar && revPuedeResponder() ? `<details class="cli-settings"><summary class="btn cli-settings-toggle" aria-label="Opciones de reseñas" title="Opciones de reseñas"><span aria-hidden="true">⚙</span></summary><div class="cli-settings-menu">${mandaMktFE() && revPuedeResponder() ? `<button class="cli-settings-item" data-act="rev-vincular">Vincular fichas de Google</button><button class="cli-settings-item" data-act="rev-informes">Informes mensuales</button>` : ""}${puedeActualizar && revPuedeResponder() ? `<button class="cli-settings-item" data-act="rev-refresh">Actualizar ahora</button><button class="cli-settings-item" data-act="rev-repaso">Repaso del histórico</button>` : ""}</div></details>` : "";
   const estadoBanner = st ? `<div class="card" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span class="pill ${st.reviews_count > 0 ? "ok" : st.connected ? "warn" : "bad"}">${st.connected ? "OAuth conectado" : "Sin conectar"}</span><div class="grow" style="min-width:0"><div class="t1">${esc(st.mensaje || "")}</div><div class="t2">Actualización automática cada hora · Fuente: ${fuenteTxt(st.source)} · ${num(st.reviews_count || 0)} reseñas${st.last_fetch ? ` · última sync ${esc(String(st.last_fetch).slice(0, 16).replace("T", " "))}` : ""}${st.last_attempt ? ` · último intento ${esc(String(st.last_attempt).slice(0, 16).replace("T", " "))}` : ""}${st.last_error ? ` · último error: ${esc(String(st.last_error).slice(0, 80))}` : ""}</div></div></div>` : "";
   const cont = `<div class="grid g3" style="margin-bottom:14px">${stat("Total reseñas", "star", num(REV_CONT.total))}${stat("Por responder", "bell", num(REV_CONT.pendientes))}${stat("Respondidas", "chat", num(REV_CONT.respondidas))}</div>`;
   // Cero reseñas por falta de ficha vinculada NO es lo mismo que cero reseñas. Sin este aviso,
   // la pantalla vacía parece un local sin opiniones y nadie va a mirar el vínculo con Google.
-  const avisoFicha = REV_SIN_FICHA ? `<div class="pendingblock" style="margin-bottom:14px"><b>Este establecimiento no tiene ninguna ficha de Google vinculada</b>, así que no hay reseñas que enseñar. ${USER.rol === "direccion" ? "Se vincula en el engranaje junto al título → «Vincular fichas de Google»." : "Díselo a dirección: se arregla desde «Vincular fichas de Google»."}</div>` : "";
+  const avisoFicha = REV_SIN_FICHA ? `<div class="pendingblock" style="margin-bottom:14px"><b>Este establecimiento no tiene ninguna ficha de Google vinculada</b>, así que no hay reseñas que enseñar. ${mandaMktFE() ? "Se vincula en el engranaje junto al título → «Vincular fichas de Google»." : "Díselo a dirección: se arregla desde «Vincular fichas de Google»."}</div>` : "";
   const ratingOpts = ['<option value="">Todas</option>'].concat([5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${REVF.rating === String(n) ? "selected" : ""}>${n}★</option>`)).join("");
   const sortOpts = [["recientes", "Más recientes"], ["antiguas", "Más antiguas"], ["mejor", "Mejor valoración"], ["peor", "Peor valoración"]].map(([v, t]) => `<option value="${v}" ${REVF.sort === v ? "selected" : ""}>${t}</option>`).join("");
   const toolbar = listFilterBar("reviews",{title:"Reseñas",state:REVF,placeholder:"Texto o autor…",sort:{key:"sort",options:[["recientes","Más recientes"],["antiguas","Más antiguas"],["mejor","Mejor valoración"],["peor","Peor valoración"]]},fields:[
@@ -4079,7 +4086,7 @@ async function revVincular() {
     const auto = e.target.closest('[data-act="rvx-auto"]');
     if (auto) { let n = 0; for (const it of RVX) { if ((!it.vinculado || !it.vinculado.placeId) && it.candidatos && it.candidatos.length) { try { await rvxVincular(it.local, it.candidatos[it.sugerido || 0]); n++; } catch { /* sigue */ } } } toast(`Vinculadas ${n} ficha(s) ✅`); ov.remove(); revVincular(); return; }
     const refr = e.target.closest('[data-act="rvx-refrescar"]');
-    if (refr) { ov.remove(); toast("Actualizando reseñas…"); try { await apiSend("POST", "/api/reviews/refresh", { force: USER.rol === "direccion" }); toast("Listo ✅"); loadReviews(); } catch (er) { toast("Error: " + er.message); } return; }
+    if (refr) { ov.remove(); toast("Actualizando reseñas…"); try { await apiSend("POST", "/api/reviews/refresh", { force: mandaMktFE() }); toast("Listo ✅"); loadReviews(); } catch (er) { toast("Error: " + er.message); } return; }
   });
 }
 function applyRevFilter() {
@@ -4091,7 +4098,7 @@ function applyRevFilter() {
 async function refreshReviews() {
   toast("Actualizando reseñas…");
   try {
-    const j = await apiSend("POST", "/api/reviews/refresh", { force: USER.rol === "direccion" });
+    const j = await apiSend("POST", "/api/reviews/refresh", { force: mandaMktFE() });
     const total = (j.imported || 0) + (j.updated || 0);
     const fuente = j.source === "places" ? "Places" : j.source === "business_profile" ? "Business Profile" : j.source;
     toast(total > 0 ? `✅ ${total} reseña(s) vía ${fuente}` : `Sin reseñas${j.businessProfileError ? " (Business Profile: " + j.businessProfileError + ")" : j.reason ? " (" + j.reason + ")" : ""}`);
@@ -18839,7 +18846,7 @@ function renderFidgPuerta() {
 
   const puede = p.puede_cambiar;
   const botones = !puede
-    ? '<div class="mut" style="font-size:12px;margin-top:12px">Solo Dirección puede mover la puerta.</div>'
+    ? '<div class="mut" style="font-size:12px;margin-top:12px">Lo cambia Dirección o quien lleva el marketing de todos los locales.</div>'
     : `<div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap">
       ${p.estado !== "activo" && p.puede_activar && p.estado !== "listo_para_activar" ? '<button class="btn sm" data-act="fidg-puerta" data-e="listo_para_activar">Marcar listo para activar</button>' : ""}
       ${(p.estado === "listo_para_activar" || p.estado === "pausado") && p.puede_activar ? '<button class="btn primary sm" data-act="fidg-puerta" data-e="activo">Activar…</button>' : ""}
@@ -20238,7 +20245,7 @@ async function fidgTarjetaGuardar(publicar) {
 async function fidgComNueva() {
   const locales = [["", "Todos los locales"], ...(FID.locales || []).map((l) => [l.local, l.local])];
   modal("Nueva comunicación", `
-    <div class="pendingblock" style="margin-bottom:10px;padding:10px 12px;font-size:12.5px"><b>Guardar no envía nada.</b> Después hay que aprobarla —solo Dirección, escribiendo ENVIAR— y encolarla.</div>
+    <div class="pendingblock" style="margin-bottom:10px;padding:10px 12px;font-size:12.5px"><b>Guardar no envía nada.</b> Después hay que aprobarla —escribiendo ENVIAR— y encolarla.</div>
     ${fgCampo("cmClave", "Clave", "")}
     ${fgCampo("cmNombre", "Nombre", "")}
     ${fgCampo("cmCampana", "Campaña (deja vacío para todos los que consientan)", "")}
@@ -21304,14 +21311,14 @@ function describirAudiencia(f = {}) {
 let CAMP_SECCION = "envios";
 function marketingRestaurarRuta(view, sub) {
   if (view === "campanas") CAMP_SECCION = ["envios","auto","formularios"].includes(sub) ? sub : "envios";
-  if (view === "promos") PROMO.tab = ["lista","emitir","qr","canjes","captacion","fidelizacion","tarjeta"].includes(sub) && (sub !== "tarjeta" || USER.rol === "direccion") ? sub : "lista";
+  if (view === "promos") PROMO.tab = ["lista","emitir","qr","canjes","captacion","fidelizacion","tarjeta"].includes(sub) && (sub !== "tarjeta" || mandaMktFE()) ? sub : "lista";
   if (view === "fidelizacion") FIDV.seccion = FID_SECC.some(([k]) => k === sub) ? sub : "resumen";
 }
 function marketingCampNav(actual) {
   return `<div class="tabs marketing-tabs" aria-label="Secciones de campañas">${[["envios","Envíos"],["captacion","Captación"],["auto","Automatizaciones"],["formularios","Configuración"]].filter(([k]) => puedeVer(k === "captacion" ? "promos" : "campanas")).map(([k,t])=>`<button class="tab${actual===k?" on":""}" data-act="marketing-camp-tab" data-tab="${k}">${t}</button>`).join("")}</div>`;
 }
 function marketingBeneficiosNav(actual) {
-  return `<div class="tabs marketing-tabs" aria-label="Tipos de beneficio">${[["lista","Cupones"],["fidelizacion","Promociones en caja"],["puntos","Programa de puntos"],...(!puedeVer("campanas") ? [["captacion","Captación"]] : []),...(USER.rol === "direccion" ? [["tarjeta", "Tarjeta de cliente"]] : [])].filter(([k]) => puedeVer(k === "puntos" ? "fidelizacion" : "promos")).map(([k,t])=>`<button class="tab${actual===k?" on":""}" data-act="marketing-beneficio" data-tab="${k}">${t}</button>`).join("")}</div>`;
+  return `<div class="tabs marketing-tabs" aria-label="Tipos de beneficio">${[["lista","Cupones"],["fidelizacion","Promociones en caja"],["puntos","Programa de puntos"],...(!puedeVer("campanas") ? [["captacion","Captación"]] : []),...(mandaMktFE() ? [["tarjeta", "Tarjeta de cliente"]] : [])].filter(([k]) => puedeVer(k === "puntos" ? "fidelizacion" : "promos")).map(([k,t])=>`<button class="tab${actual===k?" on":""}" data-act="marketing-beneficio" data-tab="${k}">${t}</button>`).join("")}</div>`;
 }
 function marketingCampTab(tab) {
   if (!puedeVer(tab === "captacion" ? "promos" : "campanas")) return;
@@ -22056,7 +22063,7 @@ function renderWeb() {
  * queda ahora un aviso que apunta aquí. UN solo campo editable para un solo valor.
  */
 function renderMetaPixel() {
-  if (USER.rol !== "direccion") return "";
+  if (!mandaMktFE()) return "";
   const m = META || {};
   const puesto = !!m.configurado;
   return `<div class="card" style="margin-bottom:12px"><div class="ch"><h3>Meta Pixel</h3>
@@ -22357,7 +22364,7 @@ function promoTablaCanjes() {
     <p><b>${num(info.resumen?.canjes ?? rows.length)} canjes confirmados</b> · ${num(info.resumen?.clientes ?? 0)} clientes identificados</p>
     <p class="t2">Cupones y premios aplicados en Ágora. No incluye pruebas ni premios revertidos.${info.limitado?' Solo se muestran los últimos 5.000 registros.':''}</p>
     <button class="btn" data-act="canjes-correo" ${!rows.length || info.limitado ? 'disabled':''}>Preparar correo para estos clientes</button>
-    <div class="card p0" style="margin-top:16px"><div class="tw"><table class="tbl"><thead><tr><th>Cuándo</th><th>Promoción</th><th>Cliente</th><th>Local</th><th>Origen</th><th></th></tr></thead><tbody>${rows.map(c=>`<tr><td>${esc(c.epoch_ms ? new Date(Number(c.epoch_ms)).toLocaleString('es-ES',{timeZone:'Europe/Madrid'}) : c.canjeado_en||'')}</td><td>${esc(c.promocion||'Sin nombre')}</td><td>${c.telefono?`<button class="linkbtn" data-act="canje-cliente" data-tel="${esc(c.telefono)}">${esc(c.titular||'Ver cliente')}</button>`:esc(c.titular||'Sin cliente identificado')}</td><td>${esc(c.local||'')}</td><td>${esc(c.origen||'Cupón')}</td><td>${c.factura_id && USER.rol==='direccion'?`<button class="btn sm" data-act="canje-ticket" data-local="${esc(c.local)}">Tickets del local</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6">No hay canjes con estos filtros.</td></tr>'}</tbody></table></div></div>`;
+    <div class="card p0" style="margin-top:16px"><div class="tw"><table class="tbl"><thead><tr><th>Cuándo</th><th>Promoción</th><th>Cliente</th><th>Local</th><th>Origen</th><th></th></tr></thead><tbody>${rows.map(c=>`<tr><td>${esc(c.epoch_ms ? new Date(Number(c.epoch_ms)).toLocaleString('es-ES',{timeZone:'Europe/Madrid'}) : c.canjeado_en||'')}</td><td>${esc(c.promocion||'Sin nombre')}</td><td>${c.telefono?`<button class="linkbtn" data-act="canje-cliente" data-tel="${esc(c.telefono)}">${esc(c.titular||'Ver cliente')}</button>`:esc(c.titular||'Sin cliente identificado')}</td><td>${esc(c.local||'')}</td><td>${esc(c.origen||'Cupón')}</td><td>${c.factura_id && mandaMktFE()?`<button class="btn sm" data-act="canje-ticket" data-local="${esc(c.local)}">Tickets del local</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6">No hay canjes con estos filtros.</td></tr>'}</tbody></table></div></div>`;
 }
 async function canjesCorreo() { return correoEditor({tipo:'canjes',filtros:{...CANJES_FILTRO}}); }
 async function correoEditor(seleccion) {
@@ -22517,7 +22524,7 @@ function renderFidgPuertaPromos() {
 
   const puede = p.puede_cambiar;
   const botones = !puede
-    ? '<div class="mut" style="font-size:12px;margin-top:12px">Marketing configura y publica las promociones; <b>solo Dirección</b> las pone a funcionar de verdad.</div>'
+    ? '<div class="mut" style="font-size:12px;margin-top:12px">Marketing configura y publica las promociones; <b>solo Dirección o quien lleva el marketing de todos los locales</b> las pone a funcionar de verdad.</div>'
     : `<div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap">
       ${p.estado !== "activo" && p.estado !== "listo_para_activar" && p.puede_activar ? '<button class="btn sm" data-act="fidg-pp-puerta" data-e="listo_para_activar">Marcar listo para activar</button>' : ""}
       ${(p.estado === "listo_para_activar" || p.estado === "pausado") && p.puede_activar ? '<button class="btn primary sm" data-act="fidg-pp-puerta" data-e="activo">Activar promociones…</button>' : ""}
@@ -22597,10 +22604,10 @@ async function loadPromos() {
       PROMO.tarjeta = await apiRaw("/api/tarjeta/resumen");
       // Con la tarjeta apagada no se piden los certificados: no hay nada que configurar
       // todavía, y una petición menos es una pantalla que no se queda a medias si falla.
-      PROMO.wcfg = PROMO.tarjeta.activa ? await apiRaw("/api/wallet/config") : null;
+      PROMO.wcfg = PROMO.tarjeta.activa && USER.rol === "direccion" ? await apiRaw("/api/wallet/config") : null;
       // El diagnóstico del Wallet dinámico es de DIRECCIÓN. Si falla —o no se tiene permiso— la
       // pestaña se pinta igual: es un diagnóstico, no el contenido de la pantalla.
-      PROMO.walletDin = (PROMO.tarjeta.activa && USER.rol === "direccion")
+      PROMO.walletDin = (PROMO.tarjeta.activa && mandaMktFE())
         ? await apiRaw("/api/wallet/dinamico").catch(() => null) : null;
     }
     if (!vigente()) return false;
@@ -22743,9 +22750,9 @@ function promoCaptacion() {
   // igual: los códigos no salen, y quien lo mire tiene que enterarse antes de nada.
   const ritmo = d.ritmo || { desde: "09:00", hasta: "21:00", minutos: 5, cantidad: 1 };
   const salud = `<div class="card"><div class="ch"><h3>Envíos de campañas</h3>
-      ${USER.rol === "direccion" ? `<button class="btn" data-act="cap-parada" data-parada="${d.parada ? "0" : "1"}">${d.parada ? "Reanudar envíos" : "Parar envíos"}</button>` : ""}</div>
+      ${mandaMktFE() ? `<button class="btn" data-act="cap-parada" data-parada="${d.parada ? "0" : "1"}">${d.parada ? "Reanudar envíos" : "Parar envíos"}</button>` : ""}</div>
     <p class="mut">De ${esc(ritmo.desde)} a ${esc(ritmo.hasta)} · ${num(ritmo.cantidad)} mensaje${Number(ritmo.cantidad) === 1 ? "" : "s"} cada ${num(ritmo.minutos)} min · hora peninsular.
-      ${USER.rol === "direccion" ? `<button class="linkbtn" data-act="cap-ritmo">Cambiar horario y ritmo</button>` : ""}</p>
+      ${mandaMktFE() ? `<button class="linkbtn" data-act="cap-ritmo">Cambiar horario y ritmo</button>` : ""}</p>
     <p class="mut">Fuera de horario o con la cola pausada, las altas se guardan y sus mensajes esperan. Reanudar respeta el horario y el ritmo.</p>
     <div class="rows">
       <div class="row" style="justify-content:space-between;padding:6px 0">
@@ -22756,7 +22763,7 @@ function promoCaptacion() {
           <span class="t2">El tope se comparte con las reservas y Sara</span></span>
         <span class="pill ${cupo.agotado ? "bad" : cupo.cerca ? "" : "ok"}">${num(cupo.usados)} / ${num(cupo.max)}</span></div>
       ${d.parada ? `<div class="row" style="padding:6px 0"><span class="pill bad">Envíos parados a mano</span></div>` : ""}
-      ${USER.rol === "direccion" ? `<div class="row" style="justify-content:space-between;padding:6px 0">
+      ${mandaMktFE() ? `<div class="row" style="justify-content:space-between;padding:6px 0">
         <span><span class="t1">Píxel de Meta</span>
           <span class="t2">Es <b>global</b>: el mismo para toda la web, no de esta campaña. Se configura en <b>Marketing → Web</b></span></span>
         <span>${d.pixel ? `<span class="pill ok">${esc(d.pixel)}</span>` : `<span class="pill">Por defecto</span>`}
@@ -23236,7 +23243,6 @@ function promoTarjeta() {
     </div>
     <div id="tjCartelCaja" style="margin-top:12px"></div></div>`;
 
-  if (USER.rol !== "direccion") return `<div class="grid g2">${resumen}${cartel}</div>`;
 
   const c = PROMO.wcfg || {};
   const ap = c.apple || {}, go = c.google || {};
@@ -23273,7 +23279,7 @@ function promoTarjeta() {
         ${renderWalletDinamico()}</div>`
     : "";
 
-  return `<div class="grid g2">${resumen}${cartel}</div><div style="margin-top:16px">${wallet}</div>${dinamico}`;
+  return `<div class="grid g2">${resumen}${cartel}</div>${USER.rol === "direccion" ? `<div style="margin-top:16px">${wallet}</div>` : ""}${dinamico}`;
 }
 
 // ── Las acciones del Wallet dinámico ────────────────────────────────────────

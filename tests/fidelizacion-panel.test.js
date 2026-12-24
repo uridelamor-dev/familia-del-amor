@@ -191,13 +191,13 @@ describe("nada sale sin que Dirección escriba ENVIAR", () => {
   const aprobar = ruta('app.post("/api/fidelizacion/comunicaciones/:id/aprobar"');
   const encolar = ruta('app.post("/api/fidelizacion/comunicaciones/:id/encolar"');
 
-  test("aprobar es SOLO de Dirección y exige la palabra escrita", () => {
-    assert.match(server, /app\.post\("\/api\/fidelizacion\/comunicaciones\/:id\/aprobar", requireAuth\(\["direccion"\]\)/);
+  test("aprobar es de quien manda en marketing y exige la palabra escrita", () => {
+    assert.match(server, /app\.post\("\/api\/fidelizacion\/comunicaciones\/:id\/aprobar", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
     assert.match(aprobar, /!== "ENVIAR"/);
     assert.match(aprobar, /res\.status\(400\)/);
   });
 
-  test("Marketing puede PREPARAR pero no aprobar ni encolar ni cancelar", () => {
+  test("Marketing puede PREPARAR; aprobar, encolar y cancelar, solo quien manda en marketing", () => {
     // Es la línea entera: preparar la lista es trabajo comercial; autorizar el envío no.
     const dePromos = ["/api/fidelizacion/comunicaciones", "/api/fidelizacion/comunicaciones/preparar",
                       "/api/fidelizacion/comunicaciones/:id/pausa"];
@@ -212,14 +212,14 @@ describe("nada sale sin que Dirección escriba ENVIAR", () => {
     for (const r of soloDireccion) {
       const i = server.indexOf(`app.post("${r}"`);
       assert.ok(i > 0, `falta ${r}`);
-      assert.match(server.slice(i, i + r.length + 60), /requireAuth\(\["direccion"\]\)/, r);
+      assert.match(server.slice(i, i + r.length + 90), /requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/, r);
     }
   });
 
   test("ENCOLAR sobre un borrador devuelve 409: la ruta NO aprueba", () => {
     assert.match(encolar, /if \(c\.estado !== "aprobada"\)/);
     assert.match(encolar, /res\.status\(409\)/);
-    assert.match(encolar, /Solo Dirección puede aprobarla, escribiendo ENVIAR/);
+    assert.match(encolar, /Tiene que aprobarla quien manda en marketing, escribiendo ENVIAR/);
   });
 
   test("el token de la cola es DETERMINISTA: dos pestañas no duplican", () => {

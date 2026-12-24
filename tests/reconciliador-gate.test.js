@@ -212,9 +212,9 @@ describe("el cableado del gate en el servidor", () => {
       "el aviso no dice cómo mirar a cuántos afecta antes de decidir");
   });
 
-  test("se puede abrir y cerrar, solo dirección y dejando rastro", () => {
+  test("se puede abrir y cerrar, solo quien manda en marketing y dejando rastro", () => {
     const mando = bloque(SERVER, 'app.post("/api/captacion/reconciliar/historico"');
-    assert.match(mando, /requireAuth\(\["direccion"\]\)/,
+    assert.match(mando, /requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/,
       "abrir la recuperación histórica manda mensajes a gente real: no puede hacerlo cualquiera");
     assert.match(mando, /ficAuditar\("captacion"[\s\S]*?req\.user\.username/,
       "tiene que quedar escrito quién lo abrió");

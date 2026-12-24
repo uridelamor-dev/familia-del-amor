@@ -7,7 +7,7 @@ const source=fs.readFileSync(new URL('../server.js',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('app.get("/api/fidelizacion/tickets",'),source.indexOf('app.get("/api/fidelizacion/facturas",'));
 function setup(overrides={}) {
  const handlers={},calls=[];
- const context={app:{get:(path,auth,fn)=>{assert.deepEqual(Array.from(auth),['direccion']);handlers[path]=fn;}},requireAuth:x=>x,
+ const context={app:{get:(path,auth,manda,fn)=>{assert.deepEqual(Array.from(auth),['direccion','marketing']);assert.equal(manda,'manda');handlers[path]=fn;}},requireAuth:x=>x,soloMandaMarketing:'manda',
  fidLocalDePeticion:(req,local)=>({ok:true,local}),fidPuedeVer:(req,local)=>local==='Girona',
  dbAll:async(sql,args)=>{calls.push({sql,args});return [{id:1,local:'Girona'},{id:2,local:'Otro'}];},
  dbGet:async()=>({local:'Girona',cuerpo_enc:'cipher',miembros_n:2}),

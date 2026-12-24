@@ -1,6 +1,6 @@
-export function registrarRepaso(app, { repaso, requireAuth, localesDe }) {
+export function registrarRepaso(app, { repaso, requireAuth, mandaEnMarketing }) {
   const guard = [requireAuth(['direccion','marketing']), (req,res,next) => {
-    if (req.user?.rol !== 'direccion' && localesDe(req.user).length) return res.status(403).json({ok:false,error:'El repaso de todo el grupo requiere acceso global.'});
+    if (!mandaEnMarketing(req.user)) return res.status(403).json({ok:false,error:'El repaso de todo el grupo requiere acceso global.'});
     next();
   }];
   const route = fn => async (req,res) => {

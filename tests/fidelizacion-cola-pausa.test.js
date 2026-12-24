@@ -188,11 +188,11 @@ describe("las rutas tocan la cola de verdad, no solo la etiqueta", () => {
     assert.match(pausa, /const vuelveA = pausar \? "pausada" : \(\(tocados\?\.n \|\| 0\) > 0 \? "enviando" : "aprobada"\)/);
   });
 
-  test("pausar y reanudar son de Dirección y Marketing; cancelar, solo de Dirección", () => {
+  test("pausar y reanudar son de Dirección y Marketing; cancelar, de quien manda en marketing", () => {
     // Pausar es el freno y conviene que lo pueda pulsar quien esté mirando. Cancelar tira mensajes
     // a la basura y es irreversible.
     assert.match(server, /app\.post\("\/api\/fidelizacion\/comunicaciones\/:id\/pausa", requireAuth\(PROMOS_ROLES\)/);
-    assert.match(server, /app\.post\("\/api\/fidelizacion\/comunicaciones\/:id\/cancelar", requireAuth\(\["direccion"\]\)/);
+    assert.match(server, /app\.post\("\/api\/fidelizacion\/comunicaciones\/:id\/cancelar", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
   });
 
   test("y las dos quedan auditadas con cuántos mensajes tocaron", () => {

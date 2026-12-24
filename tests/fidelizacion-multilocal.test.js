@@ -832,7 +832,7 @@ describe("permisos: la matriz completa, no «Marketing no entra»", () => {
       // Las dos externas las llama Ágora con su token y no tienen sesión: su candado es otro y
       // tiene su propio test justo encima.
       .filter((m) => !m[2].startsWith("/api/fidelizacion/agora/:token/"));
-    const raras = todas.filter((m) => !/requireAuth\(\["direccion"\]\)|requireAuth\(PROMOS_ROLES\)/.test(m[3]))
+    const raras = todas.filter((m) => !/requireAuth\(\["direccion"|requireAuth\(PROMOS_ROLES\)/.test(m[3]))
                        .map((m) => `${m[1].toUpperCase()} ${m[2]} → ${m[3]}`);
     assert.deepEqual(raras, [], "hay rutas de fidelización que no son solo de Dirección");
   });

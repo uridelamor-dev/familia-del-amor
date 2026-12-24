@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 const app=readFileSync(new URL('../public/panel/app.js',import.meta.url),'utf8');
 const navigation=app.slice(app.indexOf('let CAMP_SECCION ='),app.indexOf('function renderCampanas()'));
 function setup(allowed=['promos','campanas','fidelizacion'],rol='direccion') {
- const calls=[]; const ctx=vm.createContext({USER:{rol},PROMO:{tab:'lista'},FIDV:{seccion:'resumen'},FID_SECC:[['resumen'],['reglas']],puedeVer:v=>allowed.includes(v),go:async v=>calls.push(v)});
+ const calls=[]; const ctx=vm.createContext({USER:{rol},mandaMktFE:()=>rol==='direccion',PROMO:{tab:'lista'},FIDV:{seccion:'resumen'},FID_SECC:[['resumen'],['reglas']],puedeVer:v=>allowed.includes(v),go:async v=>calls.push(v)});
  vm.runInContext(navigation,ctx);return {ctx,calls};
 }
 test('captación reutiliza Promociones y mensajes vuelve a Campañas sin modificar datos',async()=>{
@@ -19,7 +19,7 @@ test('sin permiso de promociones no se ofrece captación ni se navega a ella',as
  assert.doesNotMatch(vm.runInContext('marketingCampNav("envios")',ctx),/data-tab="captacion"/);
  await vm.runInContext('marketingCampTab("captacion")',ctx);assert.deepEqual(calls,[]);
 });
-test('la tarjeta permanece exclusiva de Dirección y los puntos respetan su permiso propio',()=>{
+test('la tarjeta permanece exclusiva de quien manda en marketing y los puntos respetan su permiso propio',()=>{
  const marketing=setup(undefined,'marketing').ctx;
  assert.doesNotMatch(vm.runInContext('marketingBeneficiosNav("lista")',marketing),/data-tab="tarjeta"/);
  assert.match(vm.runInContext('marketingBeneficiosNav("lista")',setup().ctx),/data-tab="tarjeta"/);

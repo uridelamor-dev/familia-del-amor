@@ -95,8 +95,8 @@ describe("apagada, un carnet se comporta como antes de que esto existiera", () =
 });
 
 describe("el interruptor", () => {
-  test("solo lo toca dirección", () => {
-    assert.match(server, /app\.post\("\/api\/tarjeta\/activa", requireAuth\(\["direccion"\]\)/);
+  test("solo lo toca quien manda en marketing", () => {
+    assert.match(server, /app\.post\("\/api\/tarjeta\/activa", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
   });
 
   test("el GET público devuelve un booleano y nada más", () => {
@@ -116,10 +116,10 @@ describe("el interruptor", () => {
 });
 
 describe("en el panel casi no ocupa sitio", () => {
-  test("la pestaña solo la ve dirección", () => {
+  test("la pestaña solo la ve quien manda en marketing", () => {
     const i = panel.indexOf("function marketingBeneficiosNav(");
     assert.ok(i > 0);
-    assert.match(panel.slice(i, i + 900), /USER\.rol === "direccion" \? \[\["tarjeta", "Tarjeta de cliente"\]\] : \[\]/);
+    assert.match(panel.slice(i, i + 900), /mandaMktFE\(\) \? \[\["tarjeta", "Tarjeta de cliente"\]\] : \[\]/);
   });
 
   test("apagada no enseña contadores ni carteles ni certificados: solo el interruptor", () => {

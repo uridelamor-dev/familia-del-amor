@@ -1,7 +1,9 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {calcular,publico} from './calculo.js';
+import {mandaEnMarketing} from '../usuarios/marketing-global.js';
 export const CAPACIDADES=['consultar','catalogo','pedidos','pagos','descuentos','exportar','banco','activar'];
-export function permite(s,user,cap){return user?.rol==='direccion'||(s.config.marketingActive && ['marketing','contabilidad'].includes(user?.rol) && (s.config.permissions[String(user.id)]||[]).includes(cap));}
+// La cuenta bancaria donde pagan los clientes sigue siendo cosa de Dirección (o de quien ella diga).
+export function permite(s,user,cap){return user?.rol==='direccion'||(cap!=='banco'&&mandaEnMarketing(user))||(s.config.marketingActive && ['marketing','contabilidad'].includes(user?.rol) && (s.config.permissions[String(user.id)]||[]).includes(cap));}
 function must(s,u,c){if(!permite(s,u,c)){const e=new Error('Sin permiso para esta operación');e.status=403;throw e;}}
 const str=(s,n=500)=>typeof s==='string'?s.trim().slice(0,n):'';
 const fecha=()=>new Date().toISOString();

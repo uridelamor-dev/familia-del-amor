@@ -92,7 +92,7 @@ describe("cableado en el servidor", () => {
   test("localScope respeta el local pedido si es suyo", () => {
     const i = src.indexOf("function localScope(req, pedido)");
     assert.notEqual(i, -1, "localScope tiene que aceptar el local pedido");
-    assert.match(src.slice(i, i + 300), /localPermitido\(req\.user/);
+    assert.match(src.slice(i, i + 620), /localPermitido\(req\.user/);
   });
 
   test("«¿puede tocar este local?» mira TODOS los suyos, no solo en el que esté mirando", () => {

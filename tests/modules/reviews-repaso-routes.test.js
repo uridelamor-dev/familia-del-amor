@@ -1,10 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {mandaEnMarketing} from '../../src/modules/usuarios/marketing-global.js';
 import {registrarRepaso} from '../../src/modules/reviews/repaso-routes.js';
 function setup(){
  const routes=new Map(),calls=[];
  const app={get:(p,...h)=>routes.set(p,h),post:(p,...h)=>routes.set(p,h)};
- registrarRepaso(app,{requireAuth:roles=>(req,res,next)=>roles.includes(req.user.rol)?next():res.status(403).json({ok:false}),localesDe:user=>user.locales||[],repaso:{authorize:async(...args)=>{calls.push(args);return true},status:async()=>({available:true}),notice:async()=>true,control:async()=>true}});
+ registrarRepaso(app,{requireAuth:roles=>(req,res,next)=>roles.includes(req.user.rol)?next():res.status(403).json({ok:false}),mandaEnMarketing,repaso:{authorize:async(...args)=>{calls.push(args);return true},status:async()=>({available:true}),notice:async()=>true,control:async()=>true}});
  return{calls,async run(path,user,body={}){const req={user,body,query:{}};const res={statusCode:200,status(s){this.statusCode=s;return this},json(d){this.body=d;return this}};const chain=[...routes.get(path)];const next=async()=>{const fn=chain.shift();if(fn)await fn(req,res,next);};await next();return res}};
 }
 test('solo dirección o marketing global puede activar el repaso',async()=>{

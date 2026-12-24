@@ -70,7 +70,7 @@ describe("el NIVEL dice qué sabe hacer el código, no qué está encendido", ()
   });
 
   test("y abrirla exige escribir ACTIVAR con los siete requisitos verdes", () => {
-    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta", requireAuth\(\["direccion"\]\)/);
+    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
     assert.match(server, /!fidConfirmacionValida\(req\.body\?\.confirmacion\)/);
     // Los requisitos se cuentan leyendo la base, no con casillas.
     const ctx = trozo("async function fidContextoPuerta()", "const fidPuertaGuardada");

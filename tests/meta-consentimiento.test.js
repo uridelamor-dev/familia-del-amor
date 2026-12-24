@@ -478,10 +478,10 @@ describe("EL PANEL: un solo campo para un solo valor", () => {
     assert.match(panel, /Se configura en <b>Marketing → Web<\/b>/);
   });
 
-  test("solo dirección puede cambiarlo", () => {
+  test("solo quien manda en marketing puede cambiarlo", () => {
     const ruta = server.slice(server.indexOf('app.post("/api/marketing/meta"'));
-    assert.match(ruta.slice(0, 200), /requireAuth\(\["direccion"\]\)/);
-    assert.match(panel, /if \(USER\.rol !== "direccion"\) return "";/);
+    assert.match(ruta.slice(0, 200), /requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
+    assert.match(panel, /if \(!mandaMktFE\(\)\) return "";/);
   });
 
   test("y queda constancia de quién lo cambió", () => {

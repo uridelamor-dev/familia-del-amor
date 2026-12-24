@@ -319,12 +319,12 @@ describe("promociones y puntos son sistemas distintos", () => {
 describe("permisos", () => {
   const s = sinComentarios(server);
 
-  test("SOLO DIRECCIÓN activa, pausa o mueve interruptores", () => {
+  test("SOLO QUIEN MANDA EN MARKETING activa, pausa o mueve interruptores", () => {
     for (const r of ["/api/fidelizacion/promociones/puerta",
                      "/api/fidelizacion/promociones/interruptores"]) {
       const i = s.indexOf(`app.post("${r}"`);
       assert.ok(i > 0, `no está POST ${r}`);
-      assert.match(s.slice(i, i + 130), /requireAuth\(\["direccion"\]\)/, r);
+      assert.match(s.slice(i, i + 130), /requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/, r);
     }
   });
 
@@ -332,7 +332,7 @@ describe("permisos", () => {
     const i = s.indexOf('app.get("/api/fidelizacion/promociones/puerta"');
     assert.ok(i > 0);
     assert.match(s.slice(i, i + 130), /requireAuth\(PROMOS_ROLES\)/);
-    assert.match(s.slice(i, i + 900), /puede_cambiar: req\.user\.rol === "direccion"/);
+    assert.match(s.slice(i, i + 900), /puede_cambiar: mandaEnMarketing\(req\.user\)/);
   });
 
   test("Marketing SÍ puede seguir configurando y publicando promociones", () => {
@@ -340,7 +340,7 @@ describe("permisos", () => {
   });
 
   test("el panel dice quién puede qué cuando no eres Dirección", () => {
-    assert.match(panel, /Marketing configura y publica las promociones; <b>solo Dirección<\/b>/);
+    assert.match(panel, /Marketing configura y publica las promociones; <b>solo Dirección o quien lleva el marketing de todos los locales<\/b>/);
   });
 });
 

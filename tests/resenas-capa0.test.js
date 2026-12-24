@@ -12,7 +12,7 @@ describe("el banner de Reseñas no puede escupir código", () => {
     // rodeando a los botones.
     const banner = panel.slice(panel.indexOf("const opciones = puedeActualizar"), panel.indexOf("const opciones = puedeActualizar") + 2000);
     assert.doesNotMatch(banner, /'\$\{/, "hay una plantilla dentro de comillas simples: se pintará como texto");
-    assert.match(banner, /USER\.rol === "direccion" && revPuedeResponder\(\)/);
+    assert.match(banner, /mandaMktFE\(\) && revPuedeResponder\(\)/);
   });
 });
 

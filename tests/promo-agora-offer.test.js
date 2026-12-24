@@ -429,7 +429,7 @@ describe("permisos y puerta", () => {
   });
 
   test("las rutas sensibles de la integración siguen siendo solo de Dirección", () => {
-    for (const r of ["/api/fidelizacion/integracion", "/api/fidelizacion/puerta"]) {
+    for (const r of ["/api/fidelizacion/integracion"]) {
       const i = s.indexOf(`app.post("${r}"`);
       assert.ok(i > 0, `no está ${r}`);
       assert.match(s.slice(i, i + 120), /requireAuth\(\["direccion"\]\)/);

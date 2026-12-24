@@ -202,8 +202,8 @@ describe("4 · no puede mandar dos veces ni saltarse el ritmo", () => {
       "no encola con prioridad de alta");
   });
 
-  test("solo dirección, con una palabra escrita a mano, y queda auditado", () => {
-    assert.match(ENCOLAR, /requireAuth\(\["direccion"\]\)/,
+  test("solo quien manda en marketing, con una palabra escrita a mano, y queda auditado", () => {
+    assert.match(ENCOLAR, /requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/,
       "encolar manda mensajes a gente real: no puede hacerlo cualquiera");
     assert.match(ENCOLAR, /!== FID_CONFIRMA_ENTREGA/,
       "se puede encolar sin confirmar: un clic de más mandaría noventa y cinco mensajes");

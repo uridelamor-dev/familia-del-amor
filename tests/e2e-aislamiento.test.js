@@ -104,7 +104,7 @@ describe("y las guardas hacen lo que dicen", () => {
     assert.ok(!/localScope\(/.test(server.slice(i, i + 260)), "«en cuál está mirando» no decide quién puede tocar qué");
   });
   test("horLocal nunca devuelve un establecimiento ajeno", () => {
-    assert.match(server, /function localScope\(req, pedido\) \{[\s\S]{0,320}localPermitido\(req\.user/);
+    assert.match(server, /function localScope\(req, pedido\) \{[\s\S]{0,620}localPermitido\(req\.user/);
   });
   test("y un turno no se le cuelga a alguien de otro establecimiento", () => {
     // Doble guarda: el local de la semana Y el de la persona.

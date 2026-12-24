@@ -199,6 +199,7 @@ import { getInforme, listaInformes, calcularTotales } from "./src/integrations/a
 import { CATALOGO_MODULOS, modulosDeRol, modulosEfectivos, sanearModulos, moduloDeRuta, moduloPermitido } from "./src/modules/usuarios/permisos.js";
 import { localesDe, localPermitido, localesPermitidos, puedeLocal, sanearLocalesExtra, parseLocales } from "./src/modules/usuarios/locales.js";
 import { contabilidadGlobal, mandaEnContabilidad, puedeAccederBancos, puedeAccederComprasGrupo } from "./src/modules/usuarios/contabilidad-global.js";
+import { mandaEnMarketing } from "./src/modules/usuarios/marketing-global.js";
 // Centros: dos barras que son un mismo negocio (Blanes + Cooperativa). Traduce el local
 // UNA vez, en los helpers de ámbito, y las ~190 consultas con `local = ?` operan solas sobre
 // el centro sin tocar ninguna. src/modules/locales/centros.js explica qué se junta y qué no.
@@ -5746,7 +5747,7 @@ app.get("/api/reviews", async (req, res) => {
 
 app.post("/api/reviews/refresh", requireAuth(["direccion", "marketing"]), async (req, res) => {
   // Dirección puede forzar (bypass del límite) para poder probar tras un cambio.
-  const force = !!(req.body && req.body.force) && req.user && req.user.rol === "direccion";
+  const force = !!(req.body && req.body.force) && mandaEnMarketing(req.user);
   const lastFetch = await getConfig("reviews_last_fetch");
   if (lastFetch && !force) {
     const minsAgo = (Date.now() - new Date(lastFetch).getTime()) / 60000;
@@ -5822,7 +5823,7 @@ app.get("/api/reviews/descubrir-fichas", requireAuth(["direccion", "marketing"])
 });
 
 // Vincula una ficha de Google a un local del ERP (guarda place_id, location_id, nombre, dirección).
-app.post("/api/reviews/vincular-ficha", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/reviews/vincular-ficha", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   const { local, place_id, google_location_id, name, address } = req.body || {};
   if (!local || !place_id) return res.status(400).json({ ok: false, error: "Faltan local y place_id" });
   try {
@@ -5898,7 +5899,7 @@ const repasoReviews = crearRepaso({
     return JSON.parse(text);
   }
 });
-registrarRepaso(app, {repaso:repasoReviews,requireAuth,localesDe});
+registrarRepaso(app, {repaso:repasoReviews,requireAuth,mandaEnMarketing});
 
 const informesReviews = crearInformes({
   pool, enabled: PROD, conectado: isReady, enviar: sendMensajeLibre,
@@ -5927,7 +5928,7 @@ const informesReviews = crearInformes({
     return analizarInformeIA(ai,{system,messages});
   }
 });
-app.get('/api/reviews/informes', requireAuth(['direccion']), async (req,res)=>{
+app.get('/api/reviews/informes', requireAuth(['direccion','marketing']),soloMandaMarketing, async (req,res)=>{
   try {res.json({ok:true,data:await informesReviews.status(),produccion:PROD});}
   catch {res.status(500).json({ok:false,error:'No se pudieron consultar los informes.'});}
 });
@@ -6088,6 +6089,10 @@ function requireAuth(roles = []) {
 }
 
 // Las opciones de Contabilidad que mandan sobre todo el grupo (ver contabilidad-global.js).
+function soloMandaMarketing(req, res, next) {
+  if (mandaEnMarketing(req.user)) return next();
+  return res.status(403).json({ ok: false, error: "Esto afecta a todo el grupo: lo cambia Dirección o quien lleva el marketing de todos los locales." });
+}
 function soloMandaContabilidad(req, res, next) {
   if (mandaEnContabilidad(req.user)) return next();
   return res.status(403).json({ ok: false, error: "Esto afecta a todo el grupo: lo cambia Dirección o quien lleva la contabilidad de todos los locales." });
@@ -6111,6 +6116,8 @@ const SIN_LOCAL_ASIGNADO = "(sin local asignado)";
 function localScope(req, pedido) {
   if (!req || !req.user) return null;
   if (["encargado", "trabajador"].includes(req.user.rol) && !localesDe(req.user).length) return SIN_LOCAL_ASIGNADO;
+  // Quien lleva el marketing de todos los locales, si no pide uno, los ve todos (no el principal).
+  if (req.user.rol === "marketing" && !(pedido !== undefined ? pedido : req.query && req.query.local) && mandaEnMarketing(req.user)) return null;
   const suyo = localPermitido(req.user, pedido !== undefined ? pedido : (req.query && req.query.local));
   // Y AQUÍ se juntan las dos barras de Blanes, en un solo sitio. Primero se comprueba que el
   // local es suyo (eso no cambia) y solo después se traduce al centro, y solo en los ámbitos
@@ -10625,7 +10632,7 @@ app.get("/api/facturas/:id/lineas", requireAuth(["direccion", "contabilidad"]), 
 // ── Fichas duplicadas ────────────────────────────────────────────────────────
 // Informe primero, aplicar después, y nunca lo segundo sin lo primero. Ver
 // src/modules/clientes/duplicados.js para el porqué de cada regla.
-app.get("/api/clientes/duplicados", requireAuth(["direccion"]), async (req, res) => {
+app.get("/api/clientes/duplicados", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const [grupos, aBorrar, avisoCorreo, resumen] = await Promise.all([
       dbAll(DUP.SQL_GRUPOS), dbAll(DUP.SQL_A_BORRAR), dbAll(DUP.SQL_AVISO_CORREO), dbGet(DUP.SQL_RESUMEN),
@@ -10644,7 +10651,7 @@ app.get("/api/clientes/duplicados", requireAuth(["direccion"]), async (req, res)
   }
 });
 
-app.post("/api/clientes/duplicados/unificar", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/clientes/duplicados/unificar", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   const client = await pool.connect();
   try {
     // Se exige mandar de vuelta cuántas fichas se van a borrar, tal y como salieron en el
@@ -17091,13 +17098,13 @@ app.post("/api/fidelizacion/comunicaciones", requireAuth(PROMOS_ROLES), async (r
  * La cola tiene su propio ritmo, su tope diario y sus reintentos. Encolar no es enviar: el worker
  * va sacando, y `pausar` deja de alimentarla.
  */
-app.post("/api/fidelizacion/comunicaciones/:id/encolar", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/comunicaciones/:id/encolar", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const c = await dbGet(`SELECT * FROM fid_comunicaciones WHERE id = ?`, [parseInt(req.params.id)]);
     if (!c) return res.status(404).json({ ok: false, error: "No existe" });
     if (c.estado !== "aprobada") {
       return res.status(409).json({ ok: false,
-        error: "Esta comunicación no está aprobada. Solo Dirección puede aprobarla, escribiendo ENVIAR." });
+        error: "Esta comunicación no está aprobada. Tiene que aprobarla quien manda en marketing, escribiendo ENVIAR." });
     }
 
     const pendientes = await dbAll(
@@ -17166,7 +17173,7 @@ app.post("/api/fidelizacion/comunicaciones/:id/encolar", requireAuth(["direccion
 });
 
 /** CANCELAR antes de enviar. Borra lo pendiente de la cola; lo ya salido no se puede recuperar. */
-app.post("/api/fidelizacion/comunicaciones/:id/cancelar", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/comunicaciones/:id/cancelar", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const c = await dbGet(`SELECT * FROM fid_comunicaciones WHERE id = ?`, [parseInt(req.params.id)]);
     if (!c) return res.status(404).json({ ok: false, error: "No existe" });
@@ -17195,7 +17202,7 @@ app.post("/api/fidelizacion/comunicaciones/:id/cancelar", requireAuth(["direccio
  * Aprobar no envía: deja la comunicación lista para que la cola la vaya sacando con su ritmo, su
  * tope diario y sus reintentos, que es lo que ya existe y lo que evita que nos baneen el número.
  */
-app.post("/api/fidelizacion/comunicaciones/:id/aprobar", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/comunicaciones/:id/aprobar", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const c = await dbGet(`SELECT * FROM fid_comunicaciones WHERE id = ?`, [parseInt(req.params.id)]);
     if (!c) return res.status(404).json({ ok: false, error: "No existe" });
@@ -18105,7 +18112,7 @@ const FID_CONFIRMA_ENTREGA = "ENVIAR";
  * Idempotente por IDENTIDAD —campaña + carnet— igual que el resto: ejecutarlo dos veces no escribe
  * dos filas, y quien ya conste enviado no entra siquiera en la lista.
  */
-app.post("/api/fidelizacion/formularios/:clave/recuperacion", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/formularios/:clave/recuperacion", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const clave = String(req.params.clave || "").slice(0, 40);
     if (String(req.body?.confirmacion || "").trim().toUpperCase() !== FID_CONFIRMA_ENTREGA) {
@@ -18241,7 +18248,7 @@ app.get("/api/fidelizacion/formularios/:clave/inscritos.csv", requireAuth(PROMOS
 
 app.get("/api/tarjeta/activa", (req, res) => res.json({ ok: true, activa: TARJETA_ACTIVA }));
 
-app.post("/api/tarjeta/activa", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/tarjeta/activa", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const activa = !!req.body?.activa;
     await setConfig("tarjeta_activa", activa ? "1" : "0");
@@ -19141,7 +19148,7 @@ async function walVaciarCola() {
 //
 // NADA DE LO QUE SALE DE AQUÍ IDENTIFICA A NADIE. Ni un serial, ni un token, ni un dispositivo, ni
 // un teléfono. Números y estados.
-app.get("/api/wallet/dinamico", requireAuth(["direccion"]), async (req, res) => {
+app.get("/api/wallet/dinamico", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     const guardada = await walPuertaGuardada();
@@ -19198,7 +19205,7 @@ app.get("/api/wallet/dinamico", requireAuth(["direccion"]), async (req, res) => 
 });
 
 /** Mover la puerta del Wallet dinámico. SOLO DIRECCIÓN. */
-app.post("/api/wallet/dinamico/puerta", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/wallet/dinamico/puerta", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const hacia = String(req.body?.estado || "");
     const guardada = await walPuertaGuardada();
@@ -19235,7 +19242,7 @@ app.post("/api/wallet/dinamico/puerta", requireAuth(["direccion"]), async (req, 
 });
 
 /** Los interruptores y el entorno de APNs. SOLO DIRECCIÓN. Apagar siempre se puede. */
-app.post("/api/wallet/dinamico/interruptores", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/wallet/dinamico/interruptores", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const b = req.body || {};
     const ahora = isoConOffset(Date.now());
@@ -19287,7 +19294,7 @@ app.post("/api/wallet/dinamico/interruptores", requireAuth(["direccion"]), async
  * Reencola lo FALLIDO y adelanta lo pendiente. NO manda nada por su cuenta y NO recorre clientes:
  * el worker lo recogerá en su próximo paso, si los avisos están encendidos.
  */
-app.post("/api/wallet/dinamico/reintentar", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/wallet/dinamico/reintentar", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     // LO BLOQUEADO TAMBIÉN SE REENCOLA, pero solo porque el botón lo pulsa una persona DESPUÉS
     // de haber arreglado la configuración. El worker nunca lo reintenta solo: reintentar un
@@ -20749,7 +20756,7 @@ app.get("/api/marketing/meta", requireAuth(["direccion", "marketing"]), async (r
  *
  * Vacío BORRA la configuración y se vuelve al píxel de la casa; no deja la web sin medir.
  */
-app.post("/api/marketing/meta", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/marketing/meta", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const crudo = String(req.body?.pixel ?? "").trim();
     const id = crudo ? metaPixelValido(crudo) : "";
@@ -20773,7 +20780,7 @@ app.post("/api/marketing/meta", requireAuth(["direccion"]), async (req, res) => 
  * guardar desde ahí tiene que seguir funcionando y escribir en el MISMO sitio. Escriben los dos en
  * `config.meta_pixel_id`: no hay dos configuraciones, hay dos puertas a la misma.
  */
-app.post("/api/captacion/pixel", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/captacion/pixel", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const id = metaPixelValido(req.body?.pixel) || "";
     await setConfig("meta_pixel_id", id);
@@ -20794,7 +20801,7 @@ app.post("/api/captacion/pixel", requireAuth(["direccion"]), async (req, res) =>
  *
  * Devuelve SIEMPRE cuántos hay esperando, abierta o cerrada, para poder mirarlo antes de decidir.
  */
-app.post("/api/captacion/reconciliar/historico", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/captacion/reconciliar/historico", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const activo = req.body?.activo === true;
     await setConfig(CAP_GATE_HISTORICO, activo ? "1" : "0");
@@ -20810,7 +20817,7 @@ app.post("/api/captacion/reconciliar/historico", requireAuth(["direccion"]), asy
   }
 });
 
-app.put("/api/captacion/cola/ritmo", requireAuth(["direccion"]), async (req, res) => {
+app.put("/api/captacion/cola/ritmo", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   let ritmo;
   try { ritmo = validarRitmo(req.body); }
   catch (e) { return res.status(400).json({ ok: false, error: e.message }); }
@@ -20822,7 +20829,7 @@ app.put("/api/captacion/cola/ritmo", requireAuth(["direccion"]), async (req, res
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo guardar el ritmo" }); }
 });
 
-app.post("/api/captacion/cola/parada", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/captacion/cola/parada", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const parada = !!req.body?.parada;
     await setConfig("captacion_cola_parada", parada ? "1" : "0");
@@ -28620,7 +28627,7 @@ const darPuntosReserva = crearPuntosReserva({ dbGet, dbAll, dbRun, transaccion: 
   cifrar: (t) => LLAVERO.puedeCifrar ? secCifrar(t, LLAVERO, DOMINIOS.FIDELIZACION) : null,
   alAcabar: (qrId, facturaId, local) => { marcarPaseActualizado(qrId, "factura").catch(() => {});
     ficAuditar("fidelizacion", facturaId, "puntos_por_reserva", "panel", { local, detalle: { qr_id: qrId } }).catch(() => {}); } });
-app.get("/api/fidelizacion/tickets", requireAuth(["direccion"]), async (req, res) => {
+app.get("/api/fidelizacion/tickets", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     const cond = [], args = [];
@@ -28651,7 +28658,7 @@ app.get("/api/fidelizacion/tickets", requireAuth(["direccion"]), async (req, res
     res.json({ok:true,data:visible.slice(0,500),limitado:visible.length>500});
   } catch(e) { res.status(500).json({ok:false,error:"No se pudieron cargar los tickets"}); }
 });
-app.get("/api/fidelizacion/tickets/:id", requireAuth(["direccion"]), async (req,res) => {
+app.get("/api/fidelizacion/tickets/:id", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req,res) => {
   res.set("Cache-Control","no-store");
   try {
     const f = await dbGet("SELECT id,local,cuerpo_enc,miembros_n FROM fid_facturas WHERE id=?",[Number(req.params.id)]);
@@ -28888,8 +28895,8 @@ app.get("/api/fidelizacion/promociones/puerta", requireAuth(PROMOS_ROLES), async
     res.json({ ok: true, ...fidPromoEvaluarPuerta(await fidPromoPuertaGuardada(), ctx),
       estados: FID_PROMO_PUERTA_ESTADOS, confirmacion_exigida: FID_PROMO_CONFIRMACION,
       interruptores: await fidPromoInterruptores(),
-      // Marketing lo ve, pero solo Dirección puede moverla.
-      puede_cambiar: req.user.rol === "direccion" });
+      // Marketing lo ve, pero solo la mueve Dirección o quien lleva el marketing de todo el grupo.
+      puede_cambiar: mandaEnMarketing(req.user) });
   } catch (e) {
     console.error(lineaErrorSql("[fidelizacion] puerta promos", e));
     res.status(500).json({ ok: false, error: "No se pudo leer el estado" });
@@ -28897,7 +28904,7 @@ app.get("/api/fidelizacion/promociones/puerta", requireAuth(PROMOS_ROLES), async
 });
 
 /** Mover la puerta de promociones. SOLO DIRECCIÓN. */
-app.post("/api/fidelizacion/promociones/puerta", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/promociones/puerta", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const hacia = String(req.body?.estado || "");
     const guardada = await fidPromoPuertaGuardada();
@@ -28941,7 +28948,7 @@ app.post("/api/fidelizacion/promociones/puerta", requireAuth(["direccion"]), asy
 });
 
 /** Los dos interruptores de promociones. SOLO DIRECCIÓN. Apagar siempre se puede. */
-app.post("/api/fidelizacion/promociones/interruptores", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/promociones/interruptores", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const b = req.body || {};
     const cambios = {};
@@ -28988,8 +28995,8 @@ app.get("/api/fidelizacion/puerta", requireAuth(PROMOS_ROLES), async (req, res) 
     const ctx = await fidContextoPuerta();
     res.json({ ok: true, ...fidEvaluarPuerta(await fidPuertaGuardada(), ctx),
       estados: FID_PUERTA_ESTADOS, confirmacion_exigida: FID_CONFIRMACION,
-      // Marketing lo ve, pero solo Dirección puede moverla.
-      puede_cambiar: req.user.rol === "direccion" });
+      // Marketing lo ve, pero solo la mueve Dirección o quien lleva el marketing de todo el grupo.
+      puede_cambiar: mandaEnMarketing(req.user) });
   } catch (e) {
     console.error(lineaErrorSql("[fidelizacion] puerta", e));
     res.status(500).json({ ok: false, error: "No se pudo leer el estado" });
@@ -28997,7 +29004,7 @@ app.get("/api/fidelizacion/puerta", requireAuth(PROMOS_ROLES), async (req, res) 
 });
 
 /** Marcar que el cálculo en sombra se ha revisado. Es un HECHO con firma, no una casilla. */
-app.post("/api/fidelizacion/puerta/sombra-revisada", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/puerta/sombra-revisada", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const ahora = isoConOffset(Date.now());
     const quitar = req.body?.revisada === false;
@@ -29013,13 +29020,13 @@ app.post("/api/fidelizacion/puerta/sombra-revisada", requireAuth(["direccion"]),
 });
 
 /**
- * MOVER LA PUERTA. SOLO DIRECCIÓN.
+ * MOVER LA PUERTA. DIRECCIÓN O QUIEN LLEVA EL MARKETING DE TODO EL GRUPO (Uriel, 24-12-2026).
  *
  * Marketing prepara reglas y campañas —eso es su trabajo— pero la activación final del sistema no
  * es una decisión comercial: es empezar a mover dinero de clientes. Y activar exige, además de los
  * requisitos, escribir la palabra a mano: un botón se pulsa sin leer.
  */
-app.post("/api/fidelizacion/puerta", requireAuth(["direccion"]), async (req, res) => {
+app.post("/api/fidelizacion/puerta", requireAuth(["direccion", "marketing"]), soloMandaMarketing, async (req, res) => {
   try {
     const hacia = String(req.body?.estado || "");
     const ctx = await fidContextoPuerta();

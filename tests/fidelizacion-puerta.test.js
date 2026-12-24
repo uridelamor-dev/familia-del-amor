@@ -155,11 +155,11 @@ describe("la confirmación escrita", () => {
 describe("el cableado en el servidor", () => {
   const puerta = trozo('app.post("/api/fidelizacion/puerta", requireAuth', '// ── El programa de puntos');
 
-  test("mover la puerta es SOLO de Dirección", () => {
+  test("mover la puerta es de quien manda en marketing (Uriel, 24-12-2026)", () => {
     // Marketing prepara reglas y campañas —es su trabajo— pero la activación final no es una
     // decisión comercial: es empezar a mover dinero de clientes.
-    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta", requireAuth\(\["direccion"\]\)/);
-    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta\/sombra-revisada", requireAuth\(\["direccion"\]\)/);
+    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
+    assert.match(server, /app\.post\("\/api\/fidelizacion\/puerta\/sombra-revisada", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
     // Verla sí pueden los dos.
     assert.match(server, /app\.get\("\/api\/fidelizacion\/puerta", requireAuth\(PROMOS_ROLES\)/);
   });

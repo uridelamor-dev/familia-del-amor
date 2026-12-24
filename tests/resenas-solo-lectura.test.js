@@ -30,9 +30,9 @@ describe("en Reseñas solo escriben dirección y marketing", () => {
     });
   }
 
-  test("vincular la ficha de Google sigue siendo solo de dirección", () => {
+  test("vincular la ficha de Google es de quien manda en marketing", () => {
     // Cambiar a qué ficha apunta un establecimiento reordena TODAS sus reseñas.
-    assert.match(server, /app\.post\("\/api\/reviews\/vincular-ficha", requireAuth\(\["direccion"\]\)/);
+    assert.match(server, /app\.post\("\/api\/reviews\/vincular-ficha", requireAuth\(\["direccion", "marketing"\]\), soloMandaMarketing/);
   });
 
   test("pero LEER sigue abierto a los cuatro roles del módulo", () => {
