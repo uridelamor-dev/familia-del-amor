@@ -93,7 +93,7 @@ async function lote({ salida = null, estado = () => ({ estado: "enviando" }), co
     setTimeout: (f, ms) => { t += ms; setImmediate(f); }, Promise, turnoWA, cupoWA, isReady: () => listo(t), dbGet: get,
     dbRun: async (q, p) => { sql.push([q, p]); return { tel9: 1 }; }, getConfig: async () => null, WA_MAX_DIA: 150, hoyISO: () => "2026-12-28",
     dividirPorTope, reservaAltasWA: async () => reserva, enSilencioWA: () => t >= a("22:00"), MATCH_TEL9: (c) => c + " = ?", elegirVersion,
-    IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, ESPERA_LOTE_MS: 10000, loteCaducado, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
+    IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, ESPERA_LOTE_MS: 10000, CERRANDO: false, SALIENDO_WA: new Set(), loteCaducado, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
     contarEnvioWA: async () => { usados++; }, sendMensajeLibre: async (tel, texto) => { if (falla(tel)) throw new Error("no sale"); salidas.push([t, tel, texto]); } });
   vm.runInContext(server.slice(i, j) + "\nglobalThis.f = enviarLoteWAInterno;", ctx);
   const r = await ctx.f({ contactos, mensaje: "Hola {nombre}\n---\nBuenas, {nombre}", campanaId: 1, salida });

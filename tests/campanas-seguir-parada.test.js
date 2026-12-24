@@ -34,6 +34,18 @@ describe("una campaña parada se puede cambiar y seguir (24 dic 2026)", () => {
   test("a medias no se cambia a quién va, y el lote cortado no la da por terminada", () => {
     const i = s.indexOf('app.patch("/api/campanas/:id"'), ed = s.slice(i, s.indexOf("AUDIENCIAS GUARDADAS", i));
     assert.ok(ed.indexOf("if (aMedias)") < ed.indexOf("traeSegmento(b)") && ed.indexOf("if (aMedias)") > 0);
-    assert.match(ed, /aMedias \? "parada"/); assert.match(s, /cortadoPorTope \|\| cortadaAMano\) \? "enviando"/);
+    assert.match(ed, /aMedias \? "parada"/); assert.match(s, /cortadoPorTope \|\| cortadaAMano \|\| sinLinea\) \? "enviando"/);
+  });
+  test("si se cae WhatsApp mientras sale un mensaje, esa persona no se pierde: no se apunta y sale luego", () => {
+    const i = s.indexOf("async function enviarLoteWAInterno("), l = s.slice(i, s.indexOf("return { enviados, errores, pospuestos", i));
+    const b = l.slice(l.indexOf("if (campanaId && !isReady())"), l.indexOf("errores++; seguidos++"));
+    assert.match(b, /DELETE FROM campana_reservas/); assert.match(b, /sinLinea\+\+; continue/);
+    assert.ok(l.indexOf("sinLinea++") < l.indexOf("INSERT INTO campana_envios"));
+  });
+  test("al publicar, el mensaje que está saliendo se termina y se apunta antes de cerrar la base", () => {
+    const i = s.indexOf("const shutdown = "), b = s.slice(i, s.indexOf("};", i));
+    assert.ok(b.indexOf("CERRANDO = true") > 0 && b.indexOf("SALIENDO_WA.size") < b.indexOf("pool.end()"));
+    assert.match(s, /if \(CERRANDO\) \{ cortadoPorTope = true; break; \}/);
+    assert.equal((s.match(/SALIENDO_WA\.delete\(/g) || []).length, 2);
   });
 });

@@ -26309,6 +26309,10 @@ async function reservaAltasWA() {
 // Campañas con un lote vivo en ESTE proceso. Ni el reloj ni un segundo clic pueden abrir otro
 // envío paralelo de la misma campaña: dos lotes recorren la misma lista y escriben dos veces.
 const CAMPANAS_EN_ENVIO = new Set();
+// Al publicar, el servidor se apaga: no se coge ningún turno más y se espera (4 s como mucho) a que el mensaje que
+// está saliendo quede apuntado. Si no, esa persona se quedaba reservada y sin mensaje, y nadie la retomaba.
+let CERRANDO = false;
+const SALIENDO_WA = new Set();
 const ESPERA_LOTE_MS = 10000;   // cada cuánto mira un lote si lo han parado
 
 async function enviarLoteWA(opts) {
@@ -26332,7 +26336,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
   if (pospuestos.length) console.log(`[campaña ${campanaId || "-"}] tope diario (${maxDiario}): ${pospuestos.length} se quedan para mañana`);
   const seguimientoCamp=campanaId?await dbGet('SELECT segmento_json FROM campanas_wa WHERE id=?',[campanaId]):null;
   const seguimientoRef=seguimientoCamp?JSON.parse(seguimientoCamp.segmento_json||'{}').seguimiento_id:null;
-  let cortadoPorTope = false, cortadaAMano = false, seguidos = 0;
+  let cortadoPorTope = false, cortadaAMano = false, seguidos = 0, sinLinea = 0;
   for (const c of aEnviar) {
     let estado = "enviado", err = null;
     let qrEmitido = null;
@@ -26350,6 +26354,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
     // el cálculo del principio no ve lo que gastan los demás caminos (cupones, Sara, otro lote).
     let parada = false;
     for (;;) {
+      if (CERRANDO) { cortadoPorTope = true; break; }
       try { if ((await cupoWA()).agotado) { cortadoPorTope = true; break; } } catch { /* noop */ }
       if ((await cupoWA()).quedan <= await reservaAltasWA()) { cortadoPorTope = true; break; }
       // Horario de silencio (22:00–9:00): la campaña se queda «enviando» y el reloj la retoma
@@ -26378,7 +26383,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
         if (!tel9) throw new Error("teléfono vacío");
         const r = await dbRun(`INSERT INTO campana_reservas (campana_id, tel9) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING tel9`, [campanaId, tel9]);
         if (!r) continue; // ya reservado: otro lote o servidor le escribe (o ya le escribió)
-        reservado = tel9;
+        reservado = tel9; SALIENDO_WA.add(`${campanaId}|${tel9}`);
       }
       // A cada uno su versión del texto. Sin pie de baja: decisión de Uriel (24 dic 2026).
       const base = elegirVersion(resolverMensaje ? resolverMensaje(c) : mensaje, c.telefono);
@@ -26421,6 +26426,13 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
       if (qrEmitido) await dbRun(`UPDATE pro_qr SET enviado_en = ? WHERE id = ?`, [new Date().toISOString(), qrEmitido.id]).catch(() => {});
     }
     catch (e) {
+      // SE CAYÓ WHATSAPP mientras salía (un redespliegue, el QR): no es un fallo de esta persona. Apuntarlo la
+      // dejaba sin mensaje para siempre, porque al retomar se salta a quien tiene fila. Se deja libre y sale luego.
+      if (campanaId && !isReady()) {
+        if (reservado) await dbRun(`DELETE FROM campana_reservas WHERE campana_id = ? AND tel9 = ?`, [campanaId, reservado]).catch(() => {});
+        if (qrEmitido) await dbRun(`UPDATE pro_qr SET enviado_error = 'WhatsApp desconectado' WHERE id = ?`, [qrEmitido.id]).catch(() => {});
+        SALIENDO_WA.delete(`${campanaId}|${reservado}`); sinLinea++; continue;
+      }
       errores++; seguidos++; estado = "error"; err = (e && e.message) ? String(e.message).slice(0, 200) : "error";
       // El mensaje NO salió: se libera la reserva para que al retomar se le pueda volver a intentar.
       if (reservado) await dbRun(`DELETE FROM campana_reservas WHERE campana_id = ? AND tel9 = ?`, [campanaId, reservado]).catch(() => {});
@@ -26430,6 +26442,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
     }
     if (campanaId) {
       try { await dbRun(`INSERT INTO campana_envios (campana_id, telefono, nombre, estado, error) VALUES (?, ?, ?, ?, ?)`, [campanaId, c.telefono, `${c.nombre || ""} ${c.apellidos || ""}`.trim(), estado, err]); } catch { /* noop */ }
+      SALIENDO_WA.delete(`${campanaId}|${reservado}`);
     }
     // FRENO. Cinco fallos seguidos no son números malos: es que algo va mal. Y si mucha gente pide la
     // baja, por hoy basta. Sale en la campana y en Campañas, y sigue solo.
@@ -26444,7 +26457,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
     // empezar el contador de cero, o el resumen diría que se envió a menos gente de la real.
     // Y solo se marca «enviada» cuando de verdad no queda nadie.
     // Parada tampoco es terminada: si la han seguido mientras este lote salía, marcarla aquí la daría por hecha.
-    const fin = (pospuestos.length || cortadoPorTope || cortadaAMano) ? "enviando" : "enviada";
+    const fin = (pospuestos.length || cortadoPorTope || cortadaAMano || sinLinea) ? "enviando" : "enviada";
     try {
       await dbRun(
         `UPDATE campanas_wa SET total_enviados = COALESCE(total_enviados,0) + ?, total_errores = COALESCE(total_errores,0) + ?,
@@ -30823,9 +30836,11 @@ app.get("/", (req, res) => res.redirect("/login.html"));
 
 const shutdown = (signal) => {
   console.log(`${signal} recibido, cerrando servidor...`);
-  setTimeout(() => { process.exit(0); }, 5000).unref();
+  CERRANDO = true;
+  setTimeout(() => { process.exit(0); }, 5500).unref();
   server.closeAllConnections?.();
   server.close(async () => {
+    for (const t = Date.now(); SALIENDO_WA.size && Date.now() - t < 4000;) await new Promise((r) => setTimeout(r, 100));
     await pool.end().catch(() => {});
     process.exit(0);
   });

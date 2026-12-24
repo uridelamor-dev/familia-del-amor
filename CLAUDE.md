@@ -265,7 +265,7 @@ manda nada. Los nombres viven en memoria y llegan al enlazar el QR. Puro en `src
 **Ritmo de las campañas de WhatsApp (24 dic 2026, decisión de Uriel, conoce el riesgo de bloqueo):** 150 al día (`MAX_DIA`; `wa_max_diario` manda), de 9:00 a 22:00, espera
 al azar entre mensajes según el tiempo que quede y pausa de 15-26 min cada 22-28. **Un solo turno** para todas las campañas y lo comercial de la cola (`config.wa_turno`,
 `src/modules/messaging/turno-campanas.js`; `turno.js` es otra cosa, de Sara). Las altas no esperan turno. Freno: 5 fallos seguidos = 1 h; muchas bajas = hasta mañana; sale en la campana. Sin
-WhatsApp se espera, no se da por fallido. Varias versiones del texto separadas por `---` (`versiones.js`); sin pie de baja en estas campañas (decisión de Uriel), pero quien contesta BAJA se da de baja. Tests `campanas-turno`.
+WhatsApp se espera, no se da por fallido (si se cae mientras sale uno, no se apunta y sale luego; al apagarse, `SALIENDO_WA` termina el que esté saliendo). Tras publicar se retoma sola a los 30 min del último mensaje, con el QR escaneado. Varias versiones del texto separadas por `---` (`versiones.js`); sin pie de baja en estas campañas (decisión de Uriel), pero quien contesta BAJA se da de baja. Tests `campanas-turno`.
 
 **Cuándo Sara calla (24 dic 2026):** `src/modules/messaging/robots.js`. No contesta a respuestas automáticas, contesta a las gracias una sola vez y se calla una hora si al otro
 lado hay otro robot (avisa a Laura). Las felicitaciones se contestan sin IA. La reserva que se le cuenta es la próxima, con su día (HOY, MAÑANA…); si ya pasó, se dice. Y
