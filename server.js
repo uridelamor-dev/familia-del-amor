@@ -26635,9 +26635,9 @@ app.post("/api/campanas/preview", requireAuth(["direccion", "marketing"]), async
     const { segmento: segPrev, descartados: descPrev } = segmentoDelBody(req.body);
     const rows = await contactosGeograficos(segPrev);
     const { aptos, omitidos } = filtrarEnviablesWA(rows, { soloOptIn: !!segPrev.soloOptIn });
-    const aptosSet = new Set(aptos.map((c) => c.telefono));
+    const aptosSet = new Set(aptos.map((c) => clave9(c.telefono)));
     // Lista editable (nombre/teléfono + si es enviable) para "ver/editar destinatarios". Cap 500.
-    const lista = rows.slice(0, 500).map((c) => ({ nombre: c.nombre, apellidos: c.apellidos, telefono: c.telefono, enviable: aptosSet.has(c.telefono) }));
+    const lista = rows.slice(0, 500).map((c) => ({ nombre: c.nombre, apellidos: c.apellidos, telefono: c.telefono, enviable: aptosSet.has(clave9(c.telefono)) }));
     // `descartados` viaja hasta la pantalla: un filtro que no se puede aplicar se DICE, no se
     // tira en silencio. Es la misma regla que ya seguía la propuesta de la IA.
     // El mensaje TAL CUAL le va a llegar al primero de la lista. Aquí ya hubo un fallo caro

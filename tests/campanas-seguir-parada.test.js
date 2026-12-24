@@ -2,7 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { loteCaducado } from "../src/modules/messaging/queue.js";
+import { loteCaducado, filtrarEnviablesWA } from "../src/modules/messaging/queue.js";
 
 const lee = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
 const vista = lee("public/panel/campanas-vista.js"), s = lee("server.js");
@@ -18,6 +18,10 @@ describe("una campaña parada se puede cambiar y seguir (24 dic 2026)", () => {
   test("si no falta nadie no ofrece seguir; una terminada, ni eso ni editar", () => {
     assert.doesNotMatch(ctx.acc({ ...c, enviados: 1059 }), /camp-seguir/);
     assert.doesNotMatch(ctx.acc({ ...c, estado: "enviada" }), /camp-seguir|camp-editar/);
+  });
+  test("dos fichas con el mismo móvil son una persona", () => {
+    const { aptos } = filtrarEnviablesWA([{ telefono: "600111222" }, { telefono: "+34 600 111 222" }, { telefono: "600111223" }]);
+    assert.equal(aptos.length, 2);
   });
   test("un lote con el texto o la foto de antes ya no vale", () => {
     assert.equal(loteCaducado({ mensaje: "a", adjunto_url: null }, { mensaje: "a", adjunto_url: "" }), false);

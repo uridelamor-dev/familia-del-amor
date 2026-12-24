@@ -111,8 +111,12 @@ export function contactoEnviableWA(c = {}, { soloOptIn = false } = {}) {
 export function filtrarEnviablesWA(contactos = [], opts = {}) {
   const aptos = [];
   const omitidos = { baja: 0, sin_telefono: 0, sin_optin: 0 };
+  // Dos fichas con el mismo móvil son una persona: cuenta y recibe una vez.
+  const vistos = new Set();
   for (const c of contactos) {
-    const r = contactoEnviableWA(c, opts);
+    const r = contactoEnviableWA(c, opts), k = clave9(c?.telefono);
+    if (r.ok && k && vistos.has(k)) continue;
+    if (r.ok && k) vistos.add(k);
     if (r.ok) aptos.push(c);
     else if (omitidos[r.motivo] != null) omitidos[r.motivo]++;
   }
