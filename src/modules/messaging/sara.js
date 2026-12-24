@@ -106,7 +106,7 @@ export function pistaIdioma(texto) {
          /\bpersona\b.*\bparlar\b|\bparlar\b/],
     en: [/\bthe\b/, /\bi'm\b/, /\bcan i\b/, /\bcould\b/, /\bwould\b/, /\banother\b/, /\bplease\b/,
          /\bthanks\b|\bthank you\b|^ hello[!.? ]*$/, /\bspeak\b/, /\bsomeone\b/, /\bwhat\b/, /\bwhen\b/, /\bdoes\b/, /\byour\b/],
-    es: [/\bpero\b/, /\bmuy\b/, /\bpuedo\b/, /\btrabajo\b/, /\bgracias\b/, /\bpersona\b.*\bhablar\b|\bhablar\b/,
+    es: [/[¿¡]/, /\b(?:estaba|estábamos|dijo|dijimos|nosotros|vosotros|también)\b/, /\bpero\b/, /\bmuy\b/, /\bpuedo\b/, /\btrabajo\b/, /\bgracias\b/, /\bpersona\b.*\bhablar\b|\bhablar\b/,
          /\botro día\b/, /\bmañana\b/, /\bquiero\b/, /\busted\b/, /\bqué\b/, /\bcómo\b/],
   };
 

@@ -127,6 +127,8 @@ async function convRefrescar(anteriores=false){
     sara_fallo_envio: 'WhatsApp no confirmó el envío de la respuesta. Revisa el historial antes de repetir la gestión.',
     sara_fallo_procesamiento: 'Sara no pudo completar la respuesta. Revisa el historial.',
     sara_aviso_repetido: 'Sara evitó repetir un aviso técnico para el mismo mensaje.',
+    sara_respuesta_automatica: 'Es una respuesta automática del cliente: Sara no contesta.',
+    sara_robot: 'Parece otro contestador automático: Sara ha dejado de contestar una hora.',
     sara_pendiente_recuperacion: 'Último mensaje pendiente de recuperación automática.',
     sara_recuperacion_iniciada: 'Sara inició la recuperación. Todavía no consta una respuesta.',
   })[r.diagnostico_sara] || '';

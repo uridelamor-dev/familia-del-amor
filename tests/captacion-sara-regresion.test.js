@@ -1,3 +1,4 @@
+import * as robots from '../src/modules/messaging/robots.js';
 import { lineaError, redactar } from '../src/modules/seguridad/redactar.js';
 import { HABILIDAD_RESERVAS_SARA, rechazoDeAntelacion, respuestaSinAntelacion } from '../src/modules/reservas/habilidad-sara.js';
 import {respuestaHorarioNavidad} from '../src/modules/reservas/disponibilidad.js';
@@ -97,7 +98,7 @@ test('Sara recarga el historial con teléfono resuelto aunque la sesión ya est�
   let consultado;let peticion;
   const entrega=contextoCampanas([{campana:'prueba',texto:'Invitació a esmorzar',donde:'Local de Girona',idioma:'ca'}]);
   const historial=construirContexto([{tipo:'saliente',origen:'campana',respuesta:'Invitació a esmorzar'}]);
-  const env={console,lineaError,redactar,rechazoDeAntelacion,respuestaSinAntelacion,HABILIDAD_RESERVAS_SARA,respuestaHorarioNavidad,incluirClubEnRespuesta:async texto=>texto,respuestaTrasHerramientas,pideExcepcionPromocion,confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado,textoSeguro,revisarRespuesta:async({borrador})=>({decision:'enviar',respuesta:borrador,idioma:'es'}),perfilLoader:async()=>null,resolverTelefono:async()=> '34600000001',
+  const env={...robots, frenoRobots: robots.crearFrenoRobots(), hoyMadridISO: () => '2026-12-24', console,lineaError,redactar,rechazoDeAntelacion,respuestaSinAntelacion,HABILIDAD_RESERVAS_SARA,respuestaHorarioNavidad,incluirClubEnRespuesta:async texto=>texto,respuestaTrasHerramientas,pideExcepcionPromocion,confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado,textoSeguro,revisarRespuesta:async({borrador})=>({decision:'enviar',respuesta:borrador,idioma:'es'}),perfilLoader:async()=>null,resolverTelefono:async()=> '34600000001',
     campanaLoader:async()=>entrega,reservaLoader:null, conversaciones:new Map([['123@lid',[]]]),
     historialLoader:async(...args)=>{consultado=args;return historial;},SESION_TTL_SEG:14400,MAX_HISTORIAL:10,
     getContextoFechaHora:()=> '2026-09-23',idiomaSugerido,lineaIdioma,pistaIdioma,pulirCatalan,referenciaRespuesta, respuestaBreve, pidePersona, textoBreve,

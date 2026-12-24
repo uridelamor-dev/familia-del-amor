@@ -264,6 +264,10 @@ al azar entre mensajes según el tiempo que quede y pausa de 15-26 min cada 22-2
 `src/modules/messaging/turno-campanas.js`; `turno.js` es otra cosa, de Sara). Las altas no esperan turno. Freno: 5 fallos seguidos = 1 h; muchas bajas = hasta mañana; sale en la campana. Sin
 WhatsApp se espera, no se da por fallido. Varias versiones del texto separadas por `---` (`versiones.js`); sin pie de baja en estas campañas (decisión de Uriel), pero quien contesta BAJA se da de baja. Tests `campanas-turno`.
 
+**Cuándo Sara calla (24 dic 2026):** `src/modules/messaging/robots.js`. No contesta a respuestas automáticas, contesta a las gracias una sola vez y se calla una hora si al otro
+lado hay otro robot (avisa a Laura). Las felicitaciones se contestan sin IA. La reserva que se le cuenta es la próxima, con su día (HOY, MAÑANA…); si ya pasó, se dice. Y
+`confirmaFechaPasada` para cualquier confirmación de un día pasado. Tests `sara-robots` y `sara-entrada`.
+
 **Audiencias (24 dic 2026):** en el paso 1 de una campaña, «A quién» → «+ Crear audiencia nueva…» (`public/panel/campanas-audiencias.js`): nombre, local, quiénes y
 cuántos son hoy. «Últimos 3 meses» se guarda como tal (`quien`) y se convierte en fechas al usarla. La confirmación de envío dice a cuántos clientes va.
 

@@ -14,6 +14,7 @@ import { anteponerCitado as ctxAnteponerCitado, ORIGEN as CTX_ORIGEN }
   from "./src/modules/messaging/contexto.js";
 import { estaPausada, MOTIVO_PAUSA, pidePersona, idiomaSugerido, lineaIdioma, pistaIdioma, datosCancelacionConfirmados, referenciaRespuesta, respuestaBreve, textoBreve, pulirCatalan }
   from "./src/modules/messaging/sara.js";
+import { esRespuestaAutomatica, respuestaFelicitacion, crearFrenoRobots, contextoReserva, confirmaFechaPasada } from "./src/modules/messaging/robots.js";
 import { revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, crearControlAvisos } from "./src/modules/messaging/sara-revision.js";
 import { mensajeNormalizado, prepararAdjunto } from "./src/modules/messaging/sara-adjuntos.js";
 import { respuestaTrasHerramientas } from "./src/modules/messaging/respuesta-herramientas.js";
@@ -384,6 +385,7 @@ const TOOLS = [
 
 const conversaciones = new Map();
 const controlAvisosSara = crearControlAvisos();
+const frenoRobots = crearFrenoRobots();
 const MAX_HISTORIAL = 10;
 const DEBOUNCE_MS = 2500;
 const SESION_TTL_SEG = 4 * 60 * 60; // nueva sesión tras 4h sin actividad
@@ -691,6 +693,8 @@ async function notificarNerea(resumen, adjuntoUrl) {
   }
 }
 
+const hoyMadridISO = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+
 function getContextoFechaHora() {
   const ahora = new Date();
   return ahora.toLocaleString("es-ES", {
@@ -747,10 +751,7 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
     const telefono = await resolverTelefono(jid);
     console.log(`[Sara] jid entrante ${jid} → teléfono ${telefono || "(no resuelto)"}`);
     if (telefono && reservaLoader) {
-      const r = await reservaLoader(telefono);
-      if (r) {
-        reservaCtx = ` [CONTEXTO INTERNO: Este cliente tiene una reserva registrada: ${r.local}, ${r.dia} a las ${r.hora}, ${r.personas} persona${r.personas > 1 ? "s" : ""}, a nombre de ${r.nombre_reserva}. Si te escribe, probablemente sea por esa reserva; continúa la conversación con naturalidad y NO empieces una reserva nueva salvo que la pida explícitamente.]`;
-      }
+      reservaCtx = contextoReserva(await reservaLoader(telefono) || [], { hoy: hoyMadridISO() });
     }
   } catch (e) { console.error("Error cargando reserva WA:", e.message); }
 
@@ -836,7 +837,7 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
     historial.push({ role: "assistant", content: cierreFestivo });
     return cierreFestivo;
   }
-  const corta = acuseTrasIncidencia(mensajeUsuario, referencia, pista.idioma)
+  const corta = respuestaFelicitacion(mensajeUsuario, pista.idioma) || acuseTrasIncidencia(mensajeUsuario, referencia, pista.idioma)
     || respuestaBreve(mensajeUsuario, referencia, pista.idioma);
   if (corta) {
     historial.push({ role: "assistant", content: corta });
@@ -918,7 +919,13 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       diagnostico: dato => console.warn("[Sara] revisión rechazada", JSON.stringify(dato)),
       fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
     });
-    let respuestaFinal = pulirCatalan(revision.respuesta.trim(), revision.idioma);
+    let respuestaFinal = pulirCatalan(revision.respuesta.replace(/\\n/g, "\n").trim(), revision.idioma);
+    if (confirmaFechaPasada(respuestaFinal, hoyMadridISO())) {
+      console.warn("[Sara] iba a confirmar una reserva de un día que ya pasó; se pide aclarar");
+      respuestaFinal = textoSeguro('aclaracion', revision.idioma);
+      historial.push({ role: "assistant", content: respuestaFinal });
+      return respuestaFinal;
+    }
     if(rechazoDeAntelacion(respuestaFinal)){
       const confirmada=confirmacion(revision.idioma);
       const aclarar={ca:'Em confirmes el local, el dia i l’hora perquè ho pugui comprovar?',es:'¿Me confirmas el local, el día y la hora para que lo compruebe?',en:'Could you confirm the restaurant, date and time so I can check?'};
@@ -1213,6 +1220,16 @@ async function procesarBatch(jid, items) {
     finally { if (onMessage) await onMessage({ jid, texto: textoCombinado, respuesta: enviada ? respuesta : null, estadoSara: enviada ? null : estadoSara || 'sara_pausada', adjuntos: idsAdjuntos }); }
     return;
   }
+  // Una respuesta automática u otro robot: se guarda y no se contesta. Va ANTES del seguimiento, para
+  // que un contestador no cuente como opinión del cliente. Ver src/modules/messaging/robots.js.
+  const callar = async (estado) => { if (onMessage) await onMessage({ jid, texto: textoCombinado, respuesta: null, estadoSara: estado, adjuntos: idsAdjuntos }); };
+  if (esRespuestaAutomatica(textoCombinado)) return callar('sara_respuesta_automatica');
+  const llegada = Number(items.at(-1)?.msg?.messageTimestamp) * 1000;
+  const freno = frenoRobots.entra(jid, textoCombinado, llegada > 0 ? llegada : Date.now());
+  if (freno) {
+    if (freno.nuevo) await atencionEntrada?.abrir(jid, 'consulta', 'Sara ha dejado de contestar una hora: parece que al otro lado hay otro contestador automático. Míralo por si fuera una persona.').catch(() => {});
+    return callar(freno.motivo === 'robot' ? 'sara_robot' : 'sara_cortesia');
+  }
   const adjuntoInfo = idsAdjuntos.length ? 'Adjuntos guardados en la conversación del panel' : null;
   const contextoRetraso = items.find(i => i.contextoRetraso)?.contextoRetraso || null;
 
@@ -1284,6 +1301,7 @@ async function procesarBatch(jid, items) {
       return;
     }
     controlAvisosSara.enviado(jid, respuesta, textoCombinado);
+    frenoRobots.enviada(jid, textoCombinado);
     console.log(`📤 Respuesta enviada a ${jid}`);
     if (onMessage) await onMessage({ jid, texto: textoCombinado, respuesta, adjuntos: idsAdjuntos });
   } catch (err) {

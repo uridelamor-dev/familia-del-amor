@@ -197,7 +197,7 @@ export function crearAtencion({pool,enviar,listo,recuperar,avisarAlAbrir=false,a
    FROM ultima u LEFT JOIN recuperables e ON e.jid=$1`,[jid]);
   const d=rows[0];
   if (!d || d.atendido) return null;
-  const marcas = ['sara_fallo_envio', 'sara_fallo_procesamiento', 'sara_pausada', 'sara_aviso_repetido'];
+  const marcas = ['sara_fallo_envio', 'sara_fallo_procesamiento', 'sara_pausada', 'sara_aviso_repetido', 'sara_respuesta_automatica', 'sara_robot', 'sara_cortesia'];
   if (marcas.includes(d.marca)) return d.marca;
   if (pausaBloqueante(cliente)) return 'sara_pausada';
   if (!d.recuperable || cierreCortesia(d.mensaje)) return null;

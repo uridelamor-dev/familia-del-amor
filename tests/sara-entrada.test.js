@@ -1,3 +1,4 @@
+import * as robots from '../src/modules/messaging/robots.js';
 import {AVISO_ANTELACION_RESERVA} from '../src/modules/reservas/habilidad-sara.js';
 import {cierreNavidad,avisoCierreNavidad,horasDisponibles,horarioConfirmado} from '../src/modules/reservas/disponibilidad.js';
 import {pausaBloqueante} from '../src/modules/messaging/atencion.js';
@@ -34,7 +35,7 @@ test('el mismo mensaje no se procesa dos veces y la cola mantiene el orden por c
 function entrada({ estado = 'activa', fallaLectura = false, tomaManual = false, fallaPresencia = false, fallaEnvio = false } = {}) {
   const guardados = [], envios = [], llamadas = [], marcados = [];
   const perfil = { estado_ia: estado, idioma_ultimo: 'ca', pausado_por: estado === 'pausada' ? 'operador' : null };
-  const env = { atencionEntrada:null, pausaBloqueante, console, _marcarMensajeSistema: (jid, texto) => marcados.push(texto), conTurno, indicarEscribiendo, controlAvisosSara: crearControlAvisos(), estaPausada, idiomaSugerido, pidePersona, MOTIVO_PAUSA, textoSeguro,
+  const env = { ...robots, frenoRobots: robots.crearFrenoRobots(), hoyMadridISO: () => '2026-12-24', atencionEntrada:null, pausaBloqueante, console, _marcarMensajeSistema: (jid, texto) => marcados.push(texto), conTurno, indicarEscribiendo, controlAvisosSara: crearControlAvisos(), estaPausada, idiomaSugerido, pidePersona, MOTIVO_PAUSA, textoSeguro,
     perfilLoader: async () => perfil, logBaileys: () => ({}), guardarAdjunto: async () => 'adjunto-1',
     downloadMediaMessage: async () => Readable.from([Buffer.from('%PDF-1.7')]),
     prepararAdjunto: args => prepararAdjunto({ ...args, interpretar: async () => {
@@ -55,7 +56,8 @@ function entrada({ estado = 'activa', fallaLectura = false, tomaManual = false, 
   Object.assign(env, { generateMessageIDV2: () => 'id-simulado', setTimeout: () => ({unref() {}}) });
   vm.runInNewContext(wa.slice(inicioEnvio, finEnvio) + wa.slice(a, b), env);
   return { run: () => env.procesarBatch('cliente', [{ textoFinal: '[Archivo adjunto sin texto]', tieneAdjunto: true,
-    msg: { key: { id: 'm1', remoteJid: 'cliente' }, message: { documentMessage: { mimetype: 'application/pdf' } } } }]), envios, guardados, llamadas, marcados };
+    msg: { key: { id: 'm1', remoteJid: 'cliente' }, message: { documentMessage: { mimetype: 'application/pdf' } } } }]), envios, guardados, llamadas, marcados,
+    escribe: texto => env.procesarBatch('cliente', [{ textoFinal: texto, tieneAdjunto: false }]) };
 }
 test('entrada real: lectura y adjunto quedan en historial, no se envía la etiqueta vacía al modelo', async () => {
   const e = entrada(); await e.run();
@@ -164,4 +166,14 @@ test('marca el fallo de WhatsApp sin registrar como enviada la respuesta', async
  assert.deepEqual(e.envios, []);
  assert.equal(e.guardados[0].estadoSara, 'sara_fallo_envio');
  assert.equal(e.guardados[0].respuesta, null);
+});
+
+test('entrada real: el contestador de una clienta se guarda y Sara no dice nada (Eva, 24 dic 2026)', async () => {
+  const e = entrada();
+  await e.escribe("Hola i gràcies pel teu missatge! En aquest moment no et puc respondre, ho faré dins del horari laboral.");
+  assert.deepEqual(e.envios, []); assert.deepEqual(e.llamadas, []);
+  assert.equal(e.guardados[0].respuesta, null); assert.equal(e.guardados[0].estadoSara, 'sara_respuesta_automatica');
+  await e.escribe('Hola, vull reservar per a 4 demà'); assert.equal(e.envios.length, 1);
+  await e.escribe('Gràcies!'); await e.escribe('Gràcies! 😊');
+  assert.equal(e.envios.length, 2); assert.equal(e.guardados.at(-1).estadoSara, 'sara_cortesia');
 });

@@ -1,3 +1,4 @@
+import * as robots from '../src/modules/messaging/robots.js';
 import {rechazoDeAntelacion,respuestaSinAntelacion} from '../src/modules/reservas/habilidad-sara.js';
 import {respuestaHorarioNavidad} from '../src/modules/reservas/disponibilidad.js';
 import { test } from 'node:test';
@@ -44,7 +45,7 @@ test('condiciones no mezclan cupón con oferta de caja ni revelan secretos', () 
 const wa = readFileSync(new URL('../whatsapp.js', import.meta.url), 'utf8');
 function conversacion({ respuesta = 'Dime algo', revision = { ...valido, respuesta: 'Digues-me què necessites.', evidencias: [] }, falloDerivacion = false, falloRevision = false, accion = false, resultadoAccion, comprobacionReserva, historial = [], citado = null, solicitud = {}, carnetResolver = null, revisarPeticion = () => {} }  = {}) {
   let llamadas = 0, acciones = [];
-  const env = { console, rechazoDeAntelacion, respuestaSinAntelacion, respuestaHorarioNavidad, estaPausada, pausaBloqueante, notaClubReserva, telefonoCarnet, carnetResolver, respuestaTrasHerramientas, revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado, pideExcepcionPromocion,
+  const env = { ...robots, frenoRobots: robots.crearFrenoRobots(), hoyMadridISO: () => '2026-12-24', console, rechazoDeAntelacion, respuestaSinAntelacion, respuestaHorarioNavidad, estaPausada, pausaBloqueante, notaClubReserva, telefonoCarnet, carnetResolver, respuestaTrasHerramientas, revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, confirmacionDocumentoEnviado, pideExcepcionPromocion,
     perfilLoader: async () => null, resolverTelefono: async () => '34600111222', campanaLoader: async () => ({ texto: 'Promoción: día 1', idioma: 'ca' }), reservaLoader: null,
     conversaciones: new Map(), historialLoader: historial.length ? async () => [...historial] : null, MAX_HISTORIAL: 10, SESION_TTL_SEG: 100,
     getContextoFechaHora: () => '2026-10-04', idiomaSugerido, lineaIdioma, pistaIdioma, pulirCatalan, datosCancelacionConfirmados, referenciaRespuesta, respuestaBreve, pidePersona, textoBreve,

@@ -31453,15 +31453,11 @@ const server = app.listen(PORT, async () => {
       const clave = (telefono || "").replace(/\D/g, "");
       if (clave.length < 9) return null;
       const cola = clave.slice(-9);
-      const rows = await dbAll(
-        `SELECT local, dia, hora, personas, nombre_reserva, telefono
-         FROM reservas WHERE dia::date >= CURRENT_DATE - INTERVAL '1 day'
-         ORDER BY creado_en DESC LIMIT 200`
-      );
-      for (const r of rows) {
-        if ((r.telefono || "").replace(/\D/g, "").endsWith(cola)) return r;
-      }
-      return null;
+      // Las suyas desde ayer, por fecha: cuál toca contar lo decide `contextoReserva`. Antes salía la última
+      // APUNTADA, aunque fuera de ayer, y solo entre las 200 más nuevas de todos los locales.
+      return await dbAll(
+        `SELECT local, dia, hora, personas, nombre_reserva FROM reservas
+          WHERE dia >= ? AND ${MATCH_TEL9("telefono")} ORDER BY dia, hora LIMIT 20`, [addDaysISO(hoyISO(), -1), cola]);
     } catch (e) {
       console.error("Error en reservaLoader:", e.message);
       return null;
