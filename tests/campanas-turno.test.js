@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { trasMandar, crearTurno, hastaElSilencio, demasiadasBajas, avisoFreno, FALLOS_SEGUIDOS, MAX_DIA } from "../src/modules/messaging/turno-campanas.js";
 import { partirVersiones, elegirVersion, pideBaja, versionesValidas } from "../src/modules/messaging/versiones.js";
-import { aplicarVariables, pideCupon, dividirPorTope } from "../src/modules/messaging/queue.js";
+import { aplicarVariables, pideCupon, dividirPorTope, loteCaducado } from "../src/modules/messaging/queue.js";
 
 const server = readFileSync(new URL("../server.js", import.meta.url), "utf8");
 const M = 60000, a = (h, d = "2026-12-28") => Date.parse(`${d}T${h}:00+01:00`);
@@ -76,10 +76,11 @@ describe("versiones y baja", () => {
 });
 
 /** El bucle de verdad, con reloj y WhatsApp de mentira. */
-async function lote({ contactos, falla = () => false, cupo = 150, reserva = 0, listo = () => true, desde = "09:00", bajas = [] }) {
+async function lote({ salida = null, estado = () => ({ estado: "enviando" }), contactos, falla = () => false, cupo = 150, reserva = 0, listo = () => true, desde = "09:00", bajas = [] }) {
   let t = a(desde), usados = 0; const salidas = [], sql = [], conf = new Map();
   const get = async (q, p) => {
     if (/marketing_prefs/.test(q)) return bajas.includes(p[0]) ? { x: 1 } : null;
+    if (/FROM campanas_wa/.test(q)) return estado(salidas.length);
     if (/SELECT value FROM config/.test(q)) return conf.has(p[0]) ? { value: conf.get(p[0]) } : null;
     if (/^UPDATE config/.test(q)) { if (conf.get(p[1]) !== p[2]) return null; conf.set(p[1], p[0]); return { key: 1 }; }
     if (/^INSERT INTO config/.test(q)) { conf.set(p[0], p[1]); return { key: 1 }; }
@@ -92,15 +93,20 @@ async function lote({ contactos, falla = () => false, cupo = 150, reserva = 0, l
     setTimeout: (f, ms) => { t += ms; setImmediate(f); }, Promise, turnoWA, cupoWA, isReady: () => listo(t), dbGet: get,
     dbRun: async (q, p) => { sql.push([q, p]); return { tel9: 1 }; }, getConfig: async () => null, WA_MAX_DIA: 150, hoyISO: () => "2026-12-28",
     dividirPorTope, reservaAltasWA: async () => reserva, enSilencioWA: () => t >= a("22:00"), MATCH_TEL9: (c) => c + " = ?", elegirVersion,
-    IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
+    IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, ESPERA_LOTE_MS: 10000, loteCaducado, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
     contarEnvioWA: async () => { usados++; }, sendMensajeLibre: async (tel, texto) => { if (falla(tel)) throw new Error("no sale"); salidas.push([t, tel, texto]); } });
   vm.runInContext(server.slice(i, j) + "\nglobalThis.f = enviarLoteWAInterno;", ctx);
-  const r = await ctx.f({ contactos, mensaje: "Hola {nombre}\n---\nBuenas, {nombre}", campanaId: 1 });
+  const r = await ctx.f({ contactos, mensaje: "Hola {nombre}\n---\nBuenas, {nombre}", campanaId: 1, salida });
   return { r, salidas, fin: sql.find(([q]) => /total_enviados/.test(q))[1][2] };
 }
 const gente = (n) => Array.from({ length: n }, (_, i) => ({ telefono: String(600000000 + i), nombre: "Ana" }));
 
 describe("el envío de una campaña", () => {
+  test("si la cambian y la siguen, el lote viejo no manda ni uno más ni la da por terminada", async () => {
+    const vieja = { mensaje: "a", adjunto_url: null };
+    const { salidas, fin } = await lote({ contactos: gente(20), salida: vieja, estado: (n) => ({ estado: "enviando", mensaje: "a", adjunto_url: n >= 3 ? "/uploads/x.jpg" : null }) });
+    assert.equal(salidas.length, 3); assert.equal(fin, "enviando");
+  });
   test("en un día salen 150, nunca después de las 22:00, y el resto espera a mañana", async () => {
     const { salidas, fin } = await lote({ contactos: gente(400) });
     assert.ok(salidas.length >= 140 && salidas.length <= 150, String(salidas.length));

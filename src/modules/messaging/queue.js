@@ -150,3 +150,8 @@ export function pendientesCampana({ aptosHoy = [], fijados = null, yaHechos = ne
   const pendientes = base.filter((c) => !yaHechos.has(clave9(c.telefono)));
   return { accion: fijados ? "seguir" : "fijar", pendientes };
 }
+
+/** ¿El lote que está saliendo lleva un texto o una foto que ya no son los de la campaña? */
+export function loteCaducado(salida, ahora) {
+  return String(salida?.mensaje || "") !== String(ahora?.mensaje || "") || String(salida?.adjunto_url || "") !== String(ahora?.adjunto_url || "");
+}

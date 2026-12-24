@@ -1,0 +1,32 @@
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { loteCaducado } from "../src/modules/messaging/queue.js";
+
+const lee = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+const vista = lee("public/panel/campanas-vista.js"), s = lee("server.js");
+const ctx = { esc: String, num: String, puedeVer: () => true };
+vm.runInNewContext(vista + ";this.acc=campAccionesBase;this.esp=campEspera;this.gru=campGrupo;", ctx);
+const c = { id: 5, origen: "campana", canal: "whatsapp", estado: "parada", total: 1059, enviados: 1, errores: 0 };
+
+describe("una campaña parada se puede cambiar y seguir (24 dic 2026)", () => {
+  test("ofrece Seguir enviando y Editar, y dice cuántos faltan", () => {
+    assert.match(ctx.acc(c), /camp-seguir" data-id="5" data-n="1058"/); assert.match(ctx.acc(c), /camp-editar/);
+    assert.match(ctx.esp(c), /faltan 1058/); assert.equal(ctx.gru(c), "curso");
+  });
+  test("si no falta nadie no ofrece seguir; una terminada, ni eso ni editar", () => {
+    assert.doesNotMatch(ctx.acc({ ...c, enviados: 1059 }), /camp-seguir/);
+    assert.doesNotMatch(ctx.acc({ ...c, estado: "enviada" }), /camp-seguir|camp-editar/);
+  });
+  test("un lote con el texto o la foto de antes ya no vale", () => {
+    assert.equal(loteCaducado({ mensaje: "a", adjunto_url: null }, { mensaje: "a", adjunto_url: "" }), false);
+    assert.equal(loteCaducado({ mensaje: "a", adjunto_url: null }, { mensaje: "a", adjunto_url: "/uploads/x.jpg" }), true);
+    assert.equal(loteCaducado({ mensaje: "a" }, { mensaje: "b" }), true);
+  });
+  test("a medias no se cambia a quién va, y el lote cortado no la da por terminada", () => {
+    const i = s.indexOf('app.patch("/api/campanas/:id"'), ed = s.slice(i, s.indexOf("AUDIENCIAS GUARDADAS", i));
+    assert.ok(ed.indexOf("if (aMedias)") < ed.indexOf("traeSegmento(b)") && ed.indexOf("if (aMedias)") > 0);
+    assert.match(ed, /aMedias \? "parada"/); assert.match(s, /cortadoPorTope \|\| cortadaAMano\) \? "enviando"/);
+  });
+});

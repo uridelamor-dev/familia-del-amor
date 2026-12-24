@@ -21804,8 +21804,9 @@ function openCampana(mode = "nueva", pre = {}) {
     }).join("") : '<div class="mut" style="padding:12px">Sin destinatarios con esos filtros.</div>';
   };
   let consultaDest = 0, cuantos = null;
-  const aCuantos = () => cuantos == null ? "" : ` a ${num(cuantos)} cliente${cuantos === 1 ? "" : "s"}`;
+  const aCuantos = () => pre.empezada ? ` a los ${num(pre.faltan)} que faltan` : cuantos == null ? "" : ` a ${num(cuantos)} cliente${cuantos === 1 ? "" : "s"}`;
   const comprobarDestinatarios = async (mostrar = false) => {
+    if (pre.empezada) return;   // ya se fijaron al salir: no hay nada que comprobar
     const consulta = ++consultaDest, firma = JSON.stringify(filtros());
     ov.querySelector('#campPrev').textContent = 'Comprobando destinatarios…';
     try {
@@ -21841,7 +21842,7 @@ function openCampana(mode = "nueva", pre = {}) {
   const revisar = () => {
     const d = payload();
     const promo = ov.querySelector('#campPromo');
-    const filas = [["Campaña", d.nombre || "Falta el nombre"], ["Destinatarios", describirAudiencia(filtros()).replace("Solo opt-in", "Con consentimiento registrado") || "Todos los contactos"],
+    const filas = [["Campaña", d.nombre || "Falta el nombre"], ["Destinatarios", pre.empezada ? `Los ${num(pre.faltan)} que faltan` : describirAudiencia(filtros()).replace("Solo opt-in", "Con consentimiento registrado") || "Todos los contactos"],
       ["Consentimiento", d.soloOptIn ? "Solo consentimiento registrado" : "Se aplican las comprobaciones de envío del servidor"],
       ["Cupón", promo.value ? promo.selectedOptions[0].textContent : "Sin cupón personal"],
       ["Idioma", d.traducir ? "Traducir al idioma del cliente" : "El mensaje tal como lo has escrito"],
@@ -21879,12 +21880,13 @@ function openCampana(mode = "nueva", pre = {}) {
     ov.querySelector("#campProg").addEventListener("click", () => lanzarNueva("programar"));
     ov.querySelector("#campEnviarYa").addEventListener("click", () => lanzarNueva("enviar"));
   }
-  if (pre.revisarEnvio) flujo.abrir(2);
+  if (pre.empezada) campParadaOrganizar(ov, flujo, pre.faltan);
+  else if (pre.revisarEnvio) flujo.abrir(2);
 }
 async function campEditar(id, revisarEnvio = false) {
-  let c; try { c = (await apiRaw("/api/campanas/" + id)).data.campana; } catch (e) { toast("Error: " + e.message); return; }
+  let c, sal; try { sal = (await apiRaw("/api/campanas/" + id)).data; c = sal.campana; } catch (e) { toast("Error: " + e.message); return; }
   let seg = {}; try { seg = JSON.parse(c.segmento_json || "{}"); } catch { /* */ }
-  openCampana("editar", { revisarEnvio, id: c.id, nombre: c.nombre, mensaje: c.mensaje, adjunto_url: c.adjunto_url, promocion_id: c.promocion_id, seg });
+  openCampana("editar", { revisarEnvio, empezada: c.estado === "parada" && sal.empezada, faltan: sal.faltan, id: c.id, nombre: c.nombre, mensaje: c.mensaje, adjunto_url: c.adjunto_url, promocion_id: c.promocion_id, seg });
 }
 async function campDuplicar(id) {
   let c; try { c = (await apiRaw("/api/campanas/" + id)).data.campana; } catch (e) { toast("Error: " + e.message); return; }
@@ -21908,9 +21910,23 @@ async function campEnviar(id) {
 }
 
 async function campParar(id) {
-  if (!(await confirmModal("¿Parar esta campaña? No se enviará a nadie más. Lo que ya ha salido se queda en su historial.", { ok: "Parar", danger: true }))) return;
+  if (!(await confirmModal("¿Parar esta campaña? Después podrás cambiarla y seguir enviando.", { ok: "Parar", danger: true }))) return;
   try { await apiSend("POST", "/api/campanas/" + id + "/parar", {}); toast("Campaña parada ✅"); loadCampanas(); }
   catch (e) { toast("Error: " + e.message); }
+}
+async function campSeguir(id, n) {
+  if (!(await confirmModal(`¿Seguir enviando a los ${num(n)} que faltan? Quien ya lo recibió no lo recibe otra vez.`, { ok: "Seguir enviando" }))) return;
+  try { await apiSend("POST", "/api/campanas/" + id + "/enviar"); toast("Campaña en marcha ✅"); loadCampanas(); }
+  catch (e) { toast("Error: " + e.message); }
+}
+/** Editar una campaña parada a medias: se cambian texto y foto, pero no a quién va. */
+function campParadaOrganizar(ov, flujo, faltan) {
+  const paso = flujo.cuerpos[0], nombre = marketingCampo(ov, '[name="nombre"]');
+  for (const e of paso.children) if (e !== nombre && !e.matches(".promo-actions") && !e.querySelector(".promo-next")) e.style.display = "none";
+  nombre.insertAdjacentHTML("afterend", `<p class="promo-note">Sigue con los mismos clientes: faltan <b>${num(faltan)}</b>. Quien ya lo recibió no lo recibe otra vez.</p>`);
+  marketingCampo(ov, "#campVerDests").style.display = "none";
+  ov.querySelector("#campEnviarYa").textContent = "Seguir enviando…";
+  flujo.abrir(1);
 }
 async function campDel(id) {
   if (!(await confirmModal("¿Eliminar esta campaña?", { ok: "Eliminar", danger: true }))) return;
@@ -24711,6 +24727,7 @@ document.addEventListener("click", (e) => {
   else if (act === "camp-enviar") campEnviar(t.getAttribute("data-id"));
   else if (act === "camp-del") campDel(t.getAttribute("data-id"));
   else if (act === "camp-parar") campParar(t.getAttribute("data-id"));
+  else if (act === "camp-seguir") campSeguir(t.getAttribute("data-id"), Number(t.getAttribute("data-n")));
   else if (act === "camp-plant-add") campPlantAdd();
   else if (act === "camp-plant-del") campPlantDel(t.getAttribute("data-id"));
   else if (act === "camp-cumple-save") campCumpleSave();

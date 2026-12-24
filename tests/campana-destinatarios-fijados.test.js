@@ -45,6 +45,6 @@ test("el servidor fija la lista en las dos salidas y deja parar una campaña", (
   assert.match(s, /await fijarDestinatarios\(campanaId, aptos\);\s*\n\s*res\.json\(\{ ok: true, total: contactos\.length/);
   assert.match(s, /if \(decision\.accion === "fijar"\) await fijarDestinatarios\(campanaId, aptosHoy\);/);
   assert.match(s, /app\.post\("\/api\/campanas\/:id\/parar"/);
-  assert.match(s, /\?\.estado === "parada"\) \{ parada = true; break; \}/);
+  assert.match(s, /ahora\.estado === "parada" \|\| \(salida && loteCaducado\(salida, ahora\)\)\) \{ parada = true; break; \}/);
   assert.match(s, /estado = CASE WHEN estado = 'parada' THEN 'parada' ELSE \? END/);
 });

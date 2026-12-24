@@ -473,7 +473,7 @@ import { comprimir } from "./src/http/comprimir.js";
 import { passwordInicial, validarPassword, estadoFreno, trasFalloLogin, trasLoginCorrecto, PASSWORD_EJEMPLO,
          llevaPasswordPredecible, esPasswordPredecible, caducidadProvisional, provisionalCaducada, DIAS_PROVISIONAL } from "./src/modules/usuarios/acceso.js";
 import { emparejaOperadores, rendimientoDeEmpleado } from "./src/modules/rrhh/matching.js";
-import { formatTelefonoES, aplicarVariables, pideCupon, filtrarEnviablesWA, dividirPorTope, delayConJitter, esTelefonoInterno, clave9, pendientesCampana } from "./src/modules/messaging/queue.js";
+import { formatTelefonoES, aplicarVariables, pideCupon, filtrarEnviablesWA, dividirPorTope, delayConJitter, esTelefonoInterno, clave9, pendientesCampana, loteCaducado } from "./src/modules/messaging/queue.js";
 
 // Invalida la caché de teléfonos internos (se define al arrancar WhatsApp). Se llama al
 // dar de alta o editar un trabajador para que el cambio no espere al TTL de 10 min.
@@ -26308,6 +26308,7 @@ async function reservaAltasWA() {
 // Campañas con un lote vivo en ESTE proceso. Ni el reloj ni un segundo clic pueden abrir otro
 // envío paralelo de la misma campaña: dos lotes recorren la misma lista y escriben dos veces.
 const CAMPANAS_EN_ENVIO = new Set();
+const ESPERA_LOTE_MS = 10000;   // cada cuánto mira un lote si lo han parado
 
 async function enviarLoteWA(opts) {
   const { campanaId = null } = opts || {};
@@ -26320,7 +26321,7 @@ async function enviarLoteWA(opts) {
   return enviarLoteWAInterno(opts);
 }
 
-async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjunto = null, resolverMensaje = null, localCampana = null, promocion = null, baseUrl = "" }) {
+async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjunto = null, resolverMensaje = null, localCampana = null, promocion = null, baseUrl = "", salida = null }) {
   if(campanaId)await dbRun(`UPDATE campanas_wa SET total_destinatarios = (SELECT COUNT(*) FROM campana_envios WHERE campana_id=?) + ? WHERE id=?`,[campanaId,contactos.length,campanaId]);
   let enviados = 0, errores = 0;
   const hoyEnv = hoyISO();
@@ -26330,7 +26331,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
   if (pospuestos.length) console.log(`[campaña ${campanaId || "-"}] tope diario (${maxDiario}): ${pospuestos.length} se quedan para mañana`);
   const seguimientoCamp=campanaId?await dbGet('SELECT segmento_json FROM campanas_wa WHERE id=?',[campanaId]):null;
   const seguimientoRef=seguimientoCamp?JSON.parse(seguimientoCamp.segmento_json||'{}').seguimiento_id:null;
-  let cortadoPorTope = false, seguidos = 0;
+  let cortadoPorTope = false, cortadaAMano = false, seguidos = 0;
   for (const c of aEnviar) {
     let estado = "enviado", err = null;
     let qrEmitido = null;
@@ -26354,13 +26355,18 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
       // a partir de las 9:00, sin repetir a nadie. Antes salía a las 00:00, al renovarse el cupo.
       if (enSilencioWA()) { cortadoPorTope = true; break; }
       if (campanaId) {
-        try { if ((await dbGet(`SELECT estado FROM campanas_wa WHERE id = ?`, [campanaId]))?.estado === "parada") { parada = true; break; } } catch { /* noop */ }
+        // Parada, o cambiada y seguida desde el panel (texto o foto nuevos): este lote ya no vale.
+        try {
+          const ahora = await dbGet(`SELECT estado, mensaje, adjunto_url FROM campanas_wa WHERE id = ?`, [campanaId]);
+          if (!ahora || ahora.estado === "parada" || (salida && loteCaducado(salida, ahora))) { parada = true; break; }
+        } catch { /* noop */ }
       }
       // Sin WhatsApp (falta escanear el QR) se espera: antes se daban por fallidos, uno tras otro.
       const turno = isReady() ? await turnoWA.pedir().catch(() => ({ ok: false, esperar: 30000 })) : { ok: false, esperar: 30000 };
       if (turno.ok) break;
-      await new Promise((r) => setTimeout(r, Math.max(500, Math.min(30000, turno.esperar))));
+      await new Promise((r) => setTimeout(r, Math.max(500, Math.min(ESPERA_LOTE_MS, turno.esperar))));
     }
+    if (parada) cortadaAMano = true;
     if (cortadoPorTope || parada) break;
     // La lista se hizo al empezar: quien ha pedido la baja desde entonces no lo recibe.
     if ((await dbGet(`SELECT 1 AS x FROM marketing_prefs WHERE baja = 1 AND ${MATCH_TEL9("telefono")} LIMIT 1`, [c.telefono]).catch(() => null))) continue;
@@ -26436,7 +26442,8 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
     // Se SUMA a lo que ya hubiera: una campaña que se retoma al día siguiente no puede
     // empezar el contador de cero, o el resumen diría que se envió a menos gente de la real.
     // Y solo se marca «enviada» cuando de verdad no queda nadie.
-    const fin = (pospuestos.length || cortadoPorTope) ? "enviando" : "enviada";
+    // Parada tampoco es terminada: si la han seguido mientras este lote salía, marcarla aquí la daría por hecha.
+    const fin = (pospuestos.length || cortadoPorTope || cortadaAMano) ? "enviando" : "enviada";
     try {
       await dbRun(
         `UPDATE campanas_wa SET total_enviados = COALESCE(total_enviados,0) + ?, total_errores = COALESCE(total_errores,0) + ?,
@@ -26573,10 +26580,10 @@ async function dispatchCampana(campanaId) {
     return { ok: true, enviables: 0, yaEstaba: true };
   }
 
-  await dbRun(`UPDATE campanas_wa SET estado='enviando' WHERE id = ?`, [campanaId]);
+  await dbRun(`UPDATE campanas_wa SET estado='enviando', finalizado_en=NULL WHERE id = ?`, [campanaId]);
   const resolverMensaje = seg.traducir ? await construirResolverIdioma(camp.mensaje, pendientes) : null;
   const promocion = await promocionDeCampana(camp.promocion_id);
-  enviarLoteWA({ contactos: pendientes, mensaje: camp.mensaje, campanaId, adjunto, resolverMensaje,
+  enviarLoteWA({ contactos: pendientes, mensaje: camp.mensaje, campanaId, adjunto, resolverMensaje, salida: camp,
     promocion, baseUrl: await baseEnlaces(),
     // Solo cuando la campaña va a UN establecimiento. Con varios («los de Tordera») no hay un
     // nombre que valga para todos, y cada uno recibe el suyo.
@@ -26738,7 +26745,7 @@ app.get("/api/campanas/:id", requireAuth(["direccion", "marketing"]), async (req
     const camp = await dbGet(`SELECT * FROM campanas_wa WHERE id = ?`, [req.params.id]);
     if (!camp) return res.status(404).json({ ok: false, error: "No existe" });
     const envios = await dbAll(`SELECT telefono, nombre, estado, error, enviado_en FROM campana_envios WHERE campana_id = ? ORDER BY id DESC LIMIT 500`, [req.params.id]);
-    res.json({ ok: true, data: { campana: camp, envios, resumen: resumenEnvios(envios) } });
+    res.json({ ok: true, data: { campana: camp, envios, resumen: resumenEnvios(envios), ...(await estadoSalidaCampana(camp.id)) } });
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message });
   }
@@ -26763,12 +26770,25 @@ app.put("/api/campanas/:id/adjunto", requireAuth(["direccion", "marketing"]), as
   }
 });
 
-// Disparar el envío de una campaña existente (borrador/programada).
+// Si una campaña ya empezó a salir, y a cuántos de los que iba falta escribir.
+async function estadoSalidaCampana(id) {
+  const f = await dbGet(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM campana_reservas r WHERE r.campana_id = d.campana_id AND r.tel9 = d.tel9)
+      AND NOT EXISTS (SELECT 1 FROM campana_envios e WHERE e.campana_id = d.campana_id AND RIGHT(regexp_replace(e.telefono, '[^0-9]', '', 'g'), 9) = d.tel9))::int AS faltan
+    FROM campana_destinatarios d WHERE d.campana_id = ?`, [id]);
+  return { empezada: Number(f?.total) > 0 || await campanaYaEmpezo(id), faltan: Number(f?.faltan) || 0 };
+}
+
+// Disparar el envío de una campaña existente (borrador/programada) o seguir una parada.
 app.post("/api/campanas/:id/enviar", requireAuth(["direccion", "marketing"]), async (req, res) => {
   if (!isReady()) return res.status(503).json({ ok: false, error: "WhatsApp no conectado" });
   try {
+    // Recién parada, su lote tarda unos segundos en enterarse: se espera a que salga antes de abrir otro.
+    if ((await dbGet(`SELECT estado FROM campanas_wa WHERE id = ?`, [Number(req.params.id) || 0]))?.estado === "parada") {
+      for (let i = 0; i < 50 && CAMPANAS_EN_ENVIO.has(String(req.params.id)); i++) await new Promise((r) => setTimeout(r, 300));
+      if (CAMPANAS_EN_ENVIO.has(String(req.params.id))) return res.status(409).json({ ok: false, error: "Todavía se está parando. Prueba otra vez en unos segundos." });
+    }
     const r = await dispatchCampana(req.params.id);
-    if (!r.ok) return res.status(400).json({ ok: false, error: r.motivo === "wa_off" ? "WhatsApp no conectado" : "No se pudo enviar" });
+    if (!r.ok) return res.status(400).json({ ok: false, error: r.motivo === "wa_off" ? "WhatsApp no conectado" : r.motivo === "adjunto_no_disponible" ? "La foto ya no está en el servidor. Súbela otra vez." : "No se pudo enviar" });
     res.json({ ok: true, enviables: r.enviables });
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message });
@@ -26796,15 +26816,19 @@ app.patch("/api/campanas/:id", requireAuth(["direccion", "marketing"]), async (r
   try {
     const camp = await dbGet(`SELECT * FROM campanas_wa WHERE id = ?`, [req.params.id]);
     if (!camp) return res.status(404).json({ ok: false, error: "No existe" });
-    if (!["borrador", "programada"].includes(camp.estado)) return res.status(409).json({ ok: false, error: "Solo se pueden editar campañas en borrador o programadas" });
+    if (!["borrador", "programada", "parada"].includes(camp.estado)) return res.status(409).json({ ok: false, error: camp.estado === "enviando" ? "Está saliendo. Párala primero para cambiarla." : "Esta campaña ya ha terminado: duplícala." });
     const b = req.body || {};
+    // Parada a medias: se cambia el texto o la foto, NUNCA a quién va (los destinatarios se fijaron al salir).
+    const aMedias = camp.estado === "parada" && (await estadoSalidaCampana(camp.id)).empezada;
     let seg = {}; try { seg = JSON.parse(camp.segmento_json || "{}"); } catch { /* noop */ }
     // SE REEMPLAZA ENTERO, no se fusiona clave a clave. Antes se recorría una lista de once, y
     // por eso la equis de un filtro heredado no lo quitaba de ninguna parte: el filtro seguía en
     // `segmento_json` y la campaña salía a quien decía la pantalla que ya no iba a salir. El
     // panel manda el segmento completo (`filtros()` en app.js), así que lo que llega ES el
     // segmento — incluido lo que se ha quitado, por ausencia.
-    if (traeSegmento(b)) {
+    if (aMedias) {
+      if (b.traducir !== undefined) { if (b.traducir) seg.traducir = 1; else delete seg.traducir; }
+    } else if (traeSegmento(b)) {
       const { segmento } = segmentoDelBody(b);
       seg = {...segmento,...(seg.seguimiento_id?{seguimiento_id:seg.seguimiento_id}:{})};
     } else {
@@ -26814,8 +26838,8 @@ app.patch("/api/campanas/:id", requireAuth(["direccion", "marketing"]), async (r
     const nombre = b.nombre !== undefined ? b.nombre : camp.nombre;
     const mensaje = b.mensaje !== undefined ? b.mensaje : camp.mensaje;
     const adjunto_url = b.adjunto_url !== undefined ? b.adjunto_url : camp.adjunto_url;
-    const programada_para = b.programada_para !== undefined ? b.programada_para : camp.programada_para;
-    const estado = programada_para ? "programada" : "borrador";
+    const programada_para = b.programada_para !== undefined ? b.programada_para : camp.estado === "parada" ? null : camp.programada_para;
+    const estado = aMedias ? "parada" : programada_para ? "programada" : "borrador";
     const promocionId = b.promocion_id !== undefined ? b.promocion_id : camp.promocion_id;
     const promo = await promocionDeCampana(promocionId);
     if (promocionId && !promo) return res.status(400).json({ ok: false, error: "Esa promoción no existe o está parada" });

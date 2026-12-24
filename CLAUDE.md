@@ -267,6 +267,9 @@ WhatsApp se espera, no se da por fallido. Varias versiones del texto separadas p
 **Audiencias (24 dic 2026):** en el paso 1 de una campaña, «A quién» → «+ Crear audiencia nueva…» (`public/panel/campanas-audiencias.js`): nombre, local, quiénes y
 cuántos son hoy. «Últimos 3 meses» se guarda como tal (`quien`) y se convierte en fechas al usarla. La confirmación de envío dice a cuántos clientes va.
 
+**Campaña parada (24 dic 2026):** se puede **Editar** (texto y foto; los destinatarios quedan fijados al salir) y **Seguir enviando** a los que faltan, sin repetir a nadie.
+Un lote con el texto o la foto de antes se retira solo (`loteCaducado`). Test `campanas-seguir-parada`.
+
 **Reservas y Comunicados (24 dic 2026, Uriel):** Reservas la gestiona también Marketing (Laura, en todos los locales; el total de «Gasto» sigue siendo de Dirección) y
 Comunicados, también RR. HH. (Nerea, en los locales de su ficha).
 
