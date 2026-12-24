@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { trasMandar, crearTurno, hastaElSilencio, demasiadasBajas, avisoFreno, FALLOS_SEGUIDOS, MAX_DIA } from "../src/modules/messaging/turno-campanas.js";
-import { partirVersiones, elegirVersion, conBaja, pideBaja, versionesValidas } from "../src/modules/messaging/versiones.js";
+import { partirVersiones, elegirVersion, pideBaja, versionesValidas } from "../src/modules/messaging/versiones.js";
 import { aplicarVariables, pideCupon, dividirPorTope } from "../src/modules/messaging/queue.js";
 
 const server = readFileSync(new URL("../server.js", import.meta.url), "utf8");
@@ -60,11 +60,8 @@ describe("versiones y baja", () => {
     assert.equal(elegirVersion(t, "+34 600 111 222"), elegirVersion(t, "600111222"));
     assert.ok(![...salen].some((x) => x.includes("---")));
   });
-  test("siempre dice cómo darse de baja, una sola vez", () => {
-    assert.match(conBaja("Hola"), /\n\nSi no quieres más mensajes, responde BAJA\.$/);
-    assert.equal(conBaja(conBaja("Hola")), conBaja("Hola"));
-    assert.match(conBaja("Hello", "en"), /reply BAJA/);
-    assert.match(conBaja("Mesas en la planta baja"), /responde BAJA/);
+  test("quien contesta BAJA se da de baja; el mensaje no lo menciona", () => {
+    assert.doesNotMatch(server, /conBaja\(/);
     for (const x of ["BAJA", "baja.", " Baja ", "stop", "Dar de baja"]) assert.ok(pideBaja(x), x);
     for (const x of ["planta baja", "¿me das mesa?", ""]) assert.ok(!pideBaja(x), x);
   });
@@ -94,7 +91,7 @@ async function lote({ contactos, falla = () => false, cupo = 150, reserva = 0, l
   const ctx = vm.createContext({ console: { log() {}, error() {} }, Date: { now: () => t }, JSON, Number, String, Math, Error,
     setTimeout: (f, ms) => { t += ms; setImmediate(f); }, Promise, turnoWA, cupoWA, isReady: () => listo(t), dbGet: get,
     dbRun: async (q, p) => { sql.push([q, p]); return { tel9: 1 }; }, getConfig: async () => null, WA_MAX_DIA: 150, hoyISO: () => "2026-12-28",
-    dividirPorTope, reservaAltasWA: async () => reserva, enSilencioWA: () => t >= a("22:00"), MATCH_TEL9: (c) => c + " = ?", conBaja, elegirVersion,
+    dividirPorTope, reservaAltasWA: async () => reserva, enSilencioWA: () => t >= a("22:00"), MATCH_TEL9: (c) => c + " = ?", elegirVersion,
     IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
     contarEnvioWA: async () => { usados++; }, sendMensajeLibre: async (tel, texto) => { if (falla(tel)) throw new Error("no sale"); salidas.push([t, tel, texto]); } });
   vm.runInContext(server.slice(i, j) + "\nglobalThis.f = enviarLoteWAInterno;", ctx);
@@ -109,7 +106,7 @@ describe("el envío de una campaña", () => {
     assert.ok(salidas.length >= 140 && salidas.length <= 150, String(salidas.length));
     assert.ok(salidas.every(([t]) => t < a("22:00")));
     assert.equal(fin, "enviando");
-    assert.ok(salidas.every(([, , x]) => /^(Hola|Buenas,) Ana\n\nSi no quieres/.test(x)));
+    assert.ok(salidas.every(([, , x]) => /^(Hola|Buenas,) Ana$/.test(x)));
     assert.equal(new Set(salidas.map((x) => x[2])).size, 2);
   });
   test("con altas abiertas se guardan diez huecos; quien pidió la baja no lo recibe", async () => {

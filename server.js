@@ -94,7 +94,7 @@ import { SCHEMA as PEPA_EMAIL_SCHEMA, createQueue as createPepaEmailQueue, regis
 import { BANDEJA_SCHEMA, crearArchivoBandeja } from './src/modules/messaging/bandeja-historial.js';
 import { setArchivoBandeja, setClienteEscribioReciente } from './whatsapp.js';
 import { crearTurno as crearTurnoWA, MAX_DIA as WA_MAX_DIA, FALLOS_SEGUIDOS, demasiadasBajas, hastaElSilencio as hastaElSilencioWA } from "./src/modules/messaging/turno-campanas.js";
-import { elegirVersion, conBaja, pideBaja, versionesValidas } from "./src/modules/messaging/versiones.js";
+import { elegirVersion, pideBaja, versionesValidas } from "./src/modules/messaging/versiones.js";
 import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modules/messaging/horario-silencio.js";
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
 import { cargoPrevistoEn, diasDeCargoAprendidos } from './src/modules/bancos/importacion.js';
@@ -26373,8 +26373,8 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
         if (!r) continue; // ya reservado: otro lote o servidor le escribe (o ya le escribió)
         reservado = tel9;
       }
-      // A cada uno su versión del texto, y siempre con cómo darse de baja.
-      const base = conBaja(elegirVersion(resolverMensaje ? resolverMensaje(c) : mensaje, c.telefono), resolverMensaje ? idiomaDeContacto(c, IDIOMA_BASE) : IDIOMA_BASE);
+      // A cada uno su versión del texto. Sin pie de baja: decisión de Uriel (24 dic 2026).
+      const base = elegirVersion(resolverMensaje ? resolverMensaje(c) : mensaje, c.telefono);
 
       // ── El cupón personal, si la campaña lleva promoción y el texto lo pide ──────────
       // Se emite AQUÍ, uno por persona y justo antes de mandarle el mensaje. No antes y en

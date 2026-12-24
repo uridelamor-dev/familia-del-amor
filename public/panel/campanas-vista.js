@@ -40,7 +40,7 @@ async function campVersiones(area,boton){
  try{const j=await apiSend('POST','/api/campanas/versiones',{mensaje});area.value=j.versiones.join('\n---\n');area.rows=14;area.dispatchEvent(new Event('input',{bubbles:true}));toast(`${j.versiones.length} versiones. Léelas antes de enviar.`);}
  catch(e){toast(e.message);}finally{boton.disabled=false;boton.textContent=antes;}
 }
-const CAMP_AYUDA_VERSIONES='Con «Crear versiones» no llegan todos iguales: a cada persona le toca una. Debajo se añade solo cómo darse de baja.';
+const CAMP_AYUDA_VERSIONES='Con «Crear versiones» no llegan todos iguales: a cada persona le toca una.';
 function campFecha(v){if(!v)return 'Sin fecha';const d=new Date(v);return Number.isNaN(+d)?String(v):d.toLocaleString('es-ES',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}
 function campAccionesBase(c){
  const id=esc(c.id);

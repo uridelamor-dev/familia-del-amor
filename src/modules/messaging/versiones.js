@@ -1,4 +1,4 @@
-// VARIAS VERSIONES DE UN MENSAJE Y LA FORMA DE DARSE DE BAJA. PURO (24 dic 2026).
+// VARIAS VERSIONES DE UN MENSAJE, Y RECONOCER UNA BAJA. PURO (24 dic 2026).
 //
 // Ciento cincuenta mensajes calcados al día es lo que más se parece a un robot. En el mismo cuadro se
 // escriben varias versiones separadas por una línea con «---» y a cada persona le toca una, siempre la
@@ -16,19 +16,6 @@ export function elegirVersion(texto, telefono) {
   let h = 7;
   for (const c of String(telefono ?? "").replace(/\D/g, "").slice(-9)) h = (h * 31 + Number(c) + 1) % 1000003;
   return v[h % v.length];
-}
-
-const BAJA = {
-  es: "Si no quieres más mensajes, responde BAJA.", ca: "Si no vols més missatges, respon BAJA.",
-  en: "To stop these messages, reply BAJA.", fr: "Pour ne plus recevoir de messages, répondez BAJA.",
-  de: "Keine Nachrichten mehr? Antworte mit BAJA.", it: "Per non ricevere altri messaggi, rispondi BAJA.",
-  nl: "Geen berichten meer? Antwoord BAJA.", pt: "Para não receber mais mensagens, responda BAJA.",
-};
-const YA_LO_DICE = /\bBAJA\b|\bSTOP\b|(dar(se|te|me)?|d[oó]na(r|t)[\w-]*) de baixa|(dar(se|te|me)?|date) de baja/;
-/** Añade cómo darse de baja, si el texto no lo dice ya. */
-export function conBaja(texto, idioma = "es") {
-  const t = String(texto ?? "").trimEnd();
-  return !t || YA_LO_DICE.test(t) ? t : `${t}\n\n${BAJA[String(idioma || "es").slice(0, 2).toLowerCase()] || BAJA.es}`;
 }
 
 /** ¿Esto que ha contestado es una baja? «Baja», «BAJA.», «stop»… y nada más. */
