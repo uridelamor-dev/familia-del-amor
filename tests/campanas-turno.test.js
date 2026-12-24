@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { trasMandar, crearTurno, hastaElSilencio, demasiadasBajas, avisoFreno, FALLOS_SEGUIDOS, MAX_DIA } from "../src/modules/messaging/turno-campanas.js";
 import { partirVersiones, elegirVersion, pideBaja, versionesValidas } from "../src/modules/messaging/versiones.js";
-import { aplicarVariables, pideCupon, dividirPorTope, loteCaducado } from "../src/modules/messaging/queue.js";
+import { aplicarVariables, pideCupon, dividirPorTope, fueraDePlazo, loteCaducado } from "../src/modules/messaging/queue.js";
 
 const server = readFileSync(new URL("../server.js", import.meta.url), "utf8");
 const M = 60000, a = (h, d = "2026-12-28") => Date.parse(`${d}T${h}:00+01:00`);
@@ -76,7 +76,7 @@ describe("versiones y baja", () => {
 });
 
 /** El bucle de verdad, con reloj y WhatsApp de mentira. */
-async function lote({ salida = null, estado = () => ({ estado: "enviando" }), contactos, falla = () => false, cupo = 150, reserva = 0, listo = () => true, desde = "09:00", bajas = [] }) {
+async function lote({ salida = null, estado = () => ({ estado: "enviando" }), contactos, falla = () => false, cupo = 150, reserva = 0, listo = () => true, desde = "09:00", bajas = [], hoy = () => "2026-12-28" }) {
   let t = a(desde), usados = 0; const salidas = [], sql = [], conf = new Map();
   const get = async (q, p) => {
     if (/marketing_prefs/.test(q)) return bajas.includes(p[0]) ? { x: 1 } : null;
@@ -91,9 +91,9 @@ async function lote({ salida = null, estado = () => ({ estado: "enviando" }), co
   const i = server.indexOf("async function enviarLoteWAInterno("), j = server.indexOf("/**", i);
   const ctx = vm.createContext({ console: { log() {}, error() {} }, Date: { now: () => t }, JSON, Number, String, Math, Error,
     setTimeout: (f, ms) => { t += ms; setImmediate(f); }, Promise, turnoWA, cupoWA, isReady: () => listo(t), dbGet: get,
-    dbRun: async (q, p) => { sql.push([q, p]); return { tel9: 1 }; }, getConfig: async () => null, WA_MAX_DIA: 150, hoyISO: () => "2026-12-28",
+    dbRun: async (q, p) => { sql.push([q, p]); return { tel9: 1 }; }, getConfig: async () => null, WA_MAX_DIA: 150, hoyISO: hoy,
     dividirPorTope, reservaAltasWA: async () => reserva, enSilencioWA: () => t >= a("22:00"), MATCH_TEL9: (c) => c + " = ?", elegirVersion,
-    IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, ESPERA_LOTE_MS: 10000, CERRANDO: false, SALIENDO_WA: new Set(), loteCaducado, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
+    IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, ESPERA_LOTE_MS: 10000, CERRANDO: false, SALIENDO_WA: new Set(), fueraDePlazo, loteCaducado, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
     contarEnvioWA: async () => { usados++; }, sendMensajeLibre: async (tel, texto) => { if (falla(tel)) throw new Error("no sale"); salidas.push([t, tel, texto]); } });
   vm.runInContext(server.slice(i, j) + "\nglobalThis.f = enviarLoteWAInterno;", ctx);
   const r = await ctx.f({ contactos, mensaje: "Hola {nombre}\n---\nBuenas, {nombre}", campanaId: 1, salida });
@@ -131,5 +131,15 @@ describe("el envío de una campaña", () => {
     const { r, salidas } = await lote({ contactos: gente(8), falla: () => ++n <= 5 });
     assert.deepEqual([r.enviados, r.errores], [3, 5]);
     assert.ok(salidas[0][0] >= a("10:00"));
+  });
+  test("pasado el último día no sale ni uno más y la campaña queda terminada", async () => {
+    const con = (hasta) => (() => ({ estado: "enviando", enviar_hasta: hasta }));
+    const fuera = await lote({ contactos: gente(20), estado: con("2026-12-31"), hoy: () => "2027-01-01" });
+    assert.deepEqual([fuera.salidas.length, fuera.fin], [0, "enviada"]);
+    const ultimo = await lote({ contactos: gente(20), estado: con("2026-12-31"), hoy: () => "2026-12-31" });
+    assert.deepEqual([ultimo.salidas.length, ultimo.fin], [20, "enviada"]);
+    assert.deepEqual([fueraDePlazo("2026-12-31", "2026-12-31"), fueraDePlazo("2026-12-31", "2027-01-01"), fueraDePlazo(null, "2027-01-01")], [false, true, false]);
+    const i = server.indexOf("async function dispatchCampana("), d = server.slice(i, server.indexOf("enviarLoteWA(", i));
+    assert.ok(d.indexOf("fueraDePlazo(camp.enviar_hasta") > 0 && d.indexOf("fueraDePlazo(camp.enviar_hasta") < d.indexOf("isReady()"));
   });
 });

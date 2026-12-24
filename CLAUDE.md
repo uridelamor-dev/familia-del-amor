@@ -278,6 +278,8 @@ lado hay otro robot (avisa a Laura). Las felicitaciones se contestan sin IA. La 
 **Audiencias (24 dic 2026):** en el paso 1 de una campaña, «A quién» → «+ Crear audiencia nueva…» (`public/panel/campanas-audiencias.js`): nombre, local, quiénes y
 cuántos son hoy. «Últimos 3 meses» se guarda como tal (`quien`) y se convierte en fechas al usarla. La confirmación de envío dice a cuántos clientes va.
 
+**Fecha límite (24 dic 2026):** campañas → «Fecha límite» (`campanas_wa.enviar_hasta`, último día incluido, `fueraDePlazo`): pasado ese día se da por terminada y a quien falte no se le escribe.
+
 **Campaña parada (24 dic 2026):** se puede **Editar** (texto y foto; los destinatarios quedan fijados al salir) y **Seguir enviando** a los que faltan, sin repetir a nadie.
 Un lote con el texto o la foto de antes se retira solo (`loteCaducado`). Test `campanas-seguir-parada`.
 

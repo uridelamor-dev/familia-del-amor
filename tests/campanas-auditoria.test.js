@@ -169,7 +169,7 @@ describe("el tope diario también vale para las campañas", () => {
   });
 
   test("lo que no entra hoy NO se pierde: la campaña queda abierta", () => {
-    assert.match(fn, /const fin = \(pospuestos\.length \|\| cortadoPorTope \|\| cortadaAMano \|\| sinLinea\) \? "enviando" : "enviada"/);
+    assert.match(fn, /const fin = !sinPlazo && \(pospuestos\.length \|\| cortadoPorTope \|\| cortadaAMano \|\| sinLinea\) \? "enviando" : "enviada"/);
   });
 
   test("y el contador SUMA, no se reinicia al retomar", () => {

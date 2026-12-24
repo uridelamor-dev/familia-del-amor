@@ -24587,6 +24587,7 @@ document.addEventListener("click", (e) => {
   else if (act === "camp-dup") campDuplicar(t.getAttribute("data-id"));
   else if (act === "camp-enviar") campEnviar(t.getAttribute("data-id"));
   else if (act === "camp-del") campDel(t.getAttribute("data-id"));
+  else if (act === "camp-hasta") campHasta(t.getAttribute("data-id"));
   else if (act === "camp-parar") campParar(t.getAttribute("data-id"));
   else if (act === "camp-seguir") campSeguir(t.getAttribute("data-id"), Number(t.getAttribute("data-n")));
   else if (act === "camp-plant-add") campPlantAdd();

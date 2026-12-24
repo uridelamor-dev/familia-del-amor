@@ -159,3 +159,6 @@ export function pendientesCampana({ aptosHoy = [], fijados = null, yaHechos = ne
 export function loteCaducado(salida, ahora) {
   return String(salida?.mensaje || "") !== String(ahora?.mensaje || "") || String(salida?.adjunto_url || "") !== String(ahora?.adjunto_url || "");
 }
+
+/** ¿Ya ha pasado el último día en que podía salir la campaña? Ese día está incluido. Fechas AAAA-MM-DD de Madrid. */
+export const fueraDePlazo = (hasta, hoy) => !!hasta && String(hoy) > String(hasta);

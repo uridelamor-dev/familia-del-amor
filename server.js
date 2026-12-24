@@ -473,7 +473,7 @@ import { comprimir } from "./src/http/comprimir.js";
 import { passwordInicial, validarPassword, estadoFreno, trasFalloLogin, trasLoginCorrecto, PASSWORD_EJEMPLO,
          llevaPasswordPredecible, esPasswordPredecible, caducidadProvisional, provisionalCaducada, DIAS_PROVISIONAL } from "./src/modules/usuarios/acceso.js";
 import { emparejaOperadores, rendimientoDeEmpleado } from "./src/modules/rrhh/matching.js";
-import { formatTelefonoES, aplicarVariables, pideCupon, filtrarEnviablesWA, dividirPorTope, delayConJitter, esTelefonoInterno, clave9, pendientesCampana, loteCaducado } from "./src/modules/messaging/queue.js";
+import { formatTelefonoES, aplicarVariables, pideCupon, filtrarEnviablesWA, dividirPorTope, delayConJitter, esTelefonoInterno, clave9, pendientesCampana, fueraDePlazo, loteCaducado } from "./src/modules/messaging/queue.js";
 
 // Invalida la caché de teléfonos internos (se define al arrancar WhatsApp). Se llama al
 // dar de alta o editar un trabajador para que el cambio no espere al TTL de 10 min.
@@ -2254,7 +2254,7 @@ async function initDB() {
     await client.query(PEPA_EMAIL_SCHEMA);
     await client.query(PERMISOS_CONFIRMADOS_SCHEMA);
     // Ampliación de campañas (multicanal + estados + programación). Aditivo.
-    for (const col of [
+    for (const col of ["enviar_hasta TEXT", 
       "canal TEXT DEFAULT 'whatsapp'", "estado TEXT DEFAULT 'enviada'", "programada_para TEXT",
       "plantilla_id INTEGER", "adjunto_url TEXT", "asunto TEXT", "total_destinatarios INTEGER",
     ]) {
@@ -26336,7 +26336,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
   if (pospuestos.length) console.log(`[campaña ${campanaId || "-"}] tope diario (${maxDiario}): ${pospuestos.length} se quedan para mañana`);
   const seguimientoCamp=campanaId?await dbGet('SELECT segmento_json FROM campanas_wa WHERE id=?',[campanaId]):null;
   const seguimientoRef=seguimientoCamp?JSON.parse(seguimientoCamp.segmento_json||'{}').seguimiento_id:null;
-  let cortadoPorTope = false, cortadaAMano = false, seguidos = 0, sinLinea = 0;
+  let cortadoPorTope = false, cortadaAMano = false, seguidos = 0, sinLinea = 0, sinPlazo = false;
   for (const c of aEnviar) {
     let estado = "enviado", err = null;
     let qrEmitido = null;
@@ -26363,7 +26363,8 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
       if (campanaId) {
         // Parada, o cambiada y seguida desde el panel (texto o foto nuevos): este lote ya no vale.
         try {
-          const ahora = await dbGet(`SELECT estado, mensaje, adjunto_url FROM campanas_wa WHERE id = ?`, [campanaId]);
+          const ahora = await dbGet(`SELECT estado, mensaje, adjunto_url, enviar_hasta FROM campanas_wa WHERE id = ?`, [campanaId]);
+          if (ahora && fueraDePlazo(ahora.enviar_hasta, hoyISO())) { sinPlazo = true; break; }
           if (!ahora || ahora.estado === "parada" || (salida && loteCaducado(salida, ahora))) { parada = true; break; }
         } catch { /* noop */ }
       }
@@ -26373,7 +26374,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
       await new Promise((r) => setTimeout(r, Math.max(500, Math.min(ESPERA_LOTE_MS, turno.esperar))));
     }
     if (parada) cortadaAMano = true;
-    if (cortadoPorTope || parada) break;
+    if (cortadoPorTope || parada || sinPlazo) break;
     // La lista se hizo al empezar: quien ha pedido la baja desde entonces no lo recibe.
     if ((await dbGet(`SELECT 1 AS x FROM marketing_prefs WHERE baja = 1 AND ${MATCH_TEL9("telefono")} LIMIT 1`, [c.telefono]).catch(() => null))) continue;
     try {
@@ -26457,7 +26458,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
     // empezar el contador de cero, o el resumen diría que se envió a menos gente de la real.
     // Y solo se marca «enviada» cuando de verdad no queda nadie.
     // Parada tampoco es terminada: si la han seguido mientras este lote salía, marcarla aquí la daría por hecha.
-    const fin = (pospuestos.length || cortadoPorTope || cortadaAMano || sinLinea) ? "enviando" : "enviada";
+    const fin = !sinPlazo && (pospuestos.length || cortadoPorTope || cortadaAMano || sinLinea) ? "enviando" : "enviada";
     try {
       await dbRun(
         `UPDATE campanas_wa SET total_enviados = COALESCE(total_enviados,0) + ?, total_errores = COALESCE(total_errores,0) + ?,
@@ -26559,6 +26560,12 @@ async function campanaYaEmpezo(campanaId) {
 async function dispatchCampana(campanaId) {
   const camp = await dbGet(`SELECT * FROM campanas_wa WHERE id = ?`, [campanaId]);
   if (!camp) return { ok: false };
+  // Pasado su último día, se da por terminada y a quien falte ya no se le escribe (Uriel, 24 dic 2026).
+  if (fueraDePlazo(camp.enviar_hasta, hoyISO())) {
+    await dbRun(`UPDATE campanas_wa SET estado='enviada', finalizado_en=CURRENT_TIMESTAMP WHERE id = ? AND estado IN ('enviando','programada')`, [campanaId]);
+    console.log(`[campaña ${campanaId}] terminada: su último día era ${camp.enviar_hasta}`);
+    return { ok: false, motivo: "fuera_de_plazo" };
+  }
   if (!isReady()) return { ok: false, motivo: "wa_off" };
   const adjunto=await cargarAdjuntoDurable(camp.adjunto_url);
   if(camp.adjunto_url&&!adjunto){
@@ -26784,6 +26791,17 @@ app.put("/api/campanas/:id/adjunto", requireAuth(["direccion", "marketing"]), as
   }
 });
 
+// Último día en que puede salir (incluido). Vale con la campaña en marcha; vacío = sin límite.
+app.put("/api/campanas/:id/hasta", requireAuth(["direccion", "marketing"]), async (req, res) => {
+  try {
+    const hasta = req.body?.hasta || null;
+    if (hasta && (!fechaIsoValida(String(hasta)) || fueraDePlazo(hasta, hoyISO()))) return res.status(400).json({ ok: false, error: "Elige un día de hoy en adelante." });
+    const f = await dbRun(`UPDATE campanas_wa SET enviar_hasta = ? WHERE id = ? AND estado <> 'enviada' RETURNING id`, [hasta, Number(req.params.id) || 0]);
+    if (!f) return res.status(409).json({ ok: false, error: "Esta campaña ya ha terminado." });
+    res.json({ ok: true, hasta });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 // Si una campaña ya empezó a salir, y a cuántos de los que iba falta escribir.
 async function estadoSalidaCampana(id) {
   const f = await dbGet(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM campana_reservas r WHERE r.campana_id = d.campana_id AND r.tel9 = d.tel9)
@@ -26802,7 +26820,7 @@ app.post("/api/campanas/:id/enviar", requireAuth(["direccion", "marketing"]), as
       if (CAMPANAS_EN_ENVIO.has(String(req.params.id))) return res.status(409).json({ ok: false, error: "Todavía se está parando. Prueba otra vez en unos segundos." });
     }
     const r = await dispatchCampana(req.params.id);
-    if (!r.ok) return res.status(400).json({ ok: false, error: r.motivo === "wa_off" ? "WhatsApp no conectado" : r.motivo === "adjunto_no_disponible" ? "La foto ya no está en el servidor. Súbela otra vez." : "No se pudo enviar" });
+    if (!r.ok) return res.status(400).json({ ok: false, error: r.motivo === "wa_off" ? "WhatsApp no conectado" : r.motivo === "fuera_de_plazo" ? "Ya ha pasado su fecha límite. Cámbiala si quieres seguir." : r.motivo === "adjunto_no_disponible" ? "La foto ya no está en el servidor. Súbela otra vez." : "No se pudo enviar" });
     res.json({ ok: true, enviables: r.enviables });
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message });
