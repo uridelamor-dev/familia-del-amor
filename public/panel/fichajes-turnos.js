@@ -154,10 +154,16 @@ function ficRevMenuHoras(ancla, { valor, plan, fich, ref, min, max, lado, alEleg
   caja.style.top = Math.max(8, Math.min(innerHeight - caja.offsetHeight - 8, r.top + r.height / 2 - l.offsetHeight / 2)) + "px";
   if (cerca) { l.scrollTop = cerca.offsetTop - l.offsetHeight / 2 + cerca.offsetHeight / 2; cerca.focus({ preventScroll: true }); }
   const otra = caja.lastElementChild;
-  const fuera = (e) => { if (!caja.contains(e.target)) caja.cerrar(); };
   const elegir = (v) => { caja.cerrar(); alElegir(v); };
-  caja.cerrar = () => { otra.onchange = null; document.removeEventListener("pointerdown", fuera, true); document.removeEventListener("scroll", fuera, true); removeEventListener("resize", caja.cerrar); caja.remove(); };
-  document.addEventListener("pointerdown", fuera, true); document.addEventListener("scroll", fuera, true); addEventListener("resize", caja.cerrar);
+  // Tocar fuera cierra; si se había escrito una hora, vale. Al desplazar la página o abrirse el teclado del móvil
+  // también se cierra, pero NUNCA mientras se está escribiendo.
+  const fuera = (e) => { if (caja.contains(e.target)) return; if (otra.value.trim()) otra.onchange(); else caja.cerrar(); };
+  const mover = (e) => { if ((e.type === "resize" || !caja.contains(e.target)) && document.activeElement !== otra) caja.cerrar(); };
+  caja.cerrar = () => {
+    otra.onchange = null;
+    document.removeEventListener("pointerdown", fuera, true); document.removeEventListener("scroll", mover, true); removeEventListener("resize", mover); caja.remove();
+  };
+  document.addEventListener("pointerdown", fuera, true); document.addEventListener("scroll", mover, true); addEventListener("resize", mover);
   l.onclick = (e) => { const b = e.target.closest("[data-v]"); if (b) elegir(Number(b.dataset.v)); };
   otra.onchange = () => {
     const v = ficRevLeerHora(otra.value); if (v == null) return;
