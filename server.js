@@ -189,7 +189,7 @@ import { crearRepaso } from "./src/modules/reviews/repaso.js";
 import { registrarRepaso } from "./src/modules/reviews/repaso-routes.js";
 import { autorizarResenas } from "./src/modules/reviews/oauth.js";
 import { clienteBusinessProfile, esNombreResena } from "./src/modules/reviews/business-profile.js";
-import { mapManageRow, draftRequest, extractText, syncReviews, mensajeEstadoReseñas, buildManageQuery, queryTextSearch, elegirSugerido, normalizarUbicacionBP, normalizarPlaceResult, placeIdsConfigurados, upsertPlaceEntry, locationNamesDeLocal } from "./src/modules/reviews/reviews.service.js";
+import { mapManageRow, draftRequest, extractText, syncReviews, mensajeEstadoReseñas, buildManageQuery, queryTextSearch, elegirSugerido, normalizarUbicacionBP, normalizarPlaceResult, placeIdsConfigurados, upsertPlaceEntry, locationNamesDeLocal, resenaDeSusLocales } from "./src/modules/reviews/reviews.service.js";
 import crypto from "crypto";
 import QRCode from "qrcode";   // ya instalada (la usa el enlace de WhatsApp); emparejar la tablet escaneando
 import { loadAgoraConfigs, configsFromRows, publicConfig, normHost as agoraNormHost } from "./src/integrations/agora/registry.js";
@@ -5847,7 +5847,8 @@ app.get("/api/reviews/manage", requireAuth(["direccion", "encargado", "contabili
       // Las dos barras del centro a la vez: dentro del panel, las reseñas de Blanes son las
       // de las dos fichas. Cada reseña sigue colgando de SU ficha de Google —de cara al
       // cliente son dos locales— y responder una responde en la ficha que le toca.
-      fichas = [...new Set(barrasDelCentro(scope, "reviews").flatMap((b) => locationNamesDeLocal(b, allNames)))];
+      const suyos = !req.query.local && localesDe(req.user).length > 1 ? localesDe(req.user) : [scope];
+      fichas = [...new Set(suyos.flatMap((l) => barrasDelCentro(l, "reviews")).flatMap((b) => locationNamesDeLocal(b, allNames)))];
       scopeCond = fichas.length ? `location_name IN (${fichas.map(() => "?").join(",")})` : "1=0";
       scopeParams = fichas.length ? fichas : [];
     }
@@ -5947,12 +5948,14 @@ async function draftReplyForReview(review) {
 // Responder una reseña es hablar en nombre de la casa, en público y para siempre: lo hacen
 // dirección y marketing. El encargado y contabilidad ven las reseñas —les sirve para saber qué
 // pasa en su local— pero no escriben. Esconder el botón no es la protección: es esto.
+// Vale la reseña de CUALQUIERA de sus locales, no solo del principal: Laura es de la Oficina y
+// lleva las de todos. `localScope(req)` a secas es «el que está mirando» y sin ?local da el primero.
+const puedeResena = (req, ficha) => resenaDeSusLocales(localesDe(req.user).flatMap((l) => barrasDelCentro(l, "reviews")), ficha);
 app.post("/api/reviews/draft", requireAuth(["direccion", "marketing"]), async (req, res) => {
   try {
     const review = await dbGet(`SELECT * FROM google_reviews WHERE id = ?`, [String(req.body?.id || "")]);
     if (!review) return res.status(404).json({ ok: false, error: "Reseña no encontrada" });
-    const scope = localScope(req);
-    if (scope && !locationNamesDeLocal(scope, [review.location_name]).length) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
+    if (!puedeResena(req, review.location_name)) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
     if (req.body.context !== undefined) {
       if (typeof req.body.context !== "string" || req.body.context.length > 2000) return res.status(400).json({ ok: false, error: "Contexto máximo: 2000 caracteres" });
       review.ai_context = req.body.context.trim();
@@ -5974,8 +5977,7 @@ app.post("/api/reviews/draft-bulk", requireAuth(["direccion", "marketing"]), asy
     try {
       const row = await dbGet(`SELECT * FROM google_reviews WHERE id = ?`, [String(id)]);
       if (!row) { out.push({ id, ok: false }); continue; }
-      const scope = localScope(req);
-      if (scope && !locationNamesDeLocal(scope, [row.location_name]).length) { out.push({ id, ok: false, error: "Sin permiso sobre esta reseña" }); continue; }
+      if (!puedeResena(req, row.location_name)) { out.push({ id, ok: false, error: "Sin permiso sobre esta reseña" }); continue; }
       const reply = await draftReplyForReview(row);
       out.push({ id, ok: !!reply, reply });
     } catch (e) { out.push({ id, ok: false, error: e.message }); }
@@ -5990,8 +5992,7 @@ app.post("/api/reviews/:id/ai-context", requireAuth(["direccion", "marketing"]),
   try {
     const row = await dbGet(`SELECT id, location_name, google_reply FROM google_reviews WHERE id = ?`, [req.params.id]);
     if (!row) return res.status(404).json({ ok: false, error: "Reseña no encontrada" });
-    const scope = localScope(req);
-    if (scope && !locationNamesDeLocal(scope, [row.location_name]).length) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
+    if (!puedeResena(req, row.location_name)) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
     if (example && !row.google_reply?.trim()) return res.status(400).json({ ok: false, error: "Solo puedes aprobar como ejemplo una respuesta publicada en Google" });
     await dbRun(`UPDATE google_reviews SET ai_context = ?, ai_example = ? WHERE id = ?`, [context.trim(), example ? row.google_reply : null, req.params.id]);
     res.json({ ok: true });
@@ -6003,8 +6004,7 @@ app.post("/api/reviews/:id/publish", requireAuth(["direccion", "marketing"]), as
   try {
     const row = await dbGet(`SELECT * FROM google_reviews WHERE id = ?`, [req.params.id]);
     if (!row) return res.status(404).json({ ok: false, error: "Reseña no encontrada" });
-    const scope = localScope(req);
-    if (scope && !locationNamesDeLocal(scope, [row.location_name]).length) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
+    if (!puedeResena(req, row.location_name)) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
     if (row.origen !== "business_profile" || !esNombreResena(row.google_name)) return res.status(409).json({ ok: false, error: "Actualiza esta reseña desde Business Profile antes de publicar" });
     const reply = typeof req.body?.reply === "string" ? req.body.reply.trim() : "";
     if (!reply || reply.length > 4096) return res.status(400).json({ ok: false, error: "Respuesta vacía o demasiado larga (máximo 4096 caracteres)" });
@@ -6028,8 +6028,7 @@ app.post("/api/reviews/:id/reply", requireAuth(["direccion", "marketing"]), asyn
   try {
     const row = await dbGet(`SELECT id, location_name FROM google_reviews WHERE id = ?`, [req.params.id]);
     if (!row) return res.status(404).json({ ok: false, error: "Reseña no encontrada" });
-    const scope = localScope(req);
-    if (scope && locationNamesDeLocal(scope, [row.location_name]).length === 0) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
+    if (!puedeResena(req, row.location_name)) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reseña" });
     await repasoReviews.exclusive(async () => {
       await dbRun(`UPDATE google_reviews SET reply = ?, replied_at = ?, reply_by = ? WHERE id = ?`,
         [reply, new Date().toISOString(), req.user?.nombre || req.user?.username || null, req.params.id]);
@@ -11099,8 +11098,7 @@ app.delete("/api/reservas/:id", requireAuth(["encargado", "direccion"]), async (
   try {
     const reserva = await dbGet(`SELECT * FROM reservas WHERE id = ?`, [req.params.id]);
     if (!reserva) return res.status(404).json({ ok: false, error: "Reserva no encontrada" });
-    const scope = localScope(req);
-    if (scope && reserva.local !== scope) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reserva" });
+    if (!puedeAccederLocal(req, reserva.local)) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta reserva" });
     await dbRun("DELETE FROM reservas WHERE id = ?", [req.params.id]);
     res.json({ ok: true });
     if (isReady()) {
@@ -15508,7 +15506,7 @@ const mesasAgora = crearMesas({ dbGet, dbAll, dbRun, configs: loadAgoraConfigsAc
   darPuntos: (x) => darPuntosReserva(x) });
 registrarMesas(app, { mesas: mesasAgora, dbGet, dbAll, requireAuth, kioscoCupo, pulsoRateLimit, ficDispositivo, MATCH_TEL9: (c) => MATCH_TEL9(c),
   hoyDe: async (local) => (await ficMomento(local, Date.now())).diaNegocio, barras: (l) => barrasDelCentro(l, "reservas"),
-  localesPermitidos: (req) => { const s = localScope(req); return s ? barrasDelCentro(s, "reservas") : (req.user.rol === "direccion" ? null : []); } });
+  localesPermitidos: (req) => req.user.rol === "direccion" ? null : localesDe(req.user).flatMap((l) => barrasDelCentro(l, "reservas")) });
 
 // PIN. Rate limit MUY corto: es el único sitio del sistema sin sesión que acepta un secreto.
 app.post("/api/fichar/:token/pin", async (req, res) => {
@@ -24833,9 +24831,7 @@ async function planesVisibles(req) {
 async function planPropio(req, id) {
   const row = await dbGet("SELECT * FROM maintenance_planes WHERE id = ?", [id]);
   if (!row) return { row: null, permitido: false, motivo: "no_existe" };
-  const scope = localScope(req);
-  if (scope && row.local !== scope) return { row, permitido: false, motivo: "ajeno" };
-  if (!scope && !puedeAccederLocal(req, row.local) && req.user.rol !== "direccion") {
+  if (!puedeAccederLocal(req, row.local)) {
     return { row, permitido: false, motivo: "ajeno" };
   }
   return { row, permitido: true };
@@ -24905,8 +24901,8 @@ app.get("/api/maintenance/planes", requireAuth(["encargado", "direccion"]), asyn
 
 app.post("/api/maintenance/planes", requireAuth(["encargado", "direccion"]), async (req, res) => {
   try {
-    const scope = localScope(req);
-    const local = scope || req.body.local;   // encargado con local → siempre el suyo
+    const scope = localScope(req, req.body.local);
+    const local = scope || req.body.local;   // el que ha elegido, si es suyo; si no, el principal
     if (!scope && !puedeAccederLocal(req, local) && req.user.rol !== "direccion") {
       return res.status(403).json({ ok: false, error: "Sin permiso sobre ese establecimiento" });
     }
@@ -24993,8 +24989,8 @@ app.get("/api/maintenance", requireAuth(["encargado", "direccion"]), async (req,
 
 app.post("/api/maintenance", requireAuth(["encargado", "direccion"]), async (req, res, next) => {
   try {
-    const scope = localScope(req);
-    const local = scope || req.body.local; // encargado con local → siempre su local
+    const scope = localScope(req, req.body.local);   // el que ha elegido, si es suyo; si no, el principal
+    const local = scope || req.body.local;
     const { titulo, descripcion, foto_url } = req.body;
     const r = await createMaintenanceIssue(maintDb, req.user, { local, titulo, descripcion, foto_url }, { enabled: permisosV2Enabled() });
     if (r.code === "OK") return res.json({ ok: true, id: r.id });
@@ -25006,8 +25002,7 @@ app.post("/api/maintenance", requireAuth(["encargado", "direccion"]), async (req
 
 app.put("/api/maintenance/:id", requireAuth(["encargado", "direccion"]), async (req, res, next) => {
   try {
-    const scope = localScope(req);
-    if (scope) { const row = await dbGet("SELECT local FROM maintenance_issues WHERE id = ?", [req.params.id]); if (row && row.local !== scope) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta incidencia" }); }
+    { const row = await dbGet("SELECT local FROM maintenance_issues WHERE id = ?", [req.params.id]); if (row && !puedeAccederLocal(req, row.local)) return res.status(403).json({ ok: false, error: "Sin permiso sobre esta incidencia" }); }
     const r = await updateMaintenanceIssueStatus(maintDb, req.user, req.params.id, { estado: req.body.estado, gestion: req.body.gestion }, { enabled: permisosV2Enabled() });
     if (r.code === "CONFLICT") return res.status(409).json({ ok:false, error:"Otra persona ha cambiado la incidencia. Cierra y vuelve a abrirla." });
     if (r.code === "VALIDATION_ERROR" && r.reason === "invalid_gestion") return res.status(400).json({ok:false,error:r.message});

@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { draftRequest, mapManageRow, locationNamesDeLocal } from '../src/modules/reviews/reviews.service.js';
+import { draftRequest, mapManageRow, resenaDeSusLocales } from '../src/modules/reviews/reviews.service.js';
 const src=readFileSync(new URL('../server.js',import.meta.url),'utf8');
 function setup(path,{row,scope=''}={}) {
  let handler; const writes=[],drafts=[];
  const start=src.indexOf(`app.post("${path}"`), end=src.indexOf('\n});',start)+4;
  const res={statusCode:200,status(n){this.statusCode=n;return this},json(b){this.body=b;return this}};
- vm.runInNewContext(src.slice(start,end),{app:{post:(p,a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>row,dbRun:async(...a)=>writes.push(a),localScope:()=>scope,locationNamesDeLocal,draftReplyForReview:async r=>{drafts.push(r);return 'Gracias'}});
+ vm.runInNewContext(src.slice(start,end),{app:{post:(p,a,h)=>handler=h},requireAuth:()=>{},dbGet:async()=>row,dbRun:async(...a)=>writes.push(a),puedeResena:(_q,f)=>resenaDeSusLocales(scope?[scope]:[],f),draftReplyForReview:async r=>{drafts.push(r);return 'Gracias'}});
  return {writes,drafts,async run(body){await handler({params:{id:'1'},body},res);return res}};
 }
 const row={id:'1',location_name:'La Tapeta - Blanes',google_reply:'Gracias por visitarnos',ai_context:'Pendiente de contrastar'};

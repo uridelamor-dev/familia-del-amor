@@ -62,6 +62,9 @@ export function locationNamesDeLocal(localERP, names) {
   return (Array.isArray(names) ? names : []).filter((n) => localCoincideConReview(localERP, n));
 }
 
+/** ¿La reseña es de alguno de esos locales? Sin locales = sin restricción (dirección, marketing global). */
+export const resenaDeSusLocales = (locales, ficha) => !locales?.length || locales.some((l) => localCoincideConReview(l, ficha));
+
 /**
  * El WHERE de la bandeja. OJO: aquí NO se filtra por local.
  *

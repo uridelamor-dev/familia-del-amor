@@ -70,7 +70,7 @@ describe("el nombre de la ficha de Google no se toca", () => {
     // Sigue siendo el ÚNICO camino; lo que cambia es que se traducen las dos barras del
     // centro, porque dentro del panel las reseñas de Blanes son las de sus dos fichas.
     assert.match(manage, /locationNamesDeLocal\(b, allNames\)/);
-    assert.match(manage, /barrasDelCentro\(scope, "reviews"\)/);
+    assert.match(manage, /barrasDelCentro\(l, "reviews"\)/);
     assert.doesNotMatch(manage, /UPDATE google_reviews SET location_name/, "renombrar la ficha rompería el casado");
   });
 
