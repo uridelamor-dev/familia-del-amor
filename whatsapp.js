@@ -515,6 +515,9 @@ async function esMensajeInterno(jid) {
   } catch { return false; }
 }
 
+// La sesión se ha cerrado estando viva: o alguien ha quitado el dispositivo, o WhatsApp ha restringido la cuenta.
+let onSesionCortada = null;
+export function setOnSesionCortada(fn) { onSesionCortada = fn; }
 let onReady = null;
 export function setOnReady(fn) { onReady = fn; }
 
@@ -1416,12 +1419,14 @@ async function connectToWhatsApp() {
       console.log("\n📱 QR disponible en el panel de encargados\n");
     }
     if (connection === "close") {
+      const estabaViva = clientReady;
       clientReady = false;
       const code = new Boom(lastDisconnect?.error)?.output?.statusCode;
       const reason = lastDisconnect?.error?.message || "desconocido";
       console.log(`[WhatsApp] Conexión cerrada — código: ${code} | razón: ${reason}`);
 
       if (code === DisconnectReason.loggedOut) {
+        if (estabaViva && onSesionCortada) await Promise.resolve(onSesionCortada()).catch(e => console.error("[WhatsApp] sesión cortada:", e.message));
         console.log("❌ Sesión cerrada (loggedOut). Limpiando credenciales y generando QR nuevo...");
         // Las credenciales viejas ya no valen: hay que borrarlas para que la
         // nueva conexión genere un QR fresco (si no, entra en bucle 401 sin QR).

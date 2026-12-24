@@ -1,4 +1,8 @@
-// CADA CUÁNTO SALE UN MENSAJE COMERCIAL (24 dic 2026, decisión de Uriel: 150 al día).
+// CADA CUÁNTO SALE UN MENSAJE COMERCIAL.
+//
+// Tope: 40 al día. Empezó en 150 y el 24 dic 2026, con 95 mensajes en menos de seis horas, WhatsApp
+// restringió la cuenta 24 h (sin chats nuevos y sin dispositivos vinculados, o sea, sin Sara). No subirlo
+// sin que lo diga Uriel.
 //
 // Un solo turno para todas las campañas y lo comercial de la cola: antes cada una esperaba sus cinco
 // minutos por su cuenta y dos a la vez doblaban el ritmo. El turno se guarda en `config` (WA_TURNO),
@@ -7,12 +11,13 @@
 // La espera sale del tiempo que queda hasta las 22:00 y de los mensajes que faltan: si se empieza tarde
 // va más deprisa, pero nunca por debajo de MEDIA_MIN; lo que no quepa sale al día siguiente a las 9:00.
 // Nunca es fija: se sortea con las proporciones que dio Uriel (6, 3, 9, 2, 3, 19, 4, 5, 9, 1, 12, 13).
+// La campaña de noviembre fue diez días a 40 y no pasó nada: es el único ritmo que sabemos que aguanta.
 // Cada 22-28 mensajes, una pausa de 15 a 26 minutos.
 import { SILENCIO_DESDE } from "./horario-silencio.js";
 
 export const WA_TURNO = "wa_turno";
-export const MAX_DIA = 150;                 // si `wa_max_diario` no dice otra cosa
-export const MEDIA_MIN = 2, MEDIA_MAX = 6;  // minutos de media entre mensajes
+export const MAX_DIA = 40;                  // si `wa_max_diario` no dice otra cosa
+export const MEDIA_MIN = 6, MEDIA_MAX = 18; // minutos de media: 40 mensajes repartidos por las trece horas
 const MINUTO = 60000;
 const ESPERAS = [6, 3, 9, 2, 3, 19, 4, 5, 9, 1, 12, 13];
 const MEDIA_LISTA = ESPERAS.reduce((a, b) => a + b, 0) / ESPERAS.length;
@@ -50,6 +55,13 @@ export function trasMandar(estado, { ahora, quedan, rnd = Math.random }) {
 
 const leer = (t) => { try { return JSON.parse(t) || {}; } catch { return {}; } };
 
+/** WhatsApp cierra la sesión al restringir. Tras un corte así, dos días sin mandar nada comercial. */
+export const DESCANSO_CORTE_MS = 48 * 3600000;
+/** Primero quien ya ha hablado con nosotros, y de esos, el más reciente: a un desconocido se le molesta el último. */
+export const primeroConocidos = (l) => l.map((c, i) => [c, i]).sort(([a, i], [b, j]) =>
+  (Number(b.es_contacto_wa) || 0) - (Number(a.es_contacto_wa) || 0)
+  || String(b.ultima_actividad || "").localeCompare(String(a.ultima_actividad || "")) || i - j).map(([c]) => c);
+
 // FRENO. Cinco fallos seguidos: algo va mal, una hora parado. Muchas bajas en un día: hasta mañana.
 export const FALLOS_SEGUIDOS = 5, MIN_BAJAS = 5, PCT_BAJAS = 0.05;
 export const demasiadasBajas = (bajas, enviados) => bajas >= MIN_BAJAS && bajas > enviados * PCT_BAJAS;
@@ -60,7 +72,7 @@ export function avisoFreno(valor, ahora = Date.now()) {
   if (!f || !(f.hasta > ahora)) return null;
   const hora = new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }).format(new Date(f.hasta));
   return { id: "wa:freno:" + f.en, sev: "crit", view: "campanas", desde: f.en, titulo: "Las campañas de WhatsApp se han parado solas",
-    detalle: `${f.motivo}. Siguen solas ${f.hasta - ahora > 2 * 3600000 ? "mañana a las 9:00" : "a las " + hora}.` };
+    detalle: f.aMano ? `${f.motivo}. No sigue ninguna hasta que alguien pulse «Seguir enviando».` : `${f.motivo}. Siguen solas ${f.hasta - ahora > 2 * 3600000 ? "mañana a las 9:00" : "a las " + hora}.` };
 }
 
 /** `pedir()` → { ok: true } y el turno es tuyo, o { ok: false, esperar: ms }. `mirar()` no lo gasta. */
@@ -79,8 +91,8 @@ export function crearTurno({ get, cupo, ahora = Date.now, rnd = Math.random }) {
     return mio ? { ok: true } : { ok: false, esperar: 5000 };
   }
   /** Nadie coge turno hasta `hasta` (ms). Queda escrito el porqué, para el panel y la campana. */
-  async function frenar(motivo, hasta) {
-    const v = JSON.stringify({ proximo: Math.round(hasta), van: 0, freno: { motivo, en: new Date(ahora()).toISOString(), hasta: Math.round(hasta) } });
+  async function frenar(motivo, hasta, { aMano = false } = {}) {
+    const v = JSON.stringify({ proximo: Math.round(hasta), van: 0, freno: { motivo, en: new Date(ahora()).toISOString(), hasta: Math.round(hasta), ...(aMano && { aMano }) } });
     await get(`INSERT INTO config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at RETURNING key`, [WA_TURNO, v]);
   }

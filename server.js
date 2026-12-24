@@ -93,7 +93,7 @@ import {leerMesVentas} from './src/modules/informes/ventas-mensuales.js';
 import { SCHEMA as PEPA_EMAIL_SCHEMA, createQueue as createPepaEmailQueue, registerRoutes as registerPepaEmailRoutes } from './src/modules/pepa-email/queue.js';
 import { BANDEJA_SCHEMA, crearArchivoBandeja } from './src/modules/messaging/bandeja-historial.js';
 import { setArchivoBandeja, setClienteEscribioReciente } from './whatsapp.js';
-import { crearTurno as crearTurnoWA, MAX_DIA as WA_MAX_DIA, FALLOS_SEGUIDOS, demasiadasBajas, hastaElSilencio as hastaElSilencioWA } from "./src/modules/messaging/turno-campanas.js";
+import { crearTurno as crearTurnoWA, DESCANSO_CORTE_MS, primeroConocidos, MAX_DIA as WA_MAX_DIA, FALLOS_SEGUIDOS, demasiadasBajas, hastaElSilencio as hastaElSilencioWA } from "./src/modules/messaging/turno-campanas.js";
 import { elegirVersion, pideBaja, versionesValidas } from "./src/modules/messaging/versiones.js";
 import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modules/messaging/horario-silencio.js";
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
@@ -152,6 +152,8 @@ import { SALA_SCHEMA, visitaCompatibleConSeguimiento } from "./src/modules/reser
 import { registrarSala } from "./src/routes/reservas-sala.js";
 import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
 import { registrarMesas } from "./src/routes/reservas-mesas.js";
+import { PRODUCTOS_SCHEMA, crearProductosDiarios } from "./src/modules/agora/productos-diarios.js";
+import { registrarVentasProductos } from "./src/routes/ventas-productos.js";
 import { crearPuntosReserva } from "./src/modules/fidelizacion/puntos-reserva.js";
 import express from "express";
 import path from "path";
@@ -165,7 +167,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { execSync, execFileSync } from "child_process";
 import zlib from "zlib";
-import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setConsultarDisponibilidadReserva, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, markAwaitingFollowup, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, setEntradaNominasGrupo, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
+import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setConsultarDisponibilidadReserva, setOnSesionCortada, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, markAwaitingFollowup, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, setEntradaNominasGrupo, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { comprobarRevisionHumana, procesarFactura as procesarFacturaOriginal, procesarFacturaSinLocal as procesarFacturaSinLocalOriginal, asignarFacturaPendiente, combinarArchivosEnPdf, archivarPaginasFactura, guardarLineas, leerIvaOriginal, releerLineasFactura, proveedorConLineas, FacturaDuplicadaError, migrarEstructuraDrive, reconstruirSheetMaestro, resincronizarSheetsFactura, repararTodosLosSheets, reproyectarPendientes, idDeDriveUrl, condicionesDePago, reubicarEnDrive } from "./facturas.js";
 import { indexarHistorialProveedor, sugerirLocalPendiente } from "./src/modules/facturas/asignacion.js";
@@ -1083,6 +1085,7 @@ async function initDB() {
 
     await client.query(SALA_SCHEMA);
     await client.query(MESAS_SCHEMA);
+    await client.query(PRODUCTOS_SCHEMA);
 
     await client.query(`
       CREATE TABLE IF NOT EXISTS bloqueos_reservas (
@@ -11320,6 +11323,14 @@ app.get("/api/ventas", requireAuth(["direccion", "contabilidad"]), async (req, r
     res.status(500).json({ ok: false, error: "Error ventas", data: [] });
   }
 });
+
+// Qué se vende, por producto y hora, guardado cada noche. Ver src/modules/agora/productos-diarios.js.
+const productosAgora = crearProductosDiarios({ dbAll, dbGet, dbRun, configs: loadAgoraConfigsActive,
+  reloj: () => { const m = instanteMadrid(Date.now()); return { hoy: m.fecha, hora: Number(m.hora.slice(0, 2)) }; } });
+registrarVentasProductos(app, { productos: productosAgora, requireAuth, localesDe: (req) => {
+  const l = localesScope(req);
+  return [...new Set((l.length ? l : INV_LOCALES.filter((x) => x !== LOCAL_PRUEBAS_RESERVAS && !LOCALES_SIN_PUBLICO.has(x) && x !== "Botiga d'en Mateu - Tordera")).flatMap(fuentesVentas))];
+} });
 
 // Ventas EN VIVO por local (últimos 8 días incluido HOY, tiempo real) vía el informe global.
 // Caché de 3 min para no martillear el TPV; también persiste días cerrados en ventas_diarias.
@@ -26595,7 +26606,7 @@ async function dispatchCampana(campanaId) {
     return { ok: true, enviables: 0, cerrada: true };
   }
   if (decision.accion === "fijar") await fijarDestinatarios(campanaId, aptosHoy);
-  const pendientes = decision.pendientes;
+  const pendientes = primeroConocidos(decision.pendientes);
   if (!pendientes.length) {
     await dbRun(`UPDATE campanas_wa SET estado='enviada', finalizado_en=CURRENT_TIMESTAMP WHERE id = ?`, [campanaId]).catch(() => {});
     return { ok: true, enviables: 0, yaEstaba: true };
@@ -31003,6 +31014,8 @@ const server = app.listen(PORT, async () => {
   setInterval(() => { capVaciarCola().catch(() => {}); }, 30 * 1000);
   // Reservas unidas a una mesa: qué cuentas se han cobrado ya.
   setInterval(() => { mesasAgora.pasada(hoyISO()).catch((e) => console.error('[mesas]', e.message)); mesasAgora.vigilar(hoyISO()).catch((e) => console.error('[mesas] vigilar', e.message)); }, 2 * 60 * 1000);
+  // Ventas por producto de los días ya cerrados. Solo en la app publicada: la de pruebas no llama a los TPV.
+  if (PROD) setInterval(() => { productosAgora.pasada().catch((e) => console.error('[productos]', e.message)); }, 10 * 60 * 1000).unref();
   // Foto + PDF de la misma factura: las seguras se juntan solas cada 10 minutos.
   setInterval(() => { fotoPdfSiToca().catch((e) => console.error('[foto-pdf]', e.message)); }, 10 * 60 * 1000);
   // La segunda red, cada cinco minutos y con el mismo ritmo que la de Wallet. No es el mecanismo
@@ -31117,6 +31130,14 @@ const server = app.listen(PORT, async () => {
   if (PROD) setInterval(() => void procesarPendientesWA(), 20_000).unref();
   if(PROD)setInterval(()=>recordarBancos().then(()=>recordarFacturas()).catch(e=>console.error('[Bancos] Recordatorio:',e.message)),60000).unref();
   if (PROD) setInterval(() => atencionWA.tick().catch(e => console.error("[Atención WA]", e.message)), 60000).unref();
+  // Se ha cortado la sesión con una campaña saliendo: puede ser una restricción (24 dic 2026). Se para todo lo
+  // comercial y no sigue solo: insistir en cuanto vuelve es la forma de pasar de un día a un bloqueo largo.
+  setOnSesionCortada(async () => {
+    const reciente = await dbGet(`SELECT 1 AS x FROM campana_envios WHERE estado = 'enviado' AND enviado_en::timestamptz > NOW() - INTERVAL '3 hours' LIMIT 1`);
+    if (!reciente) return;
+    await turnoWA.frenar("WhatsApp ha cerrado la sesión mientras salía una campaña: puede que haya restringido la cuenta", Date.now() + DESCANSO_CORTE_MS, { aMano: true });
+    await dbRun(`UPDATE campanas_wa SET estado = 'parada', finalizado_en = CURRENT_TIMESTAMP WHERE estado = 'enviando'`);
+  });
   setOnReady(async () => {
     if(PROD)try{await recordarBancos();}catch(e){console.error('[Bancos] Recordatorio:',e.message);}
     try { await atencionWA.tick(); } catch(e) { console.error("[Atención WA]", e.message); }

@@ -4332,7 +4332,7 @@ async function pulsoConfig() {
     <div class="field"><label>Día del mes</label><input id="pcDia" type="number" min="1" max="28" value="${esc(c.pulso_dia || "1")}"></div>
     <div class="field full"><label>Dirección de la web (para el enlace)</label><input id="pcBase" value="${esc(c.pulso_base_url || "")}" placeholder="https://familiadelamor.org"></div>
     <div class="field full"><label>Teléfono para avisos de «quiero que hablemos»</label><input id="pcAviso" value="${esc(c.pulso_aviso_telefono || "")}" placeholder="600112233"></div>
-    <div class="field"><label>Tope de WhatsApp al día</label><input id="pcTope" type="number" min="5" max="200" value="${esc(c.wa_max_diario || "150")}"></div>
+    <div class="field"><label>Tope de WhatsApp al día</label><input id="pcTope" type="number" min="5" max="200" value="${esc(c.wa_max_diario || "40")}"></div>
   </div>
   <div class="pendingblock" style="margin-top:12px">Hoy se han enviado <b>${num(c.enviados_hoy || 0)}</b> mensajes en total (pulso y campañas). El tope los cuenta juntos: es lo que evita que el número acabe baneado.</div>
   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="pcSave">Guardar</button></div>`);
@@ -20883,9 +20883,10 @@ async function agoraSyncNow() {
 // momentos distintos; juntos en la misma fila de pestañas, control no se miraba nunca.
 // `q` busca dentro de la tabla ya cargada: el informe viene entero del TPV, así que filtrar
 // aquí es instantáneo y no cuesta otra consulta.
-let ANAL = { area: "ventas", tipo: "producto", local: "", range: null, tipos: [], data: null, sort: null, cargando: false, q: "" };
+let ANAL = { area: "productos", tipo: "producto", local: "", range: null, tipos: [], data: null, sort: null, cargando: false, q: "" };
 const ANAL_AREAS = [
-  { key: "ventas", label: "Ventas", sub: "Lo que entra" },
+  { key: "productos", label: "Qué se vende", sub: "Unidades y euros, comparado" },
+  { key: "ventas", label: "Informes", sub: "En directo del TPV" },
   { key: "control", label: "Control", sub: "Lo que no llega a cobrarse" },
 ];
 const analDeArea = (a) => (ANAL.tipos || []).filter((t) => (t.area || "ventas") === a);
@@ -20963,7 +20964,7 @@ function renderAnalitica() {
   const cur = ANAL.range || rangoPreset("mes", todayStr());
   const seg = presets.map(([p, l]) => `<button class="${cur.preset === p ? "on" : ""}" data-act="anal-period" data-p="${p}">${l}</button>`).join("") + `<button class="${cur.preset === "custom" ? "on" : ""}" data-act="anal-period-custom">${cur.preset === "custom" ? esc(fechaCorta(cur.from)) + "–" + esc(fechaCorta(cur.to)) : "Personalizado"}</button>`;
   const tabs = analDeArea(ANAL.area).map((t) => `<button class="btn ${ANAL.tipo === t.key ? "primary" : ""}" data-act="anal-tab" data-tipo="${esc(t.key)}">${esc(t.label)}</button>`).join("");
-  const areas = ANAL_AREAS.filter((a) => analDeArea(a.key).length).map((a) =>
+  const areas = ANAL_AREAS.filter((a) => a.key === "productos" || analDeArea(a.key).length).map((a) =>
     `<button class="anarea ${ANAL.area === a.key ? "on" : ""}" data-act="anal-area" data-area="${a.key}">
        <b>${esc(a.label)}</b><span>${esc(a.sub)}</span></button>`).join("");
   const head = `<div class="ph"><div class="eyebrow">Inteligencia</div>${contabilidadTitulo("Analítica de ventas","Analítica de ventas")}<div class="sub">Consulta cuánto se ha vendido. Elige fechas o cambia de informe · ${esc(cur.label)}${amb ? ` · <b>${esc(nombreCortoLocal(amb))}</b>` : ""}</div><div class="acts"><button class="btn" data-act="anal-refresh">Actualizar</button><button class="btn" data-act="anal-csv">Exportar CSV</button></div></div>`;
@@ -20972,6 +20973,7 @@ function renderAnalitica() {
       <div class="field" style="min-width:200px"><label>Buscar en el informe</label>
         <input class="inp" id="analQ" value="${esc(ANAL.q)}" placeholder="${ANAL.tipo === "producto" ? "croquetas, vermut…" : "nombre, motivo…"}"></div></div>`;
   const areasBar = areas ? `<div class="anareas">${areas}</div>` : "";
+  if (ANAL.area === "productos") return `<div class="ph">${contabilidadTitulo("Analítica de ventas","Analítica de ventas")}${amb ? `<div class="sub"><b>${esc(nombreCortoLocal(amb))}</b></div>` : ""}</div>` + areasBar + qsvRender();
   const tabsBar = tabs ? `<div class="toolbar" style="margin-top:-6px">${tabs}</div>` : "";
   const cuerpo = ANAL.cargando ? `<div class="card"><div class="mut" style="font-size:13px">Consultando el TPV…</div></div>` : renderAnaliticaTabla(ANAL.data);
   return head + areasBar + toolbar + tabsBar + `<div id="analBody">${cuerpo}</div>`;
@@ -20985,9 +20987,9 @@ async function loadAnalitica() {
   analScope();
   if (sinPublico(ANAL.local)) { view.innerHTML = avisoSinPublico("Analítica de ventas", "Inteligencia", "ventas"); return; }
   try {
-    if (!ANAL.tipos.length) { const j = await apiOptional("/api/agora/informes"); if(!vigente())return; ANAL.tipos = j || []; if (ANAL.tipos.length && !analDeArea(ANAL.area).some((t) => t.key === ANAL.tipo)) ANAL.tipo = (analDeArea(ANAL.area)[0] || ANAL.tipos[0]).key; }
+    if (!ANAL.tipos.length) { const j = await apiOptional("/api/agora/informes"); if(!vigente())return; ANAL.tipos = j || []; if (ANAL.area !== "productos" && ANAL.tipos.length && !analDeArea(ANAL.area).some((t) => t.key === ANAL.tipo)) ANAL.tipo = (analDeArea(ANAL.area)[0] || ANAL.tipos[0]).key; }
     view.innerHTML = renderAnalitica();
-    loadAnalInforme();
+    if (ANAL.area === "productos") qsvCargar(); else loadAnalInforme();
   } catch (e) { if (e.message !== "noauth") view.innerHTML = errorCard(e.message); }
 }
 async function loadAnalInforme(force) {
@@ -21017,7 +21019,7 @@ function analArea(area) {
   const primero = analDeArea(area)[0];
   if (primero) ANAL.tipo = primero.key;
   const v = document.getElementById("view"); if (v) v.innerHTML = renderAnalitica();
-  loadAnalInforme();
+  if (area === "productos") qsvCargar(); else loadAnalInforme();
 }
 function analBuscar(q) {
   ANAL.q = q;

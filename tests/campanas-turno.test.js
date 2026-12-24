@@ -2,7 +2,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
-import { trasMandar, crearTurno, hastaElSilencio, demasiadasBajas, avisoFreno, FALLOS_SEGUIDOS, MAX_DIA } from "../src/modules/messaging/turno-campanas.js";
+import { trasMandar, crearTurno, hastaElSilencio, demasiadasBajas, avisoFreno, primeroConocidos, FALLOS_SEGUIDOS, MAX_DIA } from "../src/modules/messaging/turno-campanas.js";
 import { partirVersiones, elegirVersion, pideBaja, versionesValidas } from "../src/modules/messaging/versiones.js";
 import { aplicarVariables, pideCupon, dividirPorTope, fueraDePlazo, loteCaducado } from "../src/modules/messaging/queue.js";
 
@@ -21,19 +21,20 @@ function dia(desde, semilla) {
 }
 
 describe("cada cuánto sale un mensaje comercial", () => {
-  test("empezando a las 9:00 caben 150, sin tiempos fijos y con pausas de unos 20 minutos", () => {
+  test("empezando a las 9:00 caben 40 repartidos por el día, sin tiempos fijos y con una pausa", () => {
     for (let s = 1; s < 200; s++) {
       const { n, huecos, pausas } = dia("09:00", s * 7919);
-      assert.ok(n >= 143, `solo ${n}`);
-      assert.ok(pausas.length >= 5 && pausas.every((p) => p >= 15 && p <= 26));
-      assert.ok(huecos.every((h) => h >= 0.59 && h < 20));
+      assert.ok(n >= 33, `solo ${n}`);
+      assert.ok(huecos.reduce((x, y) => x + y, 0) / huecos.length > 12);
+      assert.ok(pausas.length >= 1 && pausas.every((p) => p >= 15 && p <= 26));
+      assert.ok(huecos.every((h) => h >= 0.59 && h < 60));
       assert.ok(huecos.every((h, i) => !i || Math.abs(h - huecos[i - 1]) > 1e-6));
     }
   });
   test("si se empieza tarde va más deprisa, pero con suelo: lo que no cabe se queda para mañana", () => {
     const { n, huecos } = dia("18:00", 11);
-    assert.ok(n < 130);
-    assert.ok(huecos.reduce((x, y) => x + y, 0) / huecos.length > 1.6);
+    assert.ok(n < 40);
+    assert.ok(huecos.reduce((x, y) => x + y, 0) / huecos.length > 4.5);
   });
   test("tras un buen rato parado empieza tanda nueva", () => {
     assert.equal(trasMandar({ proximo: a("09:00"), van: 20, tope: 25, ult: [1] }, { ahora: a("12:00"), quedan: 100 }).van, 1);
@@ -47,6 +48,12 @@ describe("cada cuánto sale un mensaje comercial", () => {
     assert.match(avisoFreno(v, a("12:00")).detalle, /han fallado\. Siguen solas a las 13:00/);
     assert.equal(avisoFreno(v, a("13:01")), null);
     assert.equal(avisoFreno(undefined), null);
+    const corte = JSON.stringify({ freno: { motivo: "Corte", en: "x", hasta: a("13:00"), aMano: true } });
+    assert.match(avisoFreno(corte, a("12:00")).detalle, /hasta que alguien pulse/);
+  });
+  test("primero quien ya ha hablado con nosotros, y de esos el más reciente", () => {
+    const c = (n, w, u) => ({ n, es_contacto_wa: w, ultima_actividad: u });
+    assert.equal(primeroConocidos([c("a", 0, "2026-12-20"), c("b", 1, "2026-01-01"), c("c", 1, "2026-12-01"), c("d", 0, null)]).map((x) => x.n).join(""), "cbad");
   });
 });
 
@@ -76,7 +83,7 @@ describe("versiones y baja", () => {
 });
 
 /** El bucle de verdad, con reloj y WhatsApp de mentira. */
-async function lote({ salida = null, estado = () => ({ estado: "enviando" }), contactos, falla = () => false, cupo = 150, reserva = 0, listo = () => true, desde = "09:00", bajas = [], hoy = () => "2026-12-28" }) {
+async function lote({ salida = null, estado = () => ({ estado: "enviando" }), contactos, falla = () => false, cupo = 40, reserva = 0, listo = () => true, desde = "09:00", bajas = [], hoy = () => "2026-12-28" }) {
   let t = a(desde), usados = 0; const salidas = [], sql = [], conf = new Map();
   const get = async (q, p) => {
     if (/marketing_prefs/.test(q)) return bajas.includes(p[0]) ? { x: 1 } : null;
@@ -91,7 +98,7 @@ async function lote({ salida = null, estado = () => ({ estado: "enviando" }), co
   const i = server.indexOf("async function enviarLoteWAInterno("), j = server.indexOf("/**", i);
   const ctx = vm.createContext({ console: { log() {}, error() {} }, Date: { now: () => t }, JSON, Number, String, Math, Error,
     setTimeout: (f, ms) => { t += ms; setImmediate(f); }, Promise, turnoWA, cupoWA, isReady: () => listo(t), dbGet: get,
-    dbRun: async (q, p) => { sql.push([q, p]); return { tel9: 1 }; }, getConfig: async () => null, WA_MAX_DIA: 150, hoyISO: hoy,
+    dbRun: async (q, p) => { sql.push([q, p]); return { tel9: 1 }; }, getConfig: async () => null, WA_MAX_DIA: 40, hoyISO: hoy,
     dividirPorTope, reservaAltasWA: async () => reserva, enSilencioWA: () => t >= a("22:00"), MATCH_TEL9: (c) => c + " = ?", elegirVersion,
     IDIOMA_BASE: "es", idiomaDeContacto: () => "es", pideCupon, aplicarVariables, FALLOS_SEGUIDOS, ESPERA_LOTE_MS: 10000, CERRANDO: false, SALIENDO_WA: new Set(), fueraDePlazo, loteCaducado, demasiadasBajas, hastaElSilencioWA: hastaElSilencio,
     contarEnvioWA: async () => { usados++; }, sendMensajeLibre: async (tel, texto) => { if (falla(tel)) throw new Error("no sale"); salidas.push([t, tel, texto]); } });
@@ -107,9 +114,9 @@ describe("el envío de una campaña", () => {
     const { salidas, fin } = await lote({ contactos: gente(20), salida: vieja, estado: (n) => ({ estado: "enviando", mensaje: "a", adjunto_url: n >= 3 ? "/uploads/x.jpg" : null }) });
     assert.equal(salidas.length, 3); assert.equal(fin, "enviando");
   });
-  test("en un día salen 150, nunca después de las 22:00, y el resto espera a mañana", async () => {
+  test("en un día no pasa del tope, nunca después de las 22:00, y el resto espera a mañana", async () => {
     const { salidas, fin } = await lote({ contactos: gente(400) });
-    assert.ok(salidas.length >= 140 && salidas.length <= 150, String(salidas.length));
+    assert.ok(salidas.length >= 33 && salidas.length <= 40, String(salidas.length));
     assert.ok(salidas.every(([t]) => t < a("22:00")));
     assert.equal(fin, "enviando");
     assert.ok(salidas.every(([, , x]) => /^(Hola|Buenas,) Ana$/.test(x)));

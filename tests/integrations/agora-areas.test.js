@@ -46,7 +46,8 @@ describe("el panel y el servidor dicen las mismas áreas", () => {
     const m = panel.match(/const ANAL_AREAS = \[([\s\S]*?)\];/);
     assert.ok(m, "falta ANAL_AREAS en el panel");
     const enPanel = [...m[1].matchAll(/key:\s*"(\w+)"/g)].map((x) => x[1]);
-    assert.deepEqual(enPanel, AREAS.map((a) => a.key));
+    // «Qué se vende» no es un informe en vivo del TPV: sale de lo que el panel guarda cada noche.
+    assert.deepEqual(enPanel, ["productos", ...AREAS.map((a) => a.key)]);
   });
 
   test("el buscador filtra la tabla ya cargada, sin volver a preguntar al TPV", () => {

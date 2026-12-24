@@ -171,6 +171,9 @@ Prueba visual: servidor falso con Playwright a 1440, 820, 390 y 360.
 cambia la operadora. Ágora → Salida → «Buscar la IP sola si cambia» (`agora_locales.ip_auto`, por local, apagado de casa): la tablet de fichar sale
 por el mismo router, así que su IP es la del TPV. Solo se cambia si la vieja no contesta, en la nueva hay un Ágora que deja entrar y **sus ventas de
 días guardados coinciden** (que no sea otro local). Puro en `src/modules/agora/ip-tablet.js`; test `tests/db/agora-ip-tablet.test.js`.
+**Qué se vende (24 dic 2026):** Analítica → «Qué se vende». El panel lee cada jornada CERRADA de Ágora (`/api/export/?business-day=…&filter=Invoices`, solo lectura, con la clave del local) y guarda
+unidades y euros por producto y hora (`ventas_producto`, `ventas_producto_dias`). De madrugada recupera lo atrasado de 8 en 8 días; en servicio no pregunta. Solo compara locales con los dos periodos
+enteros y dice qué días faltan. Un local entra solo en cuanto su TPV contesta y tiene clave. Puro en `src/modules/agora/productos-diarios.js`, pantalla en `public/panel/analitica-productos.js`; tests `ventas-productos`.
 **Clave de fidelización de Ágora (dic 2026):** una por local (`fid_integraciones`) y **no caduca**: vale hasta que Dirección la anule. La campana avisa si
 la de un local ya estrenado deja de valer y si lleva 30 días sin tickets (`src/modules/fidelizacion/avisos-conexion.js`).
 **Qué suena en cada local:** dentro de la tarjeta de cada local (solo Dirección, solo mira; `GET /api/dashboard/musica`,
@@ -266,7 +269,11 @@ manda nada. Los nombres viven en memoria y llegan al enlazar el QR. Puro en `src
   PDF sigue cifrado y se descifra al abrirlo. **Solo por DNI exacto y recibos aceptados**, desde 2026-01; si el DNI de la ficha
   cambia, deja de verse. En `/api/mis-documentos` llevan **id negativo**. Puro en `src/modules/rrhh/nominas-repartir.js`.
 
-**Ritmo de las campañas de WhatsApp (24 dic 2026, decisión de Uriel, conoce el riesgo de bloqueo):** 150 al día (`MAX_DIA`; `wa_max_diario` manda), de 9:00 a 22:00, espera
+**WhatsApp restringió la cuenta el 24-12-2026** (24 h, a los 95 mensajes en menos de 6 h, con el tope en 150). A 40 al día, la de noviembre aguantó diez días. Por eso el tope es **40**, repartido
+por el día, primero a quien ya ha hablado con nosotros. Restringida no deja dispositivos vinculados: Sara cae y el QR no se escanea hasta que acabe. Si la sesión se corta con una campaña saliendo, se para
+sola y no sigue hasta que alguien pulse «Seguir enviando» (`setOnSesionCortada`, 48 h de freno). No subir el tope sin que lo diga Uriel.
+
+**Ritmo de las campañas de WhatsApp:** 40 al día (`MAX_DIA`; `wa_max_diario` manda), de 9:00 a 22:00, espera
 al azar entre mensajes según el tiempo que quede y pausa de 15-26 min cada 22-28. **Un solo turno** para todas las campañas y lo comercial de la cola (`config.wa_turno`,
 `src/modules/messaging/turno-campanas.js`; `turno.js` es otra cosa, de Sara). Las altas no esperan turno. Freno: 5 fallos seguidos = 1 h; muchas bajas = hasta mañana; sale en la campana. Sin
 WhatsApp se espera, no se da por fallido (si se cae mientras sale uno, no se apunta y sale luego; al apagarse, `SALIENDO_WA` termina el que esté saliendo). Tras publicar se retoma sola a los 30 min del último mensaje, con el QR escaneado. Varias versiones del texto separadas por `---` (`versiones.js`); sin pie de baja en estas campañas (decisión de Uriel), pero quien contesta BAJA se da de baja. Tests `campanas-turno`.
