@@ -84,7 +84,7 @@ test("«Validar todas» valida lo que se ve, con lo elegido, y deja fuera lo que
   M.ficRevPoner("1|2026-12-23", 0, { finMan: 690 });
   let r = M.ficRevParaTodas(filas);
   assert.deepEqual(r.van.map((x) => [x.f.worker_id, x.el.min]), [[1, 150]]);
-  assert.deepEqual(r.quedan.map((x) => x.f.worker_id), [2, 3, 4]);
+  assert.deepEqual(r.quedan.map((x) => x.f.worker_id), [2, 3, 4, 6]);
   FIC.revElec["3|2026-12-23"] = { novino: true };   // elegido en su línea: ya entra
   M.ficRevPoner("4|2026-12-23", 0, { fin: "plan" });
   r = M.ficRevParaTodas(filas);
@@ -94,4 +94,13 @@ test("un turno de 6 horas con 4 minutos fichados no es «correcto»: pide una de
   const c = (minRetribuido) => clasificarJornada({ jornada: { minPlanificado: 360, minRetribuido, incidencias: [{ nivel: "informa" }], plan: [], fichado: [], parejas: [] }, diaCerrado: true });
   assert.deepEqual([c(4).estado, c(4).puedeLote], ["requiere_revision", false]);
   assert.deepEqual([c(310).estado, c(310).puedeLote], ["lista_para_validar", true]);
+});
+test("«Validar todas» también hoy: entra quien ha acabado, no quien está dentro o tiene turno por hacer", () => {
+  const f = (id, plan, fichado) => ({ worker_id: id, nombre: `P${id}`, dia: "2026-12-24", plan, fichado, minPausa: 0, unClic: false, estado: "abierta", minPlanificado: plan.reduce((a, p) => a + p.fin - p.inicio, 0) });
+  FIC.revElec = {};
+  const filas = [f(1, [t(480, 960)], [t(479, 934)]), f(2, [t(960, 1440)], []), f(3, [t(960, 1440)], [t(725, null)]), f(4, [], [t(482, 922)]), f(5, [], [t(483, null)]), f(6, [t(480, 720), t(1200, 1260)], [t(480, 720)])];
+  M.ficRevPoner("5|2026-12-24", 0, { finMan: 930 });   // se fue sin fichar y se le pone la hora
+  const r = M.ficRevParaTodas(filas);
+  assert.deepEqual(r.van.map((x) => [x.f.worker_id, x.el.min]), [[1, 454], [4, 440], [5, 447]]);
+  assert.deepEqual(r.quedan.map((x) => x.por), ["aún no ha fichado", "aún no ha fichado la salida", "le queda un turno"]);
 });

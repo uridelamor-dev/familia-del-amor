@@ -217,7 +217,7 @@ servidor; si guardó otra cifra o falla, se vuelve a pedir sin vaciar la pantall
 **Tocar algo no mueve la pantalla (24 dic 2026):** la Revisión se redibuja con `ficCambiarSolo` (solo cambia lo distinto); no volver a `cont.innerHTML`.
 **Selector de horas:** en «Retribuido», cada 15 min alrededor de la hora que hay, con la planificada y la fichada exactas (`ficRevMenuHoras`) y «Otra hora» para escribir.
 **«Validar todas»** (`ficValidarTodas`): el día o la persona que se ve, con las horas ELEGIDAS en cada línea; antes de aceptar enseña quién y cuánto. Fuera, hasta que se elija en su
-línea: quien no fichó, a quien le falta una hora y quien se queda a más de 1 h de lo planificado (`esCorta`, que además deja de ser «correcta» para el lote del periodo).
+línea: quien no fichó, a quien le falta una hora (HOY también sale: entra quien ya ha acabado; el botón está siempre que quede alguien por validar) y quien se queda a más de 1 h de lo planificado (`esCorta`, que además deja de ser «correcta» para el lote del periodo).
 **«+» en Retribuido:** segundo turno a mano (partido sin planificar ni fichar); suma al primero y queda en el motivo.
 A medias o pisando al primero no deja validar (`ficRevSegundo`). No crea fichajes.
 **«Retribuido» sale SIEMPRE (24 dic 2026):** un renglón por turno, haya o no planificado y con los fichajes que sean; con varios, cada uno se puede

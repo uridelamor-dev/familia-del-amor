@@ -9290,12 +9290,12 @@ function ficRevisionPaneles(visibles, puedoValidar) {
   }).join("");
 
   const e = elegido?.estado || { val: 0, total: 0, dec: 0, hecho: true };
-  const listas = puedoValidar ? ficRevParaTodas(filas).van.length : 0;
+  const todas = puedoValidar ? ficRevParaTodas(filas) : null, listas = todas?.van.length || 0;
   const titulo = modo === "dia" ? (() => { const t = ficRevDiaLargo(elegido.clave); return `${t.dia} ${t.fecha}`; })() : elegido.titulo;
   const banda = `<div class="rev-banda ${e.hecho ? "ok" : e.dec ? "bad" : ""}">
     <span>${e.hecho ? (modo === "dia" ? "🔒 Jornada confirmada" : "🔒 Todas sus jornadas validadas")
       : `<b>${e.val}/${e.total}</b> validadas${e.dec ? ` · <b>${e.dec}</b> ${e.dec === 1 ? "pide" : "piden"} una decisión` : ""}`}</span>
-    ${listas && puedoValidar ? `<button class="btn sm primary" id="ficLoteSel">${listas === 1 ? "Validar 1" : `Validar todas (${listas})`}</button>` : ""}</div>`;
+    ${todas && listas + todas.quedan.length ? `<button class="btn sm ${listas ? "primary" : ""}" id="ficLoteSel">Validar todas${listas ? ` (${listas})` : ""}</button>` : ""}</div>`;
 
   // Resumen de la persona (como «Horas trabajadas» de Skello).
   const resumen = modo === "empleado" ? (() => {

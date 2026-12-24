@@ -223,23 +223,28 @@ const ficRevTocada = (f) => { const g = (FIC.revElec || {})[`${f.worker_id}|${f.
 function ficRevParaTodas(filas) {
   const van = [], quedan = [];
   for (const f of filas) {
-    if (f.estado === "validada" || f.estado === "abierta") continue;
+    if (f.estado === "validada") continue;
+    // HOY también: quien ya ha acabado entra; quien está dentro o tiene un turno por hacer, no (24 dic 2026, Uriel).
+    const hoy = f.estado === "abierta";
     const el = ficRevEleccion(f), hueco = Number(f.minPlanificado || 0) - (el.min ?? 0) > 60;
     const por = el.min == null ? el.falta : ficRevTocada(f) ? null
-      : !(f.fichado || []).length ? "no fichó" : !f.unClic ? f.motivoUnClic || "falta una hora" : hueco ? `solo ${ficHoras(el.min)} de ${ficHoras(f.minPlanificado)}` : null;
+      : !(f.fichado || []).length ? (hoy ? "aún no ha fichado" : "no fichó")
+      : hoy && f.fichado.some((t) => t.inicio == null || t.fin == null) ? "aún no ha fichado la salida"
+      : hoy && el.turnos.some((t) => t.o.inicio.plan != null && t.o.inicio.fich == null && t.o.fin.fich == null) ? "le queda un turno"
+      : !hoy && !f.unClic ? f.motivoUnClic || "falta una hora" : hueco ? `solo ${ficHoras(el.min)} de ${ficHoras(f.minPlanificado)}` : null;
     if (por) quedan.push({ f, por }); else van.push({ f, el });
   }
   return { van, quedan };
 }
 async function ficValidarTodas(filas, { modo = "dia" } = {}) {
   const { van, quedan } = ficRevParaTodas(filas);
-  if (!van.length || FIC.lote) return;
+  if (FIC.lote || !(van.length + quedan.length)) return;
   const quien = (f) => (modo === "dia" ? f.nombre : fechaCorta(f.dia) || f.dia);
   const linea = (a, b, c = "") => `<span class="rev-lote-l ${c}"><span>${esc(a)}</span><b>${esc(b)}</b></span>`;
-  const ok = await confirmModal(`<span class="rev-lote">${van.map(({ f, el }) => linea(quien(f), el.novino ? "No vino" : ficHoras(el.min))).join("")}</span>${quedan.length
+  const ok = await confirmModal(`${van.length ? "" : "Ninguna se puede validar todavía: elige antes sus horas en «Retribuido» o pulsa «No vino»."}<span class="rev-lote">${van.map(({ f, el }) => linea(quien(f), el.novino ? "No vino" : ficHoras(el.min))).join("")}</span>${quedan.length
     ? `<span class="rev-lote-t">Se quedan por decidir</span><span class="rev-lote">${quedan.map(({ f, por }) => linea(quien(f), por, "mut")).join("")}</span>` : ""}`,
-  { ok: `Validar ${van.length}`, html: true });
-  if (!ok) return;
+  { ok: van.length ? `Validar ${van.length}` : "Entendido", html: true });
+  if (!ok || !van.length) return;
   FIC.lote = true;
   const btn = document.getElementById("ficLoteSel"), fallos = [];
   let n = 0;
