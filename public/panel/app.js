@@ -20378,12 +20378,16 @@ function renderFidvTraza() {
     <div id="fidtOut" style="margin-top:12px"></div>`;
 }
 
+// En Marketing solo hacen falta los NOMBRES de los locales. La conexión con el TPV es de Dirección:
+// pedirla aquí dejaba el Programa de puntos sin abrir para quien lleva el marketing.
+async function fidLocales() {
+  return USER.rol === "direccion" ? (await apiRaw("/api/fidelizacion/integracion")).locales || [] : visiblesFE(null, LOCALES).map((local) => ({ local }));
+}
 async function loadFidelizacion() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   try {
     // Reutiliza los mismos cargadores: no hay un segundo juego de datos.
-    const j = await apiRaw("/api/fidelizacion/integracion");
-    FID.locales = j.locales || [];
+    FID.locales = await fidLocales();
     await loadFidPrograma();
     await loadFidGestion();
     view.innerHTML = renderFidelizacion();
@@ -22596,7 +22600,7 @@ async function loadPromos() {
     // Los MISMOS cargadores que Fidelización: no hay un segundo juego de datos ni una segunda
     // forma de pedirlos. Si divergieran, una pantalla enseñaría una promoción que la otra no.
     if (tab === "fidelizacion") {
-      try { FID.locales = (await apiRaw("/api/fidelizacion/integracion")).locales || []; } catch { /* la pestaña se pinta igual */ }
+      try { FID.locales = await fidLocales(); } catch { /* la pestaña se pinta igual */ }
       await loadFidGestion();
       if (FID.locales[0]) { FIDG.local = FIDG.local || FID.locales[0].local; await fidgCargarGrupos(FIDG.local); }
     }
