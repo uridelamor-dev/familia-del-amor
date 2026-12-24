@@ -76,8 +76,17 @@ test("se enciende solo: sin clave o con el TPV caído no pregunta la mesa", asyn
 test("en la tablet: «falta la mesa» aguanta y no le quita el sitio a las que vienen; unida se va a los 5 minutos", () => {
   const T = 1e12, r = (id, o) => ({ id, hora: "13:00", personas: 2, nombre: "N" + id, estado: "prevista", ...o });
   const vieja = T - 6 * 60000;
-  const d = resumenDelDia([r(1, { estado: "llegada", marcadaMs: vieja, faltaMesa: true }), r(2, { estado: "llegada", marcadaMs: vieja, mesa: "Mesa 4" }), r(3, { hora: "21:00" }), r(4, { hora: "21:30" })], { ahora: "20:00", ahoraMs: T, max: 1 });
+  const d = resumenDelDia([r(1, { estado: "llegada", marcadaMs: vieja, faltaMesa: true }), r(2, { estado: "llegada", marcadaMs: vieja, mesa: "Mesa 4" }), r(3, { hora: "21:00" }), r(4, { hora: "21:30" })], { ahora: "16:00", ahoraMs: T, max: 1 });
   assert.deepEqual(d.lista.map((x) => [x.id, x.faltaMesa]), [[1, true], [3, false]]);
   assert.equal(d.mas, 1);
   assert.equal(resumenDelDia([r(5, { estado: "prevista", faltaMesa: true, hora: "21:00" })], { ahora: "20:00", ahoraMs: T }).lista[0].faltaMesa, false);
+});
+
+test("en la tablet: a las tres horas se va TODO, con mesa, sin mesa o sin marcar", () => {
+  const T = 1e12, r = (id, o) => ({ id, hora: "14:00", personas: 2, nombre: "N" + id, ...o });
+  const dia = [r(1, { estado: "prevista" }), r(2, { estado: "llegada", marcadaMs: T - 9e6, faltaMesa: true }),
+    r(3, { estado: "llegada", marcadaMs: T - 1000, mesa: "Mesa 4" }), r(4, { estado: "no_presentada", marcadaMs: T - 1000 }), r(5, { estado: "prevista", hora: "21:00" })];
+  const ids = (ahora) => resumenDelDia(dia, { ahora, ahoraMs: T }).lista.map((x) => x.id);
+  assert.deepEqual(ids("17:00"), [1, 2, 3, 4, 5]);
+  assert.deepEqual(ids("17:01"), [5]);
 });

@@ -13,7 +13,7 @@
 import { agendaDia, horaAMin } from "./agenda.js";
 import { MARCADA_MIN } from "./marcar-tablet.js";
 
-/** Sin marcar, una reserva se queda en la tablet hasta tres horas después de su hora. */
+/** Ninguna reserva sigue en la tablet pasadas tres horas de su hora, tenga mesa o no (Uriel, 24 dic 2026). */
 export const SIN_MARCAR_MIN = 180;
 const VINO = new Set(["llegada", "sentada", "finalizada"]);
 /** «vino», «no_vino» o null (aún nadie ha dicho nada). */
@@ -80,11 +80,12 @@ export function resumenDelDia(reservas, { ahora = null, ahoraMs = null, max = MA
       // Sin marcar aguanta tres horas: casi nadie llega clavado y alguien tiene que decir si ha
       // venido. Marcada se queda cinco minutos, por si ha sido un error, y se va.
       const marca = marcaDe(r.estado);
-      // Ha venido y nadie ha dicho en qué mesa: se queda hasta que alguien la una.
+      // Ha venido y nadie ha dicho en qué mesa: espera en ámbar, pero también se va a las tres horas
+      // (por la noche no puede salir el mediodía). Desde el panel se puede unir hasta 3 días después.
       const faltaMesa = marca === "vino" && r.faltaMesa === true;
-      const pasada = faltaMesa ? false : marca
-        ? !(ahoraMs != null && Number(r.marcadaMs) > 0 && ahoraMs - Number(r.marcadaMs) < MARCADA_MIN * 60000)
-        : min != null && h != null && h < min - SIN_MARCAR_MIN;
+      const vencida = min != null && h != null && h < min - SIN_MARCAR_MIN;
+      const recien = ahoraMs != null && Number(r.marcadaMs) > 0 && ahoraMs - Number(r.marcadaMs) < MARCADA_MIN * 60000;
+      const pasada = vencida || (!!marca && !faltaMesa && !recien);
       if (!pasada && !marca && h != null && (!proxima || h < horaAMin(proxima.hora))) proxima = { hora: r.hora, nombre: r.nombre, personas: r.personas };
       // Campo a campo, NUNCA `{ ...r }`. Quien llame a esto puede pasarle la fila de la base
       // entera —con teléfono dentro— y una copia ciega lo mandaría a una pantalla que se ve
