@@ -144,8 +144,6 @@ async function fueraDeSesion(r) {
 const NAV = [
   { g: "Operación", items: [
     ["dashboard", "Dashboard", "dash", ["direccion", "encargado", "contabilidad"]],
-    ["reservas", "Reservas", "cal", ["direccion", "encargado"]],
-    ["comunicados", "Comunicados", "mega", ["direccion", "encargado"]],
   ] },
   { g: "RR. HH.", items: [
     ["rrhh", "Equipo", "idcard", ["direccion", "rrhh", "encargado"]],
@@ -153,6 +151,7 @@ const NAV = [
     ["fichajes", "Fichajes", "clock", ["direccion", "rrhh", "encargado", "contabilidad"]],
     ["contratacion", "Contratación", "users", ["direccion", "rrhh"]],
     ["nominas", "Nóminas", "receipt", ["direccion", "rrhh", "contabilidad"]],
+    ["comunicados", "Comunicados", "mega", ["direccion", "encargado"]],
   ] },
   { g: "Contabilidad", items: [
     // «Subir factura» es SOLO del encargado: entra, hace la foto y se va. Quien lleva la
@@ -169,6 +168,7 @@ const NAV = [
     ["analitica", "Analítica de ventas", "chart", ["direccion", "contabilidad"]],
   ] },
   { g: "Marketing", items: [
+    ["reservas", "Reservas", "cal", ["direccion", "encargado"]],
     ["tienda", "Tienda / Lotes", "gift", ["direccion", "marketing"]],
     ["clientes", "Clientes", "users", ["direccion", "marketing"]],
     // Fidelización va en MARKETING y no en Ágora: el programa de puntos es una decisión
@@ -2172,7 +2172,7 @@ async function loadReservas() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   if (!RESF.foco) RESF.foco = todayStr();
   resScope();
-  if (sinPublico(RESF.local)) { view.innerHTML = avisoSinPublico("Reservas", "Operación", "reservas"); return; }
+  if (sinPublico(RESF.local)) { view.innerHTML = avisoSinPublico("Reservas", "Marketing", "reservas"); return; }
   try {
     const [from, to] = resRango();
     // Juntar reservas de varios locales es exacto: son filas, se concatenan. Cada petición
@@ -18244,7 +18244,7 @@ function renderComunicados(list) {
   const locOpts = visiblesFE(null, LOCALES).map((l) => `<option value="${esc(l)}" ${l === (COM_DRAFT.local || localActualFE()) ? "selected" : ""}>${esc(l)}</option>`).join("");
   const form = `<div class="card"><div class="ch"><h3>Publicar comunicado</h3></div><div class="toolbar"><div class="field"><label>Local</label><select id="comLocal">${locOpts}</select></div></div><div class="field"><label>Visible hasta (opcional)</label><input type="date" id="comHasta" value="${esc(COM_DRAFT.hasta)}"></div><div class="field" style="width:100%"><label>Mensaje para el equipo</label><textarea id="comMsg" rows="3" placeholder="Escribe el aviso que verán los trabajadores…">${esc(COM_DRAFT.mensaje)}</textarea></div><button class="btn primary" data-act="com-add">Revisar comunicado</button><p class="mut">Los cambios quedan como borrador mientras sigas en el panel. Revisa destinatarios y texto antes de publicar.</p></div>`;
   const items = list.length ? list.map((a) => `<div class="card" style="padding:14px 16px"><div class="t2">${esc(a.local || "")} · ${esc(String(a.creado_en || "").slice(0, 10))} · ${a.hasta && a.hasta < todayStr() ? "Caducado" : "Publicado"}${a.hasta ? " · hasta " + esc(a.hasta) : ""} · ${num(a.lecturas || 0)} lecturas confirmadas</div><div style="white-space:pre-wrap;margin-top:4px">${esc(a.mensaje || "")}</div></div>`).join("") : `<div class="card"><div class="mut" style="padding:6px">Sin comunicados publicados.</div></div>`;
-  return `<div class="ph"><div class="eyebrow">Operación</div><h1>Comunicados</h1><div class="sub">Avisos que verán los trabajadores en su panel</div></div>${form}<div class="grid" style="gap:10px;margin-top:16px">${items}</div>`;
+  return `<div class="ph"><div class="eyebrow">RR. HH.</div><h1>Comunicados</h1><div class="sub">Avisos que verán los trabajadores en su panel</div></div>${form}<div class="grid" style="gap:10px;margin-top:16px">${items}</div>`;
 }
 async function loadComunicados() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();

@@ -23,10 +23,10 @@ const operacion=guia('operacion','Operación',[
     ['Elige el establecimiento y el periodo.','Consulta ventas, reservas y estado del TPV si está disponible.','Abre el desglose de la tarjeta si necesitas comprobar su origen.'],
     ['Selector de establecimiento','Indicadores de caja, mesas y ventas según la conexión'],
     'Comprueba que periodo y local coincidan. Distingue la última sincronización de los datos en directo.','NOTA: Si Ágora no responde, un dato vacío no equivale a cero ventas ni cero mesas.'),
-  cap('reservas','Reservas','reservas','Operación → Reservas',
+  cap('reservas','Reservas','reservas','Marketing → Reservas',
     ['Elige establecimiento y día.','Abre la reserva y comprueba hora, personas y estado.','Gestiona únicamente la reserva identificada.'],
     ['Vista del día e historial','Alta y acciones según estado y rol'],'Vuelve al día de la reserva y comprueba su hora y estado.'),
-  cap('comunicados','Comunicados','comunicados','Operación → Comunicados',
+  cap('comunicados','Comunicados','comunicados','RR. HH. → Comunicados',
     ['Revisa el establecimiento destinatario.','Escribe el aviso y elige hasta cuándo debe mostrarse cuando el formulario lo permita.','Usa la acción de la pantalla cuando el texto y su alcance estén revisados.'],
     ['Comunicados activos','Texto, ámbito y vigencia'],'Comprueba el aviso publicado, su vigencia y los establecimientos incluidos.')
 ],['Revisa las reservas del día y la actividad del local.','Contrasta la actividad y revisa los comunicados activos.','Revisa el periodo completo con el establecimiento correcto.','Decide los comunicados que afectan al grupo.','1. Revisa local, día y filtros.\n2. Si el TPV no responde, mira la última sincronización.\n3. Si falta una reserva, busca también en el historial.','1. Abre Reservas y elige local y día.\n2. Comprueba los comensales y el estado.\n3. Tras el servicio, contrasta la actividad en Dashboard.','**TPV:** sistema de caja. **Estado:** fase de una reserva. Los datos dependen de la conexión del local y del alcance del rol.']);
