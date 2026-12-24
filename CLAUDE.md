@@ -214,6 +214,10 @@ primeros 20 min de descanso fichado cuentan como trabajados; solo se resta lo qu
 «No vino» en la revisión valida el día a 0 con su motivo, sin abrir la ventana.
 **Validar no recarga (dic 2026):** la línea pasa a «validada» en su sitio (`ficRevMarcarValidada`) con lo que confirma el
 servidor; si guardó otra cifra o falla, se vuelve a pedir sin vaciar la pantalla (`ficPintarRevision({ callada: true })`).
+**Tocar algo no mueve la pantalla (24 dic 2026):** la Revisión se redibuja con `ficCambiarSolo` (solo cambia lo distinto); no volver a `cont.innerHTML`.
+**Selector de horas:** en «Retribuido», cada 15 min alrededor de la hora que hay, con la planificada y la fichada exactas (`ficRevMenuHoras`) y «Otra hora» para escribir.
+**«Validar todas»** (`ficValidarTodas`): el día o la persona que se ve, con las horas ELEGIDAS en cada línea; antes de aceptar enseña quién y cuánto. Fuera, hasta que se elija en su
+línea: quien no fichó, a quien le falta una hora y quien se queda a más de 1 h de lo planificado (`esCorta`, que además deja de ser «correcta» para el lote del periodo).
 **«+» en Retribuido:** segundo turno a mano (partido sin planificar ni fichar); suma al primero y queda en el motivo.
 A medias o pisando al primero no deja validar (`ficRevSegundo`). No crea fichajes.
 **«Retribuido» sale SIEMPRE (24 dic 2026):** un renglón por turno, haya o no planificado y con los fichajes que sean; con varios, cada uno se puede

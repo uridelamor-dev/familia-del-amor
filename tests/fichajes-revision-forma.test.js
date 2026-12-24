@@ -113,7 +113,7 @@ describe("el filtro por persona", () => {
   test("EL NÚMERO DEL BOTÓN Y LA LISTA QUE SE MANDA SALEN DE LA MISMA VARIABLE", () => {
     // Si divergieran, con el filtro puesto el botón prometería validar doce jornadas y
     // validaría las doscientas del periodo. La lista se calcula una vez y viaja.
-    assert.match(app, /const paraLote = visibles\.filter\(\(f\) => f\.estado === "lista_para_validar" && f\.puedeLote\)/);
+    assert.match(app, /const paraLote = visibles\.filter\(\(f\) => f\.estado === "lista_para_validar" && f\.puedeLote && !ficRevTocada\(f\)\)/);
     assert.match(app, /listas_para_validar: paraLote\.length/);
     assert.match(app, /ficValidarLote\(j, paraLote\)/);
     assert.match(app, /jornadas: lista\.map\(\(f\) => \(\{ worker_id: f\.worker_id, dia: f\.dia \}\)\)/);

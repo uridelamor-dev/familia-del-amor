@@ -86,10 +86,13 @@ function ficRevNota(el) {
   return `Elegido en la revisión: ${txt.join("; ")}${el.dos ? `; ${el.varios ? "otro" : "segundo"} turno escrito a mano, de ${ficHora(el.dos.ini)} a ${ficFin(el.dos.fin)}` : ""}.`;
 }
 
+const ficRevTxtHora = (v, lado) => (v == null ? "--:--" : (lado === "fin" ? ficFin(v) : ficHora(v)).replace("24:00", "00:00"));
 function ficRevInput(k, t, lado) {
   const v = lado === "inicio" ? t.ini : t.fin, aMano = (lado === "inicio" ? t.ei : t.ef) === "mano";
-  const val = v == null ? "" : (lado === "fin" ? ficFin(v) : ficHora(v)).replace("24:00", "00:00");
-  return `<input type="text" inputmode="numeric" maxlength="5" placeholder="--:--" class="rev-in ${aMano ? "mano" : ""} ${t.mal && lado === "inicio" ? "mal" : ""}" value="${esc(val)}" data-revin="${k}|${lado}|${t.i}" aria-label="${lado === "inicio" ? "Entrada" : "Salida"} retribuida">`;
+  return `<button type="button" class="rev-in ${aMano ? "mano" : ""} ${t.mal && lado === "inicio" ? "mal" : ""}" data-revhora="${k}|${lado}|${t.i}" aria-haspopup="listbox" aria-label="${lado === "inicio" ? "Entrada" : "Salida"} retribuida" title="Elegir la hora">${esc(ficRevTxtHora(v, lado))}</button>`;
+}
+function ficRevInput2(k, lado, v, mal) {
+  return `<button type="button" class="rev-in mano ${mal ? "mal" : ""}" data-revhora2="${k}|${lado}" aria-haspopup="listbox" aria-label="${lado === "inicio" ? "Entrada" : "Salida"} del segundo turno">${esc(ficRevTxtHora(v, lado))}</button>`;
 }
 /** Entrada y salida como botones, un renglón por turno: la elegida, marcada. `origen` es "plan" o "fich". */
 function ficRevBotones(f, el, origen) {
@@ -126,33 +129,135 @@ function ficRevRetribuido(f, el) {
     + (d ? `<span class="rev-linea"><span class="rev-tramo rev-ret">${ficRevInput2(k, "inicio", d.ini, d.mal)}<i>–</i>${ficRevInput2(k, "fin", d.fin, false)}</span><button type="button" class="rev-mas" data-revmenos="${k}" title="Quitar el segundo turno" aria-label="Quitar el segundo turno">×</button></span>` : "");
 }
 
-/* Validar a una persona y ponerse a escribir en la siguiente: cuando llega la respuesta la tabla se redibuja, y lo que
- * se estaba escribiendo se perdía. Se guarda antes de redibujar y se repone después, con el cursor donde estaba. */
-function ficRevGuardarEscritura(cont) {
-  const a = document.activeElement;
-  if (!a || !cont.contains(a) || a.dataset.hecho) return () => {};
-  const at = ["data-revin", "data-revin2"].find((x) => a.hasAttribute(x));
-  if (!at) return () => {};
-  const id = a.getAttribute(at), v = a.value, tocado = v !== a.defaultValue, i = a.selectionStart, f = a.selectionEnd;
-  return () => {
-    const n = [...cont.querySelectorAll(`[${at}]`)].find((x) => x.getAttribute(at) === id);
-    if (!n) return;
-    if (tocado) {
-      n.value = v;
-      // El navegador no avisa del cambio en un campo repuesto: se avisa al salir de él.
-      n.addEventListener("blur", () => { if (n.isConnected && !n.dataset.hecho && n.value !== n.defaultValue) n.dispatchEvent(new Event("change", { bubbles: true })); }, { once: true });
-    }
-    n.focus({ preventScroll: true });
-    try { n.setSelectionRange(i, f); } catch { /* da igual */ }
+
+/* EL SELECTOR DE HORAS (24 dic 2026, Uriel): cada 15 minutos, abierto sobre la hora que hay, con las más cercanas por arriba
+ * y por abajo. La planificada y la fichada salen con su minuto exacto. */
+const REV_PASO = 15, REV_LADO_MIN = 6 * 60;
+/** Las horas que se ofrecen alrededor de `ref`: cada cuarto y las exactas, entre `min` y `max`. En minutos y en orden. */
+function ficRevHoras({ ref, exactas = [], min = 0, max = 1439 }) {
+  const v = new Set(exactas.filter((x) => x != null && x >= min && x <= max));
+  for (let m = Math.ceil((ref - REV_LADO_MIN) / REV_PASO) * REV_PASO; m <= ref + REV_LADO_MIN; m += REV_PASO) if (m >= min && m <= max) v.add(m);
+  return [...v].sort((a, b) => a - b);
+}
+function ficRevMenuHoras(ancla, { valor, plan, fich, ref, min, max, lado, alElegir }) {
+  document.getElementById("revHoras")?.cerrar();
+  const centro = Math.min(max, Math.max(min, ref)), horas = ficRevHoras({ ref: centro, exactas: [valor, plan, fich], min, max });
+  const caja = document.createElement("div");
+  caja.id = "revHoras"; caja.className = "rev-horas";
+  caja.innerHTML = `<div class="rev-horas-l" role="listbox" aria-label="${lado === "inicio" ? "Entrada" : "Salida"}">${horas.map((h) => `<button type="button" role="option" data-v="${h}" aria-selected="${h === valor}" class="${h === valor ? "on" : ""} ${h === fich ? "es-fich" : h === plan ? "es-plan" : ""}"><b>${esc(ficRevTxtHora(h, lado))}</b>${h === fich ? "<small>fichada</small>" : h === plan ? "<small>planificada</small>" : ""}</button>`).join("")}</div>
+    <input inputmode="numeric" maxlength="5" placeholder="Otra hora" aria-label="Escribir otra hora">`;
+  document.body.append(caja);
+  const l = caja.firstElementChild, r = ancla.getBoundingClientRect();
+  const cerca = [...l.children].reduce((a, b) => (!a || Math.abs(b.dataset.v - centro) < Math.abs(a.dataset.v - centro) ? b : a), null);
+  // La hora de ahora queda encima de donde se ha tocado, y la lista sigue por arriba y por abajo.
+  caja.style.left = Math.max(8, Math.min(innerWidth - caja.offsetWidth - 8, r.left + r.width / 2 - caja.offsetWidth / 2)) + "px";
+  caja.style.top = Math.max(8, Math.min(innerHeight - caja.offsetHeight - 8, r.top + r.height / 2 - l.offsetHeight / 2)) + "px";
+  if (cerca) { l.scrollTop = cerca.offsetTop - l.offsetHeight / 2 + cerca.offsetHeight / 2; cerca.focus({ preventScroll: true }); }
+  const fuera = (e) => { if (!caja.contains(e.target)) caja.cerrar(); };
+  const elegir = (v) => { caja.cerrar(); alElegir(v); };
+  caja.cerrar = () => { document.removeEventListener("pointerdown", fuera, true); document.removeEventListener("scroll", fuera, true); removeEventListener("resize", caja.cerrar); caja.remove(); };
+  document.addEventListener("pointerdown", fuera, true); document.addEventListener("scroll", fuera, true); addEventListener("resize", caja.cerrar);
+  l.onclick = (e) => { const b = e.target.closest("[data-v]"); if (b) elegir(Number(b.dataset.v)); };
+  const otra = caja.lastElementChild;
+  otra.onchange = () => {
+    const v = ficRevLeerHora(otra.value); if (v == null) return;
+    if (Number.isNaN(v)) { otra.value = ""; return toast("Esa hora no existe."); }
+    elegir(v < min && v + 1440 <= max ? v + 1440 : v);
+  };
+  caja.onkeydown = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return caja.cerrar(); }
+    const paso = e.key === "ArrowDown" ? "nextElementSibling" : e.key === "ArrowUp" ? "previousElementSibling" : null;
+    if (paso && e.target.dataset.v) { e.preventDefault(); e.target[paso]?.focus(); }
   };
 }
-/* Escribir la hora y pulsar «Validar» de una: al salir del campo la tabla se redibuja con el botón a medio pulsar y el
- * clic se perdía. Si el dedo se levanta sobre el mismo «Validar» ya redibujado, cuenta. */
-function ficRevPulsar(cont) {
-  const boton = (e) => e.target.closest?.("[data-revok]");
-  cont.onpointerdown = (e) => { FIC.revPulsa = boton(e); };
-  cont.onpointerup = (e) => {
-    const a = FIC.revPulsa, b = boton(e); FIC.revPulsa = null;
-    if (a && b && a !== b && !a.isConnected && a.getAttribute("data-revok") === b.getAttribute("data-revok")) b.click();
+/** Abre el selector de un turno. Elegir la fichada o la planificada es lo mismo que tocar su botón. */
+function ficRevElegirHora(ancla, f, i, lado, alCambiar) {
+  const k = `${f.worker_id}|${f.dia}`, t = ficRevEleccion(f).turnos[i], fin = lado === "fin", o = t.o[lado], valor = fin ? t.fin : t.ini;
+  const ref = valor ?? o.plan ?? o.fich ?? (fin ? (t.ini ?? 720) + 240 : t.fin != null ? t.fin - 240 : 720);
+  ficRevMenuHoras(ancla, { valor, plan: o.plan, fich: o.fich, ref, lado, min: fin && t.ini != null ? t.ini + 1 : 0, max: fin ? (t.ini ?? 0) + 1439 : 1439,
+    alElegir: (v) => {
+      const de = v === o.fich ? "fich" : v === o.plan ? "plan" : null, mano = fin ? "finMan" : "iniMan";
+      ficRevPoner(k, i, de ? { [lado]: de, [mano]: null } : { [mano]: v % 1440 }); alCambiar();
+    } });
+}
+/** Lo mismo para el turno añadido con «+». Puesta la entrada, se abre sola la salida. */
+function ficRevElegirHora2(caja, f, lado, alCambiar) {
+  const k = `${f.worker_id}|${f.dia}`, el = ficRevEleccion(f), d = el.dos || {}, fin = lado === "fin";
+  const ancla = [...caja.querySelectorAll("[data-revhora2]")].find((x) => x.offsetWidth && x.dataset.revhora2 === `${k}|${lado}`); if (!ancla) return;
+  const ultimo = Math.max(0, ...el.turnos.filter((t) => !t.fuera && t.fin != null).map((t) => t.fin));
+  ficRevMenuHoras(ancla, { valor: fin ? d.fin : d.ini, lado, ref: fin ? d.fin ?? (d.ini ?? ultimo) + 240 : d.ini ?? Math.min(1425, ultimo + 60),
+    min: fin ? (d.ini ?? ultimo) + 1 : Math.min(1425, ultimo), max: fin ? (d.ini ?? 0) + 1439 : 1439,
+    alElegir: (v) => {
+      FIC.revElec[k] = { ...(FIC.revElec[k] || {}), dos: { ...((FIC.revElec[k] || {}).dos || {}), [fin ? "fin" : "ini"]: v % 1440 } };
+      alCambiar();
+      if (!fin && FIC.revElec[k].dos.fin == null) ficRevElegirHora2(caja, f, "fin", alCambiar);
+    } });
+}
+
+/* REDIBUJAR SIN QUE SE MUEVA NADA: se compara lo que hay con lo nuevo y solo se cambia lo distinto. Antes, tocar una hora
+ * rehacía la pantalla entera y daba un salto. */
+function ficCambiarSolo(cont, html) {
+  const t = document.createElement("template"); t.innerHTML = html;
+  const igualar = (a, b) => {
+    const A = [...a.childNodes], B = [...b.childNodes];
+    if (A.length !== B.length) return a.replaceChildren(...B);
+    A.forEach((x, i) => {
+      const y = B[i];
+      if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) return x.replaceWith(y);
+      if (x.nodeType !== 1) { if (x.data !== y.data) x.data = y.data; return; }
+      if (!x.isEqualNode(y)) {
+        for (const { name } of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+        for (const { name, value } of y.attributes) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+        igualar(x, y);
+      }
+      if (x.nodeName === "INPUT" && x.value !== y.value) x.value = y.value;
+    });
   };
+  igualar(cont, t.content);
+}
+
+/* «VALIDAR TODAS»: valida lo que se ESTÁ VIENDO, con las horas elegidas en cada línea. Antes mandaba la propuesta del
+ * programa y lo elegido en pantalla se perdía (24 dic 2026). Lo que no se sabe (no fichó, falta una hora, un hueco de más
+ * de una hora) se queda fuera hasta que alguien lo elija en su línea. */
+const ficRevTocada = (f) => { const g = (FIC.revElec || {})[`${f.worker_id}|${f.dia}`]; return !!g && (g.novino || !!g.dos || Object.keys(g.t || {}).length > 0); };
+function ficRevParaTodas(filas) {
+  const van = [], quedan = [];
+  for (const f of filas) {
+    if (f.estado === "validada" || f.estado === "abierta") continue;
+    const el = ficRevEleccion(f), hueco = Number(f.minPlanificado || 0) - (el.min ?? 0) > 60;
+    const por = el.min == null ? el.falta : ficRevTocada(f) ? null
+      : !(f.fichado || []).length ? "no fichó" : !f.unClic ? f.motivoUnClic || "falta una hora" : hueco ? `solo ${ficHoras(el.min)} de ${ficHoras(f.minPlanificado)}` : null;
+    if (por) quedan.push({ f, por }); else van.push({ f, el });
+  }
+  return { van, quedan };
+}
+async function ficValidarTodas(filas, { modo = "dia" } = {}) {
+  const { van, quedan } = ficRevParaTodas(filas);
+  if (!van.length || FIC.lote) return;
+  const quien = (f) => (modo === "dia" ? f.nombre : fechaCorta(f.dia) || f.dia);
+  const linea = (a, b, c = "") => `<span class="rev-lote-l ${c}"><span>${esc(a)}</span><b>${esc(b)}</b></span>`;
+  const ok = await confirmModal(`<span class="rev-lote">${van.map(({ f, el }) => linea(quien(f), el.novino ? "No vino" : ficHoras(el.min))).join("")}</span>${quedan.length
+    ? `<span class="rev-lote-t">Se quedan por decidir</span><span class="rev-lote">${quedan.map(({ f, por }) => linea(quien(f), por, "mut")).join("")}</span>` : ""}`,
+  { ok: `Validar ${van.length}`, html: true });
+  if (!ok) return;
+  FIC.lote = true;
+  const btn = document.getElementById("ficLoteSel"), fallos = [];
+  let n = 0;
+  for (const { f, el } of van) {
+    if (btn) { btn.disabled = true; btn.textContent = `Validando ${n + fallos.length + 1} de ${van.length}…`; }
+    // Los minutos van SIEMPRE: si mientras tanto entró otro fichaje, el servidor no los acepta sin motivo y se queda pendiente.
+    const cuerpo = { local: FIC.local, worker_id: Number(f.worker_id), dia: f.dia, minutos: el.min, aceptar_incidencias: true };
+    if (el.dos || el.min !== Number(f.minRetribuido ?? f.minEfectivo)) cuerpo.nota = ficRevNota(el);
+    try {
+      const r = await apiSend("POST", "/api/fichajes/validar", cuerpo);
+      if (Number(r?.minutos) !== el.min) throw new Error("se guardó otra cifra: revísala");
+      n++; if (FIC.revElec) delete FIC.revElec[`${f.worker_id}|${f.dia}`];
+    } catch (e) {
+      if (e.message === "noauth") { FIC.lote = false; return; }
+      fallos.push(`${quien(f)}: ${e.message}`);
+    }
+  }
+  FIC.lote = false;
+  toast(fallos.length ? `${n} validadas. Sin validar → ${fallos.join(" · ")}` : `${n} ${n === 1 ? "jornada validada" : "jornadas validadas"} ✅`);
+  ficPintarRevision({ callada: true });
 }

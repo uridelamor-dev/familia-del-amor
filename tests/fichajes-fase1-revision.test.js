@@ -206,7 +206,7 @@ describe("nada de automatismos", () => {
 describe("la pantalla", () => {
   test("el botón dice CUÁNTAS y que son las correctas", () => {
     // «Validar todo» daría a entender que también se aprueban las que tienen incidencias.
-    assert.match(app, /Validar \$\{num\(r\.listas_para_validar\)\} \$\{r\.listas_para_validar === 1 \? "jornada correcta" : "jornadas correctas"\}/);
+    assert.match(app, /Validar \$\{num\(paraLote\.length\)\} \$\{paraLote\.length === 1 \? "jornada correcta" : "jornadas correctas"\}/);
   });
   test("la confirmación dice también lo que NO se valida", () => {
     assert.match(app, /seguirán pendientes/);

@@ -23,6 +23,7 @@ export const CADUCADA = "validacion_caducada";
 export const MOTIVOS = {
   incidencia: "Tiene una incidencia que hay que decidir",
   abierta: "El día todavía no ha terminado",
+  corta: "Fichó bastante menos de lo planificado",
   manual: "Se ha corregido a mano y nadie ha confirmado las horas",
   caducada: "Se validó y después cambió el registro",
   validada: "Ya está validada",
@@ -31,6 +32,10 @@ export const MOTIVOS = {
   // cifra que ofrecer sin que alguien la decida.
   horas_incompletas: "Falta una hora del registro: hay que decidirla",
 };
+
+/** Lo que se pagaría se queda a más de una hora de lo planificado. */
+export const CORTA_MIN = 60;
+export const esCorta = (j) => Number(j?.minPlanificado || 0) - Number(j?.minRetribuido ?? j?.minEfectivo ?? 0) > CORTA_MIN;
 
 /** ¿Tiene algún fichaje metido o corregido por una persona? Los anulados también cuentan. */
 export function tieneCorreccionAMano(eventos = []) {
@@ -79,6 +84,11 @@ function situacionDe({
   if ((jornada?.incidencias || []).some((i) => i.nivel === REVISAR)) {
     return salida(REVISION, false, MOTIVOS.incidencia);
   }
+
+  // 3b. Falta más de una hora de lo planificado. Cada aviso por separado («entró tarde», «salió pronto»)
+  //     solo informa, y así un turno de 6 horas con 4 minutos fichados salía como «correcto» y el lote
+  //     lo habría validado con 4 minutos (24 dic 2026). Con ese hueco decide una persona.
+  if (esCorta(jornada)) return salida(REVISION, false, MOTIVOS.corta);
 
   // 4. Un fichaje metido o anulado a mano significa que ALGO no cuadraba y alguien lo tocó.
   //    Meterlo en el lote enterraría esa corrección sin que nadie confirme las horas que

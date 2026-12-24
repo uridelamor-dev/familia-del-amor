@@ -45,7 +45,7 @@ describe("el panel no ofrece lo que el servidor va a rechazar", () => {
 
   test("el botón de lote y los atajos cuelgan de ella", () => {
     assert.match(app, /const puedoValidar = ficPuedeValidar\(\)/);
-    assert.match(app, /\$\{r\.listas_para_validar && puedoValidar/);
+    assert.match(app, /\$\{paraLote\.length && puedoValidar/);
     assert.match(app, /\$\{f\.unClic && puedoValidar \?/);
   });
 
