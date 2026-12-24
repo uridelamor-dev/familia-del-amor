@@ -153,12 +153,12 @@ function ficRevMenuHoras(ancla, { valor, plan, fich, ref, min, max, lado, alEleg
   caja.style.left = Math.max(8, Math.min(innerWidth - caja.offsetWidth - 8, r.left + r.width / 2 - caja.offsetWidth / 2)) + "px";
   caja.style.top = Math.max(8, Math.min(innerHeight - caja.offsetHeight - 8, r.top + r.height / 2 - l.offsetHeight / 2)) + "px";
   if (cerca) { l.scrollTop = cerca.offsetTop - l.offsetHeight / 2 + cerca.offsetHeight / 2; cerca.focus({ preventScroll: true }); }
+  const otra = caja.lastElementChild;
   const fuera = (e) => { if (!caja.contains(e.target)) caja.cerrar(); };
   const elegir = (v) => { caja.cerrar(); alElegir(v); };
-  caja.cerrar = () => { document.removeEventListener("pointerdown", fuera, true); document.removeEventListener("scroll", fuera, true); removeEventListener("resize", caja.cerrar); caja.remove(); };
+  caja.cerrar = () => { otra.onchange = null; document.removeEventListener("pointerdown", fuera, true); document.removeEventListener("scroll", fuera, true); removeEventListener("resize", caja.cerrar); caja.remove(); };
   document.addEventListener("pointerdown", fuera, true); document.addEventListener("scroll", fuera, true); addEventListener("resize", caja.cerrar);
   l.onclick = (e) => { const b = e.target.closest("[data-v]"); if (b) elegir(Number(b.dataset.v)); };
-  const otra = caja.lastElementChild;
   otra.onchange = () => {
     const v = ficRevLeerHora(otra.value); if (v == null) return;
     if (Number.isNaN(v)) { otra.value = ""; return toast("Esa hora no existe."); }
