@@ -15,7 +15,7 @@ async function run(body, attachment = { buffer: Buffer.from('fixture'), filename
     segmentoDelBody: () => ({ segmento: {} }), contactosGeograficos: async () => [{ telefono: 'fixture' }],
     filtrarEnviablesWA: contacts => ({ aptos: contacts, omitidos: {} }),
     dbRun: async (sql, args) => { saved = { sql, args }; return { id: 12 }; },
-    hoyISO: () => '2026-11-02', enviarLoteWA: options => { sent = options; },
+    hoyISO: () => '2026-11-02', fijarDestinatarios: async () => {}, enviarLoteWA: options => { sent = options; },
   });
   await handler({ body: { mensaje: 'Prueba', ...body } }, res);
   return { res, saved, sent };

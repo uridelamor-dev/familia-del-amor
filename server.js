@@ -93,6 +93,8 @@ import {leerMesVentas} from './src/modules/informes/ventas-mensuales.js';
 import { SCHEMA as PEPA_EMAIL_SCHEMA, createQueue as createPepaEmailQueue, registerRoutes as registerPepaEmailRoutes } from './src/modules/pepa-email/queue.js';
 import { BANDEJA_SCHEMA, crearArchivoBandeja } from './src/modules/messaging/bandeja-historial.js';
 import { setArchivoBandeja, setClienteEscribioReciente } from './whatsapp.js';
+import { crearTurno as crearTurnoWA, MAX_DIA as WA_MAX_DIA, FALLOS_SEGUIDOS, demasiadasBajas, hastaElSilencio as hastaElSilencioWA } from "./src/modules/messaging/turno-campanas.js";
+import { elegirVersion, conBaja, pideBaja, versionesValidas } from "./src/modules/messaging/versiones.js";
 import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modules/messaging/horario-silencio.js";
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
 import { cargoPrevistoEn, diasDeCargoAprendidos } from './src/modules/bancos/importacion.js';
@@ -410,7 +412,7 @@ import { REWARDS_FASE_1, IDEM_V as FID_IDEM_V, MAX_CUERPO as FID_MAX_CUERPO,
 import { estadoCampana, admiteAltas, textoEstadoCampana, urlCampana,
          sanearCampana } from "./src/modules/captacion/campana.js";
 import { trasIntento, cuantasSacar as capCuantasSacar, estadoParaCliente, MAX_INTENTOS,
-         cupoPorPrioridad as capCupoPorPrioridad, hayCupoParaAlgo as capHayCupo }
+         cupoPorPrioridad as capCupoPorPrioridad, RESERVA_ALTAS, hayCupoParaAlgo as capHayCupo }
   from "./src/modules/captacion/cola.js";
 import { elegirIdioma, textosDe, textoWhatsApp as capTextoWA, plantillaWhatsApp as capPlantillaWA,
          telefonoBonito } from "./src/modules/captacion/mensaje.js";
@@ -20330,10 +20332,7 @@ async function capVaciarCola() {
       }
       if (gastados >= capCuantasSacar({ pendientes: pendientes.length, cupoQuedan: cupoTipo.altas })) break;
 
-      // SE VUELVE A MIRAR, fila a fila. El lote se leyó hace un momento y alguien puede haber
-      // pulsado «Pausar» mientras se mandaban los primeros: con la comprobación solo en el SELECT,
-      // los que ya estaban en memoria saldrían igual. Es una consulta por mensaje, y un mensaje
-      // enviado de más no se puede recuperar.
+      // SE VUELVE A MIRAR, fila a fila: alguien puede haber pulsado «Pausar» desde que se leyó el lote.
       const vivo = await dbGet(`SELECT estado, pausado FROM cap_cola WHERE id = ?`, [fila.id]);
       if (!vivo || vivo.estado !== "pendiente" || vivo.pausado) continue;
 
@@ -20347,7 +20346,10 @@ async function capVaciarCola() {
       // Es un ARRENDAMIENTO, no un estado nuevo: si el proceso muere a media tanda, la fila se
       // vuelve a intentar sola cuando venza. Añadir un estado `enviando` habría obligado a tocar
       // el `CHECK` de la tabla, que es de las migraciones que bloquean un despliegue.
+      // Lo comercial comparte turno con las campañas; un alta no espera.
+      if (!esAlta && !(await turnoWA.mirar()).ok) continue;
       if (!(await reservarSalida(dbGet))) break;
+      if (!esAlta && !(await turnoWA.pedir()).ok) continue;
       const cogida = await dbRun(
         `UPDATE cap_cola SET proximo_ms = ? WHERE id = ? AND estado = 'pendiente' AND NOT pausado AND proximo_ms = ?
          RETURNING id`, [Date.now() + CAP_ARRIENDO_MS, fila.id, fila.proximo_ms]);
@@ -23610,7 +23612,7 @@ async function despacharPulsoPendientes() {
   // TOPE DIARIO REAL. `dividirPorTope` existía, estaba testeada e importada... y no se
   // llamaba desde ningún sitio: hasta ahora no había ningún límite de mensajes al día.
   const yaHoy = Number((await getConfig("wa_enviados_" + hoy)) || 0);
-  const maxDiario = Number(await getConfig("wa_max_diario")) || 40;
+  const maxDiario = Number(await getConfig("wa_max_diario")) || WA_MAX_DIA;
   const { aEnviar, pospuestos } = dividirPorTope(pendientes, { maxDiario, yaEnviadosHoy: yaHoy });
   if (pospuestos.length) console.log(`[pulso] Tope diario (${maxDiario}): ${pospuestos.length} se quedan para mañana`);
   if (!aEnviar.length) return;
@@ -26277,10 +26279,18 @@ async function contarEnvioWA(n = 1) {
  * Se lee de `config`, así que el tope se cambia desde el panel sin tocar código.
  */
 async function cupoWA() {
-  const max = Number(await getConfig("wa_max_diario")) || 40;
+  const max = Number(await getConfig("wa_max_diario")) || WA_MAX_DIA;
   const usados = Number((await getConfig("wa_enviados_" + hoyISO())) || 0);
   const quedan = Math.max(0, max - usados);
   return { max, usados, quedan, agotado: quedan <= 0, cerca: quedan <= Math.ceil(max * 0.2) };
+}
+
+// El turno de lo comercial: uno para todas las campañas. Ver src/modules/messaging/turno-campanas.js.
+const turnoWA = crearTurnoWA({ get: dbGet, cupo: cupoWA });
+/** Huecos que las campañas no tocan: solo si hoy puede apuntarse alguien que espera su código. */
+async function reservaAltasWA() {
+  if (TARJETA_ACTIVA) return RESERVA_ALTAS;
+  return (await dbGet(`SELECT 1 AS x FROM cap_campanas WHERE activa AND COALESCE(NULLIF(altas_hasta, ''), '9999') >= ? LIMIT 1`, [hoyISO()]).catch(() => null)) ? RESERVA_ALTAS : 0;
 }
 
 /**
@@ -26310,17 +26320,17 @@ async function enviarLoteWA(opts) {
   return enviarLoteWAInterno(opts);
 }
 
-async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjunto = null, minMs = 300000, maxMs = 300000, resolverMensaje = null, localCampana = null, promocion = null, baseUrl = "" }) {
+async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjunto = null, resolverMensaje = null, localCampana = null, promocion = null, baseUrl = "" }) {
   if(campanaId)await dbRun(`UPDATE campanas_wa SET total_destinatarios = (SELECT COUNT(*) FROM campana_envios WHERE campana_id=?) + ? WHERE id=?`,[campanaId,contactos.length,campanaId]);
   let enviados = 0, errores = 0;
   const hoyEnv = hoyISO();
   const yaHoy = Number((await getConfig("wa_enviados_" + hoyEnv)) || 0);
-  const maxDiario = Number(await getConfig("wa_max_diario")) || 40;
+  const maxDiario = Number(await getConfig("wa_max_diario")) || WA_MAX_DIA;
   const { aEnviar, pospuestos } = dividirPorTope(contactos, { maxDiario, yaEnviadosHoy: yaHoy });
   if (pospuestos.length) console.log(`[campaña ${campanaId || "-"}] tope diario (${maxDiario}): ${pospuestos.length} se quedan para mañana`);
   const seguimientoCamp=campanaId?await dbGet('SELECT segmento_json FROM campanas_wa WHERE id=?',[campanaId]):null;
   const seguimientoRef=seguimientoCamp?JSON.parse(seguimientoCamp.segmento_json||'{}').seguimiento_id:null;
-  let cortadoPorTope = false;
+  let cortadoPorTope = false, seguidos = 0;
   for (const c of aEnviar) {
     let estado = "enviado", err = null;
     let qrEmitido = null;
@@ -26334,16 +26344,26 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
         if (ya) continue;
       } catch { /* si no se puede comprobar, se sigue como antes */ }
     }
-    // El tope se mira en CADA mensaje: el cálculo del principio no ve lo que gastan los demás
-    // caminos (cupones, Sara, otro lote) mientras este espera cinco minutos entre envíos.
-    try { if ((await cupoWA()).agotado) { cortadoPorTope = true; break; } } catch { /* noop */ }
-    // Horario de silencio (22:00–9:00): la campaña se queda «enviando» y el reloj la retoma
-    // a partir de las 9:00, sin repetir a nadie. Antes salía a las 00:00, al renovarse el cupo.
-    if (enSilencioWA()) { cortadoPorTope = true; break; }
-    // Si alguien la ha parado desde el panel, no sale ni uno más.
-    if (campanaId) {
-      try { if ((await dbGet(`SELECT estado FROM campanas_wa WHERE id = ?`, [campanaId]))?.estado === "parada") break; } catch { /* noop */ }
+    // Se espera el turno mirando en cada vuelta el cupo, la hora y si la han parado desde el panel:
+    // el cálculo del principio no ve lo que gastan los demás caminos (cupones, Sara, otro lote).
+    let parada = false;
+    for (;;) {
+      try { if ((await cupoWA()).agotado) { cortadoPorTope = true; break; } } catch { /* noop */ }
+      if ((await cupoWA()).quedan <= await reservaAltasWA()) { cortadoPorTope = true; break; }
+      // Horario de silencio (22:00–9:00): la campaña se queda «enviando» y el reloj la retoma
+      // a partir de las 9:00, sin repetir a nadie. Antes salía a las 00:00, al renovarse el cupo.
+      if (enSilencioWA()) { cortadoPorTope = true; break; }
+      if (campanaId) {
+        try { if ((await dbGet(`SELECT estado FROM campanas_wa WHERE id = ?`, [campanaId]))?.estado === "parada") { parada = true; break; } } catch { /* noop */ }
+      }
+      // Sin WhatsApp (falta escanear el QR) se espera: antes se daban por fallidos, uno tras otro.
+      const turno = isReady() ? await turnoWA.pedir().catch(() => ({ ok: false, esperar: 30000 })) : { ok: false, esperar: 30000 };
+      if (turno.ok) break;
+      await new Promise((r) => setTimeout(r, Math.max(500, Math.min(30000, turno.esperar))));
     }
+    if (cortadoPorTope || parada) break;
+    // La lista se hizo al empezar: quien ha pedido la baja desde entonces no lo recibe.
+    if ((await dbGet(`SELECT 1 AS x FROM marketing_prefs WHERE baja = 1 AND ${MATCH_TEL9("telefono")} LIMIT 1`, [c.telefono]).catch(() => null))) continue;
     try {
       if(seguimientoRef){const actuales=await destinatariosSeguimiento({all:dbAll,get:dbGet},seguimientoRef);if(!actuales.has(telefonoRecorrido(c.telefono))||!await permisoSeguimiento({all:dbAll},c.telefono)){await dbRun('UPDATE campanas_wa SET total_destinatarios=GREATEST(0,total_destinatarios-1) WHERE id=?',[campanaId]);continue;}}
       if (campanaId) {
@@ -26353,7 +26373,8 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
         if (!r) continue; // ya reservado: otro lote o servidor le escribe (o ya le escribió)
         reservado = tel9;
       }
-      const base = resolverMensaje ? resolverMensaje(c) : mensaje;
+      // A cada uno su versión del texto, y siempre con cómo darse de baja.
+      const base = conBaja(elegirVersion(resolverMensaje ? resolverMensaje(c) : mensaje, c.telefono), resolverMensaje ? idiomaDeContacto(c, IDIOMA_BASE) : IDIOMA_BASE);
 
       // ── El cupón personal, si la campaña lleva promoción y el texto lo pide ──────────
       // Se emite AQUÍ, uno por persona y justo antes de mandarle el mensaje. No antes y en
@@ -26385,7 +26406,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
       const texto = aplicarVariables(base, localCampana ? { ...destinatario, local: localCampana } : destinatario);
       if (adjunto && adjunto.buffer) await sendMediaLibre(c.telefono, adjunto.buffer, adjunto.filename, adjunto.mimetype, texto);
       else await sendMensajeLibre(c.telefono, texto);
-      enviados++;
+      enviados++; seguidos = 0;
       await contarEnvioWA(); // el tope diario solo es real si lo cuentan TODOS los caminos
       // El QR se marca como enviado DESPUÉS de que el mensaje salga de verdad. Marcarlo antes
       // haría que en Promociones apareciera como entregado un cupón que nadie ha recibido, y
@@ -26393,7 +26414,7 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
       if (qrEmitido) await dbRun(`UPDATE pro_qr SET enviado_en = ? WHERE id = ?`, [new Date().toISOString(), qrEmitido.id]).catch(() => {});
     }
     catch (e) {
-      errores++; estado = "error"; err = (e && e.message) ? String(e.message).slice(0, 200) : "error";
+      errores++; seguidos++; estado = "error"; err = (e && e.message) ? String(e.message).slice(0, 200) : "error";
       // El mensaje NO salió: se libera la reserva para que al retomar se le pueda volver a intentar.
       if (reservado) await dbRun(`DELETE FROM campana_reservas WHERE campana_id = ? AND tel9 = ?`, [campanaId, reservado]).catch(() => {});
       // Si el cupón llegó a emitirse pero el mensaje no salió, queda anotado en el propio QR:
@@ -26403,7 +26424,13 @@ async function enviarLoteWAInterno({ contactos, mensaje, campanaId = null, adjun
     if (campanaId) {
       try { await dbRun(`INSERT INTO campana_envios (campana_id, telefono, nombre, estado, error) VALUES (?, ?, ?, ?, ?)`, [campanaId, c.telefono, `${c.nombre || ""} ${c.apellidos || ""}`.trim(), estado, err]); } catch { /* noop */ }
     }
-    await new Promise((r) => setTimeout(r, delayConJitter(minMs, maxMs)));
+    // FRENO. Cinco fallos seguidos no son números malos: es que algo va mal. Y si mucha gente pide la
+    // baja, por hoy basta. Sale en la campana y en Campañas, y sigue solo.
+    try {
+      if (seguidos >= FALLOS_SEGUIDOS) { seguidos = 0; await turnoWA.frenar(`${FALLOS_SEGUIDOS} mensajes seguidos han fallado`, Date.now() + 3600000); }
+      const bajas = Number(await getConfig("wa_bajas_" + hoyISO())) || 0;
+      if (demasiadasBajas(bajas, (await cupoWA()).usados)) await turnoWA.frenar(`${bajas} personas han pedido la baja hoy`, Date.now() + hastaElSilencioWA(Date.now()) + 60000);
+    } catch (e) { console.error("[campañas] freno:", e.message); }
   }
   if (campanaId) {
     // Se SUMA a lo que ya hubiera: una campaña que se retoma al día siguiente no puede
@@ -26580,6 +26607,8 @@ app.post("/api/contactos/mensaje-masivo", requireAuth(["direccion", "marketing"]
     const row = await dbRun(`INSERT INTO campanas_wa (nombre, segmento_json, mensaje, adjunto_url, estado, total_enviados) VALUES (?, ?, ?, ?, 'enviando', 0) RETURNING id`,
       [nombre_campana || ("Mensaje rápido " + hoyISO()), JSON.stringify(segmento), mensaje, adjunto_url]);
     const campanaId = row.id;
+    // Sin fijarlos, al día siguiente no se sabría a quién falta y la campaña se cerraba a medias.
+    await fijarDestinatarios(campanaId, aptos);
     res.json({ ok: true, total: contactos.length, enviables: aptos.length, omitidos, campana_id: campanaId });
     enviarLoteWA({ contactos: aptos, mensaje, campanaId, adjunto, localCampana: req.body.local || null });
   } catch (e) {
@@ -26646,7 +26675,7 @@ app.get("/api/campanas", requireAuth(["direccion", "marketing"]), async (req, re
       COUNT(*) FILTER(WHERE estado='error')::int errores FROM campana_envios GROUP BY campana_id)e ON e.campana_id=c.id
       ORDER BY c.creado_en DESC LIMIT 200`);
     res.set('Cache-Control','no-store');
-    res.json({ ok: true, data: rows || [], contexto:{wa:isReady(),cupo:await cupoWA(),ritmo_minutos:5} });
+    res.json({ ok: true, data: rows || [], contexto:{wa:isReady(),cupo:await cupoWA(),ritmo_minutos:4.5,turno:await turnoWA.estado().catch(()=>null)} });
   } catch (e) {
     res.status(500).json({ ok: false });
   }
@@ -27018,6 +27047,29 @@ TRES CASOS QUE SE CONFUNDEN, con la respuesta buena:
   } catch (e) {
     console.error(`[campanas] redactar (${e.status || "sin status"}):`, e.message);
     res.status(500).json({ ok: false, error: mensajeDeErrorIA(e, "la propuesta") });
+  }
+});
+
+// Otras versiones del mismo mensaje, para no mandar 150 calcados. Solo propone: se leen y se envían a mano.
+app.post("/api/campanas/versiones", requireAuth(["direccion", "marketing"]), async (req, res) => {
+  try {
+    const mensaje = String(req.body?.mensaje || "").trim().slice(0, 1500);
+    if (!mensaje) return res.status(400).json({ ok: false, error: "Escribe primero el mensaje" });
+    if (!process.env.ANTHROPIC_API_KEY) return res.status(503).json({ ok: false, error: "La IA no está configurada" });
+    const base = versionesValidas(mensaje, [])[0];
+    const resp = await new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }).messages.create({
+      model: "claude-sonnet-5", max_tokens: 2500,
+      system: "Reescribes mensajes de WhatsApp de un grupo de restaurantes. Haz 3 versiones del mensaje: mismo idioma, mismo tono, mismo significado y longitud parecida, cambiando el saludo, el orden y las palabras. Conserva EXACTOS los huecos entre llaves como {nombre}, los enlaces, las fechas, las horas y los precios. No añadas nada que no diga el original.",
+      tools: [{ name: "versiones", description: "Las 3 versiones", input_schema: { type: "object", properties: { versiones: { type: "array", items: { type: "string" } } }, required: ["versiones"] } }],
+      tool_choice: { type: "tool", name: "versiones" },
+      messages: [{ role: "user", content: base }],
+    });
+    const v = versionesValidas(base, (resp.content || []).find((c) => c.type === "tool_use")?.input?.versiones);
+    if (v.length < 2) return res.status(502).json({ ok: false, error: "No han salido versiones buenas. Vuelve a probar." });
+    res.json({ ok: true, versiones: v });
+  } catch (e) {
+    console.error("[campanas] versiones:", e.message);
+    res.status(500).json({ ok: false, error: mensajeDeErrorIA(e, "las versiones") });
   }
 });
 
@@ -31280,11 +31332,16 @@ const server = app.listen(PORT, async () => {
         [jid, telefono]
       );
       // Opt-out de marketing: si el cliente escribe BAJA/STOP, se le excluye de envíos masivos.
-      if (!historico && jid.endsWith("@s.whatsapp.net")) {
-        const norm = String(texto || "").trim().toUpperCase();
-        if (["BAJA", "STOP", "NO MOLESTAR", "DAR DE BAJA", "UNSUBSCRIBE"].includes(norm)) {
+      // Muchos escriben ya con el identificador privado de WhatsApp (@lid): sin resolver su número, su
+      // BAJA se perdía.
+      if (!historico && !jid.endsWith("@g.us") && pideBaja(texto)) {
+        const telefono = await resolverTelefono(jid);
+        if (!telefono) console.error("Opt-out sin número: hay que darlo de baja a mano");
+        else {
           try {
             await setMarketingPref(telefono, { baja: 1 });
+            await dbRun(`INSERT INTO config (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)
+              ON CONFLICT (key) DO UPDATE SET value = (COALESCE(NULLIF(config.value, ''), '0')::int + 1)::text`, ["wa_bajas_" + hoyISO()]).catch(() => {});
             // Darse de baja no es solo dejar de recibir: lo que hayamos ido apuntando sobre
             // esa persona se borra con ella. Guardar el cuaderno de alguien que ha pedido que
             // le dejes en paz es exactamente lo que no se debe hacer.

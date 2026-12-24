@@ -21,17 +21,26 @@ function campEspera(c,ctx={}){
  if(c.origen==='permiso'&&ctx.cola?.parada)return 'Cola pausada';
  if(c.origen==='permiso'&&ctx.cola?.fuera_horario)return 'Esperando el horario de envío';
  const pendientes=c.total==null?null:Math.max(0,c.total-c.enviados-c.errores);
- return pendientes===0?'Terminando el registro del envío':c.origen==='permiso'?'En cola; respeta el horario y ritmo configurados':'En curso · un mensaje cada 5 min';
+ return pendientes===0?'Terminando el registro del envío':c.origen==='permiso'?'En cola; respeta el horario y ritmo configurados':ctx.turno?.freno?`Parada sola: ${ctx.turno.freno.motivo}. Sigue ${ctx.turno.freno.hasta-Date.now()>7200000?'mañana a las 9:00':'a las '+campHora(ctx.turno.freno.hasta)}`:`En curso · ${ctx.turno?.proximo?'próximo mensaje a las '+campHora(ctx.turno.proximo):'sale un mensaje cada pocos minutos'}`;
 }
 function campEstimacion(c,ctx={}){
  if(c.canal!=='whatsapp'||c.estado!=='enviando'||c.total==null)return '';
  const n=Math.max(0,c.total-c.enviados-c.errores);if(!n)return '';
- const ritmo=c.origen==='permiso'?Number(ctx.cola?.ritmo?.minutos||5)/Math.max(1,Number(ctx.cola?.ritmo?.cantidad||1)):5;
+ const ritmo=c.origen==='permiso'?Number(ctx.cola?.ritmo?.minutos||5)/Math.max(1,Number(ctx.cola?.ritmo?.cantidad||1)):Number(ctx.ritmo_minutos||4.5);
  const min=Math.ceil(Math.max(0,n-1)*ritmo),horas=Math.floor(min/60),tiempo=horas?`${horas} h ${min%60} min`:`${min} min`;
  const max=Number(ctx.cupo?.max||0),hoy=Number(ctx.cupo?.quedan||0);
  const dias=max?1+Math.ceil(Math.max(0,n-hoy)/max):null;
  return `Tiempo mínimo de envío: ${tiempo}${dias>1?` · al menos ${dias} días con el cupo actual`:''}. Puede aumentar por otros envíos, horario o desconexión.`;
 }
+function campHora(ms){return new Date(ms).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});}
+/* Varias versiones del mensaje en el mismo cuadro, separadas por una línea con ---. A cada persona le llega una. */
+async function campVersiones(area,boton){
+ const mensaje=(area.value||'').trim();if(!mensaje)return toast('Escribe primero el mensaje');
+ const antes=boton.textContent;boton.disabled=true;boton.textContent='Escribiendo…';
+ try{const j=await apiSend('POST','/api/campanas/versiones',{mensaje});area.value=j.versiones.join('\n---\n');area.rows=14;area.dispatchEvent(new Event('input',{bubbles:true}));toast(`${j.versiones.length} versiones. Léelas antes de enviar.`);}
+ catch(e){toast(e.message);}finally{boton.disabled=false;boton.textContent=antes;}
+}
+const CAMP_AYUDA_VERSIONES='Con «Crear versiones» no llegan todos iguales: a cada persona le toca una. Debajo se añade solo cómo darse de baja.';
 function campFecha(v){if(!v)return 'Sin fecha';const d=new Date(v);return Number.isNaN(+d)?String(v):d.toLocaleString('es-ES',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}
 function campAccionesBase(c){
  const id=esc(c.id);

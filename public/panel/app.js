@@ -3574,7 +3574,8 @@ function cliWa(tel, nombre) {
 }
 // Envío masivo al conjunto filtrado.
 function cliMasivo() {
-  const ov = modal("Escribir a los contactos filtrados", `<div class="mut" style="margin-bottom:8px">Se enviará por WhatsApp a los <b>${num(CLI_TOTAL)}</b> contactos del filtro actual. Se <b>excluyen bajas</b> y sin teléfono; se enviará un mensaje cada 5 minutos.</div><textarea id="cmMsg" rows="4" style="width:100%" placeholder="Mensaje… Usa {nombre}, {apellidos} para personalizar"></textarea><div class="field" style="margin-top:12px"><label for="cmFile">Foto o documento (opcional)</label><input type="file" id="cmFile" style="width:100%;min-width:0" accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.txt"><small class="mut">Un archivo de hasta 15 MB. Se enviará junto al mensaje.</small><div style="display:flex;align-items:center;gap:8px"><span id="cmFileName" class="mut" style="overflow-wrap:anywhere"></span><button type="button" class="btn sm" id="cmFileRemove" hidden>Quitar</button></div></div><p id="cmError" role="alert"></p><label class="field" style="flex-direction:row;align-items:center;gap:7px;margin-top:10px"><input type="checkbox" id="cmOptin" style="width:auto;height:auto"> Solo a quienes dieron consentimiento (opt-in)</label><div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="cmSend">Enviar a todos</button></div>`);
+  const ov = modal("Escribir a los contactos filtrados", `<div class="mut" style="margin-bottom:8px">Se enviará por WhatsApp a los <b>${num(CLI_TOTAL)}</b> contactos del filtro actual. Se <b>excluyen bajas</b> y sin teléfono; salen poco a poco, de 9:00 a 22:00 y hasta 150 al día.</div><textarea id="cmMsg" rows="4" style="width:100%" placeholder="Mensaje… Usa {nombre}, {apellidos} para personalizar"></textarea><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn sm" id="cmVer">Crear versiones</button><small class="mut" style="flex:1;min-width:180px">${CAMP_AYUDA_VERSIONES}</small></div><div class="field" style="margin-top:12px"><label for="cmFile">Foto o documento (opcional)</label><input type="file" id="cmFile" style="width:100%;min-width:0" accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.txt"><small class="mut">Un archivo de hasta 15 MB. Se enviará junto al mensaje.</small><div style="display:flex;align-items:center;gap:8px"><span id="cmFileName" class="mut" style="overflow-wrap:anywhere"></span><button type="button" class="btn sm" id="cmFileRemove" hidden>Quitar</button></div></div><p id="cmError" role="alert"></p><label class="field" style="flex-direction:row;align-items:center;gap:7px;margin-top:10px"><input type="checkbox" id="cmOptin" style="width:auto;height:auto"> Solo a quienes dieron consentimiento (opt-in)</label><div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="cmSend">Enviar a todos</button></div>`);
+  ov.querySelector('#cmVer').onclick=(e)=>campVersiones(ov.querySelector('#cmMsg'),e.currentTarget);
   const fileInput=ov.querySelector('#cmFile'),fileName=ov.querySelector('#cmFileName'),remove=ov.querySelector('#cmFileRemove'),error=ov.querySelector('#cmError');
   fileInput.onchange=()=>{error.textContent='';const f=fileInput.files[0];if(f&&(f.size>15*1024*1024||! /\.(jpe?g|png|webp|pdf|docx?|xlsx?|txt)$/i.test(f.name))){error.textContent='Elige una foto o documento compatible de hasta 15 MB.';fileInput.value='';}fileName.textContent=fileInput.files[0]?.name||'';remove.hidden=!fileInput.files.length;};
   remove.onclick=()=>{fileInput.value='';fileName.textContent='';remove.hidden=true;};
@@ -4318,7 +4319,7 @@ async function pulsoConfig() {
     <div class="field"><label>Día del mes</label><input id="pcDia" type="number" min="1" max="28" value="${esc(c.pulso_dia || "1")}"></div>
     <div class="field full"><label>Dirección de la web (para el enlace)</label><input id="pcBase" value="${esc(c.pulso_base_url || "")}" placeholder="https://familiadelamor.org"></div>
     <div class="field full"><label>Teléfono para avisos de «quiero que hablemos»</label><input id="pcAviso" value="${esc(c.pulso_aviso_telefono || "")}" placeholder="600112233"></div>
-    <div class="field"><label>Tope de WhatsApp al día</label><input id="pcTope" type="number" min="5" max="200" value="${esc(c.wa_max_diario || "40")}"></div>
+    <div class="field"><label>Tope de WhatsApp al día</label><input id="pcTope" type="number" min="5" max="200" value="${esc(c.wa_max_diario || "150")}"></div>
   </div>
   <div class="pendingblock" style="margin-top:12px">Hoy se han enviado <b>${num(c.enviados_hoy || 0)}</b> mensajes en total (pulso y campañas). El tope los cuenta juntos: es lo que evita que el número acabe baneado.</div>
   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="pcSave">Guardar</button></div>`);
@@ -21651,7 +21652,7 @@ function openCampana(mode = "nueva", pre = {}) {
     <div class="field"><label>Objetivo (rellena el mensaje)</label><div style="display:flex;gap:6px;flex-wrap:wrap">${objBtns}<button type="button" class="btn sm primary" data-act="camp-plantillas">Ver plantillas…</button></div></div>
     <div class="field full"><label>Mensaje</label>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><button type="button" class="btn sm" data-var="{nombre}">+ nombre</button><button type="button" class="btn sm" data-var="{apellidos}">+ apellidos</button><button type="button" class="btn sm" data-var="{local}">+ local</button><button type="button" class="btn sm" data-var="{cupon}">+ cupón</button><label class="btn sm" style="cursor:pointer">📎 Adjuntar<input type="file" id="campFile" accept="image/*,application/pdf" hidden></label><span id="campAdjName" class="mut" style="font-size:12px;align-self:center">${pre.adjunto_url ? "📎 adjunto actual" : ""}</span></div>
-      <textarea name="mensaje" id="campMsg" rows="3" required placeholder="Hola {nombre}! Este finde…">${esc(pre.mensaje || "")}</textarea></div>
+      <textarea name="mensaje" id="campMsg" rows="3" required placeholder="Hola {nombre}! Este finde…">${esc(pre.mensaje || "")}</textarea><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn sm" id="campVer">Crear versiones</button><small class="mut" style="flex:1;min-width:180px">${CAMP_AYUDA_VERSIONES}</small></div></div>
     <div class="field full"><label>Vista previa (así lo recibe el cliente)</label><div style="background:var(--surface2);border-radius:12px;padding:12px;display:flex;justify-content:flex-end"><div id="campBubble" style="background:var(--brand);color:var(--brand-ink);border-radius:12px;border-bottom-right-radius:5px;padding:9px 12px;max-width:85%;font-size:13.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></div></div></div>
     <div class="field full"><label>Cupón personal (opcional)</label>
       <select id="campPromo">${promoOpts}</select>
@@ -21720,7 +21721,8 @@ function openCampana(mode = "nueva", pre = {}) {
     ov.querySelector("#campPrev").textContent = "Filtro quitado. Pulsa «Ver/editar» para recalcular.";
   });
   const updateBubble = () => {
-    const raw = ov.querySelector("#campMsg").value || "";
+    // Con varias versiones se enseña la primera.
+    const raw = (ov.querySelector("#campMsg").value || "").split(/^[ \t]*-{3,}[ \t]*$/m)[0].trim();
     // `{cupon}` se enseña como un enlace de ejemplo y no como la llave literal: es la única
     // forma de ver cuánto ocupa y si la frase se lee bien con él dentro.
     const txt = raw.replace(/\{nombre_completo\}/gi, "Ana Pérez").replace(/\{nombre\}/gi, "Ana").replace(/\{apellidos\}/gi, "Pérez").replace(/\{local\}/gi, "La Tapeta - Blanes")
@@ -21739,6 +21741,7 @@ function openCampana(mode = "nueva", pre = {}) {
     if (falta) prev.textContent = "El mensaje dice {cupon}: elige de qué promoción es.";
   };
   ov.querySelector("#campMsg").addEventListener("input", () => { updateBubble(); avisarCupon(); });
+  ov.querySelector("#campVer").addEventListener("click", (e) => campVersiones(ov.querySelector("#campMsg"), e.currentTarget));
   ov.querySelector("#campPromo").addEventListener("change", avisarCupon);
   ov.addEventListener("click", (e) => {
     const vb = e.target.closest("[data-var]");

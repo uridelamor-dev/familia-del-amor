@@ -41,8 +41,10 @@ test("el servidor fija la lista en las dos salidas y deja parar una campaña", (
   const s = readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.match(s, /CREATE TABLE IF NOT EXISTS campana_destinatarios/);
   assert.match(s, /await fijarDestinatarios\(id, aptos\);\s*\n\s*res\.json\(\{ ok: true, campana_id: id, estado: "enviando"/);
+  // El mensaje rápido desde Clientes también: sin lista fijada, al segundo día se cerraba a medias.
+  assert.match(s, /await fijarDestinatarios\(campanaId, aptos\);\s*\n\s*res\.json\(\{ ok: true, total: contactos\.length/);
   assert.match(s, /if \(decision\.accion === "fijar"\) await fijarDestinatarios\(campanaId, aptosHoy\);/);
   assert.match(s, /app\.post\("\/api\/campanas\/:id\/parar"/);
-  assert.match(s, /\?\.estado === "parada"\) break;/);
+  assert.match(s, /\?\.estado === "parada"\) \{ parada = true; break; \}/);
   assert.match(s, /estado = CASE WHEN estado = 'parada' THEN 'parada' ELSE \? END/);
 });
