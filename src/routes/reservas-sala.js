@@ -1,7 +1,7 @@
 import { avisoCierreNavidad, cierreNavidad } from '../modules/reservas/disponibilidad.js';
 import { validarSala, puedeGestionarSala, validarEdicionReserva } from '../modules/reservas/sala.js';
 export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora }) {
-  app.patch('/api/reservas/:id/sala', requireAuth(['direccion', 'encargado']), async (req, res) => {
+  app.patch('/api/reservas/:id/sala', requireAuth(['direccion', 'encargado', 'marketing']), async (req, res) => {
     const validacion = validarSala(req.body);
     if (validacion.error) return res.status(400).json({ ok: false, error: validacion.error });
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ ok: false, error: 'Reserva inválida' });

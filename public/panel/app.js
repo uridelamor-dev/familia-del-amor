@@ -151,7 +151,7 @@ const NAV = [
     ["fichajes", "Fichajes", "clock", ["direccion", "rrhh", "encargado", "contabilidad"]],
     ["contratacion", "Contratación", "users", ["direccion", "rrhh"]],
     ["nominas", "Nóminas", "receipt", ["direccion", "rrhh", "contabilidad"]],
-    ["comunicados", "Comunicados", "mega", ["direccion", "encargado"]],
+    ["comunicados", "Comunicados", "mega", ["direccion", "encargado", "rrhh"]],
   ] },
   { g: "Contabilidad", items: [
     // «Subir factura» es SOLO del encargado: entra, hace la foto y se va. Quien lleva la
@@ -168,7 +168,7 @@ const NAV = [
     ["analitica", "Analítica de ventas", "chart", ["direccion", "contabilidad"]],
   ] },
   { g: "Marketing", items: [
-    ["reservas", "Reservas", "cal", ["direccion", "encargado"]],
+    ["reservas", "Reservas", "cal", ["direccion", "encargado", "marketing"]],
     ["tienda", "Tienda / Lotes", "gift", ["direccion", "marketing"]],
     ["clientes", "Clientes", "users", ["direccion", "marketing"]],
     // Fidelización va en MARKETING y no en Ágora: el programa de puntos es una decisión
@@ -196,7 +196,7 @@ const NAV = [
   ] },
 ];
 const TITLES = { "contabilidad-hoy": "Qué hago hoy", guias: "Guías", nominas: "Nóminas", bancos: "Bancos", conversaciones: "Conversaciones", tienda: "Tienda / Lotes", contratacion: "Contratación", fidelizacion: "Programa de puntos", pulso: "Pulso del equipo", preguntas: "Preguntas del mes", subirfactura: "Subir factura", dashboard: "Dashboard", reservas: "Reservas", comunicados: "Comunicados", mantenimiento: "Incidencias", inventarios: "Inventarios", clientes: "Clientes", reviews: "Reseñas", campanas: "Campañas", promos: "Promociones y puntos", rrhh: "Equipo", horarios: "Horarios", fichajes: "Fichajes", facturas: "Compras", proveedores: "Proveedores", productos: "Productos", analitica: "Analítica de ventas", sara: "Sara", agora: "Ágora (TPV)", whatsapp: "WhatsApp", usuarios: "Usuarios", web: "Web" };
-const VIEW_ROLES = { nominas: ["direccion", "rrhh", "contabilidad"], bancos: ["direccion", "contabilidad"], conversaciones: ["direccion", "marketing"], tienda: ["direccion", "marketing"], subirfactura: ["encargado"], dashboard: ["direccion", "encargado", "contabilidad"], reservas: ["direccion", "encargado"], comunicados: ["direccion", "encargado"], mantenimiento: ["direccion", "encargado"], inventarios: ["direccion", "encargado", "contabilidad"], clientes: ["direccion", "marketing"], fidelizacion: ["direccion", "marketing"], reviews: ["direccion", "encargado", "contabilidad", "marketing"], campanas: ["direccion", "marketing"], promos: ["direccion", "marketing"], rrhh: ["direccion", "rrhh", "encargado"], contratacion: ["direccion", "rrhh"], pulso: ["direccion", "rrhh"], preguntas: ["direccion", "rrhh"], horarios: ["direccion", "rrhh", "encargado"], fichajes: ["direccion", "rrhh", "encargado", "contabilidad"], facturas: ["direccion", "contabilidad"], proveedores: ["direccion", "contabilidad"], productos: ["direccion", "contabilidad"], analitica: ["direccion", "contabilidad"], sara: ["direccion", "marketing"], agora: ["direccion"], whatsapp: ["direccion", "encargado"], usuarios: ["direccion"], web: ["direccion", "marketing"] };
+const VIEW_ROLES = { nominas: ["direccion", "rrhh", "contabilidad"], bancos: ["direccion", "contabilidad"], conversaciones: ["direccion", "marketing"], tienda: ["direccion", "marketing"], subirfactura: ["encargado"], dashboard: ["direccion", "encargado", "contabilidad"], reservas: ["direccion", "encargado", "marketing"], comunicados: ["direccion", "encargado", "rrhh"], mantenimiento: ["direccion", "encargado"], inventarios: ["direccion", "encargado", "contabilidad"], clientes: ["direccion", "marketing"], fidelizacion: ["direccion", "marketing"], reviews: ["direccion", "encargado", "contabilidad", "marketing"], campanas: ["direccion", "marketing"], promos: ["direccion", "marketing"], rrhh: ["direccion", "rrhh", "encargado"], contratacion: ["direccion", "rrhh"], pulso: ["direccion", "rrhh"], preguntas: ["direccion", "rrhh"], horarios: ["direccion", "rrhh", "encargado"], fichajes: ["direccion", "rrhh", "encargado", "contabilidad"], facturas: ["direccion", "contabilidad"], proveedores: ["direccion", "contabilidad"], productos: ["direccion", "contabilidad"], analitica: ["direccion", "contabilidad"], sara: ["direccion", "marketing"], agora: ["direccion"], whatsapp: ["direccion", "encargado"], usuarios: ["direccion"], web: ["direccion", "marketing"] };
 // Módulos cuyos datos varían por local (espejo de CATALOGO_MODULOS.porLocal del backend).
 const MODULOS_POR_LOCAL = new Set(["subirfactura", "dashboard", "reservas", "mantenimiento", "inventarios", "facturas", "productos", "reviews", "analitica", "rrhh", "contratacion", "pulso", "horarios", "fichajes", "usuarios"]);
 // Módulos que un rol puede ver (su máximo teórico), para el editor de usuarios.
@@ -1332,7 +1332,7 @@ function allCmd() {
     if (puedeVer(id)) items.push({ t: label, g: "Ir a", k: `${grp.g} ${ALIAS[id] || ""}`, icon, view: id });
   }));
   const actions = [
-    ["Nueva reserva", "cal", ["direccion", "encargado"], () => { go("reservas"); setTimeout(openNuevaReserva, 80); }],
+    ["Nueva reserva", "cal", ["direccion", "encargado", "marketing"], () => { go("reservas"); setTimeout(openNuevaReserva, 80); }],
     ["Nueva incidencia", "wrench", ["direccion", "encargado"], () => { MANT_TAB = "inc"; go("mantenimiento"); setTimeout(openNuevaIncidencia, 80); }],
     ["Nuevo plan periódico", "wrench", ["direccion", "encargado"], () => { MANT_TAB = "prev"; go("mantenimiento"); setTimeout(() => openPlan(null), 80); }],
     ["Actualizar reseñas", "star", ["direccion"], () => { go("reviews"); setTimeout(refreshReviews, 80); }],
@@ -2172,7 +2172,10 @@ async function loadReservas() {
   const view = document.getElementById("view"); view.innerHTML = skeleton();
   if (!RESF.foco) RESF.foco = todayStr();
   resScope();
-  if (sinPublico(RESF.local)) { view.innerHTML = avisoSinPublico("Reservas", "Marketing", "reservas"); return; }
+  // Laura entra con «Oficina» puesta, que no tiene mesas: se le enseñan las de todos los locales.
+  const todas = sinPublico(RESF.local) && USER.rol === "marketing" && mandaMktFE();
+  if (todas) RESF.local = "";
+  else if (sinPublico(RESF.local)) { view.innerHTML = avisoSinPublico("Reservas", "Marketing", "reservas"); return; }
   try {
     const [from, to] = resRango();
     // Juntar reservas de varios locales es exacto: son filas, se concatenan. Cada petición
@@ -2185,7 +2188,7 @@ async function loadReservas() {
     };
     // Qué mesa y cuánto, solo para Dirección. Si falla, la agenda sale igual.
     const cuentas = USER.rol === "direccion" ? apiRaw(`/api/reservas-cuentas?from=${from}&to=${to}`).catch(() => null) : null;
-    const j = await pidePorLocales(montaUrl, { raw: true });
+    const j = todas ? await apiRaw(montaUrl("")) : await pidePorLocales(montaUrl, { raw: true });
     RESH.hayMas = !!j.hayMas;
     const datos = j.data || [];
     const cu = new Map(((await cuentas)?.data || []).map((c) => [c.reserva_id, c]));

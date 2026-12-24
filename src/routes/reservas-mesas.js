@@ -27,7 +27,7 @@ export function registrarMesas(app, { mesas, dbGet, dbAll, requireAuth, kioscoCu
   app.post("/api/fichar/:token/reserva/:id/mesa", deTablet("mesa", (req, r, hoy, autor) => mesas.unir(r, String(req.body?.cuenta || ""), { hoy, autor })));
 
   // ── Panel: el mismo día o los tres siguientes, por si en el momento no dio tiempo.
-  const dePanel = (hacer) => [requireAuth(["direccion", "encargado"]), async (req, res) => {
+  const dePanel = (hacer) => [requireAuth(["direccion", "encargado", "marketing"]), async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
       const id = idDe(req.params.id), r = id && await dbGet(`SELECT id, local, dia, hora FROM reservas WHERE id = ?`, [id]);

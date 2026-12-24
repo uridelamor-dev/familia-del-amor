@@ -267,6 +267,9 @@ WhatsApp se espera, no se da por fallido. Varias versiones del texto separadas p
 **Audiencias (24 dic 2026):** en el paso 1 de una campaña, «A quién» → «+ Crear audiencia nueva…» (`public/panel/campanas-audiencias.js`): nombre, local, quiénes y
 cuántos son hoy. «Últimos 3 meses» se guarda como tal (`quien`) y se convierte en fechas al usarla. La confirmación de envío dice a cuántos clientes va.
 
+**Reservas y Comunicados (24 dic 2026, Uriel):** Reservas la gestiona también Marketing (Laura, en todos los locales; el total de «Gasto» sigue siendo de Dirección) y
+Comunicados, también RR. HH. (Nerea, en los locales de su ficha).
+
 **Quién manda en Marketing (24 dic 2026, decisión de Uriel):** `mandaEnMarketing` (`src/modules/usuarios/marketing-global.js`): Dirección y quien lleva el
 marketing con TODOS los locales en su ficha (Laura). Puede todo lo de Marketing: reseñas y fichas de Google, fichas repetidas, aprobar y encolar envíos, puntos y promociones
 en marcha, tarjeta, captación, píxel y Tienda. Candado: `soloMandaMarketing`; en el panel, `mandaMktFE()`. Sigue siendo de Dirección: claves de los TPV, certificados de

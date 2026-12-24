@@ -11072,10 +11072,10 @@ app.post("/api/reservas", async (req, res) => {
 
 registrarSala(app, { pool, requireAuth, ahora: () => instanteMadrid(new Date()), localesPermitidos: (req, local) => {
   const scope = localScope(req, local);
-  return scope ? barrasDelCentro(scope, "reservas") : (req.user.rol === "direccion" ? null : []);
+  return scope ? barrasDelCentro(scope, "reservas") : (mandaEnMarketing(req.user) ? null : []);
 } });
 
-app.get("/api/reservas", requireAuth(["direccion", "encargado"]), async (req, res) => {
+app.get("/api/reservas", requireAuth(["direccion", "encargado", "marketing"]), async (req, res) => {
   try {
     const { from, to } = req.query;
     const scope = localScope(req);
@@ -11103,7 +11103,7 @@ app.get("/api/reservas", requireAuth(["direccion", "encargado"]), async (req, re
   }
 });
 
-app.delete("/api/reservas/:id", requireAuth(["encargado", "direccion"]), async (req, res) => {
+app.delete("/api/reservas/:id", requireAuth(["encargado", "direccion", "marketing"]), async (req, res) => {
   try {
     const reserva = await dbGet(`SELECT * FROM reservas WHERE id = ?`, [req.params.id]);
     if (!reserva) return res.status(404).json({ ok: false, error: "Reserva no encontrada" });
@@ -11121,7 +11121,7 @@ app.delete("/api/reservas/:id", requireAuth(["encargado", "direccion"]), async (
   }
 });
 
-app.get("/api/reservas/export.csv", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res) => {
+app.get("/api/reservas/export.csv", requireAuth(["direccion", "encargado", "contabilidad", "marketing"]), async (req, res) => {
   try {
     const scope = localScope(req);
     const rows = scope
@@ -15515,7 +15515,7 @@ const mesasAgora = crearMesas({ dbGet, dbAll, dbRun, configs: loadAgoraConfigsAc
   darPuntos: (x) => darPuntosReserva(x) });
 registrarMesas(app, { mesas: mesasAgora, dbGet, dbAll, requireAuth, kioscoCupo, pulsoRateLimit, ficDispositivo, MATCH_TEL9: (c) => MATCH_TEL9(c),
   hoyDe: async (local) => (await ficMomento(local, Date.now())).diaNegocio, barras: (l) => barrasDelCentro(l, "reservas"),
-  localesPermitidos: (req) => req.user.rol === "direccion" ? null : localesDe(req.user).flatMap((l) => barrasDelCentro(l, "reservas")) });
+  localesPermitidos: (req) => mandaEnMarketing(req.user) ? null : localesDe(req.user).flatMap((l) => barrasDelCentro(l, "reservas")) });
 
 // PIN. Rate limit MUY corto: es el único sitio del sistema sin sesión que acepta un secreto.
 app.post("/api/fichar/:token/pin", async (req, res) => {
