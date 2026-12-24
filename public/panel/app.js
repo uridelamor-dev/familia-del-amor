@@ -21252,6 +21252,10 @@ function etiquetaFiltro(k, v) {
     case "sin_nacimiento": return "sin fecha de nacimiento";
     case "sin_email": return "sin email";
     case "sin_poblacion": return "sin población";
+    case "sin_venir_desde": return `no vienen desde el ${f(v)}`;
+    case "visito_desde": return `han venido desde el ${f(v)}`;
+    case "visitas_min": return `${v} visitas o más`;
+    case "visitas_max": return `${v} visitas como mucho`;
     default: return `${k}: ${v}`;
   }
 }
@@ -21306,6 +21310,7 @@ function describirAudiencia(f = {}) {
   if (f.con_email) p.push("Con email");
   if (f.con_telefono) p.push("Con teléfono");
   if (f.cumple_mes) p.push(`Cumple mes ${f.cumple_mes}`);
+  for (const k of ["sin_venir_desde", "visito_desde", "visitas_min", "visitas_max"]) if (f[k] != null && f[k] !== "") p.push(etiquetaFiltro(k, f[k]));
   if (f.from || f.to) p.push(`Actividad ${f.from || "…"}→${f.to || "…"}`);
   if (f.soloOptIn) p.push("Solo opt-in");
   const n = Array.isArray(f.excluir_telefonos) ? f.excluir_telefonos.length : 0;
@@ -21640,7 +21645,6 @@ function openCampana(mode = "nueva", pre = {}) {
   const val = (k, d = "") => esc(s[k] != null ? s[k] : d);
   const localOpts = ['<option value="">Todos los locales</option>'].concat(visiblesFE(null, LOCALES).map((l) => `<option value="${esc(l)}" ${s.local === l ? "selected" : ""}>${esc(l)}</option>`)).join("");
   const plantOpts = ['<option value="">— Insertar plantilla (opcional) —</option>'].concat((CAMP.plantillas || []).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`)).join("");
-  const audOpts = ['<option value="">— Cargar audiencia guardada —</option>'].concat((CAMP.audiencias || []).map((a) => `<option value="${a.id}">${esc(a.nombre)}</option>`)).join("");
   const promoOpts = ['<option value="">— Sin cupón —</option>'].concat((PROMO.list || []).filter((p) => p.activa)
     .map((p) => `<option value="${p.id}" ${String(pre.promocion_id) === String(p.id) ? "selected" : ""}>${esc(p.nombre)}</option>`)).join("");
   const objBtns = CAMP_OBJETIVOS.map((o) => `<button type="button" class="btn sm" data-obj="${esc(o.txt)}">${esc(o.obj)}</button>`).join("");
@@ -21651,15 +21655,15 @@ function openCampana(mode = "nueva", pre = {}) {
     <div class="field"><label>Plantilla</label><select id="campPlant">${plantOpts}</select></div>
     <div class="field"><label>Objetivo (rellena el mensaje)</label><div style="display:flex;gap:6px;flex-wrap:wrap">${objBtns}<button type="button" class="btn sm primary" data-act="camp-plantillas">Ver plantillas…</button></div></div>
     <div class="field full"><label>Mensaje</label>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><button type="button" class="btn sm" data-var="{nombre}">+ nombre</button><button type="button" class="btn sm" data-var="{apellidos}">+ apellidos</button><button type="button" class="btn sm" data-var="{local}">+ local</button><button type="button" class="btn sm" data-var="{cupon}">+ cupón</button><label class="btn sm" style="cursor:pointer">📎 Adjuntar<input type="file" id="campFile" accept="image/*,application/pdf" hidden></label><span id="campAdjName" class="mut" style="font-size:12px;align-self:center">${pre.adjunto_url ? "📎 adjunto actual" : ""}</span></div>
-      <textarea name="mensaje" id="campMsg" rows="3" required placeholder="Hola {nombre}! Este finde…">${esc(pre.mensaje || "")}</textarea><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn sm" id="campVer">Crear versiones</button><small class="mut" style="flex:1;min-width:180px">${CAMP_AYUDA_VERSIONES}</small></div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><button type="button" class="btn sm" data-var="{nombre}">+ nombre</button><button type="button" class="btn sm" data-var="{apellidos}">+ apellidos</button><button type="button" class="btn sm" data-var="{local}">+ local</button><button type="button" class="btn sm" data-var="{cupon}">+ cupón</button><label class="btn sm" style="cursor:pointer">📎 Añadir foto<input type="file" id="campFile" accept="image/*,application/pdf" hidden></label><span id="campAdjName" class="mut" style="font-size:12px;align-self:center">${pre.adjunto_url ? "Con foto o archivo" : ""}</span><button type="button" class="btn sm" id="campAdjDel" style="${pre.adjunto_url ? "" : "display:none"}">Quitar</button></div>
+      <textarea name="mensaje" id="campMsg" rows="${/^-{3,}$/m.test(pre.mensaje || "") ? 12 : 4}" required placeholder="Hola {nombre}! Este finde…">${esc(pre.mensaje || "")}</textarea><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn sm" id="campVer">Crear versiones</button><small class="mut" style="flex:1;min-width:180px">${CAMP_AYUDA_VERSIONES}</small></div></div>
     <div class="field full"><label>Vista previa (así lo recibe el cliente)</label><div style="background:var(--surface2);border-radius:12px;padding:12px;display:flex;justify-content:flex-end"><div id="campBubble" style="background:var(--brand);color:var(--brand-ink);border-radius:12px;border-bottom-right-radius:5px;padding:9px 12px;max-width:85%;font-size:13.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word"></div></div></div>
     <div class="field full"><label>Cupón personal (opcional)</label>
       <select id="campPromo">${promoOpts}</select>
       <span class="mut" style="font-size:12px;margin-top:4px;display:block">Con una promoción elegida, escribe
         <b>{cupon}</b> en el mensaje y cada persona recibirá el suyo, distinto y de un solo uso.
         Déjalo en su propia línea: pegado a un punto, WhatsApp se lo traga dentro del enlace.</span></div>
-    <div class="field full"><label>Audiencia</label><div style="display:flex;gap:8px;flex-wrap:wrap"><select id="campAud" style="flex:1;min-width:180px">${audOpts}</select><button type="button" class="btn sm" id="campAudSave">💾 Guardar audiencia</button></div></div>
+    <div class="field full"><label>A quién</label><div style="display:flex;gap:8px;flex-wrap:wrap"><select id="campAud" style="flex:1;min-width:180px">${audOpciones()}</select><button type="button" class="btn sm" id="campAudDel" style="display:none">Borrar</button></div></div>
     <div class="field"><label>Género</label><select name="genero"><option value="">Todos</option><option value="hombre" ${["hombre", "M"].includes(s.genero) ? "selected" : ""}>Hombre</option><option value="mujer" ${["mujer", "F"].includes(s.genero) ? "selected" : ""}>Mujer</option></select></div>
     <div class="field"><label>Población</label><input name="poblacion" value="${val("poblacion")}"></div>
     <div class="field"><label>Local</label><select name="local">${localOpts}</select></div>
@@ -21711,7 +21715,7 @@ function openCampana(mode = "nueva", pre = {}) {
         ${k==="seguimiento_id"?"Seguimiento: selección original revisada antes de enviar":esc(etiquetaFiltro(k, heredados[k]))}
         ${k==="seguimiento_id"?"":`<button type="button" class="chipx" data-quitar="${esc(k)}" title="Quitar este filtro">×</button>`}</span>`).join("");
     caja.innerHTML = chips
-      ? `<div class="mut" style="font-size:12px;margin-bottom:6px">Además, de la propuesta:</div><div class="chips">${chips}</div>`
+      ? `<div class="mut" style="font-size:12px;margin-bottom:6px">Además:</div><div class="chips">${chips}</div>`
       : "";
   };
   ov.addEventListener("click", (e) => {
@@ -21727,7 +21731,7 @@ function openCampana(mode = "nueva", pre = {}) {
     // forma de ver cuánto ocupa y si la frase se lee bien con él dentro.
     const txt = raw.replace(/\{nombre_completo\}/gi, "Ana Pérez").replace(/\{nombre\}/gi, "Ana").replace(/\{apellidos\}/gi, "Pérez").replace(/\{local\}/gi, "La Tapeta - Blanes")
       .replace(/\{cupon\}/gi, location.origin + "/cupon.html?t=EJEMPLO");
-    ov.querySelector("#campBubble").innerHTML = (campAdjunto ? `<div style="opacity:.9;margin-bottom:6px">📎 adjunto</div>` : "") + (txt ? esc(txt) : '<span style="opacity:.6">(escribe el mensaje…)</span>');
+    ov.querySelector("#campBubble").innerHTML = (!campAdjunto ? "" : /\.(jpe?g|png|webp|gif)$/i.test(campAdjunto) ? `<img src="${esc(campAdjunto)}" alt="Foto del mensaje" style="display:block;max-width:100%;max-height:220px;border-radius:8px;margin-bottom:8px">` : `<div style="opacity:.9;margin-bottom:6px">📎 Archivo adjunto</div>`) + (txt ? esc(txt) : '<span style="opacity:.6">(escribe el mensaje…)</span>');
   };
   // Pedir {cupon} sin promoción detrás se avisa MIENTRAS SE ESCRIBE, no al pulsar enviar: el
   // servidor lo rechaza igual, pero para entonces ya has redactado toda la campaña.
@@ -21758,16 +21762,25 @@ function openCampana(mode = "nueva", pre = {}) {
       });
     }
   });
+  const ponerAdjunto = (url, nombre = "") => {
+    campAdjunto = url; ov.querySelector("#campAdjName").textContent = nombre;
+    ov.querySelector("#campAdjDel").style.display = url ? "" : "none"; updateBubble();
+  };
   ov.querySelector("#campFile").addEventListener("change", async (e) => {
-    const f = e.target.files && e.target.files[0]; if (!f) return; toast("Subiendo adjunto…");
-    try { const fd = new FormData(); fd.append("files", f); const r = await fetch("/api/upload", { method: "POST", headers: { Authorization: "Bearer " + token() }, body: fd }); const j = await r.json(); if (!j.ok || !j.urls || !j.urls.length) throw new Error("subida"); campAdjunto = j.urls[0]; ov.querySelector("#campAdjName").textContent = "📎 " + f.name; updateBubble(); }
-    catch { toast("No se pudo subir el adjunto"); }
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    const antes = ov.querySelector("#campAdjName").textContent; ov.querySelector("#campAdjName").textContent = "Subiendo…";
+    try {
+      const fd = new FormData(); fd.append("files", f);
+      const j = await (await fetch("/api/upload", { method: "POST", headers: { Authorization: "Bearer " + token() }, body: fd })).json();
+      if (!j.ok || !j.urls || !j.urls.length) throw new Error("subida");
+      ponerAdjunto(j.urls[0], f.name);
+    } catch { ov.querySelector("#campAdjName").textContent = antes; toast("No se pudo subir la foto"); }
+    e.target.value = "";
   });
+  ov.querySelector("#campAdjDel").addEventListener("click", () => ponerAdjunto(""));
   ov.querySelector("#campPlant").addEventListener("change", (e) => { const p = (CAMP.plantillas || []).find((x) => String(x.id) === e.target.value); if (p) { ov.querySelector("#campMsg").value = p.cuerpo; updateBubble(); } });
-  // Cargar audiencia guardada → rellena los campos de filtro.
-  ov.querySelector("#campAud").addEventListener("change", (e) => {
-    const a = (CAMP.audiencias || []).find((x) => String(x.id) === e.target.value); if (!a) return;
-    let flt = {}; try { flt = JSON.parse(a.filtros_json || "{}"); } catch { /* */ }
+  // Audiencia guardada → rellena los campos de filtro. Ver panel/campanas-audiencias.js.
+  audConectar(ov, (flt) => {
     const setV = (name, v) => { const el = ov.querySelector(`[name="${name}"]`); if (el) el.value = v || ""; };
     ["genero", "poblacion", "local", "idioma", "origen", "from", "to"].forEach((k) => setV(k, flt[k]));
     ["con_email", "con_telefono", "cumple_mes"].forEach((k) => { const el = ov.querySelector(`[name="${k}"]`); if (el) el.checked = !!flt[k]; });
@@ -21776,12 +21789,7 @@ function openCampana(mode = "nueva", pre = {}) {
     for (const k of HEREDABLES) if (flt[k] != null && flt[k] !== "" && flt[k] !== false) heredados[k] = flt[k];
     pintarHeredados();
     excluir.clear(); (Array.isArray(flt.excluir_telefonos) ? flt.excluir_telefonos : []).forEach((t) => excluir.add(t));
-    toast(`Audiencia «${a.nombre}» cargada`);
-  });
-  ov.querySelector("#campAudSave").addEventListener("click", async () => {
-    const nombre = await promptModal("Nombre de la audiencia", { placeholder: "Ej. Clientes Blanes con email" }); if (!nombre) return;
-    try { await apiSend("POST", "/api/audiencias", { nombre, filtros: filtros() }); toast("Audiencia guardada ✅"); const a = await apiOptional("/api/audiencias"); CAMP.audiencias = a || []; }
-    catch (e) { toast("Error: " + e.message); }
+    invalidarDestinatarios(); revisar();
   });
   // Ver / editar destinatarios: lista con casillas; desmarcar excluye ese teléfono.
   const pintarDests = (lista) => {
@@ -21792,7 +21800,8 @@ function openCampana(mode = "nueva", pre = {}) {
       return `<label class="agres" style="cursor:pointer"><input type="checkbox" class="cdest" data-tel="${esc(c.telefono)}" ${marcado ? "checked" : ""} style="width:auto"><div class="who"><div class="t1">${esc(nom)} ${c.enviable ? "" : '<span class="pill bad" style="font-size:10px">no enviable</span>'}</div><div class="t2">${esc(c.telefono || "")}</div></div></label>`;
     }).join("") : '<div class="mut" style="padding:12px">Sin destinatarios con esos filtros.</div>';
   };
-  let consultaDest = 0;
+  let consultaDest = 0, cuantos = null;
+  const aCuantos = () => cuantos == null ? "" : ` a ${num(cuantos)} cliente${cuantos === 1 ? "" : "s"}`;
   const comprobarDestinatarios = async (mostrar = false) => {
     const consulta = ++consultaDest, firma = JSON.stringify(filtros());
     ov.querySelector('#campPrev').textContent = 'Comprobando destinatarios…';
@@ -21800,6 +21809,7 @@ function openCampana(mode = "nueva", pre = {}) {
       const j = await apiSend("POST", "/api/campanas/preview", { ...filtros(), soloOptIn: ov.querySelector("#campOptin").checked });
       if (consulta !== consultaDest || firma !== JSON.stringify(filtros()) || !ov.isConnected) return;
       if (!Number.isFinite(Number(j.enviables)) || !Number.isFinite(Number(j.total))) throw new Error("Respuesta incompleta");
+      cuantos = Number(j.enviables);
       ov.querySelector("#campPrev").textContent = `${j.enviables} pueden recibir el mensaje de ${j.total} contactos encontrados. Excluidos manualmente: ${excluir.size}.`;
       if (mostrar) pintarDests(j.lista || []);
     } catch (e) { if (consulta === consultaDest) ov.querySelector('#campPrev').textContent = 'No se pudo comprobar la audiencia. Vuelve a intentarlo.'; }
@@ -21807,7 +21817,7 @@ function openCampana(mode = "nueva", pre = {}) {
   ov.querySelector("#campVerDests").addEventListener("click", () => comprobarDestinatarios(true));
   flujo.pasos[2].addEventListener('toggle', () => { if (flujo.pasos[2].open) comprobarDestinatarios(); });
   const invalidarDestinatarios = () => {
-    consultaDest++;
+    consultaDest++; cuantos = null;
     ov.querySelector('#campPrev').textContent = 'Destinatarios pendientes de comprobar.';
     ov.querySelector('#campDests').style.display = 'none';
   };
@@ -21822,7 +21832,7 @@ function openCampana(mode = "nueva", pre = {}) {
   pintarHeredados();
   const payload = (extra = {}) => {
     const d = { nombre: (ov.querySelector('[name="nombre"]').value || "").trim(), mensaje: ov.querySelector("#campMsg").value || "", ...filtros(), soloOptIn: ov.querySelector("#campOptin").checked, traducir: ov.querySelector("#campTraducir").checked, promocion_id: Number(ov.querySelector("#campPromo").value) || null, ...extra };
-    if (campAdjunto) d.adjunto_url = campAdjunto;
+    d.adjunto_url = campAdjunto || null;   // null también se manda: si no, quitar la foto de un borrador no la quitaba
     return d;
   };
   const revisar = () => {
@@ -21832,7 +21842,7 @@ function openCampana(mode = "nueva", pre = {}) {
       ["Consentimiento", d.soloOptIn ? "Solo consentimiento registrado" : "Se aplican las comprobaciones de envío del servidor"],
       ["Cupón", promo.value ? promo.selectedOptions[0].textContent : "Sin cupón personal"],
       ["Idioma", d.traducir ? "Traducir al idioma del cliente" : "El mensaje tal como lo has escrito"],
-      ["Adjunto", campAdjunto ? "Incluido" : "Sin adjunto"]];
+      ["Foto", campAdjunto ? "Incluida" : "Sin foto"]];
     ov.querySelector('#campRevision').innerHTML = `<dl class="promo-review">${filas.map(([k,v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
   };
   ov.addEventListener('input', revisar);
@@ -21843,14 +21853,14 @@ function openCampana(mode = "nueva", pre = {}) {
     const d = payload({ accion });
     if (!d.nombre || !d.mensaje) { flujo.abrir(!d.nombre ? 0 : 1); ov.querySelector(!d.nombre ? '[name="nombre"]' : '#campMsg').focus(); toast("Completa el nombre y el mensaje"); return; }
     if (accion === "programar") { const w = ov.querySelector("#campWhen").value; if (!w) { toast("Elige fecha y hora"); return; } d.programada_para = w; }
-    if (accion === "enviar") { if (!(await confirmModal("¿Enviar esta campaña ahora por WhatsApp?", { ok: "Enviar" }))) return; }
+    if (accion === "enviar") { if (!(await confirmModal(`¿Enviar esta campaña${aCuantos()} por WhatsApp?`, { ok: "Enviar" }))) return; }
     try { const j = await apiSend("POST", "/api/campanas", d); ov.remove(); toast(accion === "enviar" ? `Enviando a ${j.enviables} contacto(s) ✅` : accion === "programar" ? "Campaña programada ✅" : "Borrador guardado ✅"); loadCampanas(); }
     catch (e) { toast("Error: " + e.message); }
   };
   const guardarEdit = async (enviar) => {
     const d = payload();
     if (!d.nombre || !d.mensaje) { flujo.abrir(!d.nombre ? 0 : 1); ov.querySelector(!d.nombre ? '[name="nombre"]' : '#campMsg').focus(); toast("Completa el nombre y el mensaje"); return; }
-    if (enviar && !(await confirmModal("¿Guardar y enviar ahora por WhatsApp?", { ok: "Enviar" }))) return;
+    if (enviar && !(await confirmModal(`¿Guardar y enviar${aCuantos()} por WhatsApp?`, { ok: "Enviar" }))) return;
     try {
       await apiSend("PATCH", "/api/campanas/" + pre.id, d);
       if (enviar) { const j = await apiSend("POST", "/api/campanas/" + pre.id + "/enviar"); toast(`Enviando a ${j.enviables} contacto(s) ✅`); }

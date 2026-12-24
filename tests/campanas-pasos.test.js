@@ -24,6 +24,6 @@ test('el avance solo cambia la pantalla y conserva los controles existentes',()=
  const wizard=source.slice(source.indexOf('function marketingPasos('),source.indexOf('function marketingCampo('));
  assert.doesNotMatch(wizard,/apiSend|fetch\(|submit\(/);
  assert.match(wizard,/next\.type = "button"/);
- assert.match(editor,/confirmModal\("¿Enviar esta campaña ahora por WhatsApp/);
- assert.match(editor,/confirmModal\("¿Guardar y enviar ahora por WhatsApp/);
+ assert.match(editor,/confirmModal\(`¿Enviar esta campaña\$\{aCuantos\(\)\} por WhatsApp/);
+ assert.match(editor,/confirmModal\(`¿Guardar y enviar\$\{aCuantos\(\)\} por WhatsApp/);
 });

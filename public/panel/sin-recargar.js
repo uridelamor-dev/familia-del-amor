@@ -56,7 +56,7 @@
   }
 
   // ── Volver a poner lo que había donde iba el «Cargando…» ─────────────────────────────────
-  const esAviso = (e) => !e.closest("button") && e.children.length <= 2 && !e.querySelector("input,select,textarea,button") && e.textContent.length < 90 && (AVISO.test(e.textContent.trim()) || /(…|\.\.\.)$/.test(e.textContent.trim()));
+  const esAviso = (e) => !e.closest("button,select") && e.children.length <= 2 && !e.querySelector("input,select,textarea,button") && e.textContent.length < 90 && (AVISO.test(e.textContent.trim()) || /(…|\.\.\.)$/.test(e.textContent.trim()));
   const esHueco = (e) => e.id === "view" && !!e.querySelector(":scope > .grid .sk") && !e.textContent.trim();
   const buscar = (nodos, id) => { for (const n of nodos) if (n.nodeType === 1) { const e = n.id === id ? n : n.querySelector("#" + CSS.escape(id)); if (e) return e; } return null; };
   function rellenar(destino, nodos) {
