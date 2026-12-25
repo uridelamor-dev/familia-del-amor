@@ -116,12 +116,17 @@ export function cobertura(con, leidos) {
   return { dias: con.size, leidos: con.size - faltan.length, completo: con.size > 0 && !faltan.length };
 }
 
+/** En el TPV las familias llevan un número delante para ordenarlas («7# MENÚ»). En la pantalla estorba. */
+export const nombreFamilia = (f) => { const t = txt(f).replace(/^\d+\s*#\s*/, "").toLowerCase(); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
+
 const n3 = (x) => Math.round(x * 1000) / 1000;
 /**
  * @param ahora, antes  [{ local, producto, formato, familia, uds, centimos, dias }]
  * @param comparables   Set de locales con los dos periodos enteros
  */
 export function resumirProductos({ ahora, antes, comparables }) {
+  const limpias = (l) => l.map((f) => ({ ...f, familia: nombreFamilia(f.familia) }));
+  ahora = limpias(ahora); antes = limpias(antes);
   const por = new Map(), familias = new Map();
   const fila = (f) => {
     const nombre = nombreProducto(f.producto, f.formato), k = claveProducto(nombre);

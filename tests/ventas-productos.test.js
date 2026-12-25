@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { leerJornada, claveProducto, nombreProducto, periodoAnterior, tanda, ultimaCerrada, cobertura } from "../src/modules/agora/productos-diarios.js";
+import { leerJornada, claveProducto, nombreProducto, periodoAnterior, tanda, ultimaCerrada, cobertura, nombreFamilia } from "../src/modules/agora/productos-diarios.js";
 
 const L = (n, q, t, x = {}) => ({ ProductName: n, Quantity: q, TotalAmount: t, CreationDate: "2026-12-20T21:10:00", FamilyName: "Tapas", ...x });
 const F = (lines, total, x = {}) => ({ DocumentType: "BasicInvoice", Totals: { GrossAmount: total }, InvoiceItems: [{ Lines: lines }], ...x });
@@ -53,4 +53,7 @@ test("en la pantalla: suben, bajan y casi nada salen de lo comparable", () => {
   assert.match(qsvCambio(5, 0), /Nuevo/);
   QSV.periodo = "pasado"; assert.deepEqual({ ...qsvRango("2027-01-01") }, { desde: "2026-12-01", hasta: "2026-12-31" });
   QSV.periodo = "mes"; assert.deepEqual({ ...qsvRango("2027-01-01") }, { desde: "2027-01-01", hasta: "2027-01-01" });
+});
+test("la familia, sin el número del TPV", () => {
+  assert.deepEqual(["7# MENÚ", "1#CAFÉ", "TAPAS", "", null].map(nombreFamilia), ["Menú", "Café", "Tapas", "", ""]);
 });
