@@ -57,3 +57,12 @@ test("en la pantalla: suben, bajan y casi nada salen de lo comparable", () => {
 test("la familia, sin el número del TPV", () => {
   assert.deepEqual(["7# MENÚ", "1#CAFÉ", "TAPAS", "", null].map(nombreFamilia), ["Menú", "Café", "Tapas", "", ""]);
 });
+test("la variante sale con su nombre, sin repetirlo; un punto de más no parte el producto", () => {
+  const n = nombreProducto;
+  assert.equal(n("BIKINI", "BIKINI TRUFADO"), "BIKINI TRUFADO");
+  assert.equal(n("CAFE C/LECHE SPECIAL", "CAFE C/LECHE AVENA"), "CAFE C/LECHE AVENA");
+  assert.equal(n("B. BACO", "B.BACO/FOMATGE"), "B.BACO/FOMATGE");        // con queso es otro bocadillo
+  assert.equal(n("CAFE CON LECHE", "CAFE CON LECHE."), "CAFE CON LECHE");
+  assert.equal(n("1/2 B.TRUITA FRANCESA", "1/2 B.TRUITA FRANCESA."), "1/2 B.TRUITA FRANCESA");
+  assert.equal(n("Vermut", "Verm. Negro"), "Vermut · Verm. Negro"); assert.equal(n("Olives", "Mix"), "Olives · Mix");
+});

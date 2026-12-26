@@ -89,9 +89,18 @@ const llano = (s) => txt(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u03
  */
 export const claveProducto = (n) => llano(n).split(/[^a-z0-9]+/).filter(Boolean).sort().join(" ") || llano(n);
 const FORMATO_MUDO = /^(|unidad|unitat|ud\.?|uds\.?|normal|estandar|standard|racion normal)$/;
+const pegado = (s) => llano(s).replace(/[^a-z0-9]+/g, "");
+const palabras = (s) => llano(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+/**
+ * En Ágora el formato suele ser la variante con su nombre entero («BIKINI» → «BIKINI TRUFADO»): se enseña
+ * esa, sin repetir. Si solo cambia un punto o un espacio, es el mismo producto. Y si el formato no nombra
+ * al producto («Cerveza» → «Copa»), van los dos. Variantes distintas no se juntan nunca: sería adivinar.
+ */
 export function nombreProducto(producto, formato) {
   const p = txt(producto), f = txt(formato);
-  return FORMATO_MUDO.test(llano(f)) || llano(p).includes(llano(f)) ? p : `${p} · ${f}`;
+  if (FORMATO_MUDO.test(llano(f)) || pegado(p).includes(pegado(f))) return p;
+  const de = new Set(palabras(p));
+  return palabras(f).some((w) => de.has(w)) ? f : `${p} · ${f}`;
 }
 
 /** Con qué se compara. Un mes, contra los mismos días del mes; lo demás, a semanas enteras (sábado con sábado). */
