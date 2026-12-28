@@ -27,13 +27,22 @@ export function lineaFiable(l) {
 }
 const agrupar = (lista, clave) => { const m = new Map(); for (const x of lista) { const k = clave(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
 
+/**
+ * Cuánto se compra al mes. Por MESES ENTEROS, no por «los últimos 90 días»: la factura mensual lleva fecha del día 30 y trae las
+ * compras de todo el mes, así que una ventana que empezaba el 29 de septiembre se comía septiembre entero y salía de más.
+ */
+export function alMes(compras, hoy) {
+  const por = new Map(); for (const x of compras) por.set(x.fecha.slice(0, 7), (por.get(x.fecha.slice(0, 7)) || 0) + x.cantidad);
+  const atras = (n) => { const d = new Date(hoy.slice(0, 7) + "-15T12:00:00Z"); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 7); };
+  const primero = compras.map((x) => x.fecha).sort()[0].slice(0, 7), meses = [atras(1), atras(2)].filter((m) => m >= primero);
+  if (meses.length) return meses.reduce((s, m) => s + (por.get(m) || 0), 0) / meses.length;
+  return por.get(hoy.slice(0, 7)) || 0; // empezó este mes: lo que lleva, sin estirarlo
+}
 /** Un producto, un proveedor, un local: su precio de ahora, desde cuándo y cuánto se compra al mes. */
 function serie(compras, hoy) {
   const l = [...compras].sort((a, b) => b.fecha.localeCompare(a.fecha) || b.factura_id - a.factura_id || b.linea_id - a.linea_id);
   const ahora = l[0].precio; let n = 0; while (n < l.length && parecido(l[n].precio, ahora)) n++;
-  const h = dia(hoy), dentro = l.filter((x) => h - dia(x.fecha) <= DIAS);
-  const dias = Math.min(DIAS, Math.max(30, h - dia(l.at(-1).fecha)));
-  return { l, ahora, desde: l[n - 1].fecha, ultima: l[0].fecha, facturas: distintas(l.slice(0, n)), previas: l.slice(n, n + 8), alMes: dentro.reduce((s, x) => s + x.cantidad, 0) / dias * 30.4 };
+  return { l, ahora, desde: l[n - 1].fecha, ultima: l[0].fecha, facturas: distintas(l.slice(0, n)), previas: l.slice(n, n + 8), alMes: alMes(compras, hoy) };
 }
 /** ¿Ha subido? null si no se puede asegurar. */
 function subida(s, hoy, minimo) {

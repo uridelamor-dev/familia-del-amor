@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mirarPrecios, formato, lineaFiable } from "../src/modules/facturas/precios-compra.js";
+import { alMes, mirarPrecios, formato, lineaFiable } from "../src/modules/facturas/precios-compra.js";
 import { conEsquema, disponible, motivoSalto } from "./helpers/pgtmp.js";
 import { crearPreciosCompra, PRECIOS_COMPRA_SCHEMA } from "../src/routes/precios-compra.js";
 
@@ -15,7 +15,13 @@ test("una subida sale con lo que cuesta al mes, y una sola compra vale si antes 
   assert.equal(r.subidas.length, 1);
   const p = r.subidas[0].productos[0];
   assert.deepEqual([p.antes, p.ahora, p.pct, p.desde], [35.27, 36.4, 3.2, "2026-12-15"]);
-  assert.ok(r.subidas[0].alMes > 15 && r.subidas[0].alMes < 25, String(r.subidas[0].alMes)); // 50 barriles en 84 días × 1,13 €
+  assert.ok(r.subidas[0].alMes > 15 && r.subidas[0].alMes < 25, String(r.subidas[0].alMes)); // octubre y noviembre, 20 barriles cada uno × 1,13 €
+});
+test("lo que se compra al mes sale de meses enteros: la factura de fin de septiembre no cuenta en octubre", () => {
+  const l = [["2026-09-30", 60], ["2026-10-10", 20], ["2026-10-31", 12], ["2026-11-20", 46], ["2026-12-10", 31]].map(([fecha, cantidad]) => ({ fecha, cantidad }));
+  assert.equal(alMes(l, hoy), 39);                       // (32 + 46) / 2
+  assert.equal(alMes(l.slice(3), hoy), 46);              // empezó en noviembre
+  assert.equal(alMes(l.slice(4), hoy), 31);              // empezó este mes: no se estira
 });
 test("no se inventa una subida: precio que va y viene, pocas compras, poca diferencia o de hace mucho", () => {
   assert.equal(mirar([c("2026-11-01", 2), c("2026-11-08", 3), c("2026-11-15", 2), c("2026-11-22", 3), c("2026-12-01", 3)]).subidas.length, 0);
