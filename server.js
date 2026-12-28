@@ -21066,12 +21066,13 @@ const musicaPanel = (hacer) => async (req, res) => {
     res.json({ ok: true, ...await hacer(d, req) });
   } catch (e) { musicaFallo(res, e); }
 };
-app.get("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => ({ ...await musica.ajustes(d.id), redirect: musicaRedirect(req) })));
+app.get("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => ({ ...await musica.ajustes(d.id), vecinas: await musica.vecinas(d.id), redirect: musicaRedirect(req) })));
 app.post("/api/fichajes/dispositivos/:id/musica/conectar", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => {
   if (!musica.configurado() || !LLAVERO.puedeCifrar) throw Object.assign(new Error("Faltan las claves de Spotify en Replit."), { http: 503 });
   return { url: musica.empezar(d.id, { redirect: musicaRedirect(req), autor: req.user.username }) };
 }));
 app.put("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => { await musica.guardar(d.id, req.body || {}, req.user.username); return {}; }));
+app.post("/api/fichajes/dispositivos/:id/musica/intercambiar", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => { await musica.intercambiar(d.id, req.body?.con, req.user.username); return {}; }));
 app.delete("/api/fichajes/dispositivos/:id/musica", requireAuth(FICHAJES_SOLO_DIRECCION), musicaPanel(async (d, req) => { await musica.desconectar(d.id, req.user.username); return {}; }));
 // Inicio del panel: qué suena ahora en cada local. Mismos locales que «Ahora en los locales».
 app.get("/api/dashboard/musica", requireAuth(FICHAJES_SOLO_DIRECCION), async (req, res) => {

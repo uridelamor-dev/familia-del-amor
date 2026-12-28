@@ -370,6 +370,22 @@ export function crearMusica({ dbGet, dbAll, dbRun, auditar, cifrar, descifrar, p
       canciones.delete(id); estados.delete(id);
       await auditar("dispositivo", id, "musica_listas", autor, { detalle: { listas: l.map((x) => x.nombre) } });
     },
+    /** Las otras tablets del mismo local que tienen su Spotify conectado. */
+    async vecinas(id) {
+      return dbAll(`SELECT d.id, d.nombre, m.cuenta_nombre AS cuenta FROM fic_dispositivos d JOIN mus_tablets m ON m.dispositivo_id = d.id
+        WHERE d.id <> ? AND d.revocado_en IS NULL AND m.refresh_enc IS NOT NULL AND d.local = (SELECT local FROM fic_dispositivos WHERE id = ?) ORDER BY d.id`, [id, id]);
+    },
+    /** Dos tablets del mismo local se cambian la conexión entera (cuenta, permiso y listas): cuando el Spotify de cada
+     *  iPad es el del otro (Lloret, 28 dic 2026). En una sola orden: nunca queda una sin conexión. */
+    async intercambiar(id, otra, autor) {
+      const b = Number(otra) || 0;
+      if (!(await fila(id))?.refresh_enc || !(await this.vecinas(id)).some((v) => Number(v.id) === b)) throw new ErrorMusica("Las dos tablets tienen que ser del mismo local y tener Spotify conectado.", { http: 409, codigo: "no_se_puede" });
+      const campos = ["refresh_enc", "cuenta_id", "cuenta_nombre", "listas", "peticiones_id", "aparato", "conectado_ms", "conectado_por"];
+      await Promise.allSettled([renovando.get(id), renovando.get(b)]);   // una renovación a medias guardaría el permiso en la tablet que ya no es
+      await dbRun(`UPDATE mus_tablets a SET ${campos.map((c) => `${c} = o.${c}`).join(", ")} FROM mus_tablets o
+        WHERE (a.dispositivo_id = ? AND o.dispositivo_id = ?) OR (a.dispositivo_id = ? AND o.dispositivo_id = ?)`, [id, b, b, id]);
+      for (const x of [id, b]) { olvidarMemoria(x); await auditar("dispositivo", x, "musica_intercambiar", autor, { detalle: { con: x === id ? b : id } }); }
+    },
     async desconectar(id, autor) {
       await dbRun(`DELETE FROM mus_tablets WHERE dispositivo_id = ?`, [id]);
       olvidarMemoria(id);

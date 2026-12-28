@@ -183,4 +183,20 @@ describe("música en la tablet", { skip: HAY_BD ? false : motivoSalto() }, () =>
     assert.equal(await db.get(`SELECT * FROM mus_tablets`), undefined);
     assert.deepEqual(auditado.map((x) => x[2]), ["musica_conectar", "musica_listas", "musica_desconectar"]);
   });
+  test("Spotify cruzado en dos iPads: se cambian la conexión entera, solo dentro del mismo local", async () => {
+    await db.run(`DELETE FROM fic_dispositivos`);
+    for (const [id, l] of [[1, "Lloret"], [2, "Lloret"], [3, "Girona"], [4, "Lloret"]]) await db.run(`INSERT INTO fic_dispositivos (id, local, nombre) VALUES (?,?,?)`, [id, l, "T" + id]);
+    sp.cuenta = "terraza"; await conectar(2); await conectar(3);
+    const foto = (id) => db.get(`SELECT refresh_enc, cuenta_id, listas, peticiones_id, aparato, conectado_ms FROM mus_tablets WHERE dispositivo_id = ?`, [id]);
+    await db.run(`UPDATE mus_tablets SET refresh_enc = 'enc:dGVycmF6YQ==' WHERE dispositivo_id = 2`);
+    const [a, b, c] = [await foto(1), await foto(2), await foto(3)];
+    assert.deepEqual((await mus.vecinas(1)).map((v) => v.id), [2]);
+    for (const no of [3, 4, 1, 99, undefined]) await assert.rejects(mus.intercambiar(1, no, "uriel"), /mismo local/);
+    await mus.estado(1); auditado = [];
+    await mus.intercambiar(1, "2", "uriel");
+    assert.deepEqual([await foto(1), await foto(2), await foto(3)], [b, a, c]);
+    assert.deepEqual(auditado.map((x) => [x[1], x[2]]), [[1, "musica_intercambiar"], [2, "musica_intercambiar"]]);
+    const antes = sp.tokens; await mus.estado(1); assert.ok(sp.tokens > antes, "no sigue con el permiso de la otra");
+    await mus.intercambiar(2, 1, "uriel"); assert.deepEqual([await foto(1), await foto(2)], [a, b]);
+  });
 });

@@ -52,6 +52,7 @@ async function ficTabletMusica(d) {
 
   cuerpo.innerHTML = `
     <div class="mus-cuenta"><span>Conectada: <b>${esc(j.cuenta)}</b></span><button class="btn sm danger" data-des>Desconectar</button></div>
+    ${(j.vecinas || []).map((v) => `<p><button class="btn sm" data-cambiar="${esc(v.id)}">Intercambiar con ${esc(v.nombre)}</button></p>`).join("")}
     ${j.aviso ? `<p class="fic-nota">${esc(j.aviso)}</p>` : ""}
     ${j.dias <= 30 ? `<p class="fic-nota">El permiso de Spotify caduca ${j.dias > 0 ? `en ${j.dias} día${j.dias === 1 ? "" : "s"}` : "ya"}. <button class="btn sm" data-con>Renovar</button></p>` : ""}
     <h4>Botones de la tablet</h4>
@@ -62,6 +63,11 @@ async function ficTabletMusica(d) {
     <label>Dónde suena<select class="inp" data-apa><option value="">Donde esté abierto Spotify</option>${aparatos.map((a) => `<option ${a === j.aparato ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></label>
     <div class="mus-pie"><button class="btn" data-close>Cancelar</button><button class="btn primary" data-ok>Guardar</button></div>`;
   const con = cuerpo.querySelector("[data-con]"); if (con) con.onclick = conectar;
+  for (const b of cuerpo.querySelectorAll("[data-cambiar]")) b.onclick = async () => {
+    const v = j.vecinas.find((x) => String(x.id) === b.dataset.cambiar);
+    if (!await confirmModal(`${d.nombre} pasará a manejar «${v.cuenta}» y ${v.nombre}, «${j.cuenta}». Cada cuenta se lleva sus botones de listas. La música no se corta.`, { ok: "Intercambiar" })) return;
+    try { await apiSend("POST", ruta + "/intercambiar", { con: v.id }); ov.remove(); toast("Cuentas intercambiadas"); } catch (e) { toast(e.message); }
+  };
   cuerpo.querySelector("[data-des]").onclick = async () => {
     if (!await confirmModal("La música dejará de salir en esta tablet. Fichar sigue igual.", { ok: "Desconectar", danger: true })) return;
     try { await apiSend("DELETE", ruta); ov.remove(); toast("Spotify desconectado"); } catch (e) { toast(e.message); }

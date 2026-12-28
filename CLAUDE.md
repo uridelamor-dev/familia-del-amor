@@ -161,7 +161,7 @@ Spotify (`mus_tablets`, permiso cifrado) y en el inicio salen atrás, pausa, sig
 enseña la lista de peticiones. La tablet no habla con Spotify: el servidor comprueba cada orden contra lo elegido. Va aparte de
 fichar (`public/fichar-musica.js`): si falla, se esconde. Secrets `SPOTIFY_CLIENT_ID` y `SPOTIFY_CLIENT_SECRET`; sin ellos no se
 ve nada. **El permiso caduca a los 6 meses** (lo impone Spotify): el panel avisa un mes antes. Spotify no permite el uso en
-locales; Uriel lo sabe y lo ha decidido (22 dic 2026). Puro en `src/modules/musica/spotify.js`, tests `musica-*`.
+locales; Uriel lo sabe y lo ha decidido (22 dic 2026). Si el Spotify de dos iPads del mismo local está cruzado, «Intercambiar con…» cambia las conexiones sin cerrar sesión (`intercambiar`). Puro en `src/modules/musica/spotify.js`, tests `musica-*`.
 
 **Dashboard (dic 2026):** cada cifra sale una vez. Cuadro verde (facturado, **comparador siempre a la vista**: Uriel lo usa mucho,
 por cobrar, tickets, reservas), una tarjeta por local en orden fijo, los 7 días anteriores y las 5 categorías mayores de compras.

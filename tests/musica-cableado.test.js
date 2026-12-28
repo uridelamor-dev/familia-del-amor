@@ -7,7 +7,7 @@ const server = lee("server.js"), html = lee("public/fichar.html"), sw = lee("pub
 
 test("los ajustes de música son solo de Dirección", () => {
   const rutas = server.match(/app\.\w+\("\/api\/fichajes\/dispositivos\/:id\/musica.*$/gm);
-  assert.equal(rutas.length, 4);
+  assert.equal(rutas.length, 5);
   for (const r of rutas) assert.match(r, /requireAuth\(FICHAJES_SOLO_DIRECCION\)/);
 });
 test("la música va aparte de fichar: fichar.js no la conoce y se carga la última", () => {
