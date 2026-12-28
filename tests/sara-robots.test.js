@@ -65,7 +65,7 @@ describe("la reserva que se le cuenta a Sara", () => {
 
 test("el contestador se mira antes que el seguimiento de «¿cómo te fue?» y queda guardado", () => {
   const w = lee("whatsapp.js"), i = w.indexOf("async function procesarBatch");
-  const a = w.indexOf("esRespuestaAutomatica(textoCombinado)", i), b = w.indexOf("followupAwaitingReply.has(jid)", i);
+  const a = w.indexOf("esRespuestaAutomatica(textoCombinado)", i), b = w.indexOf("await seguimientoPendiente({", i);
   assert.ok(a > i && a < b); assert.match(w.slice(i), /respuesta: null, estadoSara: estado/);
   assert.match(lee("server.js"), /setReservaLoader[\s\S]{0,700}dia >= \? AND \$\{MATCH_TEL9/);
 });

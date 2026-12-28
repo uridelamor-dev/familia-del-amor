@@ -42,7 +42,7 @@ function entrada({ estado = 'activa', fallaLectura = false, tomaManual = false, 
       llamadas.push('leer'); if (fallaLectura) throw new Error('archivo_ilegible');
       return { etiqueta: 'Lectura del archivo', texto: 'Vull reservar una taula per a quatre persones.' };
     } }),
-    onMessage: async x => guardados.push(x), onPausarIA: null, followupAwaitingReply: new Map(), seguimientoResolver: null,
+    onMessage: async x => guardados.push(x), onPausarIA: null, seguimientoPendiente: null, seguimientoResolver: null,
     sock: { updateMediaMessage() {}, sendPresenceUpdate: async () => { if(fallaPresencia) throw Error('presencia no disponible'); }, sendMessage: async (_jid, x) => { if (fallaEnvio) throw Error('WhatsApp no confirmó el envío'); envios.push(x.text); } },
     responderConIA: async (_jid, texto) => {
       llamadas.push(texto);

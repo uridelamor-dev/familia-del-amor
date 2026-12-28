@@ -73,7 +73,7 @@ describe("la respuesta decide, y la reseña solo va a quien salió contento", ()
     // equivocarse ahí convierte una queja privada en una estrella pública.
     const fn = server.slice(server.indexOf("setSeguimientoResolver(async"), server.indexOf("// ── RRHH: enlace con operadores"));
     assert.match(fn, /const delTexto = clasificarRespuesta\(texto\)/);
-    assert.match(fn, /if \(delTexto !== DESCONTENTO && process\.env\.ANTHROPIC_API_KEY\)/);
+    assert.match(fn, /if \(\(delTexto !== DESCONTENTO \|\| pregunta\) && process\.env\.ANTHROPIC_API_KEY\)/);
     assert.match(fn, /veredictoFinal\(\{ deLaIA, delTexto \}\)/);
   });
 

@@ -15,7 +15,7 @@ import { anteponerCitado as ctxAnteponerCitado, ORIGEN as CTX_ORIGEN }
 import { estaPausada, MOTIVO_PAUSA, pidePersona, idiomaSugerido, lineaIdioma, pistaIdioma, datosCancelacionConfirmados, referenciaRespuesta, respuestaBreve, textoBreve, pulirCatalan }
   from "./src/modules/messaging/sara.js";
 import { esRespuestaAutomatica, respuestaFelicitacion, crearFrenoRobots, contextoReserva, confirmaFechaPasada } from "./src/modules/messaging/robots.js";
-import { revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, crearControlAvisos } from "./src/modules/messaging/sara-revision.js";
+import { revisarRespuesta, textoSeguro, confirmacionAcciones, acuseTrasIncidencia, crearControlAvisos, yaPidioAclarar } from "./src/modules/messaging/sara-revision.js";
 import { mensajeNormalizado, prepararAdjunto } from "./src/modules/messaging/sara-adjuntos.js";
 import { respuestaTrasHerramientas } from "./src/modules/messaging/respuesta-herramientas.js";
 import path from "path";
@@ -461,7 +461,6 @@ const SILVIA_JID = "34645619572@s.whatsapp.net";
 const LAURA_JID  = "34633018834@s.whatsapp.net";
 const NTFY_TOPIC = "familia-del-amor-wa-7k9m2p";
 
-const followupAwaitingReply = new Map();
 
 async function sendNtfyAlert(title, body, priority = "urgent") {
   try {
@@ -659,10 +658,6 @@ let reconnectAttempts = 0;
 let pausedWaitingQR = false;
 let hasEverConnected = false;
 
-export function markAwaitingFollowup(jid, ctx) {
-  followupAwaitingReply.set(jid, ctx);
-}
-
 /**
  * Quién decide qué se contesta a un «¿qué tal fue?».
  *
@@ -672,6 +667,8 @@ export function markAwaitingFollowup(jid, ctx) {
  */
 let seguimientoResolver = null;
 export function setSeguimientoResolver(fn) { seguimientoResolver = fn; }
+let seguimientoPendiente = null;
+export function setSeguimientoPendiente(fn) { seguimientoPendiente = fn; }
 
 async function notificarLaura(texto) {
   if (!clientReady || !sock) throw new Error("WhatsApp no conectado");
@@ -920,7 +917,7 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       historial: conCita.slice(-10), idioma: pista.idioma, referencia,
       idiomaObligatorio: ["mensaje","historial"].includes(pista.fuente) ? pista.idioma : null, resultadosAcciones,
       diagnostico: dato => console.warn("[Sara] revisión rechazada", JSON.stringify(dato)),
-      fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
+      fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + reservaCtx + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
     });
     let respuestaFinal = pulirCatalan(revision.respuesta.replace(/\\n/g, "\n").trim(), revision.idioma);
     if (confirmaFechaPasada(respuestaFinal, hoyMadridISO())) {
@@ -966,7 +963,8 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       historial.push({ role: 'assistant', content: respuesta });
       return respuesta;
     }
-    if (String(err.message).startsWith('revision_no_valida:') && !resultadosAcciones.length) {
+    // Una vez se pregunta; si ya se le había preguntado, lo mira una persona. Nunca en bucle.
+    if (String(err.message).startsWith('revision_no_valida:') && !resultadosAcciones.length && !yaPidioAclarar(historial)) {
       const aclaracion = textoSeguro('aclaracion', pista.idioma);
       historial.push({ role: 'assistant', content: aclaracion });
       return aclaracion;
@@ -1241,18 +1239,25 @@ async function procesarBatch(jid, items) {
   const peticionNueva = pidePersona(textoCombinado) ||
     (citado?.deNosotros && !/(?:cómo te fue|com et va anar|how was your visit)/i.test(citado.texto)) ||
     /[?？]|\b(?:reservar|cancel(?:a[rl]?|·lar)?|modifica(?:r|ció|ción)?|canviar|carnet|carta|horarios?|horari|menu|opening hours)\b/i.test(textoCombinado);
-  if (followupAwaitingReply.has(jid) && !peticionNueva) {
-    const ctx = followupAwaitingReply.get(jid);
-    followupAwaitingReply.delete(jid);
+  // A QUIÉN SE LE HA PREGUNTADO «¿QUÉ TAL LA VISITA?» SE MIRA EN LA BASE. Estaba en memoria y por teléfono: se
+  // borraba al publicar y, como WhatsApp entrega con un identificador privado (@lid), no coincidía nunca.
+  // 274 preguntas y ni una respuesta guardada (dic 2026).
+  const ctx = pidePersona(textoCombinado) || !seguimientoPendiente ? null
+    : await seguimientoPendiente({ jid, telefono: await resolverTelefono(jid), citado: citado?.deNosotros ? citado.texto : null }).catch(e => { console.error("[seguimiento]", e.message); return null; });
+  if (ctx) {
     // Qué se contesta lo decide `server.js`: a quien salió contento se le manda el enlace para
     // dejar la reseña, y a quien no —o a quien no se entiende— NUNCA. Pedirle una reseña
     // pública a alguien que acaba de contarte que esperó cuarenta minutos es la forma más
     // rápida de convertir una queja privada en una estrella.
     let plan = null;
     if (seguimientoResolver) {
-      try { plan = await seguimientoResolver({ jid, ctx, texto: textoCombinado, idioma: idiomaSugerido({ mensajesCliente: [textoCombinado], idiomaContacto: ficha?.idioma_ultimo }).idioma }); }
+      try { plan = await seguimientoResolver({ jid, ctx, texto: textoCombinado, idioma: idiomaSugerido({ mensajesCliente: [textoCombinado], idiomaContacto: ficha?.idioma_ultimo }).idioma, pregunta: peticionNueva }); }
       catch (e) { console.error("Error resolviendo el seguimiento:", e.message); }
     }
+    // Habla de otra cosa (una reserva, la carta, un «hola»): le contesta Sara como siempre.
+    if (plan && !plan.otraCosa) {
+    // Una queja queda además en «Conversaciones» para que la vea una persona, conteste quien conteste.
+    if (plan.veredicto === 'descontento') await atencionEntrada?.abrir(jid, 'consulta', `Queja de la visita a ${ctx.local}: ${textoCombinado}`.slice(0, 300)).catch(() => {});
     const ack = (plan && plan.texto)
       || ({ ca: 'Gràcies per explicar-nos-ho! La teva opinió ens ajuda a millorar. Fins aviat!', en: 'Thank you for telling us! Your feedback helps us improve. See you soon!', es: '¡Gracias por contárnoslo! Tu opinión nos ayuda a mejorar. ¡Hasta pronto!' }[idiomaSugerido({ mensajesCliente: [textoCombinado], idiomaContacto: ficha?.idioma_ultimo }).idioma]);
     try {
@@ -1274,6 +1279,7 @@ async function procesarBatch(jid, items) {
         estadoSara: estadoSara || 'sara_fallo_procesamiento', adjuntos: idsAdjuntos });
     }
     return;
+    }
   }
 
   try {

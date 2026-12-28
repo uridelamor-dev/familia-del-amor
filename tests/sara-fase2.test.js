@@ -248,7 +248,7 @@ describe("La pausa: Sara calla", () => {
   test("EL CORTE ESTÁ ARRIBA DEL TODO, antes de cualquier llamada al modelo", () => {
     const iCorte = PROCESAR.indexOf("pausaBloqueante(");
     const iIA = PROCESAR.indexOf("responderConIA(");
-    const iSeguimiento = PROCESAR.indexOf("followupAwaitingReply.has(jid)");
+    const iSeguimiento = PROCESAR.indexOf("await seguimientoPendiente({");
     assert.ok(iCorte > -1 && iIA > -1);
     assert.ok(iCorte < iIA, "no puede preguntarse después de haber gastado la llamada");
     // Y tiene que ser incondicional: `if (false && estaPausada(...))` también pasaría lo anterior.

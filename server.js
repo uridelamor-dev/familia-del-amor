@@ -95,6 +95,7 @@ import { BANDEJA_SCHEMA, crearArchivoBandeja } from './src/modules/messaging/ban
 import { setArchivoBandeja, setClienteEscribioReciente } from './whatsapp.js';
 import { crearTurno as crearTurnoWA, DESCANSO_CORTE_MS, primeroConocidos, MAX_DIA as WA_MAX_DIA, FALLOS_SEGUIDOS, demasiadasBajas, hastaElSilencio as hastaElSilencioWA } from "./src/modules/messaging/turno-campanas.js";
 import { elegirVersion, pideBaja, versionesValidas } from "./src/modules/messaging/versiones.js";
+import { esRespuestaAutomatica } from "./src/modules/messaging/robots.js";
 import { enSilencio as enSilencioWA, VENTANA_RESPUESTA_HORAS } from "./src/modules/messaging/horario-silencio.js";
 import { VINCULOS_SCHEMA } from './src/modules/messaging/contacto-conversacion.js';
 import { cargoPrevistoEn, diasDeCargoAprendidos } from './src/modules/bancos/importacion.js';
@@ -167,7 +168,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { execSync, execFileSync } from "child_process";
 import zlib from "zlib";
-import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setConsultarDisponibilidadReserva, setOnSesionCortada, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, markAwaitingFollowup, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, setEntradaNominasGrupo, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
+import { initWhatsApp, sendConfirmacionCliente, sendConfirmacionPendienteCliente, sendCancelacionCliente, sendMensajeLibre, sendDocumentoLibre, sendMediaLibre, sendNotificacionGrupo, sendNotificacionGrupoPendiente, sendCancelacionGrupo, getGroups, isReady, getQRImage, forceReconnect, setOnReserva, setConsultarDisponibilidadReserva, setOnSesionCortada, setOnReady, setOnMessage, setAtencionEntrada, recuperarEntradaSinAtender, setEntradaDiferidaPermitida, setHistorialLoader, setCampanaLoader, setSeguimientoPendiente, setPerfilLoader, setOnMensajeSaliente, setOnActualizarPerfil, setOnPausarIA, olvidarSesion as olvidarSesionWA, addSaraToHistorial, setOnGroupAttachment, setGrupoFacturasPermitido, setEntradaNominasGrupo, sendMensajeAGrupo, sendDocumentoAGrupo, setSaraConfigLoader, setGuardarAdjunto, setDocumentoResolver, setCarnetResolver, setReservaLoader, setOnCancelarReserva, setOnModificarReserva, sendModificacionGrupo, setOnContactoLead, setTelefonoInterno, setSeguimientoResolver, numeroTieneWhatsApp } from "./whatsapp.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { comprobarRevisionHumana, procesarFactura as procesarFacturaOriginal, procesarFacturaSinLocal as procesarFacturaSinLocalOriginal, asignarFacturaPendiente, combinarArchivosEnPdf, archivarPaginasFactura, guardarLineas, leerIvaOriginal, releerLineasFactura, proveedorConLineas, FacturaDuplicadaError, migrarEstructuraDrive, reconstruirSheetMaestro, resincronizarSheetsFactura, repararTodosLosSheets, reproyectarPendientes, idDeDriveUrl, condicionesDePago, reubicarEnDrive } from "./facturas.js";
 import { indexarHistorialProveedor, sugerirLocalPendiente } from "./src/modules/facturas/asignacion.js";
@@ -238,6 +239,7 @@ import { tocaRefrescar, sirveGuardado, edadEnPalabras, claveRango, CLAVE_VIVO,
          CADA_MIN as AG_CACHE_MIN } from "./src/modules/agora/cache.js";
 import { puedePreguntarse, siguesATiempo, enlaceResena, clasificarRespuesta, veredictoFinal,
          respuestaASeguimiento, CONTENTO, DESCONTENTO } from "./src/modules/reservas/seguimiento.js";
+import { crearSeguimientoRespuestas, soloSaluda } from "./src/modules/reservas/seguimiento-respuestas.js";
 import { resumenDelDia } from "./src/modules/reservas/kiosco.js";
 import { cambiosDe, validarModificacion, quedaPendiente } from "./src/modules/reservas/modificacion.js";
 import { tocaRecalcular as cmToca, SQL_RECALCULO as CM_SQL, SQL_PODAR as CM_PODAR,
@@ -1281,7 +1283,7 @@ async function initDB() {
     // contestaron, ni de a quién se le pidió reseña. Un mecanismo que no se puede mirar es un
     // mecanismo del que no se puede saber si funciona — y este llevaba tiempo sin funcionar.
     for (const col of ["enviado_en TEXT", "respuesta TEXT", "respondido_en TEXT",
-                       "veredicto TEXT", "resena_pedida INTEGER DEFAULT 0", "resultado TEXT"]) {
+                       "veredicto TEXT", "resena_pedida INTEGER DEFAULT 0", "resultado TEXT", "respuesta_jid TEXT"]) {
       try { await client.query(`ALTER TABLE followup_scheduled ADD COLUMN IF NOT EXISTS ${col}`); }
       catch (e) { console.error("[DB] alter followup_scheduled " + col + ":", e.message); }
     }
@@ -24680,7 +24682,7 @@ app.get("/api/reservas/seguimiento", requireAuth(["direccion", "marketing", "enc
     const par = scope ? [desde, personasDe(scope)] : [desde];
     const filas = await dbAll(
       `SELECT id, nombre, local, dia, send_at, sent, enviado_en, respuesta, respondido_en,
-              veredicto, resena_pedida, resultado
+              veredicto, resena_pedida, resultado, respuesta_jid
          FROM followup_scheduled WHERE dia >= ?${cond} ORDER BY dia DESC, id DESC LIMIT 300`, par);
     const n = (f) => filas.filter(f).length;
     res.json({
@@ -24702,26 +24704,32 @@ app.get("/api/reservas/seguimiento", requireAuth(["direccion", "marketing", "enc
   }
 });
 
-setSeguimientoResolver(async ({ ctx, texto, idioma = "es" }) => {
+const seguimientoRespuestas = crearSeguimientoRespuestas({ dbAll, dbGet, dbRun, esAutomatica: esRespuestaAutomatica });
+setSeguimientoPendiente((x) => seguimientoRespuestas.pendiente(x));
+setSeguimientoResolver(async ({ jid = null, ctx, texto, idioma = "es", pregunta = false }) => {
+  if (soloSaluda(texto)) return { otraCosa: true };
   const delTexto = clasificarRespuesta(texto);
   let deLaIA = null;
   // Solo se pregunta cuando las palabras no concluyen: es donde aporta y donde no hay riesgo.
-  if (delTexto !== DESCONTENTO && process.env.ANTHROPIC_API_KEY) {
+  if ((delTexto !== DESCONTENTO || pregunta) && process.env.ANTHROPIC_API_KEY) {
     try {
       const ai = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
       const r = await ai.messages.create({
         model: "claude-haiku-4-5-20251001", max_tokens: 12, temperature: 0,
         system: "Un cliente contesta a «¿qué tal fue tu visita al restaurante?». Responde SOLO una palabra: "
-          + "contento (si se le ve satisfecho), descontento (si se queja de algo) o dudoso (si no está claro, "
-          + "si es ambiguo o si habla de otra cosa). ANTE LA DUDA, dudoso.",
+          + "contento (si se le ve satisfecho), descontento (si se queja de algo), otra (si no habla de la visita: "
+          + "pide reservar, pregunta algo, saluda…) o dudoso (si no está claro). ANTE LA DUDA, dudoso.",
         messages: [{ role: "user", content: String(texto || "").slice(0, 400) }],
       });
       const t = (r.content.find((b) => b.type === "text")?.text || "").toLowerCase().trim();
       if (/contento/.test(t) && !/descontento/.test(t)) deLaIA = CONTENTO;
       else if (/descontento/.test(t)) deLaIA = DESCONTENTO;
+      else if (/otra/.test(t)) return { otraCosa: true };
       else deLaIA = "dudoso";
     } catch (e) { console.error("[seguimiento] la IA no ha podido leerlo:", e.message); }
   }
+  // Con una pregunta dentro («¿hay mucha espera hoy?») la palabra suelta no basta para darlo por queja.
+  if (pregunta && deLaIA !== DESCONTENTO) return { otraCosa: true };
   const veredicto = veredictoFinal({ deLaIA, delTexto });
 
   // El enlace sale del `place_id` de la ficha de Google que ya se vinculó. Sin ficha no hay
@@ -24740,8 +24748,8 @@ setSeguimientoResolver(async ({ ctx, texto, idioma = "es" }) => {
   // ni qué contestaron.
   try {
     await dbRun(
-      `UPDATE followup_scheduled SET respuesta = ?, respondido_en = ?, veredicto = ?, resena_pedida = ?, resultado = 'respondido' WHERE id = ?`,
-      [String(texto || "").slice(0, 900), isoConOffset(Date.now()), veredicto, plan.pideResena ? 1 : 0, ctx.id || 0]);
+      `UPDATE followup_scheduled SET respuesta = ?, respondido_en = ?, veredicto = ?, resena_pedida = ?, respuesta_jid = ?, resultado = 'respondido' WHERE id = ?`,
+      [String(texto || "").slice(0, 900), isoConOffset(Date.now()), veredicto, plan.pideResena ? 1 : 0, jid, ctx.id || 0]);
   } catch (e) { console.error("[seguimiento] no se pudo anotar la respuesta:", e.message); }
   return { ...plan, veredicto };
 });
@@ -31139,6 +31147,12 @@ const server = app.listen(PORT, async () => {
     await dbRun(`UPDATE campanas_wa SET estado = 'parada', finalizado_en = CURRENT_TIMESTAMP WHERE estado = 'enviando'`);
   });
   setOnReady(async () => {
+    // Las respuestas a «¿qué tal la visita?» que se perdieron: una sola vez, sin escribir a nadie.
+    if ((await getConfig("seguimiento_recuperado_v1").catch(() => "x")) == null) {
+      seguimientoRespuestas.recuperar({ telefonoDe: resolverTelefono })
+        .then(async (r) => { if (r.recuperadas) await setConfig("seguimiento_recuperado_v1", JSON.stringify(r)); console.log(`[seguimiento] recuperadas ${r.recuperadas} respuestas de ${r.miradas}`); })
+        .catch((e) => console.error("[seguimiento] recuperar:", e.message));
+    }
     if(PROD)try{await recordarBancos();}catch(e){console.error('[Bancos] Recordatorio:',e.message);}
     try { await atencionWA.tick(); } catch(e) { console.error("[Atención WA]", e.message); }
     try { await procesarPendientesWA(); } catch (e) { console.error('[WA] pendientes:', e.message); }
@@ -31220,7 +31234,6 @@ const server = app.listen(PORT, async () => {
             `aquí estamos 🙏\n\n¡Gracias y hasta pronto!`;
           await sendMensajeLibre(row.jid.split("@")[0], msg);
           await dbRun(`UPDATE followup_scheduled SET sent = 1, enviado_en = ? WHERE id = ?`, [ahora, row.id]);
-          markAwaitingFollowup(row.jid, { nombre: row.nombre, local: row.local, dia: row.dia, id: row.id });
           console.log(`📤 Follow-up enviado a ${row.jid}`);
         } catch (e) {
           console.error(`Error enviando follow-up a ${row.jid}:`, e.message);

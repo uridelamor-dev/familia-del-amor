@@ -2143,7 +2143,9 @@ async function resSeguimiento() {
       Se programa solo al día siguiente de cada reserva confirmada con teléfono.</p></details>`;
     return;
   }
-  const resp = (j.data || []).filter((f) => f.respuesta);
+  // Primero las quejas, luego lo dudoso: es lo que pide que alguien lo lea.
+  const orden = { descontento: 0, dudoso: 1, contento: 2 };
+  const resp = (j.data || []).filter((f) => f.respuesta).sort((a, b) => (orden[a.veredicto] ?? 1) - (orden[b.veredicto] ?? 1));
   const pill = (v) => v === "contento" ? "ok" : v === "descontento" ? "bad" : "";
   const dato = (n, txt, col) => `<div style="min-width:0"><div class="big tnum" style="font-size:22px${col ? ";color:" + col : ""}">${num(n)}</div><div class="mut" style="font-size:12px">${txt}</div></div>`;
   // Lo que pide una acción se ve SIN abrir nada. Abrir el desplegable de casa decidiría por
@@ -2172,6 +2174,7 @@ async function resSeguimiento() {
       <div style="text-align:right;white-space:nowrap">
         <span class="pill ${pill(f.veredicto)}">${esc(f.veredicto || "sin leer")}</span>
         ${f.resena_pedida ? '<div class="mut" style="font-size:11px;margin-top:4px">reseña pedida</div>' : ""}
+        ${f.respuesta_jid && puedeVer("conversaciones") ? `<div style="margin-top:6px"><button class="btn sm" data-act="seg-conv" data-jid="${esc(f.respuesta_jid)}">Ver conversación</button></div>` : ""}
       </div></div>`).join("")}</div>`
       : `<p class="mut" style="padding:0 18px 18px;line-height:1.6">Todavía no ha contestado nadie.</p>`}
     ${r.caducados ? `<p class="fic-nota" style="margin:0 18px 18px">${num(r.caducados)} ${r.caducados === 1 ? "no salió" : "no salieron"} a tiempo porque WhatsApp estaba desconectado. No se mandan tarde a propósito: «ayer estuviste» deja de ser verdad a los dos días.</p>` : ""}
@@ -24206,6 +24209,7 @@ document.addEventListener("click", (e) => {
   else if (act === "theme") toggleTheme();
   else if (act === "logout") { localStorage.removeItem("token"); location.href = "/login.html"; }
   else if (act === "reload") go(CURRENT);
+  else if (act === "seg-conv") { location.hash = "#conversaciones/" + encodeURIComponent(t.getAttribute("data-jid")); }
   else if (act === "res-vista") resVista(t.getAttribute("data-vista"));
   else if (act === "resh-periodo") { RESH.periodo = t.getAttribute("data-p"); loadReservas(); }   // la búsqueda se conserva: se suele buscar lo mismo en otro periodo
   else if (act === "res-prev") resNavega("prev");
