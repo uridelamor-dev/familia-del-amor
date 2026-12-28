@@ -239,7 +239,7 @@ import { tocaRefrescar, sirveGuardado, edadEnPalabras, claveRango, CLAVE_VIVO,
          CADA_MIN as AG_CACHE_MIN } from "./src/modules/agora/cache.js";
 import { puedePreguntarse, siguesATiempo, enlaceResena, clasificarRespuesta, veredictoFinal,
          respuestaASeguimiento, CONTENTO, DESCONTENTO } from "./src/modules/reservas/seguimiento.js";
-import { crearSeguimientoRespuestas, soloSaluda } from "./src/modules/reservas/seguimiento-respuestas.js";
+import { crearSeguimientoRespuestas, soloSaluda, unirVisitas } from "./src/modules/reservas/seguimiento-respuestas.js";
 import { resumenDelDia } from "./src/modules/reservas/kiosco.js";
 import { cambiosDe, validarModificacion, quedaPendiente } from "./src/modules/reservas/modificacion.js";
 import { tocaRecalcular as cmToca, SQL_RECALCULO as CM_SQL, SQL_PODAR as CM_PODAR,
@@ -1283,7 +1283,7 @@ async function initDB() {
     // contestaron, ni de a quién se le pidió reseña. Un mecanismo que no se puede mirar es un
     // mecanismo del que no se puede saber si funciona — y este llevaba tiempo sin funcionar.
     for (const col of ["enviado_en TEXT", "respuesta TEXT", "respondido_en TEXT",
-                       "veredicto TEXT", "resena_pedida INTEGER DEFAULT 0", "resultado TEXT", "respuesta_jid TEXT"]) {
+                       "veredicto TEXT", "resena_pedida INTEGER DEFAULT 0", "resultado TEXT"]) {
       try { await client.query(`ALTER TABLE followup_scheduled ADD COLUMN IF NOT EXISTS ${col}`); }
       catch (e) { console.error("[DB] alter followup_scheduled " + col + ":", e.message); }
     }
@@ -11102,6 +11102,10 @@ app.get("/api/reservas", requireAuth(["direccion", "encargado", "marketing"]), a
       + (limite ? ` LIMIT ${limite + 1}` : "");
     const rows = await dbAll(sql, params);
     const hayMas = limite > 0 && rows.length > limite;
+    // Qué contestó cada uno a «¿qué tal la visita?», en su propia reserva: mismo teléfono, local y día.
+    const visitas = rows.length ? await dbAll(`SELECT jid, local, dia, respuesta, veredicto FROM followup_scheduled WHERE respuesta IS NOT NULL AND dia >= ? AND dia <= ?`,
+      [rows.reduce((m, r) => (r.dia < m ? r.dia : m), rows[0].dia), rows.reduce((m, r) => (r.dia > m ? r.dia : m), rows[0].dia)]).catch(() => []) : [];
+    unirVisitas(rows, visitas);
     res.json({ ok: true, data: hayMas ? rows.slice(0, limite) : rows, hayMas });
   } catch (e) {
     res.status(500).json({ ok: false, error: "Error leyendo reservas" });
@@ -24682,7 +24686,7 @@ app.get("/api/reservas/seguimiento", requireAuth(["direccion", "marketing", "enc
     const par = scope ? [desde, personasDe(scope)] : [desde];
     const filas = await dbAll(
       `SELECT id, nombre, local, dia, send_at, sent, enviado_en, respuesta, respondido_en,
-              veredicto, resena_pedida, resultado, respuesta_jid
+              veredicto, resena_pedida, resultado, jid
          FROM followup_scheduled WHERE dia >= ?${cond} ORDER BY dia DESC, id DESC LIMIT 300`, par);
     const n = (f) => filas.filter(f).length;
     res.json({
@@ -24705,8 +24709,11 @@ app.get("/api/reservas/seguimiento", requireAuth(["direccion", "marketing", "enc
 });
 
 const seguimientoRespuestas = crearSeguimientoRespuestas({ dbAll, dbGet, dbRun, esAutomatica: esRespuestaAutomatica });
-setSeguimientoPendiente((x) => seguimientoRespuestas.pendiente(x));
-setSeguimientoResolver(async ({ jid = null, ctx, texto, idioma = "es", pregunta = false }) => {
+// El teléfono de quien escribe con el identificador privado: el de WhatsApp o, si no lo da, el de la bandeja,
+// que lo tiene guardado. Es la misma equivalencia que usa «Conversaciones» para juntar los dos hilos.
+const telefonoDeJid = async (jid) => (await resolverTelefono(jid)) || (await dbGet(`SELECT telefono_jid FROM wa_bandeja_chats WHERE jid = ?`, [jid]))?.telefono_jid?.split("@")[0] || null;
+setSeguimientoPendiente(async (x) => seguimientoRespuestas.pendiente({ ...x, telefono: x.telefono || await telefonoDeJid(x.jid) }));
+setSeguimientoResolver(async ({ ctx, texto, idioma = "es", pregunta = false }) => {
   if (soloSaluda(texto)) return { otraCosa: true };
   const delTexto = clasificarRespuesta(texto);
   let deLaIA = null;
@@ -24748,8 +24755,8 @@ setSeguimientoResolver(async ({ jid = null, ctx, texto, idioma = "es", pregunta 
   // ni qué contestaron.
   try {
     await dbRun(
-      `UPDATE followup_scheduled SET respuesta = ?, respondido_en = ?, veredicto = ?, resena_pedida = ?, respuesta_jid = ?, resultado = 'respondido' WHERE id = ?`,
-      [String(texto || "").slice(0, 900), isoConOffset(Date.now()), veredicto, plan.pideResena ? 1 : 0, jid, ctx.id || 0]);
+      `UPDATE followup_scheduled SET respuesta = ?, respondido_en = ?, veredicto = ?, resena_pedida = ?, resultado = 'respondido' WHERE id = ?`,
+      [String(texto || "").slice(0, 900), isoConOffset(Date.now()), veredicto, plan.pideResena ? 1 : 0, ctx.id || 0]);
   } catch (e) { console.error("[seguimiento] no se pudo anotar la respuesta:", e.message); }
   return { ...plan, veredicto };
 });
@@ -31149,7 +31156,7 @@ const server = app.listen(PORT, async () => {
   setOnReady(async () => {
     // Las respuestas a «¿qué tal la visita?» que se perdieron: una sola vez, sin escribir a nadie.
     if ((await getConfig("seguimiento_recuperado_v1").catch(() => "x")) == null) {
-      seguimientoRespuestas.recuperar({ telefonoDe: resolverTelefono })
+      seguimientoRespuestas.recuperar({ telefonoDe: telefonoDeJid })
         .then(async (r) => { if (r.recuperadas) await setConfig("seguimiento_recuperado_v1", JSON.stringify(r)); console.log(`[seguimiento] recuperadas ${r.recuperadas} respuestas de ${r.miradas}`); })
         .catch((e) => console.error("[seguimiento] recuperar:", e.message));
     }

@@ -12,6 +12,13 @@ export const esPreguntaVisita = (t) => /(?:como te fue|com et va anar|how was yo
 /** «Hola» no es una opinión: se saluda y se sigue esperando. */
 export const soloSaluda = (t) => /^(?:hola|buenas|buenos dias|buenas tardes|buenas noches|bon dia|bona tarda|bona nit|hello|hi|hey)?(?: (?:hola|sara|buenas|que tal))*$/.test(llano(t));
 
+/** Pone en cada reserva lo que contestó esa persona de ESA visita (`visita`), o null. */
+export function unirVisitas(reservas, visitas) {
+  const k = (tel, local, dia) => `${t9(tel)}|${local}|${dia}`, m = new Map(visitas.map((v) => [k(v.jid, v.local, v.dia), v]));
+  for (const r of reservas) { const v = t9(r.telefono).length === 9 ? m.get(k(r.telefono, r.local, r.dia)) : null; r.visita = v ? { respuesta: v.respuesta, veredicto: v.veredicto, jid: v.jid } : null; }
+  return reservas;
+}
+
 export function crearSeguimientoRespuestas({ dbAll, dbGet, dbRun, esAutomatica = () => false }) {
   /** La pregunta que esta persona tiene sin contestar, o null. Ante la duda, null: contesta Sara normal. */
   async function pendiente({ jid, telefono, citado = null }) {
@@ -52,14 +59,14 @@ export function crearSeguimientoRespuestas({ dbAll, dbGet, dbRun, esAutomatica =
       const fin = new Date(new Date(f.cuando).getTime() + PLAZO_HORAS * 3600000);
       const campana = await dbGet(`SELECT MIN(enviado_en::timestamptz) AS t FROM campana_envios WHERE RIGHT(REGEXP_REPLACE(telefono, '[^0-9]', '', 'g'), 9) = ? AND estado = 'enviado' AND enviado_en::timestamptz > ?`, [t9(f.jid), f.cuando]);
       const hasta = campana?.t && new Date(campana.t) < fin ? new Date(campana.t) : fin;
-      const m = (await dbAll(`SELECT jid, mensaje, creado_en FROM whatsapp_messages WHERE jid = ANY(?) AND tipo = 'intercambio' AND mensaje <> ''
+      const m = (await dbAll(`SELECT mensaje, creado_en FROM whatsapp_messages WHERE jid = ANY(?) AND tipo = 'intercambio' AND mensaje <> ''
         AND creado_en::timestamptz > ? AND creado_en::timestamptz < ? ORDER BY creado_en::timestamptz LIMIT 4`, [suyos, f.cuando, hasta])).find((x) => !soloSaluda(x.mensaje) && !esAutomatica(x.mensaje));
       if (!m) continue;
       const v = clasificarRespuesta(m.mensaje);
       // Una pregunta («¿abrís hoy?») no es una opinión, salvo que las palabras digan que fue bien o mal.
       if (v === DUDOSO && (/[?¿]/.test(m.mensaje) || /\b(?:reserv|mesa|cancel|anular)/i.test(m.mensaje))) continue;
-      await dbRun(`UPDATE followup_scheduled SET respuesta = ?, respondido_en = ?, veredicto = ?, respuesta_jid = ?, resultado = 'recuperado' WHERE id = ? AND respuesta IS NULL`,
-        [m.mensaje.slice(0, 900), m.creado_en, v, m.jid, f.id]);
+      await dbRun(`UPDATE followup_scheduled SET respuesta = ?, respondido_en = ?, veredicto = ?, resultado = 'recuperado' WHERE id = ? AND respuesta IS NULL`,
+        [m.mensaje.slice(0, 900), m.creado_en, v, f.id]);
       recuperadas += 1;
     }
     return { miradas: filas.length, recuperadas };

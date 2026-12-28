@@ -9,8 +9,8 @@ const G = [carta("tapeta-lloret-girona.txt")];
 
 test("las citas reales que tiraban la respuesta ahora se reconocen", () => {
   for (const c of [
-    "MENÚ PARA GRUPOS, mínimo 4 personas: Compartimos 28 €/persona: 4 mini hamburguesas, jamón de bellota, surtido de quesos, croquetas, huevos rotos, pulpo a la gallega, pan y postres. Bebidas no indicadas en los menús de grupo; no asegurar inclusión ni exclusión.",
-    "MENÚ PARA GRUPOS, mínimo 4 personas: Tapeo 23 €/persona... Compartimos 28 €/persona... Bebidas no indicadas en los menús de grupo; no asegurar inclusión ni exclusión.",
+    "MENÚ PARA GRUPOS, mínimo 4 personas: Compartimos 28 €/persona: 4 mini hamburguesas, jamón de bellota, surtido de quesos, croquetas, huevos rotos, pulpo a la gallega, pan y postres. Los menús de grupo Tapeo y Compartimos NO incluyen bebida: la bebida se paga aparte.",
+    "MENÚ PARA GRUPOS, mínimo 4 personas: Tapeo 23 €/persona... Compartimos 28 €/persona... Los menús de grupo Tapeo y Compartimos NO incluyen bebida: la bebida se paga aparte.",
     "Compartimos 28 €/persona", "**Vermutillo** 17,50 por pack"]) assert.equal(citaRespaldada(c, G), true, c);
 });
 test("un precio que no está, o cosido de dos sitios, sigue sin valer", () => {

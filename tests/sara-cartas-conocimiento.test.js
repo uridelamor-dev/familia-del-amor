@@ -5,12 +5,12 @@ import { conocimientoCartas } from '../src/modules/messaging/sara-cartas-conocim
 const row=(local,url)=>({local,documento_url:`/documentos/${url}.pdf`,activo:1});
 const coope=row('Cooperativa - Blanes','carta-cooperativa-tapeta-blanes');
 
-test('Cooperativa: respuesta documentada de Compartim, mínimo y bebidas sin inventar',()=>{
+test('Cooperativa: respuesta documentada de Compartim, mínimo y la bebida aparte (Uriel, 28 dic 2026)',()=>{
  const prompt=conocimientoCartas([coope]);
  assert.match(prompt,/Compartim[^\n]*28 €\/persona/);
  assert.match(prompt,/mínimo 4 personas/);
  assert.match(prompt,/4 mini hamburguesas, jamón de bellota, surtido de quesos, croquetas, huevos rotos, pulpo a la gallega, pan y postre/);
- assert.match(prompt,/No afirmar que están incluidas ni cobradas aparte/);
+ assert.match(prompt,/Compartim[^\n]*NO incluye bebida: la bebida se paga aparte/);
  assert.match(prompt,/LOCALES AUTORIZADOS PARA ESTE CONTENIDO: Cooperativa - Blanes\n/);
  assert.doesNotMatch(prompt,/CARTA: SOLO Can Mateu/);
 });

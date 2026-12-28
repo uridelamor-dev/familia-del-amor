@@ -1993,9 +1993,18 @@ document.addEventListener("change", (e) => {
   }
 });
 function resCargaDot(carga) { return `<span class="dot" style="background:${CARGA_COL[carga]}" title="Carga ${carga}"></span>`; }
+/** Lo que contestó de esa visita, en su reserva. La queja se lee entera; lo demás, en una palabra. */
+function resVisita(r) {
+  const v = r.visita;
+  if (!v) return "";
+  const mal = v.veredicto === "descontento", texto = `«${esc(v.respuesta)}»`;
+  const cuerpo = mal ? `<b>No fue bien</b> ${texto}` : v.veredicto === "contento" ? `<b>Salió contento</b>` : `<b>Contestó</b> ${texto}`;
+  const clase = `res-visita ${mal ? "mal" : v.veredicto === "contento" ? "bien" : ""}`;
+  return puedeVer("conversaciones") ? `<button class="${clase}" data-act="seg-conv" data-jid="${esc(v.jid)}" title="Ver la conversación">${cuerpo}</button>` : `<div class="${clase}">${cuerpo}</div>`;
+}
 function resResRow(r) {
   const tel = String(r.telefono || "").replace(/[^0-9+]/g, "");
-  return `<div class="agres"><span class="hh">${esc(r.hora || "")}</span><div class="who"><div class="t1">${esc(r.nombre_reserva || "(sin nombre)")}</div><div class="t2">${esBarraSecundariaFE(r.local) ? `<span class="pill barra">${esc(nombreCortoLocal(r.local))}</span> ` : ""}${esc(nombreCortoLocal(r.local || ""))} · ${esc(r.telefono || "")}</div></div><span class="pill">${esc(r.personas)} pax</span><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}${r.mesa && !r.cuenta ? " · " + esc(r.mesa) : ""}</span>${resCuentaBoton(r)}<button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button>${tel ? `<a class="btn sm" href="tel:${esc(tel)}" title="Llamar">Llamar</a>` : ""}<button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></div>`;
+  return `<div class="agres"><span class="hh">${esc(r.hora || "")}</span><div class="who"><div class="t1">${esc(r.nombre_reserva || "(sin nombre)")}</div><div class="t2">${esBarraSecundariaFE(r.local) ? `<span class="pill barra">${esc(nombreCortoLocal(r.local))}</span> ` : ""}${esc(nombreCortoLocal(r.local || ""))} · ${esc(r.telefono || "")}</div>${resVisita(r)}</div><span class="pill">${esc(r.personas)} pax</span><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}${r.mesa && !r.cuenta ? " · " + esc(r.mesa) : ""}</span>${resCuentaBoton(r)}<button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button>${tel ? `<a class="btn sm" href="tel:${esc(tel)}" title="Llamar">Llamar</a>` : ""}<button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></div>`;
 }
 function renderResDia(list) {
   const a = resAgendaDia(list, RESF.foco);
@@ -2076,7 +2085,7 @@ function renderResHistorial(list) {
       ${/* `fechaCorta` ya trae el día de la semana («dom, 9 ago»): anteponer WD lo duplicaba. */""}
       <td class="mut" style="white-space:nowrap">${cambia ? esc(fechaCorta(r.dia) || r.dia) : ""}</td>
       <td class="tnum">${esc(r.hora || "")}</td>
-      <td>${esc(r.nombre_reserva || "(sin nombre)")}</td>
+      <td>${esc(r.nombre_reserva || "(sin nombre)")}${resVisita(r)}</td>
       <td class="r tnum">${esc(r.personas)}</td>
       <td>${esc(nombreCortoLocal(r.local) || "")}</td>
       <td class="mut" style="white-space:nowrap">${tel ? `<a class="link" href="tel:${esc(tel)}">${esc(r.telefono)}</a>` : ""}</td>
@@ -2174,7 +2183,7 @@ async function resSeguimiento() {
       <div style="text-align:right;white-space:nowrap">
         <span class="pill ${pill(f.veredicto)}">${esc(f.veredicto || "sin leer")}</span>
         ${f.resena_pedida ? '<div class="mut" style="font-size:11px;margin-top:4px">reseña pedida</div>' : ""}
-        ${f.respuesta_jid && puedeVer("conversaciones") ? `<div style="margin-top:6px"><button class="btn sm" data-act="seg-conv" data-jid="${esc(f.respuesta_jid)}">Ver conversación</button></div>` : ""}
+        <div class="res-seg-b"><button class="btn sm" data-act="res-dia" data-dia="${esc(f.dia)}">Reserva</button>${puedeVer("conversaciones") ? `<button class="btn sm" data-act="seg-conv" data-jid="${esc(f.jid)}">Conversación</button>` : ""}</div>
       </div></div>`).join("")}</div>`
       : `<p class="mut" style="padding:0 18px 18px;line-height:1.6">Todavía no ha contestado nadie.</p>`}
     ${r.caducados ? `<p class="fic-nota" style="margin:0 18px 18px">${num(r.caducados)} ${r.caducados === 1 ? "no salió" : "no salieron"} a tiempo porque WhatsApp estaba desconectado. No se mandan tarde a propósito: «ayer estuviste» deja de ser verdad a los dos días.</p>` : ""}

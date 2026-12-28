@@ -1172,6 +1172,11 @@ input[type=date]::-webkit-datetime-edit,input[type=time]::-webkit-datetime-edit,
 .agres:last-child{border-bottom:0}
 .agres .hh{font-variant-numeric:tabular-nums;font-weight:650;min-width:44px}
 .agres .who{flex:1;min-width:0}.agres .who .t2{color:var(--ink3);font-size:12px}
+.res-visita{display:block;width:fit-content;max-width:100%;margin-top:5px;padding:4px 9px;border:0;border-left:3px solid var(--border);border-radius:4px;background:var(--surface2,#f4f1ea);color:var(--ink2);font:inherit;font-size:12.5px;line-height:1.4;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.res-visita.mal{border-left-color:#b3261e;background:rgba(179,38,30,.08);color:var(--ink)}.res-visita.bien{border-left-color:#2e7d4f}
+.tbl .res-visita{min-width:210px}.tbl .res-visita.bien{min-width:0;white-space:nowrap}
+button.res-visita{cursor:pointer}button.res-visita:hover{text-decoration:underline}
+.res-seg-b{display:flex;gap:8px;margin-top:6px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
 .agweek{display:grid;grid-template-columns:repeat(7,minmax(120px,1fr));gap:10px;overflow-x:auto}
 .agday{background:var(--surface);border:1px solid var(--border2);border-radius:12px;padding:10px;cursor:pointer;min-height:96px}
