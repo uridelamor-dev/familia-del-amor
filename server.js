@@ -11362,7 +11362,7 @@ app.get("/api/ventas", requireAuth(["direccion", "contabilidad"]), async (req, r
     if (req.query.from) { cond.push("dia >= ?"); params.push(String(req.query.from)); }
     if (req.query.to) { cond.push("dia <= ?"); params.push(String(req.query.to)); }
     const where = cond.length ? "WHERE " + cond.join(" AND ") : "";
-    const rows = await dbAll(`SELECT local, dia, ventas::float ventas, tickets::int tickets, comensales::int comensales, ticket_medio::float ticket_medio, base_imponible::float base_imponible, cuota_iva::float cuota_iva FROM ventas_diarias ${where} ORDER BY dia DESC LIMIT 800`, params);
+    const rows = await dbAll(`SELECT local, dia, ventas::float ventas, tickets::int tickets, comensales::int comensales, ticket_medio::float ticket_medio, base_imponible::float base_imponible, cuota_iva::float cuota_iva FROM ventas_diarias ${where} ORDER BY dia DESC LIMIT ${req.query.from ? 20000 : 800}`, params); // con fechas pedidas no se corta: un año entero son 2.200 filas y con 800 salía de menos sin avisar
     res.json({ ok: true, data: rows || [] });
   } catch (e) {
     res.status(500).json({ ok: false, error: "Error ventas", data: [] });

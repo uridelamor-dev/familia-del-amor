@@ -13,7 +13,7 @@ App de gestión interna + web pública de un grupo de restauración. **Responder
 
 ## Comandos
 - **Arrancar:** `npm run dev` → `node server.js`.
-- **Tests:** `npm test` → `node --test "tests/**/*.test.js"`. Descripciones en español;
+- **Tests:** `npm test` → `node --test "tests/**/*.test.js"`. Sin `node_modules` fallan unas 50 al importar (no son fallos del código): pasarlas en una copia con las piezas instaladas y, con `TEST_DATABASE_URL`, también las de base de datos. Descripciones en español;
   hay tests de introspección que leen `server.js`/`app.js` como texto para blindar invariantes.
 - **Puerto:** `5000` (en Replit sale por el 80).
 - **Reiniciar** (mata puerto + chrome/puppeteer + SingletonLock + relanza): `/restart-tapeta`.
