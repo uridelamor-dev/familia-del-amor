@@ -38,6 +38,7 @@
     propInfo: null,
     verAvisos: false,
     fac: null, facClave: "", facNo: false, facEditar: false,   // personal según ventas (horarios-personal.js)
+    dia: null,              // móvil: el día que se está mirando
     money: false,           // «€ Facturación»: apagado, el cuadrante queda limpio para planificar (Uriel, 28 dic 2026)
   };
 
@@ -295,7 +296,6 @@
       ${bloquePersonal(minSemana)}
       <div class="hc-acc">
       ${ed && !porPersona() ? `<button type="button" class="hc-b hc-rellenar" data-hc="rellenar" ${P.ocupado ? "disabled" : ""}>${P.prop ? "Otra propuesta" : "Rellenar huecos"}</button>` : ""}
-      ${porPersona() ? "" : botonFacturacion("hc-eur-mv")}
       ${menuMas(ed)}
       ${ed ? `<button type="button" class="hc-b hc-pub" data-act="hor-publicar" ${nT ? "" : "disabled"}>Publicar</button>`
         : `<button type="button" class="hc-b hc-pub" data-act="hor-nueva-version">Cambiar horario</button>`}
@@ -307,12 +307,12 @@
       return `<div class="hc hc-personas">${cab}${hctFranja()}
         <div class="hc-franja">${ed ? "Así queda la semana de cada uno. Toca un turno para cambiarlo; para poner turnos nuevos, vuelve a «Por puesto»." : "Así queda la semana de cada uno. Toca un turno para verlo."}</div>
         ${formPersonal()}${rejillaPersonas()}
-        <div class="hc-movil">${listaPersonasMovil()}</div></div>`;
+        <div class="hc-movil">${semanaMovil()}${listaPersonasMovil()}${pieMovil(ed)}</div></div>`;
     }
-    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${hctFranja()}${franjaEstado()}${formPersonal()}${rejilla()}${diasPersonalMovil()}
+    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${hctFranja()}${franjaEstado()}${formPersonal()}${rejilla()}
       ${fueraDeRejilla()}
       ${ed ? `<div class="hc-bandeja" id="hcBandeja">${bandeja()}</div>` : ""}
-      <div class="hc-movil">${typeof horListaDias === "function" ? horListaDias() : ""}</div></div>`;
+      <div class="hc-movil">${semanaMovil()}${diaMovil(ed)}${pieMovil(ed)}</div></div>`;
   }
 
   function rangoFechas(a, b) {
@@ -321,7 +321,7 @@
     return a.slice(0, 7) === b.slice(0, 7) ? `${f(a)} – ${f(b)} ${mes(b)}` : `${f(a)} ${mes(a)} – ${f(b)} ${mes(b)}`;
   }
 
-  function menuMas(ed) {
+  function menuMas(ed, delante = "") {
     const it = (label, hint, attrs, cls = "") => `<button type="button" class="hc-mi ${cls}" ${attrs}><b>${esc(label)}</b><span>${esc(hint)}</span></button>`;
     const hayTurnos = (HOR.asignaciones || []).some(esTurno);
     const pdfOk = (HOR.asignaciones || []).length && HOR.semana;
@@ -339,7 +339,7 @@
       HOR.semana?.estado !== "cerrado" ? it("Mandar al grupo", "El horario por WhatsApp", 'data-act="hor-wa"') : "",
       it("Vista clásica", "La pantalla de antes, con todo", 'data-hc="clasica"'),
     ];
-    return `<details class="hor-menu hc-mas"><summary class="hc-b">Más ▾</summary><div class="hc-menu">${items.join("")}</div></details>`;
+    return `<details class="hor-menu hc-mas"><summary class="hc-b">Más ▾</summary><div class="hc-menu">${delante}${items.join("")}</div></details>`;
   }
 
   // La franja de arriba: dice siempre qué está pasando.
@@ -457,6 +457,89 @@
     }).join("");
   }
 
+  // ── El móvil: UN DÍA CADA VEZ (Uriel, 28 dic 2026: «cuesta mucho de entender») ─────────────
+  // Arriba la semana y sus siete días; se toca uno y sale quién trabaja, puesto a puesto. «+» pone a alguien
+  // con un toque; tocar un nombre abre su turno. Lo demás, abajo, en «Más». Nada de siete días hacia abajo.
+  const diaElegido = () => {
+    const dias = HOR.dias || [];
+    if (!dias.includes(P.dia)) P.dia = dias.includes(todayStr()) ? todayStr() : dias[0];
+    return P.dia;
+  };
+  const nombreDia = (dia) => cap(new Date(dia + "T12:00:00Z").toLocaleDateString("es-ES", { weekday: "long", timeZone: "UTC" })) + " " + Number(dia.slice(-2));
+  const enCasilla = (dia, tramo, area) => todos().filter((a) => a.dia === dia && String(a.tramo_id ?? tramoDe([+a.inicio_min, +a.fin_min])?.id) === String(tramo.id) && String(a.area_id) === String(area.id))
+    .sort((a, b) => +a.inicio_min - +b.inicio_min);
+
+  function semanaMovil() {
+    const d = HOR.dias || [], hay = (HOR.asignaciones || []).length;
+    const estado = !HOR.semana || !hay ? "Sin turnos todavía" : HOR.semana.estado === "borrador" ? "Sin publicar" : HOR.semana.estado === "cerrado" ? "Cerrado" : "Publicado";
+    const sem = `<div class="hcm-sem"><button type="button" data-act="hor-prev" aria-label="Semana anterior">‹</button>
+      <button type="button" class="hcm-rango" data-act="hor-hoy" title="Ir a esta semana"><b>${esc(d.length ? rangoFechas(d[0], d[6]) : "")}</b><small class="${estado === "Publicado" ? "ok" : ""}">${estado}</small></button>
+      <button type="button" data-act="hor-next" aria-label="Semana siguiente">›</button></div>`;
+    if (porPersona()) return sem;
+    const sel = diaElegido(), m = medir(), huecos = faltas(), hoy = todayStr();
+    return sem + `<div class="hcm-dias" role="group" aria-label="Día de la semana">${d.map((dia, i) => {
+      const faltan = [...huecos].some(([k, o]) => k.startsWith(dia + "|") && o.t + o.r > 0);
+      const color = m[i] ? (hpMal(m[i]) ? "no" : "ok") : "";
+      return `<button type="button" class="${dia === sel ? "on" : ""} ${color} ${dia === hoy ? "hoy" : ""}" data-hc="dia" data-dia="${dia}" aria-pressed="${dia === sel}" aria-label="${esc(nombreDia(dia))}${faltan ? ", falta gente" : ""}">
+        <small>${esc(WD[i][0].toUpperCase())}</small><b>${Number(dia.slice(-2))}</b><i class="${faltan ? "falta" : ""}"></i></button>`;
+    }).join("")}</div>`;
+  }
+
+  function diaMovil(ed) {
+    const dia = diaElegido(), i = (HOR.dias || []).indexOf(dia), huecos = faltas(), d = medir()[i];
+    if (!dia) return "";
+    const fest = (HOR.festivos || []).filter((f) => f.dia === dia).map((f) => f.nombre).join(" · ");
+    const dinero = !hayVentas() ? "" : `<button type="button" class="hcm-dinero ${d ? (hpMal(d) ? "no" : "ok") : ""}" ${d ? `data-hc="pers-dia" data-i="${i}"` : "disabled"}>
+      <span>${P.fac.vendido?.[i] != null ? "Vendido" : "Se suele vender"} <b class="tnum">${ventaDia(i) > 0 ? esc(hpEur(ventaDia(i))) : "—"}</b></span>${d ? `<em>${esc(cap(hpEstado(d)))} ›</em>` : ""}</button>`;
+    const turnos = tramosTurno().map((tramo) => `<section class="hcm-turno"><h3>${esc(cap(String(tramo.nombre).toLowerCase()))} <span>${esc(corto(+tramo.inicio_min))} a ${esc(corto(+tramo.fin_min, true))}</span></h3>
+      ${(HOR.areas || []).map((area) => {
+        const f = huecos.get(`${dia}|${tramo.id}|${area.id}`), n = f ? f.t + f.r : 0, gente = enCasilla(dia, tramo, area);
+        return `<div class="hcm-puesto"><span class="hcm-area">${esc(cap(String(area.nombre).toLowerCase()))}</span><div class="hcm-gente">${gente.map((a) => ficha(a, tramo, area)).join("")}
+          ${n ? `<span class="hcm-falta">falta${n > 1 ? "n" : ""} ${n}</span>` : !gente.length && !ed ? '<span class="hcm-nadie">Nadie</span>' : ""}</div>
+          ${ed ? `<button type="button" class="hcm-mas" data-hc="poner" data-dia="${dia}" data-tramo="${tramo.id}" data-area="${area.id}" aria-label="Poner a alguien en ${esc(area.nombre)}, ${esc(tramo.nombre)}">+</button>` : ""}</div>`;
+      }).join("")}</section>`).join("");
+    const trabajan = new Set(todos().filter((a) => a.dia === dia).map((a) => String(a.worker_id)));
+    const libran = (HOR.equipo || []).filter((w) => !trabajan.has(String(w.id)) && !(w.fecha_alta && w.fecha_alta > dia) && !(w.fecha_baja && w.fecha_baja < dia));
+    return `<h2 class="hcm-dia">${esc(nombreDia(dia))}${fest ? ` <small>Festivo · ${esc(fest)}</small>` : ""}</h2>${dinero}
+      ${turnos || '<p class="mut">Este local aún no tiene turnos ni puestos. Ponlos en Más → Ajustes.</p>'}
+      ${libran.length ? `<p class="hcm-libran"><b>Libran</b> ${libran.map((w) => { const a = ausente(w.id, dia); return esc(nombre(w)) + (a ? ` (${esc(String(a.tipo || "ausencia").replace("_", " "))})` : ""); }).join(", ")}</p>` : ""}`;
+  }
+
+  function pieMovil(ed) {
+    const nT = (HOR.asignaciones || []).length, av = avisosLista().length;
+    const it = (t, attrs) => `<button type="button" class="hc-mi" ${attrs}><b>${esc(t)}</b></button>`;
+    const delante = it(porPersona() ? "Ver por día" : "Ver por persona", `data-act="hor-vista" data-v="${porPersona() ? "areas" : "personas"}"`)
+      + (av ? it(`${av} ${av === 1 ? "aviso" : "avisos"}`, 'data-hc="avisos-mv"') : "") + it("Vacaciones", 'data-act="hor-vacaciones"') + it("Ajustes", 'data-act="hor-config"')
+      + (P.money && P.fac?.puedeEditar ? it("Coste por hora y objetivo", 'data-hc="fac-editar"') : "");
+    return `<div class="hcm-pie">${porPersona() ? "" : botonFacturacion()}${menuMas(ed, delante)}
+      ${P.pila.length && ed ? '<button type="button" class="hc-b" data-hc="deshacer" aria-label="Deshacer el último cambio">↶</button>' : ""}
+      ${ed ? `<button type="button" class="hc-b hc-pub" data-act="hor-publicar" ${nT ? "" : "disabled"}>Publicar</button>` : `<button type="button" class="hc-b hc-pub" data-act="hor-nueva-version">Cambiar horario</button>`}</div>`;
+  }
+
+  // «+»: la gente que puede, primero quien menos horas lleva. Un toque y queda puesta, con el turno entero.
+  function elegirPersona(dia, tramoId, areaId) {
+    const tramo = tramosTurno().find((t) => String(t.id) === String(tramoId)), area = (HOR.areas || []).find((x) => String(x.id) === String(areaId));
+    if (!tramo || !area) return;
+    const ya = new Set(enCasilla(dia, tramo, area).map((a) => String(a.worker_id)));
+    const filas = (HOR.equipo || []).filter((w) => !ya.has(String(w.id))).map((w) => {
+      const aus = ausente(w.id, dia), otro = turnosDe(w.id).filter((a) => a.dia === dia), min = minutosDe(w.id), obj = contratoMin(w.id);
+      const nota = aus ? cap(String(aus.tipo || "no disponible").replace("_", " ")) : otro.length ? `ya hace ${segTxt(otro.map((a) => [+a.inicio_min, +a.fin_min]))}` : !puede(w.id, area.id) ? "no es su puesto" : "";
+      return { w, aus, min, obj, nota, orden: (aus ? 4 : 0) + (!puede(w.id, area.id) ? 2 : 0) + (otro.length ? 1 : 0) + (obj != null && min >= obj ? 0.5 : 0) };
+    }).sort((a, b) => a.orden - b.orden || a.min - b.min);
+    const ov = modal(`${cap(String(area.nombre).toLowerCase())} · ${nombreDia(dia)}, ${String(tramo.nombre).toLowerCase()}`, `<div class="hcm-lista">${filas.map(({ w, aus, min, obj, nota }) => `<button type="button" data-w="${w.id}" ${aus ? "disabled" : ""}>
+        <i style="${colorPersona(w.id)}"></i><b>${esc(nombreCompleto(w))}${nota ? `<small>${esc(nota)}</small>` : ""}</b><span class="tnum">${decH(min)}${obj != null ? ` de ${decH(obj)}` : ""} h</span></button>`).join("")}</div>
+      <button type="button" class="btn hcm-otras" data-otras>Con otras horas</button>`);
+    ov.querySelector(".modal-b").onclick = (e) => {
+      const b = e.target.closest("[data-w]");
+      if (e.target.closest("[data-otras]")) { ov.remove(); return horModal(null, { dia, tramo: tramoId, area: areaId }); }
+      if (!b) return;
+      ov.remove();
+      const tipo = P.tipo; P.tipo = "turno"; P.sel = b.dataset.w;
+      tocarCelda(dia, tramoId, areaId);
+      P.tipo = tipo; P.sel = null; pintar();
+    };
+  }
+
   function rejilla() {
     const dias = HOR.dias || [], hoy = todayStr();
     const ed = editable();
@@ -519,7 +602,7 @@
     ? hpDia({ min: minutosDia(dia), coste: P.fac.coste_hora, objetivo: objetivoP(), prev: P.fac.prevision?.[i], vendido: P.fac.vendido?.[i] }) : null));
 
   const veDinero = () => ["direccion", "rrhh", "encargado"].includes(USER?.rol) && !P.facNo;
-  const botonFacturacion = (mv = "") => (veDinero() ? `<button type="button" class="hc-eur ${mv} ${P.money ? "on" : ""}" data-hc="money" aria-pressed="${P.money}">€ Facturación</button>` : "");
+  const botonFacturacion = () => (veDinero() ? `<button type="button" class="hc-eur ${P.money ? "on" : ""}" data-hc="money" aria-pressed="${P.money}">€ Facturación</button>` : "");
   const verGasto = () => USER?.rol !== "encargado";
   function bloquePersonal(minSemana) {
     const solo = `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`;
@@ -533,22 +616,15 @@
 
   // Cada día, dos cosas: lo que se vende (lo vendido, si ya ha pasado) y si va bien o sobra gente.
   const ventaDia = (i) => P.fac.vendido?.[i] ?? P.fac.prevision?.[i]?.mediana;
-  function celdaPersonal(d, i, corta) {
+  function celdaPersonal(d, i) {
     const real = P.fac.vendido?.[i] != null, v = ventaDia(i);
-    const venta = `<b class="tnum" title="${real ? "Vendido" : "Lo que se suele vender ese día"}">${v > 0 ? (corta ? (v / 1000).toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : esc(hpEur(v))) : "—"}</b>`;
+    const venta = `<b class="tnum" title="${real ? "Vendido" : "Lo que se suele vender ese día"}">${v > 0 ? esc(hpEur(v)) : "—"}</b>`;
     if (!d) return `<div class="hc-fac-d">${venta}</div>`;
-    const est = !corta ? hpEstado(d) : hpMal(d) ? hpHorasTxt(d.sobran) : "✓";
-    return `<button type="button" class="hc-fac-d ${hpMal(d) ? "no" : "ok"}" data-hc="pers-dia" data-i="${i}" aria-label="${esc(hpEstado(d))}. Ver el día hora a hora">${venta}<span class="est">${esc(est)}</span></button>`;
+    return `<button type="button" class="hc-fac-d ${hpMal(d) ? "no" : "ok"}" data-hc="pers-dia" data-i="${i}" aria-label="${esc(hpEstado(d))}. Ver el día hora a hora">${venta}<span class="est">${esc(hpEstado(d))}</span></button>`;
   }
   function filaPersonal() {
     if (!hayVentas()) return "";
     return `<div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>Se vende</b></div>${medir().map((d, i) => celdaPersonal(d, i)).join("")}</div>`;
-  }
-  // En el móvil no hay tabla: los siete días, en una tira.
-  function diasPersonalMovil() {
-    if (!hayVentas()) return "";
-    return `<div class="hc-pers-mv">${medir().map((d, i) => `<div><small>${esc(WD[i])}</small>${celdaPersonal(d, i, true)}</div>`).join("")}
-      <p>Lo que se vende, en miles de €${medible() ? ". En rojo, las horas que sobran" : ""}.</p></div>`;
   }
   // Un día hora a hora, en una ventana: el cuadrante no se mueve de sitio (Uriel, 28 dic 2026).
   function abrirDia(i) {
@@ -1037,6 +1113,9 @@
         try { localStorage.setItem("hor_facturacion", P.money ? "1" : "0"); } catch { /* sin almacenamiento */ }
         pintar();
       }
+      else if (k === "dia") { P.dia = t.dataset.dia; P.aviso = ""; pintar(); }
+      else if (k === "poner") elegirPersona(t.dataset.dia, t.dataset.tramo, t.dataset.area);
+      else if (k === "avisos-mv") modal("Avisos de la semana", `<ul class="hcm-avisos">${avisosLista().map((c) => `<li class="${c.severidad === "bloquea" ? "bloq" : ""}">${esc(String(c.mensaje).replace(/\d{4}-\d{2}-\d{2}/g, (x) => nombreDia(x).toLowerCase()))}</li>`).join("")}</ul>`);
       else if (k === "pers-dia") abrirDia(Number(t.dataset.i));
       else if (k === "fac-nominas") guardarPersonal(null, P.fac.objetivo_pct);
       else if (k === "fac-editar") { P.facEditar = true; pintar(); }

@@ -61,3 +61,10 @@ test("un partido enseña siempre sus dos franjas, también donde se cierra pront
   const linea = js.slice(js.indexOf("  function linea() {"), js.indexOf("  // (#view.enter"));
   assert.match(linea, /= rangoLinea\(\)/);
 });
+
+test("en el móvil se ve un día cada vez, y poner a alguien usa la misma cola que el cuadrante", () => {
+  assert.match(js, /class="hc-movil">\$\{semanaMovil\(\)\}\$\{diaMovil\(ed\)\}\$\{pieMovil\(ed\)\}/);
+  assert.doesNotMatch(js, /horListaDias/);
+  const f = js.slice(js.indexOf("function elegirPersona("), js.indexOf("function rejilla()"));
+  assert.match(f, /tocarCelda\(dia, tramoId, areaId\)/); assert.doesNotMatch(f, /apiSend|\/api\//);
+});

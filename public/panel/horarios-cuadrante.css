@@ -152,20 +152,16 @@
   .hc-fila{grid-template-columns:92px repeat(7,minmax(0,1fr))}
   .hc-tit{font-size:21px}
 }
-/* Móvil: siete columnas no caben. Se enseña la lista de días de siempre. */
+/* Móvil: siete columnas no caben. Un día cada vez, con su propia cabecera (28 dic 2026). */
 @media (max-width:720px){
-  .hc-tabla,.hc-bandeja,.hc-rellenar,.hc-franja,.hc-coste{display:none}
-  .hc-movil{display:block}
-  .hc-cab{gap:8px}
-  .hc-tit{font-size:20px}
-  .hc-sem{margin-left:auto}
-  .hc-acc{flex-basis:100%;justify-content:flex-start}
+  .hc-cab,.hc-tabla,.hc-bandeja,.hc-franja:not(.aviso),.hc-fuera{display:none}
+  .hc-movil{display:flex;flex-direction:column;gap:14px}
 }
 
 /* Personal según ventas (horarios-personal.js): solo con «€ Facturación» encendido */
 .hc-eur{margin:4px;min-height:36px;border-radius:10px;font-size:12px;font-weight:700;border:1px solid var(--border2);background:var(--surface);color:var(--brand)}
 .hc-eur.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
-.hc-eur-mv{display:none}
+
 .hc-pers{text-align:left;color:var(--ink);background:none;cursor:pointer;min-height:44px}
 div.hc-pers{cursor:default}
 .hc-pers b{color:var(--success)}.hc-pers.no b{color:var(--danger)}
@@ -177,7 +173,6 @@ div.hc-pers{cursor:default}
 .hc-fac-d .est{max-width:100%;font-size:12.5px;font-weight:700;white-space:nowrap}
 .hc-fac-d.ok{background:var(--success-soft);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--success) 45%,transparent)}.hc-fac-d.ok .est{color:var(--success)}
 .hc-fac-d.no{background:var(--danger-soft,var(--accent-soft));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--danger) 45%,transparent)}.hc-fac-d.no .est{color:var(--danger)}
-.hc-pers-mv{display:none}
 .hc-pd h3{margin:0 0 6px;font-size:24px;color:var(--success)}.hc-pd.no h3{color:var(--danger)}
 .hc-pd p{margin:0 0 18px;font-size:16px;line-height:1.5;color:var(--ink)}
 .hc-pd small{display:block;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:13px;line-height:1.5;color:var(--ink3)}
@@ -186,16 +181,7 @@ div.hc-pers{cursor:default}
 .hc-ph i{width:100%;border-radius:4px 4px 0 0;background:var(--border2)}
 .hc-ph.no i{background:var(--danger)}
 @media (max-width:1180px){.hc-pers{display:flex}}
-@media (max-width:720px){
-  .hc-eur-mv{display:block;margin:0;padding:0 12px;min-height:44px;font-size:14px}
-  .hc-pers{display:flex;flex-basis:100%;border:0;padding:0}
-  .hc-pers-mv{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
-  .hc-pers-mv>div{display:flex;flex-direction:column;text-align:center;min-width:0}
-  .hc-pers-mv small{font-size:11px;font-weight:700;color:var(--ink3)}
-  .hc-pers-mv .hc-fac-d{margin:2px 0 0;gap:3px}.hc-pers-mv .hc-fac-d b{font-size:15px}.hc-pers-mv .hc-fac-d .est{font-size:11.5px}
-  .hc-pers-mv p{grid-column:1/-1;margin:2px 0 0;font-size:12px;color:var(--ink3)}
-  .hc-ph{font-size:10px}.hc-pd-horas{gap:2px}
-}
+@media (max-width:720px){.hc-ph{font-size:10px}.hc-pd-horas{gap:2px}}
 .hc-fac-edit{font-size:11px;color:var(--brand);text-align:left;text-decoration:underline;padding:0;min-height:24px}
 .hc-fac-msg{padding:12px 14px;font-size:14px;color:var(--ink2)}
 .hc-fac-form{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 14px;font-size:14px;font-weight:600;color:var(--ink2);background:var(--hc-cel);border:1px solid var(--border);border-radius:16px}
@@ -438,3 +424,45 @@ div.hc-pers{cursor:default}
 .hct-ojo{margin:8px 0;padding:8px 12px 8px 28px;border-radius:10px;background:var(--warning-soft);font-size:14px}
 .hct-no{color:var(--danger)}.hct-bot{display:flex;gap:10px;margin-top:10px}.hct-bot .btn{min-height:44px}
 
+
+/* ── Horarios en el móvil: un día cada vez ── */
+.hcm-sem{display:grid;grid-template-columns:48px 1fr 48px;align-items:center}
+.hcm-sem button{min-height:48px;border-radius:12px;font-size:26px;color:var(--brand)}
+.hcm-rango{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.25}
+.hcm-rango b{font-size:19px;color:var(--ink)}.hcm-rango small{font-size:13px;font-weight:600;color:var(--warning)}.hcm-rango small.ok{color:var(--success)}
+.hcm-dias{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.hcm-dias button{display:flex;flex-direction:column;align-items:center;gap:1px;min-height:62px;padding:7px 0 5px;border-radius:14px;background:var(--hc-cel);border:1px solid var(--border);color:var(--ink)}
+.hcm-dias small{font-size:12px;font-weight:600;color:var(--ink3)}.hcm-dias b{font-size:18px}
+.hcm-dias i{width:7px;height:7px;border-radius:50%}.hcm-dias i.falta{background:var(--warning)}
+.hcm-dias .hoy small{color:var(--brand);font-weight:800}
+.hcm-dias .ok{background:var(--success-soft);border-color:color-mix(in srgb,var(--success) 45%,transparent)}
+.hcm-dias .no{background:var(--danger-soft);border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
+.hcm-dias .on{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}.hcm-dias .on small{color:inherit}
+.hcm-dias .on.no{background:var(--danger);border-color:var(--danger);color:#fff}
+.hcm-dia{margin:4px 0 -4px;font-size:24px}.hcm-dia small{font-size:14px;font-weight:600;color:var(--danger)}
+.hcm-dinero{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:54px;padding:8px 16px;border-radius:14px;background:var(--surface2);font-size:15px;color:var(--ink);text-align:left}
+.hcm-dinero b{font-size:17px;white-space:nowrap}.hcm-dinero em{font-style:normal;font-weight:700;white-space:nowrap}
+.hcm-dinero.ok{background:var(--success-soft)}.hcm-dinero.ok em{color:var(--success)}.hcm-dinero.no{background:var(--danger-soft)}.hcm-dinero.no em{color:var(--danger)}
+.hcm-turno{background:var(--hc-cel);border:1px solid var(--border);border-radius:18px;padding:14px 14px 4px}
+.hcm-turno h3{margin:0 0 4px;font-size:18px}.hcm-turno h3 span{font-size:14px;font-weight:500;color:var(--ink3)}
+.hcm-puesto{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:60px;padding:8px 0;border-top:1px solid var(--border)}
+.hcm-turno h3+.hcm-puesto{border-top:0}
+.hcm-area{font-size:15px;color:var(--ink2)}
+.hcm-gente{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.hcm-gente .hc-ficha{min-height:44px;padding:4px 15px;border-radius:13px;font-size:16px}.hcm-gente .hc-sub{font-size:13px}
+.hcm-falta{font-size:14px;font-weight:700;color:var(--warning)}.hcm-nadie{font-size:14px;color:var(--ink3)}
+.hcm-mas{width:44px;height:44px;border-radius:13px;border:1.5px dashed var(--border2);font-size:24px;line-height:1;color:var(--brand)}
+.hcm-libran{margin:0;padding:0 4px;font-size:14.5px;line-height:1.5;color:var(--ink3)}.hcm-libran b{color:var(--ink2)}
+.hcm-pie{position:sticky;bottom:-48px;z-index:6;display:flex;gap:8px;margin:0 -12px -48px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--border)}
+.hcm-pie .hc-eur{margin:0;min-height:48px;padding:0 13px;font-size:14.5px}.hcm-pie .hc-b{min-height:48px;padding:0 14px}.hcm-pie .hc-pub{flex:1;font-size:16px}
+.hcm-pie .hc-b,.hcm-pie .hc-eur{display:flex;align-items:center;justify-content:center}.hcm-pie .hc-mas{position:static}
+.hcm-pie .hc-menu{left:12px;right:12px;top:auto;bottom:calc(100% + 6px);width:auto;max-height:68dvh;overflow:auto}
+/* En el móvil, el menú sin explicaciones y sin las vistas de ordenador: cabe entero. */
+.hcm-pie .hc-mi{min-height:46px}.hcm-pie .hc-mi span,.hcm-pie .hc-mi[data-act="hor-periodo"],.hcm-pie .hc-mi[data-hc="clasica"]{display:none}
+.hc-movil .hc-pm{margin:0}
+.hcm-lista{display:flex;flex-direction:column}
+.hcm-lista button{display:grid;grid-template-columns:14px 1fr auto;align-items:center;gap:12px;min-height:56px;padding:6px 4px;border-bottom:1px solid var(--border);text-align:left;font-size:16px;color:var(--ink)}
+.hcm-lista button:disabled{opacity:.45}.hcm-lista i{width:14px;height:14px;border-radius:50%;background:var(--pt)}
+.hcm-lista small{display:block;font-size:13px;font-weight:500;color:var(--ink3)}.hcm-lista span{font-size:14px;color:var(--ink3)}
+.hcm-otras{width:100%;justify-content:center;margin-top:14px;min-height:48px}
+.hcm-avisos{margin:0;padding-left:18px;font-size:15px;line-height:1.5}.hcm-avisos li{margin-bottom:8px}.hcm-avisos .bloq{color:var(--danger)}
