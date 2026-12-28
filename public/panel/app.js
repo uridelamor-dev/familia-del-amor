@@ -16940,7 +16940,7 @@ function compNotasCompra({ resumen: r, compras }) {
  */
 async function comprasHistorial(clave, nombre, configurarUnidad = false, todos = false) {
   const qs = new URLSearchParams({ clave });
-  if (todos) { /* desde «Precios»: todos los locales y todas las fechas, que es lo que se está comparando */ }
+  if (todos) qs.delete("local");
   else if (viendoVarios()) qs.set("locales", localesDelAmbito().join(","));
   else if (FACF.local) qs.set("local", FACF.local);
   if (COMP.from && !todos) qs.set("from", COMP.from);

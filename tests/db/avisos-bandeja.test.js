@@ -53,16 +53,16 @@ test('La API de campana no consulta fuentes de otros departamentos',async()=>{
  registrarBandeja({post(){},get:(ruta,auth,h)=>handler=h},{auth:()=>{},pool:{connect:async()=>({query:async sql=>({rows:[]}),release(){}})},ambito:()=> '[]',cargar:async(c,r,f)=>{cargadas.push(f);return [];}});
  let respuesta;
  await handler({user:{rol:'contabilidad'}},{set(){},json:r=>respuesta=r,status(){return this;}});
- assert.deepEqual(cargadas,['facturas','pendientes']);assert.equal(respuesta.total,0);
+ assert.deepEqual(cargadas,['facturas','pendientes','precios']);assert.equal(respuesta.total,0);
 });
 
 test('Una fuente fallida no oculta los avisos de las demás',async()=>{
  let handler,respuesta;let liberadas=0;
  registrarBandeja({post(){},get:(ruta,auth,h)=>handler=h},{auth:()=>{},pool:{connect:async()=>({query:async()=>({rows:[]}),release(){liberadas++;}})},ambito:()=> '[]',cargar:async(c,r,f)=>{
-  if(f==='facturas')throw Error('fallo temporal');
+  if(f==='facturas')throw Error('fallo temporal');if(f==='precios')return [];
   return [{id:'pendiente:1',titulo:'Asignar documento',sev:'imp'}];
  }});
  await handler({user:{rol:'contabilidad'}},{set(){},json:r=>respuesta=r,status(){return this;}});
  assert.deepEqual(respuesta.fallidas,['facturas']);assert.equal(respuesta.total,1);
- assert.equal(respuesta.data[0].fuente,'pendientes');assert.equal(liberadas,3);
+ assert.equal(respuesta.data[0].fuente,'pendientes');assert.equal(liberadas,4);
 });

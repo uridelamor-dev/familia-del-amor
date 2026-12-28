@@ -69,7 +69,7 @@ describe("el aviso señala, no decide", () => {
 describe("se puede arreglar desde donde se ve", () => {
   test("la ficha del producto ya no tiene solo «Cerrar»", () => {
     const i = panel.indexOf("async function comprasHistorial");
-    const fn = panel.slice(i, i + 6000);
+    const fn = panel.slice(i, i + 6200);
     assert.match(fn, /id="chRen"/, "falta cambiar el nombre");
     assert.match(fn, /id="chNoProd"/, "falta apartar");
   });
