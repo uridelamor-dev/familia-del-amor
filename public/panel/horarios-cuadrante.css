@@ -108,7 +108,6 @@
 .hc-et{font-size:13px;font-weight:700;color:var(--ink3);letter-spacing:.06em;margin-right:4px}
 .hc-tipo{min-height:44px;padding:0 14px;border-radius:12px;display:flex;align-items:center;gap:8px;border:2px solid var(--border);background:var(--surface);color:var(--ink2)}
 .hc-tipo b{font-size:14px}
-.hc-tipo span{font-size:12px;font-weight:500}
 .hc-tipo.on{border-color:var(--brand);background:var(--brand);color:var(--brand-ink)}
 /* El equipo cabe en dos filas; si hay más gente, se desplaza dentro y el cuadrante no se encoge. */
 /* Tres filas como mucho (44 px cada una + huecos). */
@@ -169,32 +168,22 @@
 .hc-eur-mv{display:none}
 .hc-pers{text-align:left;color:var(--ink);background:none;cursor:pointer;min-height:44px}
 div.hc-pers{cursor:default}
-.hc-pers b small{margin-left:7px;font-size:12px;font-weight:700;color:var(--success)}
-.hc-pers.no b,.hc-pers.no b small{color:var(--accent)}
+.hc-pers b{color:var(--success)}.hc-pers.no b{color:var(--accent)}
 .hc-fac-l{padding:6px 0 6px 14px;font-size:11px;font-weight:600;color:var(--ink3);line-height:1.3;display:flex;flex-direction:column;gap:2px;justify-content:center}
 .hc-fac-l b{font-size:13px;color:var(--ink)}
-.hc-fac-pie{position:sticky;bottom:0;z-index:2;border-top:1px solid var(--border)}
-.hc-fac-total,.hc-fac-ventas{background:var(--surface2)}.hc-fac-ventas{border-bottom:0}
-.hc-fac-v{padding:7px 2px 2px;min-width:0;text-align:center;display:flex;flex-direction:column}
-.hc-fac-v b{font-size:15px;color:var(--ink)}.hc-fac-v span{font-size:11.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hc-fac-d{margin:4px 3px;padding:6px 2px;min-width:0;min-height:44px;border-radius:10px;text-align:center;display:flex;flex-direction:column;gap:1px;justify-content:center}
+.hc-fac-total{background:var(--surface2);position:sticky;bottom:0;z-index:2;border-top:1px solid var(--border)}
+.hc-fac-d{margin:3px;padding:7px 2px;min-width:0;min-height:44px;border-radius:10px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:4px;justify-content:center}
 .hc-fac-d b{font-size:15px;color:var(--ink)}
-.hc-fac-d span{font-size:11.5px;font-weight:700;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hc-fac-d.ok{background:var(--success-soft)}.hc-fac-d.ok .est{color:var(--success)}
-.hc-fac-d.justo{background:var(--warning-soft)}.hc-fac-d.justo .est{color:var(--warning,#8A5A00)}
-.hc-fac-d.no{background:var(--accent-soft)}.hc-fac-d.no .est{color:var(--accent)}
-.hc-fac-d.on{box-shadow:inset 0 0 0 2px var(--brand)}
+.hc-fac-d .est{max-width:100%;padding:1px 9px;border-radius:9px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.hc-fac-d .est.ok{color:var(--success)}.hc-fac-d .est.no{color:var(--accent);background:var(--accent-soft)}
 .hc-pers-mv{display:none}
-.hc-pd{background:var(--hc-cel);border:1px solid var(--border);border-radius:16px;padding:12px 16px 14px}
-.hc-pd-cab{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;padding-right:44px;position:relative}
-.hc-pd-cab b{font-size:16px}.hc-pd-cab span{font-size:13px;color:var(--ink3)}
-.hc-pd-cab .hc-x{position:absolute;right:-8px;top:-8px;width:44px;height:44px;font-size:20px;color:var(--ink3)}
-.hc-pd p{margin:6px 0 10px;font-size:14.5px;line-height:1.45;color:var(--ink2)}
-.hc-pd small{display:block;margin-top:8px;font-size:12px;color:var(--ink3)}
+.hc-pd h3{margin:0 0 6px;font-size:24px;color:var(--success)}.hc-pd.no h3{color:var(--accent)}
+.hc-pd p{margin:0 0 18px;font-size:16px;line-height:1.5;color:var(--ink)}
+.hc-pd small{display:block;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:13px;line-height:1.5;color:var(--ink3)}
 .hc-pd-horas{display:flex;gap:3px;align-items:flex-end}
 .hc-ph{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;color:var(--ink3)}
-.hc-ph b{font-size:13px;color:var(--ink)}.hc-ph i{width:100%;border-radius:4px 4px 0 0;background:var(--border2)}
-.hc-ph.no b{color:var(--accent)}.hc-ph.no i{background:var(--accent)}
+.hc-ph i{width:100%;border-radius:4px 4px 0 0;background:var(--border2)}
+.hc-ph.no i{background:var(--accent)}
 @media (max-width:1180px){.hc-pers{display:flex}}
 @media (max-width:720px){
   .hc-eur-mv{display:block;margin:0;padding:0 12px;min-height:44px;font-size:14px}
@@ -202,10 +191,9 @@ div.hc-pers{cursor:default}
   .hc-pers-mv{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
   .hc-pers-mv>div{display:flex;flex-direction:column;text-align:center;min-width:0}
   .hc-pers-mv small{font-size:11px;font-weight:700;color:var(--ink3)}
-  .hc-pers-mv .hc-fac-d{margin:2px 0 0}.hc-pers-mv .hc-fac-d b{font-size:13.5px}
-  .hc-pers-mv .est{display:none}
-  .hc-mv-v{font-size:14px}.hc-pers-mv p{grid-column:1/-1;margin:2px 0 0;font-size:12px;color:var(--ink3)}
-  .hc-ph{font-size:10px}.hc-ph b{font-size:10.5px}.hc-pd-horas{gap:2px}
+  .hc-pers-mv .hc-fac-d{margin:2px 0 0;gap:3px}.hc-pers-mv .hc-fac-d b{font-size:15px}.hc-pers-mv .hc-fac-d .est{padding:1px 5px;font-size:12px}
+  .hc-pers-mv p{grid-column:1/-1;margin:2px 0 0;font-size:12px;color:var(--ink3)}
+  .hc-ph{font-size:10px}.hc-pd-horas{gap:2px}
 }
 .hc-fac-edit{font-size:11px;color:var(--brand);text-align:left;text-decoration:underline;padding:0;min-height:24px}
 .hc-fac-msg{padding:12px 14px;font-size:14px;color:var(--ink2)}
@@ -449,5 +437,3 @@ div.hc-pers{cursor:default}
 .hct-ojo{margin:8px 0;padding:8px 12px 8px 28px;border-radius:10px;background:var(--warning-soft);font-size:14px}
 .hct-no{color:var(--danger)}.hct-bot{display:flex;gap:10px;margin-top:10px}.hct-bot .btn{min-height:44px}
 
-/* Con un día abierto hora a hora, la barra del equipo se aparta: lo que manda es ver los turnos. */
-.hc:has(.hc-pd) .hc-bandeja{display:none}

@@ -38,7 +38,6 @@
     propInfo: null,
     verAvisos: false,
     fac: null, facClave: "", facNo: false, facEditar: false,   // personal según ventas (horarios-personal.js)
-    facDia: null,           // día abierto hora a hora
     money: false,           // «€ Facturación»: apagado, el cuadrante queda limpio para planificar (Uriel, 28 dic 2026)
   };
 
@@ -61,7 +60,7 @@
       return html;
     }
     cargarExtra();
-    if (P.money && !P.facNo && P.facClave !== `${HOR.local}|${HOR.lunes}`) { if (P.facClave) { P.fac = null; P.facDia = null; } setTimeout(cargarFacturacion, 0); }
+    if (P.money && !P.facNo && P.facClave !== `${HOR.local}|${HOR.lunes}`) { if (P.facClave) P.fac = null; setTimeout(cargarFacturacion, 0); }
     return pantalla();
   };
 
@@ -310,7 +309,7 @@
         ${formPersonal()}${rejillaPersonas()}
         <div class="hc-movil">${listaPersonasMovil()}</div></div>`;
     }
-    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${hctFranja()}${franjaEstado()}${formPersonal()}${rejilla()}${diasPersonalMovil()}${detallePersonal()}
+    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${hctFranja()}${franjaEstado()}${formPersonal()}${rejilla()}${diasPersonalMovil()}
       ${fueraDeRejilla()}
       ${ed ? `<div class="hc-bandeja" id="hcBandeja">${bandeja()}</div>` : ""}
       <div class="hc-movil">${typeof horListaDias === "function" ? horListaDias() : ""}</div></div>`;
@@ -528,40 +527,37 @@
     if (!medible()) return P.fac.puedeEditar ? `<button type="button" class="hc-coste hc-pers" data-hc="fac-editar"><span>Personal según ventas</span><b>Poner coste por hora</b></button>` : solo;
     const sem = hpSemana(medir(), objetivoP(), P.fac.coste_hora);
     const tag = P.fac.puedeEditar ? "button" : "div";
-    return `<${tag} class="hc-coste hc-pers ${sem?.estado || ""}" ${P.fac.puedeEditar ? 'type="button" data-hc="fac-editar"' : ""} title="${esc(decH(minSemana))} h en la semana${sem && verGasto() ? ` · ${esc(eur(sem.gasto))} de personal` : ""}">
-      <span>Personal · objetivo ${objetivoP()} %</span><b class="tnum">${sem ? `${sem.pct} %<small>${sem.sobran >= 15 && sem.estado === "no" ? `sobran ${esc(hpHorasTxt(sem.sobran))}` : "bien"}${sem.dias < 7 ? ` · ${sem.dias} de 7 días` : ""}</small>` : "—"}</b></${tag}>`;
+    return `<${tag} class="hc-coste hc-pers ${hpMal(sem) ? "no" : ""}" ${P.fac.puedeEditar ? 'type="button" data-hc="fac-editar"' : ""} title="${esc(decH(minSemana))} h en la semana${sem ? ` · personal al ${sem.pct} %, objetivo ${objetivoP()} %` : ""}">
+      <span>Esta semana</span><b class="tnum">${sem ? esc(cap(hpEstado(sem))) : "—"}</b></${tag}>`;
   }
 
-  function celdaPersonal(d, i) {
-    const abierto = P.facDia === i;
-    if (!d) return `<div class="hc-fac-d"><b>—</b></div>`;
-    return `<button type="button" class="hc-fac-d ${d.estado}${abierto ? " on" : ""}" data-hc="pers-dia" data-i="${i}" aria-expanded="${abierto}"
-      title="Ver este día hora a hora"><b class="tnum">${d.pct} %</b><span class="est">${esc(hpEstado(d))}</span></button>`;
-  }
-  // Lo vendido si el día ya ha pasado; si no, lo que se suele vender. Debajo, lo que hace falta con la gente puesta.
-  function celdaVenta(i, d) {
-    const real = P.fac.vendido?.[i], v = real ?? P.fac.prevision?.[i]?.mediana;
-    return `<div class="hc-fac-v" title="${real != null ? "Vendido" : "Lo que se suele vender ese día (últimas 8 semanas)"}"><b class="tnum">${v > 0 ? esc(hpEur(v)) : "—"}</b><span>${d ? `hacen falta ${esc(hpEur(d.falta))}` : v > 0 ? (real != null ? "vendido" : "previsto") : ""}</span></div>`;
+  // Cada día, dos cosas: lo que se vende (lo vendido, si ya ha pasado) y si va bien o sobra gente.
+  const ventaDia = (i) => P.fac.vendido?.[i] ?? P.fac.prevision?.[i]?.mediana;
+  function celdaPersonal(d, i, corta) {
+    const real = P.fac.vendido?.[i] != null, v = ventaDia(i);
+    const venta = `<b class="tnum" title="${real ? "Vendido" : "Lo que se suele vender ese día"}">${v > 0 ? (corta ? (v / 1000).toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : esc(hpEur(v))) : "—"}</b>`;
+    if (!d) return `<div class="hc-fac-d">${venta}</div>`;
+    const est = !corta ? hpEstado(d) : hpMal(d) ? hpHorasTxt(d.sobran) : "✓";
+    return `<button type="button" class="hc-fac-d" data-hc="pers-dia" data-i="${i}" aria-label="${esc(hpEstado(d))}. Ver el día hora a hora">${venta}<span class="est ${hpMal(d) ? "no" : "ok"}">${esc(est)}</span></button>`;
   }
   function filaPersonal() {
-    if (!medible()) return hayVentas() ? `<div class="hc-fac-pie"><div class="hc-fila hc-fac-ventas"><div class="hc-fac-l"><b>Facturación</b></div>${(HOR.dias || []).map((_, i) => celdaVenta(i, null)).join("")}</div></div>` : "";
-    const d = medir();
-    return `<div class="hc-fac-pie"><div class="hc-fila hc-fac-ventas"><div class="hc-fac-l"><b>Facturación</b></div>${(HOR.dias || []).map((_, i) => celdaVenta(i, d[i])).join("")}</div>
-      <div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>Personal</b></div>${d.map(celdaPersonal).join("")}</div></div>`;
+    if (!hayVentas()) return "";
+    return `<div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>Se vende</b></div>${medir().map((d, i) => celdaPersonal(d, i)).join("")}</div>`;
   }
   // En el móvil no hay tabla: los siete días, en una tira.
   function diasPersonalMovil() {
     if (!hayVentas()) return "";
-    const m = medir(), corta = (v) => (v > 0 ? (v / 1000).toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "—");
-    return `<div class="hc-pers-mv">${m.map((d, i) => `<div><small>${esc(WD[i])}</small><b class="hc-mv-v tnum">${corta(P.fac.vendido?.[i] ?? P.fac.prevision?.[i]?.mediana)}</b>${medible() ? celdaPersonal(d, i) : ""}</div>`).join("")}
-      <p>Arriba, lo que se factura (en miles de €)${medible() ? "; debajo, el % que se va en personal" : ""}.</p></div>`;
+    return `<div class="hc-pers-mv">${medir().map((d, i) => `<div><small>${esc(WD[i])}</small>${celdaPersonal(d, i, true)}</div>`).join("")}
+      <p>Lo que se vende, en miles de €${medible() ? ". En rojo, las horas que sobran" : ""}.</p></div>`;
   }
-  function detallePersonal() {
-    const i = P.facDia, d = i == null || !medible() ? null : medir()[i];
-    if (!d) return "";
+  // Un día hora a hora, en una ventana: el cuadrante no se mueve de sitio (Uriel, 28 dic 2026).
+  function abrirDia(i) {
+    const d = medible() ? medir()[i] : null;
+    if (!d) return;
     const dia = HOR.dias[i], coste = P.fac.coste_hora, objetivo = objetivoP();
     const horas = hpHoras({ turnos: todos().filter((a) => a.dia === dia).map((a) => [+a.inicio_min, +a.fin_min]), venta: d.venta, horas: P.fac.horas?.[i], coste, objetivo });
-    return hpDetalleHtml({ titulo: `${esc(cap(diaCorto(dia)))} ${Number(dia.slice(-2))}`, dia: d, horas, coste, objetivo, verGasto: verGasto() });
+    const nom = cap(new Date(dia + "T12:00:00Z").toLocaleDateString("es-ES", { weekday: "long", timeZone: "UTC" }));
+    modal(`${nom} ${Number(dia.slice(-2))}`, hpDetalleHtml({ dia: d, horas, coste, objetivo, verGasto: verGasto() }));
   }
   function formPersonal() {
     if (!P.money || !P.facEditar || !P.fac?.puedeEditar) return "";
@@ -630,7 +626,7 @@
   function bandeja() {
     const comp = tramosTurno().map((t) => `${corto(+t.inicio_min)}–${corto(+t.fin_min, true)}`).join(" / ");
     const tipos = [["turno", "Completo", comp], ["partido", "Partido", segTxt(P.partido)], ["refuerzo", "Refuerzo", segTxt([P.refuerzo])]]
-      .map(([k, n, det]) => `<button type="button" class="hc-tipo ${P.tipo === k ? "on" : ""}" data-hc-tipo="${k}" aria-pressed="${P.tipo === k}"><b>${n}</b><span>${esc(det)}</span></button>`).join("");
+      .map(([k, n, det]) => `<button type="button" class="hc-tipo ${P.tipo === k ? "on" : ""}" data-hc-tipo="${k}" aria-pressed="${P.tipo === k}" title="${esc(det)}"><b>${n}</b></button>`).join("");
     // Quien ya tiene puestas las horas de su contrato se ve apagado y va al final: así a la vista
     // solo quedan los que aún faltan. El orden de los demás no cambia.
     const completo = (w) => { if (fueraSemana(w.id)) return true; const obj = contratoMin(w.id); return obj != null && minutosDe(w.id) >= obj; };
@@ -1037,12 +1033,11 @@
       else if (k === "prop-descartar") { P.prop = null; P.propInfo = null; P.aviso = ""; pintar(); }
       else if (k === "prop-aceptar") aceptarPropuesta();
       else if (k === "money") {
-        P.money = !P.money; P.facDia = null; P.facEditar = false;
+        P.money = !P.money; P.facEditar = false;
         try { localStorage.setItem("hor_facturacion", P.money ? "1" : "0"); } catch { /* sin almacenamiento */ }
         pintar();
       }
-      else if (k === "pers-dia") { const i = Number(t.dataset.i); P.facDia = P.facDia === i ? null : i; pintar(); }
-      else if (k === "pers-cerrar") { P.facDia = null; pintar(); }
+      else if (k === "pers-dia") abrirDia(Number(t.dataset.i));
       else if (k === "fac-nominas") guardarPersonal(null, P.fac.objetivo_pct);
       else if (k === "fac-editar") { P.facEditar = true; pintar(); }
       else if (k === "fac-cancelar") { P.facEditar = false; pintar(); }
