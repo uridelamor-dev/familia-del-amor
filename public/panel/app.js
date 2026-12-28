@@ -604,7 +604,7 @@ function shell(active, bodyHtml) {
         <div class="spacer"></div>
         ${active!=='guias'&&puedeVer(active)?'<button type="button" class="btn sm guia-ctx" data-act="guia-contexto" aria-label="Guía de esta pantalla">?<span class="guia-txt"> Guía</span></button>':''}
         <span id="waPill" class="gstat"><span class="sdot st-off"></span>WhatsApp…</span>
-        <button class="iconbtn bell" data-act="avisos-abrir" aria-label="Alertas">${ic("bell")}${AVISOS_SESION===token()&&AVISOS_RR.length ? `<span class="n">${AVISOS_RR.length}</span>` : ""}</button>
+        <button class="iconbtn bell" data-act="avisos-abrir" aria-label="Alertas">${ic("bell")}${AVISOS_SESION===token()&&avisosDeHoy() ? `<span class="n">${avisosDeHoy()}</span>` : ""}</button>
         <button class="iconbtn" id="themeBtn" data-act="theme" aria-label="Cambiar tema">${ic(isDark() ? "moon" : "sun")}</button>
         ${/* Cada persona, también quien gestiona, tiene su Mi app con su horario, sus horas y sus
               vacaciones. Un usuario por persona: aquí solo se cambia de espacio. */""}
@@ -5587,28 +5587,20 @@ function renderRRResumen() {
 // Sin teléfono no se les puede escribir. Lo rellenan ellos desde su perfil, pero
 // aquí se ve de un vistazo a quién le falta, para poder recordárselo.
 function renderRRSinTelefono() { return ''; }
-let AVISOS_OCULTOS=[];
+let AVISOS_OCULTOS=[],AVISOS_EXTRA={};
 async function refrescarAvisosRR(forzar=true){
  if(!USER||!['direccion','rrhh','encargado','contabilidad','marketing'].includes(USER.rol)){AVISOS_RR=[];return;}
  const sesion=token();
  if(AVISOS_SESION!==sesion){AVISOS_RR=[];AVISOS_OCULTOS=[];AVISOS_CARGA=null;AVISOS_SESION=sesion;AVISOS_HASTA=0;}
  if(AVISOS_CARGA)return AVISOS_CARGA;
  if(!forzar&&Date.now()<AVISOS_HASTA)return true;
- const carga=(async()=>{try{const r=await apiRaw('/api/panel/avisos');if(token()!==sesion)return false;const antes=JSON.stringify([AVISOS_RR,AVISOS_OCULTOS]);const fallidas=new Set(r.fallidas||[]);AVISOS_RR=[...(r.data||[]),...AVISOS_RR.filter(a=>fallidas.has(a.fuente))];AVISOS_OCULTOS=[...(r.ocultos||[]),...AVISOS_OCULTOS.filter(a=>fallidas.has(a.fuente))];AVISOS_HASTA=fallidas.size?0:Date.now()+30000;if(antes!==JSON.stringify([AVISOS_RR,AVISOS_OCULTOS]))repintarBarra();return fallidas.size===0;}catch{return false;}})();
+ const carga=(async()=>{try{const r=await apiRaw('/api/panel/avisos');if(token()!==sesion)return false;const antes=JSON.stringify([AVISOS_RR,AVISOS_OCULTOS]);const fallidas=new Set(r.fallidas||[]);AVISOS_RR=[...(r.data||[]),...AVISOS_RR.filter(a=>fallidas.has(a.fuente))];AVISOS_OCULTOS=[...(r.ocultos||[]),...AVISOS_OCULTOS.filter(a=>fallidas.has(a.fuente))];AVISOS_EXTRA={quien:r.quien||{},crece:r.crece||null};AVISOS_HASTA=fallidas.size?0:Date.now()+30000;if(antes!==JSON.stringify([AVISOS_RR,AVISOS_OCULTOS]))repintarBarra();return fallidas.size===0;}catch{return false;}})();
  AVISOS_CARGA=carga;try{return await carga;}finally{if(AVISOS_CARGA===carga)AVISOS_CARGA=null;}
 }
-async function abrirAvisos(ocultos=false){
- const direccion=USER?.rol==='direccion';
- const ov=modal(direccion?'Avisos para Dirección':'Avisos de tu departamento','<p class="mut">Revisando pendientes…</p>');
- const actualizado=await refrescarAvisosRR();if(!USER||!ov.isConnected)return;
- const avisos=(ocultos?AVISOS_OCULTOS:AVISOS_RR).slice(),grupos=new Map();
- avisos.forEach((a,indice)=>{const dept=a.departamento||'Otros';if(!grupos.has(dept))grupos.set(dept,[]);grupos.get(dept).push({...a,indice});});
- const nota=direccion?'Solo incidencias críticas o pendientes que necesitan tu intervención. Las importantes escalan a los 3 días; las ordinarias, a los 14.':'Solo los pendientes de tu departamento y de los locales a los que tienes acceso. Desaparecen al resolverlos.';
- ov.querySelector('.modal-b').innerHTML=`<div class="toolbar"><button class="btn ${!ocultos?'primary':''}" data-bandeja="activos">Pendientes (${AVISOS_RR.length})</button><button class="btn ${ocultos?'primary':''}" data-bandeja="ocultos">Descartados y pospuestos (${AVISOS_OCULTOS.length})</button></div><p class="mut avisos-nota">${nota} Descartar o posponer solo afecta a tu campana; no elimina el documento.</p>${actualizado===false?'<p role="alert" class="avisos-error">No se pudieron actualizar los avisos. La lista puede no estar al día.</p>':''}${[...grupos].map(([dept,items])=>`<details class="avisos-grupo" open><summary>${esc(dept)} <span class="pill">${items.length}</span></summary><div class="rows">${items.map(a=>`<div class="aviso-con-acciones"><button class="row rr-aviso-item" type="button" data-aviso="${a.indice}"><span class="grow"><b>${esc(a.titulo)}</b><span class="t2">${esc([a.detalle,a.local].filter(Boolean).join(' · '))}</span><span class="avisos-motivo ${a.sev==='crit'?'crit':''}">${a.sev==='crit'?'Crítico':(a.escalado?'Escalado · ':'')+(a.dias?`${a.dias} ${a.dias===1?'día':'días'} pendiente`:'Pendiente')}</span></span><span aria-hidden="true">→</span></button><div class="toolbar" style="padding:0 14px 12px;gap:8px;flex-wrap:wrap">${ocultos?`<span class="mut">${a.decision==='descartar'?'Descartado':'Recordatorio: '+new Date(a.hasta).toLocaleString('es-ES')}${a.motivo?' · '+esc(a.motivo):''}</span><button class="btn sm" data-decision="restaurar" data-indice="${a.indice}">Recuperar aviso</button>`:`<button class="btn sm" data-decision="posponer" data-indice="${a.indice}">Recordármelo después</button><button class="btn sm" data-decision="descartar" data-indice="${a.indice}">Descartar</button>`}</div></div>`).join('')}</div></details>`).join('')||(actualizado===false?'':'<div class="avisos-vacio"><b>'+ (ocultos?'Sin avisos ocultos':AVISOS_OCULTOS.length?'Sin avisos visibles':'Todo al día')+'</b><p class="mut">'+(ocultos?'Aquí verás los avisos que descartes o pospongas.':AVISOS_OCULTOS.length?'Puedes consultar los avisos ocultos en Descartados y pospuestos.':direccion?'No hay incidencias que requieran tu intervención.':'No tienes avisos pendientes.')+'</p></div>')}`;
- ov.querySelectorAll('[data-bandeja]').forEach(b=>b.onclick=()=>{ov.remove();abrirAvisos(b.dataset.bandeja==='ocultos');});
- ov.querySelectorAll('[data-decision]').forEach(b=>b.onclick=()=>decidirAviso(avisos[Number(b.dataset.indice)],b.dataset.decision,ov,ocultos));
- ov.querySelectorAll('[data-aviso]').forEach(b=>b.onclick=async()=>{
-  const aviso=avisos[Number(b.dataset.aviso)];if(!aviso)return;ov.remove();
+// Lleva al sitio donde se resuelve un aviso. La campana en sí está en /panel/avisos.js.
+async function avisoIr(aviso){
+  if(!aviso)return;
+  if(aviso.fuente==='clientes'){location.hash='#conversaciones/'+encodeURIComponent(aviso.jid);return;}
   if(aviso.local&&aviso.fuente!=='reviews'){DASH_LOCAL=aviso.local;SELECCION=[];guardarAmbito();}
   if(aviso.fuente==='rrhh'){
    RRTAB='seguimiento';RRSEG.estado='activos';await go('rrhh');await rrSelWorker(aviso.worker_id);
@@ -5651,8 +5643,6 @@ async function abrirAvisos(ocultos=false){
     modal(aviso.titulo,`<p>${esc(aviso.detalle||'')}</p><p class="mut">Este aviso resume una situación general, no un único documento.</p>`);
    }
   } catch(e){if(e.message!=='noauth')toast(e.message||'No se pudo abrir el aviso. Vuelve a intentarlo.');}
-
- });
 }
 async function decidirAviso(aviso,accion,bandeja,ocultos){
  const guardar=async(extra={})=>{
@@ -5660,7 +5650,7 @@ async function decidirAviso(aviso,accion,bandeja,ocultos){
   bandeja.remove();await refrescarAvisosRR();await abrirAvisos(ocultos);
  };
  if(accion==='restaurar'){try{await guardar();}catch(e){toast(e.message);}return;}
- const ov=modal(accion==='descartar'?'Descartar aviso':'Recordármelo después',`<p><b>${esc(aviso.titulo)}</b></p><p class="mut">Solo se oculta en tu campana. Podrás recuperarlo y volverá a aparecer si cambia la situación.</p><form id="decisionAviso">${accion==='posponer'?'<div class="field"><label for="avisoHasta">Fecha y hora del recordatorio</label><input id="avisoHasta" name="hasta" type="datetime-local" required></div>':'<div class="field"><label for="avisoMotivo">Motivo (opcional)</label><textarea id="avisoMotivo" name="motivo" rows="2" maxlength="500" placeholder="Por ejemplo: ya comprobado, no corresponde"></textarea></div>'}<p role="alert"></p><div class="toolbar"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">${accion==='descartar'?'Descartar aviso':'Guardar recordatorio'}</button></div></form>`);
+ const ov=modal(accion==='descartar'?'Quitar aviso':'Más tarde',`<p><b>${esc(aviso.titulo)}</b></p><p class="mut">Solo se oculta en tu campana. Podrás recuperarlo y volverá a aparecer si cambia la situación.</p><form id="decisionAviso">${accion==='posponer'?'<div class="field"><label for="avisoHasta">Fecha y hora del recordatorio</label><input id="avisoHasta" name="hasta" type="datetime-local" required></div>':'<div class="field"><label for="avisoMotivo">Motivo (opcional)</label><textarea id="avisoMotivo" name="motivo" rows="2" maxlength="500" placeholder="Por ejemplo: ya comprobado, no corresponde"></textarea></div>'}<p role="alert"></p><div class="toolbar"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="submit">${accion==='descartar'?'Descartar aviso':'Guardar recordatorio'}</button></div></form>`);
  ov.querySelector('form').onsubmit=async e=>{
   e.preventDefault();const f=e.target,b=f.querySelector('[type="submit"]');b.disabled=true;
   try{

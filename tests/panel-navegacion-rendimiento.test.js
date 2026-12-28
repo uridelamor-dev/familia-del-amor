@@ -6,7 +6,7 @@ const s=readFileSync(new URL('../public/panel/app.js',import.meta.url),'utf8');
 test('diez cambios de apartado comparten avisos recientes; abrir campana fuerza actualización',async()=>{
  let peticiones=0,repintados=0,ahora=100,session='uno';
  const c=vm.createContext({USER:{rol:'direccion'},token:()=>session,Date:{now:()=>ahora},Set,JSON,AVISOS_RR:[],AVISOS_OCULTOS:[],AVISOS_CARGA:null,AVISOS_SESION:null,AVISOS_HASTA:0,apiRaw:async()=>{peticiones++;return {data:[{id:1}],ocultos:[]}},repintarBarra:()=>repintados++});
- vm.runInContext(s.slice(s.indexOf('async function refrescarAvisosRR('),s.indexOf('async function abrirAvisos(')),c);
+ vm.runInContext(s.slice(s.indexOf('async function refrescarAvisosRR('),s.indexOf('async function avisoIr(')),c);
  for(let i=0;i<10;i++)await c.refrescarAvisosRR(false);
  assert.equal(peticiones,1);assert.equal(repintados,1);
  await c.refrescarAvisosRR();assert.equal(peticiones,2);assert.equal(repintados,1,'sin cambios no reconstruye el menú');

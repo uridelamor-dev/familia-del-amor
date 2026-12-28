@@ -27,7 +27,7 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
    WHERE (cardinality($1::text[])=0 OR local=ANY($1)) AND (
     (NULLIF(TRIM(COALESCE(revisar,'')),'') IS NOT NULL AND revisar NOT IN ('[]','null'))
     OR iva_estado='revisar' OR dup_estado='duda')`,[locales]);
-  return rows.map(r=>({id:`factura:${r.id}`,documento_id:r.id,local:r.local,sev:'imp',titulo:`${r.proveedor||'Factura'}${r.numero_factura?' · '+r.numero_factura:''}`,detalle:[r.dup_estado==='duda'?'Posible duplicado':null,r.iva_estado==='revisar'?'Revisar IVA':null,r.revisar&&r.revisar!=='[]'?'Comprobar lectura':null].filter(Boolean).join(' · ')}));
+  return rows.map(r=>({id:`factura:${r.id}`,duplicado:r.dup_estado==='duda',documento_id:r.id,local:r.local,sev:'imp',titulo:`${r.proveedor||'Factura'}${r.numero_factura?' · '+r.numero_factura:''}`,detalle:[r.dup_estado==='duda'?'Posible duplicado':null,r.iva_estado==='revisar'?'Revisar IVA':null,r.revisar&&r.revisar!=='[]'?'Comprobar lectura':null].filter(Boolean).join(' · ')}));
  }
  if(fuente==='pendientes'){
   if(locales.length)return [];
@@ -38,11 +38,35 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
   return (await all(`SELECT id,local,titulo,creado_en,fecha_objetivo,
     COUNT(*) OVER(PARTITION BY local,titulo) AS repetidas FROM maintenance_issues
     WHERE estado=ANY($1) AND (cardinality($2::text[])=0 OR local=ANY($2))`,[ABIERTOS,locales]))
-    .map(r=>({id:`mantenimiento:${r.id}`,documento_id:r.id,local:r.local,titulo:r.titulo,detalle:r.fecha_objetivo&&r.fecha_objetivo<hoy?'Plazo de resolución vencido':'Incidencia pendiente',sev:Number(r.repetidas)>=3?'crit':'imp',desde:r.creado_en}));
+    .map(r=>({id:`mantenimiento:${r.id}`,documento_id:r.id,local:r.local,titulo:r.titulo,detalle:r.fecha_objetivo&&r.fecha_objetivo<hoy?'Plazo de resolución vencido':'Incidencia pendiente',vencida:Boolean(r.fecha_objetivo&&r.fecha_objetivo<hoy),sev:Number(r.repetidas)>=3?'crit':'imp',desde:r.creado_en}));
  }
  if(fuente==='reviews'){
   const rows=await all("SELECT id,author,rating,location_name,fecha,creado_en FROM google_reviews r WHERE COALESCE(google_reply,'')='' AND COALESCE(fecha,creado_en)>=COALESCE((SELECT MAX(cutoff) FROM reviews_repaso),'') AND NOT EXISTS(SELECT 1 FROM reviews_repaso_items i WHERE i.review_id=r.id AND i.state='omitir')");
   return rows.filter(r=>!locales.length||locales.some(l=>localCoincideConReview(l,r.location_name))).map(r=>({id:`review:${r.id}`,documento_id:r.id,titulo:`Reseña de ${r.rating??'—'}★ · ${r.author||'Cliente'}`,detalle:'Pendiente de responder',local:locales.find(l=>localCoincideConReview(l,r.location_name))||r.location_name,sev:Number(r.rating)>0&&Number(r.rating)<=2?'imp':'info',desde:r.fecha||r.creado_en}));
+ }
+ if(fuente==='clientes'){
+  // Lo mismo que «Pendientes» de Conversaciones, sin leer todos los mensajes (esa lista tarda segundos y esto va cada minuto).
+  return (await all(`WITH abiertas AS (
+    SELECT a.jid,a.motivo,a.resumen,a.abierta_en AS desde FROM wa_atencion a
+     WHERE a.estado IN ('pendiente','en_curso') AND (a.motivo<>'sin_respuesta' OR a.estado='en_curso')
+    UNION ALL
+    SELECT c.jid,COALESCE(c.pausa_motivo,'manual'),'',NULLIF(c.pausado_en::text,'')::timestamptz FROM wa_clientes c
+     WHERE c.estado_ia='pausada' AND (COALESCE(c.pausado_por,'')<>'sara' OR c.pausa_motivo='pidio_persona')
+   ), una AS (SELECT DISTINCT ON (jid) * FROM (SELECT COALESCE(b.telefono_jid,x.jid) AS jid,x.motivo,x.resumen,x.desde,b.nombre AS chat,COALESCE(b.interno,false) AS interno
+     FROM abiertas x LEFT JOIN wa_bandeja_chats b ON b.jid=x.jid) t ORDER BY jid,(resumen<>'') DESC,desde)
+   SELECT u.jid,u.motivo,u.resumen,u.desde,COALESCE(NULLIF(trim(l.nombre),''),NULLIF(trim(c.nombre),''),NULLIF(trim(u.chat),'')) AS nombre
+   FROM una u LEFT JOIN wa_clientes c ON c.jid=u.jid
+   LEFT JOIN LATERAL (SELECT concat_ws(' ',nombre,apellidos) AS nombre FROM leads WHERE u.jid LIKE '%@s.whatsapp.net' AND right(regexp_replace(telefono,'[^0-9]','','g'),9)=right(split_part(u.jid,'@',1),9) LIMIT 1) l ON true
+   WHERE NOT u.interno AND u.jid ~ '^[0-9]+@(s[.]whatsapp[.]net|lid)$'
+    AND NOT EXISTS (SELECT 1 FROM whatsapp_messages i WHERE i.jid=u.jid AND i.tipo='interno')`))
+   .map(r=>{const queja=/^Queja de la visita/.test(r.resumen||'');
+    return {id:`cliente:${r.jid}`,jid:r.jid,queja,sev:queja?'crit':'imp',titulo:r.nombre||(r.jid.endsWith('@lid')?'Cliente de WhatsApp':'+'+r.jid.split('@')[0]),
+     detalle:String(r.resumen||(r.motivo==='pidio_persona'?'Ha pedido hablar con una persona':'')).slice(0,140),desde:r.desde};});
+ }
+ if(fuente==='preguntas'){
+  return (await all(`SELECT q.movimiento_id AS id,q.creado_en,m.concepto,m.importe::text AS importe,to_char(m.fecha,'DD/MM/YYYY') AS fecha
+    FROM banco_preguntas q JOIN banco_movimientos m ON m.id=q.movimiento_id WHERE q.resuelta_en IS NULL AND NOT m.anulado`))
+   .map(r=>({id:`pregunta:${r.id}`,sev:'imp',titulo:String(r.concepto||'Movimiento').slice(0,90),detalle:`${(Number(r.importe)/100).toLocaleString('es-ES',{minimumFractionDigits:2})} € · ${r.fecha}`,desde:r.creado_en}));
  }
  if(fuente==='fidelizacion'){
   const conexion=avisosConexion(await all(SQL_CONEXIONES,[locales]));

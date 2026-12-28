@@ -296,6 +296,10 @@ cuántos son hoy. «Últimos 3 meses» se guarda como tal (`quien`) y se convier
 **Campaña parada (24 dic 2026):** se puede **Editar** (texto y foto; los destinatarios quedan fijados al salir) y **Seguir enviando** a los que faltan, sin repetir a nadie.
 Un lote con el texto o la foto de antes se retira solo (`loteCaducado`). Test `campanas-seguir-parada`.
 
+**La campana (28 dic 2026, Uriel):** eran 455 avisos, uno por papel. Ahora, UNA LÍNEA POR TEMA (`public/panel/avisos.js`, `lineasAvisos`, pura): «Hoy» es lo que no puede esperar y lo único que cuenta el número rojo.
+Cada uno ve lo suyo; Dirección, en «Hoy», solo lo grave (queja o cliente de más de un día, reseña mala de 3, avería de 14, WhatsApp, riesgos, preguntas de Silvia, papeles que CRECEN frente a hace dos semanas) y lo demás en «Lo lleva
+tu equipo». Un aviso nuevo se añade a un tema, no como línea suelta. Clientes: fuente `clientes`, sin leer los mensajes. Tests `avisos-lineas` y `tests/db/avisos-clientes`.
+
 **Reservas y Comunicados (24 dic 2026, Uriel):** Reservas la gestiona también Marketing (Laura, en todos los locales; el total de «Gasto» sigue siendo de Dirección) y
 Comunicados, también RR. HH. (Nerea, en los locales de su ficha).
 

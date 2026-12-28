@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {buildManageQuery} from '../src/modules/reviews/reviews.service.js';
 const src=readFileSync(new URL('../public/panel/app.js',import.meta.url),'utf8');
 const inicio=src.indexOf('  try {\n   const id=aviso.documento_id;');
-const ruta=src.slice(inicio,src.indexOf('\n });\n}',inicio));
+const ruta=src.slice(inicio,src.indexOf('\n}\n',inicio));
 async function abrir(fuente,extra={}){
  const llamadas=[];
  const ctx={aviso:{fuente,documento_id:999},FAC_LIST:[],FAC_PEND:[],REV_DATA:[],MAN_LIST:[],api:async()=>({id:999}),apiSend:async()=>({data:[{id:999}]}),facFicha:id=>llamadas.push(['factura',id]),facRevisar:id=>llamadas.push(['pendiente',id]),revPuedeResponder:()=>true,openResponder:id=>llamadas.push(['review',id]),toast:t=>llamadas.push(['error',t]),...extra};

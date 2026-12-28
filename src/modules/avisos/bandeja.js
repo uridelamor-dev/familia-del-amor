@@ -1,10 +1,10 @@
 import {DECISIONES_SCHEMA,claveAviso,versionAviso,repartirAvisos} from './decisiones.js';
 import {modulosEfectivos} from '../usuarios/permisos.js';
+import {localesDe} from '../usuarios/locales.js';
 export const AVISOS_SCHEMA=`CREATE TABLE IF NOT EXISTS panel_avisos_historial (
  ambito TEXT NOT NULL,fuente TEXT NOT NULL,id TEXT NOT NULL,
  primera TIMESTAMPTZ NOT NULL,ultima TIMESTAMPTZ NOT NULL,resuelta TIMESTAMPTZ,
  PRIMARY KEY(ambito,fuente,id));`+DECISIONES_SCHEMA;
-export const PLAZOS_AVISOS={imp:3,info:14};
 export const FUENTES_AVISOS={
  rrhh:{departamento:'RR. HH.',view:'rrhh',roles:['rrhh','encargado']},
  candidaturas:{departamento:'RR. HH.',view:'contratacion',roles:['rrhh']},
@@ -12,6 +12,9 @@ export const FUENTES_AVISOS={
  pendientes:{departamento:'Contabilidad',view:'facturas',roles:['contabilidad']},
  mantenimiento:{departamento:'Operación',view:'mantenimiento',roles:['encargado']},
  reviews:{departamento:'Marketing',view:'reviews',roles:['marketing']},
+ // Las conversaciones que esperan a una persona y las quejas de visitas: lo que más corre y no salía (28 dic 2026).
+ clientes:{departamento:'Marketing',view:'conversaciones',roles:['marketing']},
+ preguntas:{departamento:'Contabilidad',view:'bancos',roles:[]},
  fidelizacion:{departamento:'Marketing',view:'promos',roles:[]},
  riesgos:{departamento:'Dirección',view:'dashboard',roles:[]},
  whatsapp:{departamento:'Atención al cliente',view:'whatsapp',roles:['encargado']},
@@ -23,21 +26,34 @@ export function fuentesDeUsuario(user){
 export function seleccionarAvisos(items,user,ahora=Date.now()){
  const fuentes=new Set(fuentesDeUsuario(user));
  const privados=new Set(['dni','direccion','iban','tipo_jornada','tipo_contrato','talla_camiseta','talla_sudadera']);
- let seleccion=items.filter(a=>fuentes.has(a.fuente)&&!(user.rol==='encargado'&&privados.has(a.campo))).map(a=>{
-  const dias=Math.max(0,Math.floor((ahora-Date.parse(a.primera))/86400000))||0;
-  return {...a,dias,escalado:user.rol==='direccion'&&a.sev!=='crit'};
- });
- if(user.rol==='direccion'){
-  seleccion=seleccion.filter(a=>a.sev==='crit'||a.dias>=(PLAZOS_AVISOS[a.sev]??14)).sort((a,b)=>a.id.localeCompare(b.id));
-  const personas=new Map();
-  seleccion=seleccion.filter(a=>{
-   if(a.fuente!=='rrhh')return true;
-   const key=String(a.worker_id),prev=personas.get(key);
-   if(prev){prev.campos.push(a.campo);prev.dias=Math.max(prev.dias,a.dias);return false;}
-   a.campos=[a.campo];personas.set(key,a);return true;
-  }).map(a=>a.campos?{...a,titulo:`${a.nombre}: ${a.campos.length} ${a.campos.length===1?'dato pendiente':'datos pendientes'}`} :a);
+ const seleccion=[],personas=new Map();
+ for(const x of items){
+  if(!fuentes.has(x.fuente)||(user.rol==='encargado'&&privados.has(x.campo)))continue;
+  const a={...x,dias:Math.max(0,Math.floor((ahora-Date.parse(x.primera))/86400000))||0};
+  if(a.fuente==='rrhh'&&a.worker_id!=null){
+   // Una persona es una fila, con todo lo que le falta.
+   const prev=personas.get(String(a.worker_id));
+   if(prev){prev.campos.push(a.campo);prev.dias=Math.max(prev.dias,a.dias);if(a.sev==='imp')prev.sev='imp';continue;}
+   a.campos=[a.campo];a.detalle='';personas.set(String(a.worker_id),a);
+  }
+  seleccion.push(a);
  }
+ for(const a of personas.values())a.titulo=`${a.nombre}: ${a.campos.length} ${a.campos.length===1?'dato pendiente':'datos pendientes'}`;
  return seleccion.sort((a,b)=>({crit:0,imp:1,info:2}[a.sev]??2)-({crit:0,imp:1,info:2}[b.sev]??2)||b.dias-a.dias||a.id.localeCompare(b.id));
+}
+
+// Quién lleva cada cosa, con su nombre: la persona de ese rol con más locales en su ficha (hay cuentas sueltas «Contabilidad»).
+export async function quienLleva(client){
+ const rows=(await client.query("SELECT nombre,rol,local,locales_extra FROM users WHERE activo=1 AND rol IN ('contabilidad','rrhh','marketing')")).rows,r={};
+ for(const u of rows){const n=localesDe(u).length;if(n>1&&n>(r[u.rol]?.n||0))r[u.rol]={n,nombre:String(u.nombre||'').trim().split(/\s+/)[0]};}
+ return Object.fromEntries(Object.entries(r).map(([k,v])=>[k,v.nombre]));
+}
+// Los papeles por revisar, hoy y hace dos semanas. A Dirección solo le importa si suben.
+export async function comoVaElMonton(client,ambito){
+ const r=(await client.query(`SELECT count(*) FILTER (WHERE resuelta IS NULL)::int AS ahora,
+  count(*) FILTER (WHERE primera<=now()-interval '14 days' AND (resuelta IS NULL OR resuelta>now()-interval '14 days'))::int AS antes
+  FROM panel_avisos_historial WHERE ambito=$1 AND fuente IN ('facturas','pendientes')`,[ambito])).rows[0];
+ return r?{ahora:Number(r.ahora)||0,antes:Number(r.antes)||0}:null;
 }
 
 // Cada ámbito mantiene su foto completa: una lectura de un local no resuelve los de otro.
@@ -75,10 +91,14 @@ export function registrarBandeja(app,{auth,pool,cargar,ambito}){
     finally{client.release();}
    }
    const client=await pool.connect();
-   let decisiones;
-   try{decisiones=(await client.query('SELECT * FROM panel_avisos_decisiones WHERE usuario=$1',[String(req.user.id??req.user.username)])).rows;}finally{client.release();}
+   let decisiones,quien={},crece=null;
+   try{
+    // El nombre y la comparación son un adorno: si fallan, los avisos salen igual.
+    quien=await quienLleva(client).catch(()=>({}));
+    if(req.user.rol==='direccion')crece=await comoVaElMonton(client,ambito(req,'facturas')).catch(()=>null);
+    decisiones=(await client.query('SELECT * FROM panel_avisos_decisiones WHERE usuario=$1',[String(req.user.id??req.user.username)])).rows;}finally{client.release();}
    const {data,ocultos}=repartirAvisos(seleccionarAvisos(items,req.user),decisiones);
-   res.json({ok:true,data,ocultos,total:data.length,fallidas,plazos:PLAZOS_AVISOS});
+   res.json({ok:true,data,ocultos,total:data.length,fallidas,quien,crece});
   }catch(e){res.status(500).json({error:'No se pudieron actualizar los avisos. Inténtalo de nuevo.'});}
  });
  app.post('/api/panel/avisos/decision',auth,async(req,res)=>{

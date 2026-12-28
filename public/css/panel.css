@@ -2121,14 +2121,22 @@ select[multiple], select[size] { background-image: none; padding: 8px 12px; }
 .hor-progreso-pct{float:right;margin-left:6px;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums}
 .hord-gente .hor-progreso-pct{float:none;margin-left:6px}
 
-.avisos-nota{margin-top:0;line-height:1.5}
-.avisos-grupo{border:1px solid var(--border);border-radius:12px;margin-top:12px;overflow:hidden}
-.avisos-grupo>summary{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--surface2);font-weight:650;cursor:pointer}
-.avisos-grupo .rr-aviso-item{width:100%;text-align:left;white-space:normal;gap:12px}
-.avisos-grupo .grow{min-width:0;overflow-wrap:anywhere}
-.avisos-motivo{display:block;font-size:11px;color:var(--ink3);margin-top:5px}
-.avisos-motivo.crit,.avisos-error{color:var(--danger)}
-.avisos-vacio{padding:24px 12px;text-align:center}
+.avisos-error{color:var(--danger)}
+/* La campana: una línea por tema; dentro, sus papeles. */
+.av-h{margin:0 0 8px;font-size:15px}.av-nada{margin:0;padding:14px;color:var(--ink3)}
+.av-linea{border:1px solid var(--border);border-radius:12px;margin-bottom:8px;overflow:hidden}
+.av-linea>summary{display:flex;align-items:center;gap:12px;padding:13px 14px;cursor:pointer;list-style:none}.av-linea>summary::-webkit-details-marker{display:none}
+.av-linea>summary:hover{background:var(--surface2)}
+.av-linea>summary i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--warning)}.av-linea.crit>summary i{background:var(--danger)}.av-luego .av-linea>summary i{background:var(--border2)}
+.av-linea .grow{flex:1;min-width:0;overflow-wrap:anywhere}.av-linea b{font-weight:600}.av-linea small{display:block;color:var(--ink3);font-size:12.5px;margin-top:2px}
+.av-flecha{font-style:normal;font-size:20px;line-height:1;color:var(--ink3);transition:transform .15s}.av-linea[open] .av-flecha{transform:rotate(90deg)}
+.av-luego{margin-top:18px}.av-luego>summary{cursor:pointer;font-weight:650;padding:8px 0;margin-bottom:6px}
+.av-fila{display:flex;align-items:center;gap:8px;border-top:1px solid var(--border);padding:4px 14px 4px 35px}
+.av-ir{flex:1;min-width:0;padding:8px 0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}.av-ir:hover b{text-decoration:underline}
+.av-ir span{display:block;color:var(--ink3);font-size:12.5px;margin-top:2px}
+.av-acc{flex:none;display:flex;gap:10px;font-size:12.5px}.av-acc .linkbtn{color:var(--ink3)}
+.av-todo{margin:10px 14px 12px 35px}.av-otros{margin-top:14px}
+@media(max-width:600px){.av-fila{flex-wrap:wrap;gap:0;padding-bottom:8px}.av-ir{flex-basis:100%}.av-acc{gap:18px}.av-acc .linkbtn{min-height:34px}}
 
 /* Entrada de documentos masivos: selección clara y revisión antes de guardar. */
 .modal.doc-upload-modal{width:620px;max-width:calc(100vw - 24px)}
