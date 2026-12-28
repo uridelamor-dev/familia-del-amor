@@ -43,3 +43,22 @@ export function avisoMenuGrupo(reserva, antes, fecha) {
   if (!reserva.menu) return `🍽️ *Menú quitado de una reserva*\n${cual}\nYa no quieren el ${nombreMenu(antes) || "menú"}: pedirán de la carta.`;
   return `🍽️ *Menú ${antes ? "cambiado" : "apuntado"} en una reserva*\n${cual}${lineaMenu(reserva.menu)}`;
 }
+
+const plano = (s) => String(s || "").normalize("NFD").replace(/\p{M}/gu, "").replace(/\*/g, "").toLowerCase();
+const CITA_MENU = [["tapeo", /\btapeo\b/], ["compartim", /\bcompartim(?:os)?\b/], ["romantico", /\bromantic[oa]?\b/]];
+const DA_POR_HECHO = /\b(?:apunt(?:o|em|amos|e|ad[oa]s?|at|ada)|anot(?:o|em|amos|e|ad[oa]s?|at|ada)|confirm(?:o|ad[oa]s?|at|ada|ed)|reservad[oa]s?|reservat|noted|booked|added|he puesto|cambiad[oa]|canviat|quitad[oa]|tret)\b/;
+/**
+ * ¿Le está diciendo al cliente que el menú está apuntado (o quitado) sin haberlo guardado?
+ * En la prueba real lo hacía 4 de cada 8 veces: «Perfecto, apuntado el Tapeo», y en la reserva no había nada.
+ * `guardado`: en este turno se ha guardado una reserva con menú. `tiene`: los menús que sus reservas ya llevan.
+ */
+export function diceMenuSinGuardar(texto, { guardado = false, tiene = [] } = {}) {
+  if (guardado) return false;
+  for (const f of plano(texto).split(/(?<=[.!?\n])\s*/)) {
+    if (/\?\s*$/.test(f) || !DA_POR_HECHO.test(f)) continue;
+    if (CITA_MENU.some(([id, re]) => re.test(f) && !tiene.includes(id))) return true;
+    if (tiene.length && /\b(?:sin|sense|without)\b[^.]{0,20}\bmenu\b/.test(f)) return true;
+  }
+  return false;
+}
+export const CONTROL_MENU = "[CONTROL INTERNO: Has dicho que el menú está apuntado, cambiado o quitado, pero NO se ha guardado nada. Si el cliente lo ha elegido, llama AHORA a modificar_reserva con el día de su reserva y nuevo_menu (o a registrar_reserva si es nueva) y contesta después. Si no lo ha elegido, no digas que está apuntado.]";

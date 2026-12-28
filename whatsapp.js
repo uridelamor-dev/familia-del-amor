@@ -1,4 +1,4 @@
-import { IDS_MENU, lineaMenu } from './src/modules/reservas/menus.js';
+import { IDS_MENU, lineaMenu, diceMenuSinGuardar, CONTROL_MENU } from './src/modules/reservas/menus.js';
 import { HORARIO_NAVIDAD_SARA, respuestaHorarioNavidad } from './src/modules/reservas/disponibilidad.js';
 import { HABILIDAD_RESERVAS_SARA, rechazoDeAntelacion, respuestaSinAntelacion } from './src/modules/reservas/habilidad-sara.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
@@ -752,12 +752,14 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
 
   // 1b. Reserva reciente del cliente (por teléfono). Da contexto aunque el jid no
   // coincida con el de la confirmación (p. ej. reservas web o jids @lid).
-  let reservaCtx = "";
+  let reservaCtx = "", menusReservados = [];
   try {
     const telefono = await resolverTelefono(jid);
     console.log(`[Sara] jid entrante ${jid} → teléfono ${telefono || "(no resuelto)"}`);
     if (telefono && reservaLoader) {
-      reservaCtx = contextoReserva(await reservaLoader(telefono) || [], { hoy: hoyMadridISO() });
+      const filas = await reservaLoader(telefono) || [];
+      reservaCtx = contextoReserva(filas, { hoy: hoyMadridISO() });
+      menusReservados = filas.map(r => r.menu).filter(Boolean);
     }
   } catch (e) { console.error("Error cargando reserva WA:", e.message); }
 
@@ -889,7 +891,9 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       idioma: pista.idioma,
       comprobarTexto:texto=>horarioSinComprobar(texto)
         ? '[CONTROL INTERNO: Has afirmado que es tarde sin comprobarlo. Si conoces local, día y hora, llama a consultar_disponibilidad_reserva. Si falta algún dato, pregunta solo por ese dato. No rechaces ni confirmes por tu cuenta.]'
-        : null,
+        : diceMenuSinGuardar(texto, { tiene: menusReservados, guardado: resultadosAcciones.some(a => /^(registrar|modificar)_reserva$/.test(a.herramienta) && !a.resultado?.is_error
+            && !["ninguno","sin_cambios",undefined,null].includes(a.solicitud?.nuevo_menu ?? a.solicitud?.menu)) })
+          ? { texto: CONTROL_MENU, estricta: true } : null,
       crear: messages => ai.messages.create({
         model: "claude-haiku-4-5-20251001",
         max_tokens: 1024,

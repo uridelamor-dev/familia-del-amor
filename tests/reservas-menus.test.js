@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe } from "../src/modules/reservas/menus.js";
+import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe, diceMenuSinGuardar } from "../src/modules/reservas/menus.js";
 import { cambiosDe } from "../src/modules/reservas/modificacion.js";
 import { resumenDelDia } from "../src/modules/reservas/kiosco.js";
 import { contextoReserva } from "../src/modules/messaging/robots.js";
@@ -55,4 +55,17 @@ test("el panel avisa al grupo solo si el menú cambia", async () => {
 test("ninguna herramienta de Sara mezcla `enum` con varios tipos: el modelo lo rechaza y Sara se queda muda", () => {
   const wa = leer("whatsapp.js"), tools = wa.slice(wa.indexOf("const TOOLS"), wa.indexOf("const conversaciones = new Map()"));
   assert.doesNotMatch(tools, /type:\s*\[[^\]]*\],\s*enum/); assert.doesNotMatch(tools, /enum:\s*\[[^\]]*\bnull\b/);
+});
+test("Sara no puede decir «apuntado» sin haberlo guardado (frases reales de la prueba)", async () => {
+  for (const f of ["Perfecto, apunto el Tapeo para tu reserva de 6 en La Tapeta - Girona el 13 de febrero a las 13:30.", "Perfecte! He anotat que vols el menú **Compartim** per a la teva reserva", "¡Listo! Ya tienes el menú Tapeo confirmado (23 €/persona)"]) {
+    assert.equal(diceMenuSinGuardar(f), true, f); assert.equal(diceMenuSinGuardar(f, { guardado: true }), false);
+  }
+  assert.equal(diceMenuSinGuardar("Perfecto, te lo apunto: el 13 de febrero sin menú de grupo", { tiene: ["tapeo"] }), true);
+  for (const f of ["¿Cuál os apunto, el Tapeo o el Compartim?", "El Tapeo es un menú de grupo a 23 €/persona.", "Tu reserva está confirmada. Tenemos el Tapeo y el Compartim."]) assert.equal(diceMenuSinGuardar(f), false, f);
+  assert.equal(diceMenuSinGuardar("Sí, tenéis apuntado el Tapeo.", { tiene: ["tapeo"] }), false);
+  const { respuestaTrasHerramientas } = await import("../src/modules/messaging/respuesta-herramientas.js");
+  const dice = (t) => ({ stop_reason: "end_turn", content: [{ type: "text", text: t }] }), estricto = (t) => diceMenuSinGuardar(t) ? { texto: "[CONTROL]", estricta: true } : null;
+  let n = 0;
+  await assert.rejects(respuestaTrasHerramientas({ mensajes: [], crear: async () => (n++, dice("Apuntado el Tapeo.")), ejecutar: async () => ({}), comprobarTexto: estricto }), /incompleta/);
+  assert.equal(n, 2, "se le avisa una vez; si insiste, no sale");
 });

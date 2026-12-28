@@ -80,7 +80,7 @@ export function contextoReserva(filas = [], { hoy }) {
   const cuando = n === 0 ? "HOY" : n === 1 ? "MAÑANA" : n === -1 ? "AYER" : n > 1 ? `dentro de ${n} días` : `hace ${-n} días`;
   const datos = `${r.local}, ${r.dia} (${cuando}) a las ${r.hora}, ${r.personas} persona${r.personas > 1 ? "s" : ""}, a nombre de ${r.nombre_reserva}${r.menu ? `, con el menú ${nombreMenu(r.menu)} ya apuntado` : ""}`;
   if (n < 0) return ` [CONTEXTO INTERNO: este cliente tuvo una reserva que YA HA PASADO: ${datos}. No la confirmes ni la recuerdes como pendiente. Menciónala solo si él habla de esa visita.]`;
-  return ` [CONTEXTO INTERNO: Este cliente tiene una reserva registrada: ${datos}. Háblale de ella solo si su mensaje trata de la reserva; si solo saluda, felicita o da las gracias, no la menciones. NO empieces una reserva nueva salvo que la pida explícitamente.]`;
+  return ` [CONTEXTO INTERNO: Este cliente tiene una reserva registrada: ${datos}. Háblale de ella solo si su mensaje trata de la reserva; si solo saluda, felicita o da las gracias, no la menciones. NO empieces una reserva nueva salvo que la pida explícitamente. Si en este mensaje ELIGE, cambia o quita un menú de grupo, primero llama a modificar_reserva (dia ${r.dia}, nuevo_menu): decir «apuntado» no lo apunta.]`;
 }
 
 const MESES = { enero: 1, gener: 1, january: 1, febrero: 2, febrer: 2, february: 2, marzo: 3, marc: 3, march: 3, abril: 4, april: 4, mayo: 5, maig: 5, may: 5, junio: 6, juny: 6, june: 6, julio: 7, juliol: 7, july: 7,

@@ -18,9 +18,11 @@ export async function respuestaTrasHerramientas({ mensajes, crear, ejecutar, idi
       if(comprobacion&&!solicitudComprobacion){
         solicitudComprobacion=true;
         mensajes.push({role:'assistant',content:bloques});
-        mensajes.push({role:'user',content:comprobacion});
+        mensajes.push({role:'user',content:comprobacion.texto||comprobacion});
         continue;
       }
+      // «Está apuntado» sin estarlo no sale nunca: si insiste, lo mira una persona.
+      if(comprobacion?.estricta)break;
       if (texto) return texto;
       break;
     }

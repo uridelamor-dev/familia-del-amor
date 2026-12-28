@@ -2,7 +2,7 @@
 //   node tools/sara-probar-menu.mjs [veces]
 import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync } from "node:fs";
-import { IDS_MENU } from "../src/modules/reservas/menus.js";
+import { IDS_MENU, diceMenuSinGuardar, CONTROL_MENU } from "../src/modules/reservas/menus.js";
 import { HABILIDAD_RESERVAS_SARA } from "../src/modules/reservas/habilidad-sara.js";
 import { HERRAMIENTA_CARNET } from "../src/modules/messaging/sara-carnet.js";
 import { contextoReserva } from "../src/modules/messaging/robots.js";
@@ -26,11 +26,15 @@ const casos = [
 let mal = 0;
 for (const [que, ctx, mensaje, espera] of casos) for (let i = 0; i < veces; i++) {
   const messages = [{ role: "user", content: `[CONTEXTO INTERNO: hoy es lunes 28/12/2026 12:00.]${ctx} ${mensaje}` }];
-  let menu = null, texto = "", usos = [];
-  for (let v = 0; v < 3; v++) {
+  const tiene = ctx.includes("ya apuntado") ? ["tapeo"] : []; let menu = null, texto = "", usos = [], avisado = false;
+  for (let v = 0; v < 5; v++) {
     const r = await ai.messages.create({ model: modelo, max_tokens: 1024, system: SYSTEM_PROMPT + "\nCONTENIDO REVISADO DE LAS CARTAS:\nLOCALES AUTORIZADOS: La Tapeta - Lloret; La Tapeta - Girona\n" + carta, tools: TOOLS.filter((t) => t.name !== "pasar_a_persona"), messages });
     texto = r.content.filter((x) => x.type === "text").map((x) => x.text).join(" ");
-    const t = r.content.filter((x) => x.type === "tool_use"); if (!t.length) break;
+    const t = r.content.filter((x) => x.type === "tool_use"); if (!t.length) {
+      if (!diceMenuSinGuardar(texto, { guardado: !!menu, tiene })) break;
+      if (avisado) { texto = "(no sale: lo mira una persona)"; menu = espera; usos.push("PERSONA"); break; }
+      avisado = true; usos.push("(corregida)"); messages.push({ role: "assistant", content: r.content }, { role: "user", content: CONTROL_MENU }); continue;
+    }
     for (const x of t) { usos.push(x.name); const m = x.input.nuevo_menu ?? x.input.menu; if (m && !["ninguno", "sin_cambios"].includes(m)) menu = m; }
     messages.push({ role: "assistant", content: r.content }, { role: "user", content: t.map((x) => ({ type: "tool_result", tool_use_id: x.id, content: x.name === "consultar_disponibilidad_reserva" ? "Hora disponible." : "Hecho correctamente." })) });
   }
