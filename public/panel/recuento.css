@@ -26,6 +26,8 @@
 .rec-links{flex:none;display:flex;justify-content:space-between;margin-top:4px}.rec-links button{min-height:42px;font-size:14.5px;color:var(--ink2);text-decoration:underline;text-underline-offset:3px}
 .rec-sitios{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-bottom:8px}.rec-sitios .btn{min-height:62px;justify-content:center;font-size:17px;border-radius:14px;overflow-wrap:anywhere}.rec-sitios .btn.ancho{grid-column:1/-1;min-height:48px;font-size:15px}
 .rec-lista{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;margin-top:8px}.rec-lista h3{margin:18px 0 8px;font-size:15px}.rec-lista .card{padding:0;overflow:hidden}
+/* En el móvil el «encima» se queda pegado al botón siguiente, que sale en el mismo sitio. */
+@media (hover:none){.rec-ov .btn:not(.primary):hover{background:var(--surface);border-color:var(--border2);transform:none}}
 @media (max-height:660px){.rec-val b{font-size:29px}.rec-val button{padding:6px}.rec-tec{gap:6px}.rec-tec button{height:44px}.rec-acc .btn{min-height:48px}.rec-prod p{font-size:13.5px}}
 
 .rec-paso{display:flex;align-items:center;gap:8px;flex:none}.rec-paso button{width:42px;height:42px;border-radius:12px;border:1px solid var(--border2);background:var(--surface);font-size:21px;line-height:1;color:var(--ink)}.rec-paso b{min-width:44px;text-align:center;font-size:19px;font-variant-numeric:tabular-nums}

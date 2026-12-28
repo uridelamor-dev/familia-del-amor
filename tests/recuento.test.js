@@ -97,6 +97,12 @@ describe("la pantalla", () => {
   test("pregunta por un número imposible, igual que el servidor", () => {
     for (const [v, u, s] of [[78, 4, 5], [10, 4, 5], [3, 0, 0], [0, 4, 5], [50, null, null]]) assert.equal(f.recRaro(v, { ultimo: u, semana: s }), R.numeroRaro(v, u, s), `${v}`);
   });
+  test("los sitios van en el orden en que se recorren, no por el abecedario", () => {
+    const REC = { d: { productos: [{ id: 1, zona: "Cocina" }, { id: 2, zona: "Barra" }, { id: 3, zona: "Cocina" }] } };
+    runInNewContext(js.slice(js.indexOf("function recOrdenar"), js.indexOf("function recPintarInicio")) + ";recOrdenar()", { REC });
+    assert.equal(REC.orden.map((p) => p.id).join(), "1,3,2");
+    assert.ok(!/en_recuento AND i\.activo ORDER BY i\.zona/.test(readFileSync(new URL("../src/routes/recuento.js", import.meta.url), "utf8")));
+  });
   test("el panel no escribe a ningún proveedor: abre el WhatsApp de la persona", () => {
     const ruta = readFileSync(new URL("../src/routes/recuento.js", import.meta.url), "utf8");
     assert.ok(!/sendMensaje|enviar\(/.test(ruta)); assert.match(js, /wa\.me/);

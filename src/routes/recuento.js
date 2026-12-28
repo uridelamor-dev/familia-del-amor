@@ -42,7 +42,7 @@ export function registrarRecuento(app, { auth, pool, hoy, momento, puede, barras
   };
   const elLocal = (req, l) => { const local = String(l || "").trim(); if (!local || !puede(req, local)) throw new Mal("Sin acceso a este local", 403); return local; };
   const soloGestion = (req) => { if (!veDinero(req)) throw new Mal("La lista la cambian Dirección o Contabilidad.", 403); };
-  const lista = (local, c) => all(`${PROD} WHERE i.local=ANY($1) AND i.en_recuento AND i.activo ORDER BY i.zona NULLS LAST,i.orden_recuento NULLS LAST,i.id`, [barrasInv(local)], c);
+  const lista = (local, c) => all(`${PROD} WHERE i.local=ANY($1) AND i.en_recuento AND i.activo ORDER BY i.orden_recuento NULLS LAST,i.id`, [barrasInv(local)], c);
   const elRecuento = async (req, id, c) => {
     const r = await one(`SELECT id,local,estado,autor,corte,creado_en,cerrado_en,cerrado_por FROM inv_recuentos WHERE id=$1`, [Number(id) || 0], c);
     if (!r || !puede(req, r.local)) throw new Mal("Ese recuento no está.", 404); return r;
