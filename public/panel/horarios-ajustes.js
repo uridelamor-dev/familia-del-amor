@@ -286,7 +286,7 @@
     const refsDia = A.refs.filter((x) => x.dias.includes(d0));
     refsDia.forEach((x) => { min += x.n * (x.fin - x.ini); });
     const nRef = refsDia.reduce((s, x) => s + x.n, 0);
-    const objetivo = Number(A.fac?.objetivo_pct) || 30;
+    const objetivo = Number(A.fac?.objetivo_pct) || 35;
     const puedeObj = !!A.fac?.puedeEditar;
 
     const diasSel = A.sel.length === 7 ? "toda la semana" : diasTxt(A.sel);
@@ -471,7 +471,7 @@
     if (k === "ref-listo") { A.editRef = -1; pintar(); return; }
     if (k === "ref-quitar") { A.refs.splice(A.editRef, 1); A.editRef = -1; guardarNecesidades(); pintar(); return; }
     if (k === "obj") {
-      A.fac.objetivo_pct = Math.min(60, Math.max(10, (Number(A.fac.objetivo_pct) || 30) + Number(b.dataset.d)));
+      A.fac.objetivo_pct = Math.min(60, Math.max(10, (Number(A.fac.objetivo_pct) || 35) + Number(b.dataset.d)));
       guardarLuego("obj", () => apiSend("PUT", "/api/horarios/facturacion", { local: A.local, coste_hora: A.fac.coste_hora, objetivo_pct: A.fac.objetivo_pct }));
       pintar(); return;
     }

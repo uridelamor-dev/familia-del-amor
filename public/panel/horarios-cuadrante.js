@@ -37,10 +37,9 @@
     prop: null,             // propuesta de «Rellenar huecos»: turnos aún no guardados
     propInfo: null,
     verAvisos: false,
-    money: false,           // capa «€ Facturación»
-    fac: null, facClave: "", facNo: false, facEditar: false,
+    fac: null, facClave: "", facNo: false, facEditar: false,   // personal según ventas (horarios-personal.js)
+    facDia: null,           // día abierto hora a hora
   };
-  try { P.money = localStorage.getItem("hor_facturacion") === "1"; } catch { /* sin almacenamiento */ }
 
   // ── Cuándo se pinta ──────────────────────────────────────────────────────
   const activo = () => !clasica && !window.HOR_AJUSTES?.abierto && !window.HOR_VAC?.abierto && typeof CURRENT !== "undefined" && CURRENT === "horarios" && HOR && HOR.local
@@ -59,7 +58,7 @@
       return html;
     }
     cargarExtra();
-    if (P.money && P.facClave !== `${HOR.local}|${HOR.lunes}`) { if (P.facClave) P.fac = null; setTimeout(cargarFacturacion, 0); }
+    if (!P.facNo && P.facClave !== `${HOR.local}|${HOR.lunes}`) { if (P.facClave) { P.fac = null; P.facDia = null; } setTimeout(cargarFacturacion, 0); }
     return pantalla();
   };
 
@@ -291,9 +290,7 @@
         ${est}
       </div>
       <div id="horAvisos" class="hc-avisos-cab">${avisosHtml(HOR.conflictos)}</div>
-      ${P.fac?.coste_hora > 0
-        ? `<div class="hc-coste"><span>Coste de la semana</span><b class="tnum">${esc(decH(minSemana))} h · ${esc(eur(minSemana / 60 * P.fac.coste_hora))}</b></div>`
-        : `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`}
+      ${bloquePersonal(minSemana)}
       <div class="hc-acc">
       ${ed && !porPersona() ? `<button type="button" class="hc-b hc-rellenar" data-hc="rellenar" ${P.ocupado ? "disabled" : ""}>${P.prop ? "Otra propuesta" : "Rellenar huecos"}</button>` : ""}
       ${menuMas(ed)}
@@ -306,10 +303,10 @@
     if (porPersona()) {
       return `<div class="hc hc-personas">${cab}
         <div class="hc-franja">${ed ? "Así queda la semana de cada uno. Toca un turno para cambiarlo; para poner turnos nuevos, vuelve a «Por puesto»." : "Así queda la semana de cada uno. Toca un turno para verlo."}</div>
-        ${rejillaPersonas()}
+        ${formPersonal()}${rejillaPersonas()}
         <div class="hc-movil">${listaPersonasMovil()}</div></div>`;
     }
-    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${franjaEstado()}${rejilla()}
+    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${franjaEstado()}${formPersonal()}${rejilla()}${diasPersonalMovil()}${detallePersonal()}
       ${fueraDeRejilla()}
       ${ed ? `<div class="hc-bandeja" id="hcBandeja">${bandeja()}</div>` : ""}
       <div class="hc-movil">${typeof horListaDias === "function" ? horListaDias() : ""}</div></div>`;
@@ -464,9 +461,7 @@
     const quien = P.mirar;
     const huecos = faltas();
     const lista = todos();
-    const esquina = P.facNo ? "<div></div>"
-      : `<button type="button" class="hc-eur ${P.money ? "on" : ""}" data-hc="money" aria-pressed="${P.money}">€ Facturación</button>`;
-    const cab = `<div class="hc-fila hc-cabdias">${esquina}${dias.map((dia, i) =>
+    const cab = `<div class="hc-fila hc-cabdias"><div></div>${dias.map((dia, i) =>
       cabDia(dia, i, hoy)).join("")}</div>`;
     const secciones = tramosTurno().map((tramo) => {
       const filas = (HOR.areas || []).map((area) => {
@@ -503,69 +498,68 @@
             <span class="hc-pn">${esc(cap(String(area.nombre).toLowerCase()))}</span>
             ${pista ? `<span class="hc-pp ${noP ? "" : faltan ? "falta" : "ok"}">${esc(pista)}</span>` : ""}</button>${celdas}</div>`;
       }).join("");
-      return `<div class="hc-sec">${esc(String(tramo.nombre).toUpperCase())} · ${esc(corto(+tramo.inicio_min))} a ${esc(corto(+tramo.fin_min, true))}</div>${filas}${filaFacturarTramo(tramo)}`;
+      return `<div class="hc-sec">${esc(String(tramo.nombre).toUpperCase())} · ${esc(corto(+tramo.inicio_min))} a ${esc(corto(+tramo.fin_min, true))}</div>${filas}`;
     }).join("");
-    return `<div class="hc-tabla">${cab}${secciones || '<div class="hc-vacio">Este local aún no tiene turnos ni puestos. Ponlos en <b>Ajustes</b>.</div>'}${filaTotalDia()}</div>`;
+    return `<div class="hc-tabla">${cab}${secciones || '<div class="hc-vacio">Este local aún no tiene turnos ni puestos. Ponlos en <b>Ajustes</b>.</div>'}${filaPersonal()}</div>`;
   }
 
-  // ── € Facturación ────────────────────────────────────────────────────────
-  // Lo que hay que facturar para que el personal puesto quede en el objetivo, por turno y por
-  // día, y al lado cuánto se suele vender ese día (mismo día de la semana, últimas 8 semanas).
-  // La cuenta se hace aquí con lo que hay en pantalla: cambia en cuanto se toca una casilla.
+  // ── Personal según ventas ────────────────────────────────────────────────
+  // Siempre a la vista para quien ve dinero (dirección y RR. HH.). La cuenta se hace aquí con lo que
+  // hay en pantalla: cambia en cuanto se toca una casilla. Las fórmulas, en horarios-personal.js.
   const eur = (v) => Math.round(v).toLocaleString("es-ES") + " €";
-  const facturar = (min) => {
-    const c = Number(P.fac?.coste_hora), o = Number(P.fac?.objetivo_pct) || 30;
-    return c > 0 && min > 0 ? Math.round((min / 60) * c / (o / 100)) : 0;
-  };
-  const solape = (a, f, e) => Math.max(0, Math.min(+a.fin_min, e) - Math.max(+a.inicio_min, f));
-  const verDinero = () => P.money && !P.facNo;
+  const objetivoP = () => Number(P.fac?.objetivo_pct) || 35;
+  // La Oficina no vende: allí no hay tanto por ciento que enseñar.
+  const hayVentas = () => !!P.fac && !P.facNo && [...(P.fac.prevision || []).map((x) => x.mediana), ...(P.fac.vendido || [])].some((v) => v > 0);
+  const medible = () => hayVentas() && P.fac.coste_hora > 0;
+  const minutosDia = (dia) => todos().filter((a) => a.dia === dia).reduce((s, a) => s + (+a.fin_min - +a.inicio_min), 0);
+  const medir = () => (HOR.dias || []).map((dia, i) => (medible()
+    ? hpDia({ min: minutosDia(dia), coste: P.fac.coste_hora, objetivo: objetivoP(), prev: P.fac.prevision?.[i], vendido: P.fac.vendido?.[i] }) : null));
 
-  function filaFacturarTramo(tramo) {
-    if (!verDinero() || !(P.fac?.coste_hora > 0)) return "";
-    const lista = todos();
-    const celdas = (HOR.dias || []).map((dia) => {
-      const min = lista.filter((a) => a.dia === dia).reduce((s, a) => s + solape(a, +tramo.inicio_min, +tramo.fin_min), 0);
-      return `<div class="hc-fac-c tnum">${min ? esc(eur(facturar(min))) : "—"}</div>`;
-    }).join("");
-    return `<div class="hc-fila hc-fac"><div class="hc-fac-l">FACTURAR · ${esc(String(tramo.nombre).toUpperCase())}</div>${celdas}</div>`;
+  function bloquePersonal(minSemana) {
+    const solo = `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`;
+    if (!hayVentas()) return solo;
+    if (!medible()) return P.fac.puedeEditar ? `<button type="button" class="hc-coste hc-pers" data-hc="fac-editar"><span>Personal según ventas</span><b>Poner coste por hora</b></button>` : solo;
+    const sem = hpSemana(medir(), objetivoP(), P.fac.coste_hora);
+    const tag = P.fac.puedeEditar ? "button" : "div";
+    return `<${tag} class="hc-coste hc-pers ${sem?.estado || ""}" ${P.fac.puedeEditar ? 'type="button" data-hc="fac-editar"' : ""} title="${esc(decH(minSemana))} h en la semana${sem ? ` · ${esc(eur(sem.gasto))} de personal` : ""}">
+      <span>Personal · objetivo ${objetivoP()} %</span><b class="tnum">${sem ? `${sem.pct} %<small>${sem.sobran >= 15 && sem.estado === "no" ? `sobran ${esc(hpHorasTxt(sem.sobran))}` : "bien"}${sem.dias < 7 ? ` · ${sem.dias} de 7 días` : ""}</small>` : "—"}</b></${tag}>`;
   }
 
-  function filaTotalDia() {
-    if (!verDinero()) return "";
-    if (!P.fac) return `<div class="hc-fac-total hc-fac-msg">Calculando lo que se suele vender…</div>`;
-    const objetivo = Number(P.fac.objetivo_pct) || 30;
-    if (!(P.fac.coste_hora > 0) || P.facEditar) {
-      if (!P.fac.puedeEditar) return `<div class="hc-fac-total hc-fac-msg">Para ver cuánto hay que facturar falta el coste por hora del personal. Lo pone dirección.</div>`;
-      return `<form class="hc-fac-total hc-fac-form" data-hc-fac-form>
-        <span>Para calcular lo que hay que facturar:</span>
-        <label>Coste por hora (empresa) <input name="coste_hora" type="number" inputmode="decimal" min="1" max="199" step="0.5" value="${P.fac.coste_hora ?? ""}" required> €</label>
-        <label>Personal al <input name="objetivo_pct" type="number" inputmode="numeric" min="5" max="80" step="1" value="${objetivo}" required> % de la venta</label>
-        <button type="submit" class="hc-b hc-pub">Guardar</button>
-        ${P.fac.coste_hora > 0 ? '<button type="button" class="hc-b" data-hc="fac-cancelar">Cancelar</button>' : ""}
-        <span class="hc-fac-nota">Sueldo bruto + Seguridad Social de empresa, dividido por las horas. Es una media del local.</span></form>`;
-    }
-    const lista = todos();
-    const celdas = (HOR.dias || []).map((dia, i) => {
-      const min = lista.filter((a) => a.dia === dia).reduce((s, a) => s + (+a.fin_min - +a.inicio_min), 0);
-      const nec = facturar(min);
-      const pv = (P.fac.prevision || [])[i];
-      const prev = pv && pv.mediana != null ? `prev. ${pv.lo.toLocaleString("es-ES")}–${eur(pv.hi)}` : "sin historia";
-      let est = "", cls = "";
-      if (nec && pv && pv.mediana != null) {
-        if (pv.lo >= nec) { est = "cubre ✓"; cls = "ok"; }
-        else if (pv.mediana >= nec) { est = "justo"; cls = "justo"; }
-        else { est = "faltan " + eur(nec - pv.mediana); cls = "no"; }
-      }
-      return `<div class="hc-fac-d ${cls}" title="${esc(pv?.muestras ? `Mediana de ${pv.muestras} ${diaCorto(dia)} anteriores: ${eur(pv.mediana || 0)}` : "Menos de 3 días con ventas para prever")}">
-        <b class="tnum">${nec ? esc(eur(nec)) : "—"}</b><span>${esc(prev)}</span><span class="est">${esc(est)}</span></div>`;
-    }).join("");
-    const lbl = `personal al ${objetivo} %`;
-    return `<div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>TOTAL DÍA</b>
-      ${P.fac.puedeEditar ? `<button type="button" class="hc-fac-edit" data-hc="fac-editar" title="Cambiar coste por hora y objetivo">${esc(lbl)} · ${esc(String(P.fac.coste_hora).replace(".", ","))} €/h</button>` : `<span>${esc(lbl)}</span>`}</div>${celdas}</div>`;
+  function celdaPersonal(d, i) {
+    const abierto = P.facDia === i;
+    if (!d) return `<div class="hc-fac-d"><b>—</b></div>`;
+    return `<button type="button" class="hc-fac-d ${d.estado}${abierto ? " on" : ""}" data-hc="pers-dia" data-i="${i}" aria-expanded="${abierto}"
+      title="${esc(`${eur(d.gasto)} de personal · ${d.real ? "vendido" : "se suele vender"} ${eur(d.venta)}`)}"><b class="tnum">${d.pct} %</b><span class="est">${esc(hpEstado(d))}</span></button>`;
+  }
+  function filaPersonal() {
+    if (!medible()) return "";
+    return `<div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>Personal</b><span>sobre lo que se vende</span></div>${medir().map(celdaPersonal).join("")}</div>`;
+  }
+  // En el móvil no hay tabla: los siete días, en una tira.
+  function diasPersonalMovil() {
+    if (!medible()) return "";
+    return `<div class="hc-pers-mv">${medir().map((d, i) => `<div><small>${esc(WD[i])}</small>${celdaPersonal(d, i)}</div>`).join("")}</div>`;
+  }
+  function detallePersonal() {
+    const i = P.facDia, d = i == null || !medible() ? null : medir()[i];
+    if (!d) return "";
+    const dia = HOR.dias[i], coste = P.fac.coste_hora, objetivo = objetivoP();
+    const horas = hpHoras({ turnos: todos().filter((a) => a.dia === dia).map((a) => [+a.inicio_min, +a.fin_min]), venta: d.venta, horas: P.fac.horas?.[i], coste, objetivo });
+    return hpDetalleHtml({ titulo: `${esc(cap(diaCorto(dia)))} ${Number(dia.slice(-2))}`, dia: d, horas, coste, objetivo });
+  }
+  function formPersonal() {
+    if (!P.facEditar || !P.fac?.puedeEditar) return "";
+    const n = P.fac.nominas, coma = (v) => String(v).replace(".", ",");
+    return `<form class="hc-fac-form" data-hc-fac-form>
+      <label>Cuesta una hora <input name="coste_hora" type="number" inputmode="decimal" min="1" max="199" step="0.01" value="${P.fac.coste_hora ?? ""}" required> €</label>
+      <label>Personal, como mucho el <input name="objetivo_pct" type="number" inputmode="numeric" min="5" max="80" step="1" value="${objetivoP()}" required> %</label>
+      <button type="submit" class="hc-b hc-pub">Guardar</button><button type="button" class="hc-b" data-hc="fac-cancelar">Cancelar</button>
+      <span class="hc-fac-nota">${n ? `Según las nóminas de ${n.personas} personas, una hora cuesta <b>${coma(n.coste_hora)} €</b> (Seguridad Social y vacaciones incluidas).${P.fac.a_mano ? ' <button type="button" class="hc-fac-edit" data-hc="fac-nominas">Usar el de las nóminas</button>' : " Es el que se está usando."}`
+        : "Sueldo bruto + Seguridad Social de empresa, dividido por las horas. En este local las nóminas aún no traen el coste de empresa."}</span></form>`;
   }
 
   async function cargarFacturacion() {
-    if (!P.money || P.facNo) return;
+    if (P.facNo) return;
     const clave = `${HOR.local}|${HOR.lunes}`;
     if (P.facClave === clave || P.facCargando === clave) return;
     P.facCargando = clave;
@@ -1025,11 +1019,9 @@
       else if (k === "rellenar") rellenar();
       else if (k === "prop-descartar") { P.prop = null; P.propInfo = null; P.aviso = ""; pintar(); }
       else if (k === "prop-aceptar") aceptarPropuesta();
-      else if (k === "money") {
-        P.money = !P.money;
-        try { localStorage.setItem("hor_facturacion", P.money ? "1" : "0"); } catch { /* sin almacenamiento */ }
-        pintar();
-      }
+      else if (k === "pers-dia") { const i = Number(t.dataset.i); P.facDia = P.facDia === i ? null : i; pintar(); }
+      else if (k === "pers-cerrar") { P.facDia = null; pintar(); }
+      else if (k === "fac-nominas") guardarPersonal(null, P.fac.objetivo_pct);
       else if (k === "fac-editar") { P.facEditar = true; pintar(); }
       else if (k === "fac-cancelar") { P.facEditar = false; pintar(); }
       else if (k === "avisos") { P.verAvisos = !P.verAvisos; const c = document.getElementById("horAvisos"); if (c) c.innerHTML = avisosHtml(HOR.conflictos); }
@@ -1052,15 +1044,20 @@
     if (!f) return;
     e.preventDefault();
     const d = new FormData(f);
+    guardarPersonal(String(d.get("coste_hora")).replace(",", "."), d.get("objetivo_pct"));
+  });
+  // Sin coste (null) se usa siempre el de las nóminas, que se pone al día solo.
+  async function guardarPersonal(coste_hora, objetivo_pct) {
+    // Si solo se cambia el objetivo y el coste venía de las nóminas, sigue viniendo de ellas.
+    if (coste_hora != null && !P.fac.a_mano && Number(coste_hora) === Number(P.fac.coste_hora)) coste_hora = null;
     try {
-      const r = await apiSend("PUT", "/api/horarios/facturacion", { local: HOR.local,
-        coste_hora: String(d.get("coste_hora")).replace(",", "."), objetivo_pct: d.get("objetivo_pct") });
-      P.fac = { ...P.fac, coste_hora: r.coste_hora, objetivo_pct: r.objetivo_pct };
+      const r = await apiSend("PUT", "/api/horarios/facturacion", { local: HOR.local, coste_hora, objetivo_pct });
+      P.fac = { ...P.fac, coste_hora: r.coste_hora, objetivo_pct: r.objetivo_pct, a_mano: r.a_mano };
       P.facEditar = false;
-      avisar("Guardado. La facturación se calcula con " + String(r.coste_hora).replace(".", ",") + " €/h y el personal al " + r.objetivo_pct + " %.");
+      avisar(`Guardado: ${String(r.coste_hora ?? "—").replace(".", ",")} € la hora y personal al ${r.objetivo_pct} %.`);
     } catch (err) { if (err.message !== "noauth") avisar(err.message, "aviso"); }
     pintar();
-  });
+  }
 
   // Mantener pulsado un nombre: se resalta su semana mientras se mantiene.
   let reloj = null;

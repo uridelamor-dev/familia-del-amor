@@ -265,7 +265,7 @@ import { ensureSchemaFirmas, registrarBorradoresFirma } from "./src/modules/rrhh
 import { ensureSchemaEscandallos } from "./src/modules/escandallos/schema.js";
 import { registrarEscandallos } from "./src/modules/escandallos/rutas.js";
 import { validarTurno, resumenOperativo } from "./src/modules/horarios/operativa.js";
-import { prevision as facPrevision, rangoHistoria as facRango, validarAjustes as facValidar, OBJETIVO_DEFECTO as FAC_OBJETIVO } from "./src/modules/horarios/facturacion.js";
+import { prevision as facPrevision, rangoHistoria as facRango, validarAjustes as facValidar, OBJETIVO_DEFECTO as FAC_OBJETIVO, costeDeNominas, repartoHoras } from "./src/modules/horarios/facturacion.js";
 import { construirCuadrante } from "./src/modules/horarios/cuadrante.js";
 import { generarSemana, ORIGEN as ORIGEN_SOLVER } from "./src/modules/horarios/solver.js";
 import { construirPdfSemana, construirPdfSemanas, nombreFichero } from "./src/modules/horarios/pdf/schedule-pdf.service.js";
@@ -14655,6 +14655,23 @@ const CONFIG_ROLES = ["direccion", "rrhh", "encargado"];   // el encargado, solo
 // ventas_diarias, solo lectura) y el coste por hora con el que se calcula lo que hay que
 // facturar. Es dinero: lo ven dirección y RR. HH.; el coste solo lo cambia dirección.
 const FAC_ROLES = ["direccion", "rrhh"];
+// El coste por hora según las nóminas, por local. Leer el archivo es descifrarlo entero: se guarda 6 h.
+const facNominas = new Map();
+async function costeHoraNominas(local) {
+  if (!archivoNominas) return null;
+  const antes = facNominas.get(local);
+  if (antes && Date.now() - antes.ms < 6 * 3600000) return antes.valor;
+  const [gente, costes] = await Promise.all([
+    dbAll(`SELECT u.dni, (SELECT c.horas_semana::float FROM hor_contratos c WHERE c.worker_id = u.id ORDER BY c.desde DESC LIMIT 1) AS horas_semana
+             FROM users u WHERE u.local = ANY(?) AND COALESCE(u.activo,1) = 1 AND COALESCE(u.dni,'') <> ''`, [personasDe(local)]),
+    archivoNominas.costesPersonas(),
+  ]);
+  const por = new Map();
+  for (const c of costes) por.set(c.nif, [...(por.get(c.nif) || []), c]);
+  const valor = costeDeNominas(gente.map((g) => ({ horas_semana: g.horas_semana, costes: por.get(normalizarDni(g.dni)) || [] })));
+  facNominas.set(local, { ms: Date.now(), valor });
+  return valor;
+}
 app.get("/api/horarios/facturacion", requireAuth(FAC_ROLES), async (req, res) => {
   try {
     const local = horLocal(req, req.query.local);
@@ -14662,15 +14679,25 @@ app.get("/api/horarios/facturacion", requireAuth(FAC_ROLES), async (req, res) =>
     const lunes = lunesDe(String(req.query.lunes || ""));
     if (!lunes) return res.status(400).json({ ok: false, error: "Semana no válida" });
     const { desde, hasta } = facRango(lunes);
-    const [cfg, filas] = await Promise.all([
+    const dias = diasSemana(lunes), barras = fuentesVentas(local), hoy = hoyISO();
+    const [cfg, filas, vendido, horas, nominas] = await Promise.all([
       dbGet(`SELECT fac_coste_hora::float AS coste_hora, fac_objetivo_pct AS objetivo_pct FROM hor_config WHERE local = ?`, [local]),
       dbAll(`SELECT local, dia, ventas::float AS ventas FROM ventas_diarias WHERE local = ANY(?) AND dia >= ? AND dia <= ?`,
-        [barrasDelCentro(local, "ventas"), desde, hasta]),
+        [barras, desde, hasta]),
+      // Los días ya cerrados de esa semana, con lo que se vendió de verdad (y con todas sus cajas).
+      dbAll(`SELECT dia, SUM(ventas)::float AS ventas FROM ventas_diarias WHERE local = ANY(?) AND dia >= ? AND dia <= ? AND dia < ?
+              GROUP BY dia HAVING COUNT(DISTINCT local) = ?`, [barras, dias[0], dias[6], hoy, barras.length]),
+      dbAll(`SELECT dia, hora, SUM(centimos)::float8 AS centimos FROM ventas_producto WHERE local = ANY(?) AND dia >= ? AND dia <= ? GROUP BY dia, hora`,
+        [barras, desde, hasta]).catch(() => []),
+      costeHoraNominas(local).catch((e) => { console.error("[horarios] coste de nóminas:", e.message); return null; }),
     ]);
+    const real = new Map(vendido.map((v) => [v.dia, Math.round(v.ventas)]));
     res.json({ ok: true, local, lunes,
-      coste_hora: cfg?.coste_hora ?? null, objetivo_pct: cfg?.objetivo_pct ?? FAC_OBJETIVO,
+      // Manda lo que ponga Dirección; si no ha puesto nada, lo que dicen las nóminas.
+      coste_hora: cfg?.coste_hora ?? nominas?.coste_hora ?? null, a_mano: cfg?.coste_hora != null, nominas,
+      vendido: dias.map((d) => real.get(d) || null), horas: repartoHoras(horas, dias), objetivo_pct: cfg?.objetivo_pct ?? FAC_OBJETIVO,
       puedeEditar: req.user.rol === "direccion",
-      historia: { desde, hasta }, prevision: facPrevision(filas, diasSemana(lunes)) });
+      historia: { desde, hasta }, prevision: facPrevision(filas, dias) });
   } catch (e) {
     console.error("[horarios] facturacion:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo calcular la previsión" });
@@ -14690,7 +14717,8 @@ app.put("/api/horarios/facturacion", requireAuth(["direccion"]), async (req, res
     await ficAuditar("config", null, "cambiar_ajuste", req.user.username, {
       local, detalle: { ajuste: "facturacion", antes: antes || null, ahora: v },
     }).catch(() => {});
-    res.json({ ok: true, coste_hora: v.coste_hora, objetivo_pct: v.objetivo_pct });
+    const nominas = v.coste_hora == null ? await costeHoraNominas(local).catch(() => null) : null;
+    res.json({ ok: true, coste_hora: v.coste_hora ?? nominas?.coste_hora ?? null, a_mano: v.coste_hora != null, objetivo_pct: v.objetivo_pct });
   } catch (e) {
     console.error("[horarios] guardar facturacion:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo guardar" });

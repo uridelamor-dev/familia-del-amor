@@ -38,9 +38,10 @@ test('facturación diaria y saldo abierto aparecen separados por local',()=>{
  ]};
  const html=renderAhora(ocupacion,hoy);
  assert.match(html,/Facturado hoy/);
- assert.match(html,/Blanes[^]*?2601\.52[^]*?3 de 20 ocupadas[^]*?title="Por cobrar">245\.40/);
+ assert.match(html,/Blanes[^]*?2601\.52[^]*?3 mesas ocupadas[^]*?title="Por cobrar">245\.40/);
  assert.match(html,/Girona[^]*?0\.00[^]*?Sin datos de sala/);
- assert.match(html,/Mesas 2 de 15 · Barra 1 de 5/);
+ assert.match(html,/Mesas 2 · Barra 1/);
+ assert.doesNotMatch(html,/\d de \d+/);   // el total de Ágora no es el de verdad (Uriel, 28 dic 2026)
 });
 test('una lectura de ventas parcial se conserva aunque falle la ocupación',()=>{
  const html=renderAhora(null,{actual:{ventas:102.35,parcial:true,localesDisponibles:['Lloret'],totalLocales:2},
@@ -58,7 +59,7 @@ test('Locales ahora distingue token pendiente, última lectura y cero en directo
  ]});
  assert.match(html,/Tribeca[^]*?Sala sin conectar/);
  assert.match(html,/Can Mateu[^]*?El TPV no responde · Última lectura/);
- assert.match(html,/Blanes[^]*?0 de 20 ocupadas[^]*?title="Por cobrar">0\.00/);
+ assert.match(html,/Blanes[^]*?0 mesas ocupadas[^]*?title="Por cobrar">0\.00/);
 });
 
 
@@ -67,7 +68,7 @@ test('Girona conserva su ocupación y distingue el subtotal parcial del total ge
   {local:'La Tapeta - Girona',disponible:true,capacidad:111,ocupadas:2,pendienteCentimos:null,saldoVerificadoCentimos:5310,
    ticketsSinSaldo:1,zonas:{mesas:{ocupadas:2,total:111},barra:{},otras:{}},tickets:[]},
  ]});
- assert.match(html,/Girona[^]*?2 de 111 ocupadas[^]*?53\.10 <small>parcial<\/small>[^]*?1 ticket sin saldo verificado/);
+ assert.match(html,/Girona[^]*?2 mesas ocupadas[^]*?53\.10 <small>parcial<\/small>[^]*?1 ticket sin saldo verificado/);
  assert.match(html, /occupancy\?company=La%20tapeta%20girona/);
 });
 
@@ -111,6 +112,6 @@ test('con un solo día se ven los 7 anteriores, y en el móvil el resumen no tie
 });
 test('en el móvil cada local dice lo que tiene por cobrar, no las mesas',()=>{
  const css=readFileSync(new URL('../public/css/panel.css',import.meta.url),'utf8');
- assert.match(css,/\.dl-barra,\.dl-sala:has\(\+\.dl-cobrar\)\{display:none\}/);
+ assert.match(css,/\.dl-sala:has\(\+\.dl-cobrar\)\{display:none\}/);
  assert.doesNotMatch(css,/\.dl-cobrar\{display:none\}/);
 });

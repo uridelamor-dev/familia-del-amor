@@ -99,7 +99,7 @@ export function platos(lineas) {
 const juntar = (a, b) => platos([...a, ...b].map((x) => ({ ProductName: x.n, Quantity: x.q, TotalAmount: x.t / 100 })));
 
 /** La hora más temprana que lleve la cuenta por dentro (sus líneas). La jornada y las 00:00 no son horas. */
-function primeraHora(t) {
+export function primeraHora(t) {
   let min = null;
   const mira = (v, k, d) => {
     if (d > 6 || v == null) return;

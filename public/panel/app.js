@@ -1484,25 +1484,28 @@ function renderLocalesAhora(datos, abiertos = new Set(), diario, opciones = {}) 
   const zonas = [['mesas','Mesas'],['barra','Barra'],['otras','Otras ubicaciones']];
   const tarjetas = [...porNombre.values()].map(local => {
     const sala = !!local.disponible;
-    const ocupadas = !sala ? '' : local.capacidad == null ? `${num(local.ocupadas)} ocupadas` : `${num(local.ocupadas)} de ${num(local.capacidad)} ocupadas`;
-    const nivel = sala && local.capacidad > 0 ? Math.min(100, Math.round(local.ocupadas / local.capacidad * 100)) : null;
+    // Sin «de 190»: Ágora cuenta todas las mesas creadas, se usen o no, y ese total no es verdad (Uriel, 28 dic 2026).
+    const partes = (local.porCentro || []).filter(c => c.nombre && c.ocupadas);
+    const ocupadas = !sala ? '' : `${num(local.ocupadas)} ${local.ocupadas === 1 ? 'mesa ocupada' : 'mesas ocupadas'}`
+      + (partes.length > 1 ? `<small>${partes.map(c => `${esc(c.nombre[0].toUpperCase() + c.nombre.slice(1).toLowerCase())} ${num(c.ocupadas)}`).join(' · ')}</small>` : '');
     const aviso = datos === undefined ? 'Consultando sala…' : motivos[local.motivo] || 'Sin datos de sala';
     const suma = `<summary><span class="dl-nombre">${esc(dashNombre(local.local))}</span>
       <strong class="dl-ventas tnum" title="Facturado hoy">${importe(local.ventas)}</strong>
-      ${nivel == null ? '' : `<span class="dl-barra" aria-hidden="true"><i style="width:${nivel}%"></i></span>`}
       <span class="dl-sala${sala || datos === undefined ? '' : ' falta'}">${sala ? ocupadas : aviso}</span>
       ${sala ? `<span class="dl-cobrar tnum" title="Por cobrar">${saldo(local.pendienteCentimos ?? local.saldoVerificadoCentimos)}</span>` : ''}
       ${opciones.musica ? `<span class="dl-suena" data-dash-suena="${esc(local.local)}"></span>` : ''}</summary>`;
     const lineas = [];
     if (sala) {
-      const resumenZonas = zonas.filter(([z]) => local.zonas[z].ocupadas || local.zonas[z].total)
-        .map(([z,etiqueta]) => `${etiqueta} ${num(local.zonas[z].ocupadas)}${local.zonas[z].total==null?'':` de ${num(local.zonas[z].total)}`}`).join(' · ');
+      const resumenZonas = zonas.filter(([z]) => local.zonas[z].ocupadas)
+        .map(([z,etiqueta]) => `${etiqueta} ${num(local.zonas[z].ocupadas)}`).join(' · ');
       const centros = local.porCentro?.filter(centro => centro.nombre) || [];
       if (resumenZonas) lineas.push(`<p>${resumenZonas}</p>`);
       lineas.push(`<ul><li class="dl-total"><span>Por cobrar</span><b>${saldoLocal(local)}</b></li>`
         + (centros.length > 1 ? centros.map(c => `<li><span>${esc(c.nombre)} · ${num(c.ocupadas)} ocupadas</span><b>${saldoLocal(c)}</b></li>`).join('') : '')
-        + local.tickets.map(t => `<li><span>${esc([t.centro,t.ubicacion].filter(Boolean).join(' · ') || 'Sin ubicación asignada')}</span><b>${saldo(t.pendienteCentimos)}</b></li>`).join('') + '</ul>');
+        + local.tickets.map(t => `<li><span>${esc([t.centro,t.ubicacion].filter(Boolean).join(' · ') || 'Sin ubicación asignada')}${t.minutos ? ` <em class="dl-olvidada">abierta hace ${t.minutos >= 2880 ? `${Math.floor(t.minutos / 1440)} días` : `${Math.floor(t.minutos / 60)} h`}</em>` : ''}</span><b>${saldo(t.pendienteCentimos)}</b></li>`).join('') + '</ul>');
       if (!local.tickets.length) lineas.push('<p>Sin tickets abiertos.</p>');
+      const olvidadas = local.tickets.filter(t => t.minutos).length;
+      if (olvidadas) lineas.unshift(`<p class="dl-olvidada">${num(olvidadas)} ${olvidadas === 1 ? 'cuenta lleva' : 'cuentas llevan'} más de 3 horas abierta${olvidadas === 1 ? '' : 's'}: ¿alguien se la ha dejado sin cerrar?</p>`);
       if (local.ticketsSinSaldo) lineas.push(`<p>${num(local.ticketsSinSaldo)} ${local.ticketsSinSaldo === 1 ? 'ticket sin saldo verificado' : 'tickets sin saldo verificado'}</p>`);
       if (local.local === 'La Tapeta - Girona' && local.pendienteCentimos == null)
         lineas.push('<p><a href="https://my.agorapos.com/#/occupancy?company=La%20tapeta%20girona" target="_blank" rel="noopener">Ver total de Girona en My Ágora</a></p>');

@@ -332,6 +332,17 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
     const {resultados}=estado((await leerArchivo(pool)).filter(a=>!a.revision));
     return resultados.flatMap(g=>g.recibos.map(r=>({nif:r.nif,nombre:r.nombre,archivoId:r.archivoId,pagina:r.pagina,periodo:g.periodo||r.periodo,empresa:g.empresa||r.empresa})));
   }
+  // Coste de empresa de cada persona y mes, para saber lo que cuesta una hora de cuadrante. Con un recibo
+  // sin coste ese mes no se da: a medias saldría más barato de lo que es.
+  async function costesPersonas(){
+    const {resultados}=estado((await leerArchivo(pool)).filter(a=>!a.revision)),por=new Map();
+    for(const g of resultados)for(const r of g.recibos){
+      if(!r.nif)continue;
+      const k=r.nif+':'+(g.periodo||r.periodo),x=por.get(k)||{nif:r.nif,periodo:g.periodo||r.periodo,coste:0};
+      x.coste=x.coste==null||!Number.isSafeInteger(r.coste)?null:x.coste+r.coste;por.set(k,x);
+    }
+    return [...por.values()].filter(x=>x.coste!=null);
+  }
   async function original(id,actor) {
     const {rows:[r]}=await pool.query('SELECT huella,original FROM nominas_archivo WHERE id=$1',[id]);
     if(!r)throw error('Archivo no encontrado.',404);
@@ -457,5 +468,5 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,cerrar?'cierre de mes':'reapertura',fiscal+':'+periodo);
     });
   }
-  return {agregar,listar,ficha,personas,recibosAceptados,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
+  return {agregar,listar,ficha,personas,recibosAceptados,costesPersonas,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
 }

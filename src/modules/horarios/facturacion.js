@@ -4,7 +4,10 @@
 // para que el personal no pase del objetivo (p. ej. el 30 % de la venta)? Y, al lado, cuánto se
 // suele vender ese día de la semana, para ver de un vistazo si cubre.
 //
-//   facturar = horas × coste por hora ÷ objetivo
+//   facturar = horas × coste por hora ÷ objetivo × 1,10
+//
+// El 1,10 es el IVA: la caja lo lleva dentro y el objetivo del 35 % se mide sobre la venta SIN IVA
+// (el mismo criterio del informe mensual). Hasta el 28 dic 2026 no se quitaba y salía de menos.
 //
 // La previsión sale de `ventas_diarias` (lo que el panel ya guarda cada día del TPV): el mismo
 // día de la semana en las últimas semanas. Se da como RANGO (cuartil bajo – cuartil alto), no
@@ -14,7 +17,8 @@
 
 export const SEMANAS_HISTORIA = 8;
 export const MINIMO_MUESTRAS = 3;
-export const OBJETIVO_DEFECTO = 30;
+export const OBJETIVO_DEFECTO = 35;
+export const IVA = 1.1;
 
 const DIA_MS = 86_400_000;
 const dowISO = (iso) => (new Date(iso + "T12:00:00Z").getUTCDay() + 6) % 7;   // 0 = lunes
@@ -68,7 +72,7 @@ export function prevision(filas, dias) {
 export function aFacturar(minutos, costeHora, objetivoPct = OBJETIVO_DEFECTO) {
   const c = Number(costeHora), o = Number(objetivoPct);
   if (!(c > 0) || !(o > 0) || !(minutos > 0)) return 0;
-  return Math.round((minutos / 60) * c / (o / 100));
+  return Math.round((minutos / 60) * c / (o / 100) * IVA);
 }
 
 /**
@@ -92,4 +96,48 @@ export function validarAjustes({ coste_hora, objetivo_pct } = {}) {
   if (c !== null && !(Number.isFinite(c) && c > 0 && c < 200)) return { error: "El coste por hora tiene que estar entre 0 y 200 €." };
   if (!(Number.isFinite(o) && o >= 5 && o <= 80)) return { error: "El objetivo tiene que estar entre el 5 % y el 80 %." };
   return { coste_hora: c === null ? null : Math.round(c * 100) / 100, objetivo_pct: Math.round(o) };
+}
+
+/**
+ * Lo que cuesta de verdad una hora de trabajo, sacado de las nóminas (28 dic 2026).
+ * De cada persona solo vale un mes COMPLETO: aquel cuyo coste de empresa se repite igual en otro mes
+ * de los últimos cuatro. Así quedan fuera, sin tener que adivinar nada, altas, bajas, finiquitos y pagas.
+ * Las horas son las del contrato quitando los 30 días de vacaciones: esos días se pagan y no se trabajan.
+ * @param personas [{ horas_semana, costes: [{ periodo: 'AAAA-MM', coste }] }]  (coste en céntimos)
+ * @returns {{ coste_hora, personas, hasta } | null}  null si no hay al menos tres personas
+ */
+export const MINIMO_PERSONAS = 3;
+const HORAS_MES = (365 - 30) / 7 / 12;
+export function costeDeNominas(personas) {
+  const meses = [...new Set((personas || []).flatMap((p) => p.costes.map((c) => c.periodo)))].sort().slice(-4);
+  let coste = 0, horas = 0, n = 0;
+  for (const p of personas || []) {
+    const h = Number(p.horas_semana);
+    if (!(h > 0)) continue;
+    const suyos = p.costes.filter((c) => meses.includes(c.periodo) && c.coste > 0).sort((a, b) => b.periodo.localeCompare(a.periodo));
+    const bueno = suyos.find((c) => suyos.some((x) => x.periodo !== c.periodo && x.coste === c.coste));
+    if (!bueno) continue;
+    coste += bueno.coste; horas += h * HORAS_MES; n++;
+  }
+  return n >= MINIMO_PERSONAS ? { coste_hora: Math.round(coste / horas) / 100, personas: n, hasta: meses.at(-1) } : null;
+}
+
+/**
+ * Cómo se reparte la venta de cada día de la semana entre sus horas: [{ hora, parte }] por día, sumando 1.
+ * Las 00:00 y la 01:00 son de la noche anterior (24 y 25). Con menos de tres jornadas leídas, ese día va vacío.
+ * @param filas [{ dia, hora, centimos }]
+ */
+export function repartoHoras(filas, dias) {
+  return dias.map((_, i) => {
+    const jornadas = new Set(), por = new Map();
+    let total = 0;
+    for (const f of filas || []) {
+      const c = Number(f.centimos), h = Number(f.hora);
+      if (h < 0 || !Number.isFinite(c) || dowISO(f.dia) !== i) continue;
+      const hora = h < 6 ? h + 24 : h;
+      jornadas.add(f.dia); por.set(hora, (por.get(hora) || 0) + c); total += c;
+    }
+    if (jornadas.size < MINIMO_MUESTRAS || !(total > 0)) return [];
+    return [...por].sort((a, b) => a[0] - b[0]).map(([hora, c]) => ({ hora, parte: Math.round(Math.max(0, c) / total * 1e4) / 1e4 }));
+  });
 }

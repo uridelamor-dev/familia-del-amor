@@ -1,4 +1,5 @@
 import { normHost } from './registry.js';
+import { horaAgora, primeraHora } from '../../modules/reservas/mesas.js';
 
 const nombre = value => typeof value === 'string' ? value.trim() : '';
 const centimos = value => {
@@ -31,7 +32,11 @@ function tipoUbicacion(centro, ubicacion) {
   return 'otras';
 }
 
-export function resumirOcupacion(respuesta, maestro) {
+/** Una mesa abierta desde hace tanto suele ser una cuenta que nadie ha cerrado (Uriel, 28 dic 2026). */
+export const HORAS_OLVIDADA = 3;
+
+export function resumirOcupacion(respuesta, maestro, ahora = Date.now()) {
+  const reloj = Date.parse(horaAgora(new Date(ahora).toISOString()) + ':00Z');
   const origen = Array.isArray(respuesta) ? respuesta : respuesta?.Tickets;
   if (!Array.isArray(origen) || origen.some(t => !t || typeof t !== 'object' || Array.isArray(t))) return null;
   const centros = new Map(
@@ -62,13 +67,16 @@ export function resumirOcupacion(respuesta, maestro) {
     const centro = centros.get(id) || t.SaleCenter;
     const clave = JSON.stringify([id, ubicacion]);
     const zona = ubicaciones.get(clave) ?? tipoUbicacion(centro, ubicacion);
-    const cuentaUbicacion = id && ubicacion && !centro?.StartTakeOutOrder
+    // «Cancelaciones superv» (Girona) es un cajón del TPV, no una mesa: su dinero cuenta, el sitio no.
+    const cuentaUbicacion = id && ubicacion && !/cancelaci/i.test(ubicacion) && !centro?.StartTakeOutOrder
       && (!centros.has(id) || ubicaciones.has(clave));
     if (cuentaUbicacion) ocupadas.set(clave, zona);
     const nombreCentro = nombre(centro?.Name);
     const caja = centrosActivos.get(id) || { nombre:nombreCentro, ubicaciones:new Set(), tickets:[] };
     const ticket = { centro:nombreCentro, ubicacion:ubicaciones.has(clave) ? ubicacion : '',
       zona, pendienteCentimos:saldo(t) };
+    const abierta = primeraHora(t), minutos = abierta ? Math.floor((reloj - Date.parse(abierta + ':00Z')) / 60000) : 0;
+    if (minutos >= HORAS_OLVIDADA * 60) ticket.minutos = minutos;
     if (cuentaUbicacion) caja.ubicaciones.add(clave);
     caja.tickets.push(ticket);
     centrosActivos.set(id,caja);
@@ -119,7 +127,7 @@ export function crearLecturaOcupacion({ fetchFn = fetch, ahora = Date.now } = {}
       json('/api/export/tickets/'),
       json('/api/export-master/?filter=SaleCenters').catch(() => null),
     ]).then(([tickets, maestro]) => {
-      const datos = resumirOcupacion(tickets, maestro);
+      const datos = resumirOcupacion(tickets, maestro, ahora());
       if (!datos) return noDisponible('respuesta_invalida');
       actual.ultimaLectura = new Date(ahora()).toISOString();
       return { ...datos, disponible:true, actualizado:actual.ultimaLectura };

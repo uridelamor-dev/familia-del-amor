@@ -102,3 +102,13 @@ test('una ubicación con saldo dudoso no oculta los importes comprobados de las 
  assert.equal(datos.porCentro[0].saldoVerificadoCentimos,3000);
  assert.equal(resumirOcupacion([desconocido],maestro).saldoVerificadoCentimos,null);
 });
+
+test('«Cancelaciones superv» no es una mesa, pero su dinero cuenta; y una cuenta de más de 3 horas se marca',()=>{
+ const ahora=Date.parse('2026-12-28T20:00:00Z');   // las 21:00 en Madrid
+ const con=(t,CreationDate)=>({...t,Lines:[{CreationDate}]});
+ const datos=resumirOcupacion([ticket('A',2,'Cancelaciones superv',30),con(ticket('B',2,'B1',10),'2026-12-28T17:30:00'),con(ticket('C',1,'M1',10),'2026-12-28T20:10:00')],
+  {SaleCenters:[...maestro.SaleCenters.slice(0,1),{Id:2,Name:'Barra',SaleLocations:[{Name:'B1'},{Name:'Cancelaciones superv'}]}]},ahora);
+ assert.equal(datos.ocupadas,2);
+ assert.equal(datos.pendienteCentimos,5000);
+ assert.deepEqual(datos.tickets.map(t=>t.minutos),[undefined,210,undefined]);
+});

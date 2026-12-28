@@ -94,9 +94,11 @@ function musZona(f) {
 }
 /** Lo que se dice de un local: una línea por cada tablet que suena. Si no suena ninguna, una sola. */
 function musInicioHtml(filas) {
-  const suenan = filas.filter(musSuena);
-  if (suenan.length > 1) return suenan.map((f) => `<span class="dl-linea">${musLinea(f, musZona(f))}</span>`).join("");
-  const f = suenan[0] || filas.find((x) => x.estado === "pausa") || filas[0];
+  // Con varias tablets salen TODAS: si una está callada se dice; escondida parecía un fallo (Lloret, 28 dic 2026).
+  if (filas.length > 1 && filas.some((f) => musSuena(f) || f.estado === "pausa"))
+    return filas.map((f) => `<span class="dl-linea">${musSuena(f) || f.estado === "pausa" ? musLinea(f, musZona(f))
+      : `<span>${esc(musZona(f) || "Dentro")}: ${esc((MUS_ESTADOS[f.estado] && f.estado !== "nada" ? MUS_ESTADOS[f.estado] : "sin música").toLowerCase())}</span>`}</span>`).join("");
+  const f = filas.find((x) => x.estado === "pausa") || filas.find(musSuena) || filas[0];
   if (!f || (f.estado === "nada" && !f.titulo)) return "<span>Sin música</span>";
   if (!musSuena(f) && f.estado !== "pausa") return `<span>${esc(MUS_ESTADOS[f.estado] || "Sin música")}</span>`;
   return musLinea(f, filas.length > 1 ? musZona(f) : "");
@@ -114,7 +116,7 @@ function musInicio(view, q, vigente) {
       const suyas = filas.filter((f) => f.local === hueco.dataset.dashSuena);
       const nuevo = musInicioHtml(suyas);
       hueco.classList.toggle("suena", suyas.some(musSuena));
-      hueco.classList.toggle("varias", suyas.filter(musSuena).length > 1);
+      hueco.classList.toggle("varias", suyas.length > 1 && suyas.some((f) => musSuena(f) || f.estado === "pausa"));
       if (hueco.innerHTML !== nuevo) hueco.innerHTML = nuevo;   // igual que antes: no se toca
     }
   };
