@@ -235,7 +235,7 @@ Columnas: Planificado (azul), Fichado (ocre), Retribuido (verde). Las fotos, sol
 el de las nóminas (`costeDeNominas`: solo meses completos, los que se repiten igual, con las vacaciones dentro). Fórmulas en `public/panel/horarios-personal.js` y `src/modules/horarios/facturacion.js`.
 
 **Horarios en el móvil: UN DÍA CADA VEZ (28 dic 2026, Uriel: «cuesta mucho de entender»):** hasta 720 px, la semana y sus siete días arriba (verde o rojo con «€ Facturación»; punto si falta gente), y debajo solo el día tocado, puesto a
-puesto. «+» → la gente que puede, primero quien menos horas lleva, y un toque la pone; lo demás, en «Más». No volver a los siete días hacia abajo ni a los botones arriba. `semanaMovil`, `diaMovil`, `pieMovil` y `elegirPersona` en `horarios-cuadrante.js`.
+puesto. «+» → la gente que puede, primero quien menos horas lleva, y un toque la pone (avisa si no descansaría 12 h o se pasa de contrato; a quien está ausente o ya trabaja a esa hora no deja); tocar un nombre: «Quitar» o «Cambiar»; lo demás, en «Más». No volver a los siete días hacia abajo ni a los botones arriba. `semanaMovil`, `diaMovil`, `pieMovil` y `elegirPersona` en `horarios-cuadrante.js`.
 
 **Cambio de turno entre compañeros (28 dic 2026, trabajo 15) — CONSTRUIDO Y APAGADO** (Uriel: «aún es pronto»; `config.cambios_turno_activos`, se enciende con `PUT /api/horarios/cambios-turno/activo`, solo Dirección y solo
 cuando él lo diga; apagado no se ve en ningún sitio). Mi app → Horario → «Cambiar»: día entero por día entero, de la misma semana y desde mañana. El compañero acepta en Inicio, el encargado aprueba en Horarios (y le

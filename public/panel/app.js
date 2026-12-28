@@ -7268,18 +7268,20 @@ async function horPlantillas() {
   });
 }
 
+// «Ana descansa 8 h entre el 2026-12-29 y…» → «entre el martes 29 y…»: el aviso lo lee una persona.
+const horAviso = (t) => String(t).replace(/\d{4}-\d{2}-\d{2}/g, (x) => new Date(x + "T12:00:00Z").toLocaleDateString("es-ES", { weekday: "long", timeZone: "UTC" }) + " " + Number(x.slice(-2)));
 async function horPublicar() {
   const j = await horConflictos(true);
   if (j && j.bloquean.length) {
     modal("Todavía no se puede publicar", `<p class="mut" style="margin:0 0 10px;line-height:1.6">Esto no puede ser cierto y hay que arreglarlo antes:</p>
-      <div class="card p0"><div class="rows">${j.bloquean.map((c) => `<div class="row"><span class="sdot st-crit"></span><div class="grow"><div class="t1" style="font-weight:400">${esc(c.mensaje)}</div></div></div>`).join("")}</div></div>
+      <div class="card p0"><div class="rows">${j.bloquean.map((c) => `<div class="row"><span class="sdot st-crit"></span><div class="grow"><div class="t1" style="font-weight:400">${esc(horAviso(c.mensaje))}</div></div></div>`).join("")}</div></div>
       <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn primary" data-close>Entendido</button></div>`);
     return;
   }
   const avisos = (j && j.avisan) || [];
   const cuerpo = avisos.length
     ? `<p style="margin:0 0 10px;line-height:1.6">Se puede publicar, pero hay <b>${num(avisos.length)}</b> cosa(s) que conviene mirar. Si sigues, queda escrito que las asumiste tú.</p>
-       <div class="card p0" style="max-height:38vh;overflow:auto"><div class="rows">${avisos.map((c) => `<div class="row"><span class="sdot st-warn"></span><div class="grow"><div class="t1" style="font-weight:400">${esc(c.mensaje)}</div></div></div>`).join("")}</div></div>`
+       <div class="card p0" style="max-height:38vh;overflow:auto"><div class="rows">${avisos.map((c) => `<div class="row"><span class="sdot st-warn"></span><div class="grow"><div class="t1" style="font-weight:400">${esc(horAviso(c.mensaje))}</div></div></div>`).join("")}</div></div>`
     : `<p style="margin:0;line-height:1.6">Todo cuadra. Al publicar, el equipo verá este horario y quedará guardado tal cual.</p>`;
   const ov = modal("Publicar el horario", cuerpo + `<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="horPubOk">Publicar</button></div>`);
   ov.querySelector("#horPubOk").addEventListener("click", async (ev) => {

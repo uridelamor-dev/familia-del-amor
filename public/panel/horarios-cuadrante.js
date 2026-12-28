@@ -462,7 +462,8 @@
   // con un toque; tocar un nombre abre su turno. Lo demás, abajo, en «Más». Nada de siete días hacia abajo.
   const diaElegido = () => {
     const dias = HOR.dias || [];
-    if (!dias.includes(P.dia)) P.dia = dias.includes(todayStr()) ? todayStr() : dias[0];
+    // Al pasar de semana se sigue en el mismo día: quien repasa los sábados no vuelve a buscarlo cada vez.
+    if (!dias.includes(P.dia)) P.dia = P.dia && dias.length === 7 ? dias[(new Date(P.dia + "T12:00:00Z").getUTCDay() + 6) % 7] : dias.includes(todayStr()) ? todayStr() : dias[0];
     return P.dia;
   };
   const nombreDia = (dia) => cap(new Date(dia + "T12:00:00Z").toLocaleDateString("es-ES", { weekday: "long", timeZone: "UTC" })) + " " + Number(dia.slice(-2));
@@ -481,7 +482,7 @@
       const faltan = [...huecos].some(([k, o]) => k.startsWith(dia + "|") && o.t + o.r > 0);
       const color = m[i] ? (hpMal(m[i]) ? "no" : "ok") : "";
       return `<button type="button" class="${dia === sel ? "on" : ""} ${color} ${dia === hoy ? "hoy" : ""}" data-hc="dia" data-dia="${dia}" aria-pressed="${dia === sel}" aria-label="${esc(nombreDia(dia))}${faltan ? ", falta gente" : ""}">
-        <small>${esc(WD[i][0].toUpperCase())}</small><b>${Number(dia.slice(-2))}</b><i class="${faltan ? "falta" : ""}"></i></button>`;
+        <small>${esc(WD[i])}</small><b>${Number(dia.slice(-2))}</b><i class="${faltan ? "falta" : ""}"></i></button>`;
     }).join("")}</div>`;
   }
 
@@ -500,7 +501,8 @@
       }).join("")}</section>`).join("");
     const trabajan = new Set(todos().filter((a) => a.dia === dia).map((a) => String(a.worker_id)));
     const libran = (HOR.equipo || []).filter((w) => !trabajan.has(String(w.id)) && !(w.fecha_alta && w.fecha_alta > dia) && !(w.fecha_baja && w.fecha_baja < dia));
-    return `<h2 class="hcm-dia">${esc(nombreDia(dia))}${fest ? ` <small>Festivo · ${esc(fest)}</small>` : ""}</h2>${dinero}
+    const atras = P.pila.length && ed ? '<button type="button" data-hc="deshacer">Deshacer</button>' : "";
+    return `<div class="hcm-cab"><h2 class="hcm-dia">${esc(nombreDia(dia))}${fest ? ` <small>Festivo · ${esc(fest)}</small>` : ""}</h2>${atras}</div>${dinero}
       ${turnos || '<p class="mut">Este local aún no tiene turnos ni puestos. Ponlos en Más → Ajustes.</p>'}
       ${libran.length ? `<p class="hcm-libran"><b>Libran</b> ${libran.map((w) => { const a = ausente(w.id, dia); return esc(nombre(w)) + (a ? ` (${esc(String(a.tipo || "ausencia").replace("_", " "))})` : ""); }).join(", ")}</p>` : ""}`;
   }
@@ -512,10 +514,32 @@
       + (av ? it(`${av} ${av === 1 ? "aviso" : "avisos"}`, 'data-hc="avisos-mv"') : "") + it("Vacaciones", 'data-act="hor-vacaciones"') + it("Ajustes", 'data-act="hor-config"')
       + (P.money && P.fac?.puedeEditar ? it("Coste por hora y objetivo", 'data-hc="fac-editar"') : "");
     return `<div class="hcm-pie">${porPersona() ? "" : botonFacturacion()}${menuMas(ed, delante)}
-      ${P.pila.length && ed ? '<button type="button" class="hc-b" data-hc="deshacer" aria-label="Deshacer el último cambio">↶</button>' : ""}
       ${ed ? `<button type="button" class="hc-b hc-pub" data-act="hor-publicar" ${nT ? "" : "disabled"}>Publicar</button>` : `<button type="button" class="hc-b hc-pub" data-act="hor-nueva-version">Cambiar horario</button>`}</div>`;
   }
 
+  // Tocar un nombre: quitarlo o cambiarlo. El formulario entero solo hace falta para lo segundo.
+  function tocarNombre(id) {
+    const a = buscar(id); if (!a) return;
+    const donde = (HOR.areas || []).find((x) => String(x.id) === String(a.area_id))?.nombre, quien = a.worker_id == null ? "Sin asignar" : nombreCompleto(persona(a.worker_id));
+    const ov = modal(quien, `<p class="hcm-que">${esc(nombreDia(a.dia))}, ${esc(franja(+a.inicio_min, +a.fin_min))}${donde ? ` · ${esc(cap(String(donde).toLowerCase()))}` : ""}</p>
+      <div class="hcm-dos"><button type="button" class="btn danger" data-que="quitar">Quitar del turno</button><button type="button" class="btn" data-que="cambiar">Cambiar horas o puesto</button></div>`);
+    ov.querySelector(".modal-b").onclick = (e) => {
+      const que = e.target.closest("[data-que]")?.dataset.que; if (!que) return;
+      ov.remove();
+      if (que === "cambiar") return horEditar(a.id);
+      quitarLocal(a); guardarDeshacer([{ op: "crear", datos: copia(a), id: a.id }]); pintar();
+    };
+  }
+
+  // Horas que descansaría entre su último turno de ayer, este y el primero de mañana, si son menos de 12.
+  function descansoCorto(id, dia, tramo) {
+    const dias = HOR.dias || [], i = dias.indexOf(dia), de = (d) => turnosDe(id).filter((a) => a.dia === d);
+    const ayer = de(dias[i - 1]), man = de(dias[i + 1]), h = [];
+    if (ayer.length) h.push(1440 + +tramo.inicio_min - Math.max(...ayer.map((a) => +a.fin_min)));
+    if (man.length) h.push(1440 + Math.min(...man.map((a) => +a.inicio_min)) - +tramo.fin_min);
+    const min = Math.min(...h);
+    return min < 12 * 60 ? min : null;
+  }
   // «+»: la gente que puede, primero quien menos horas lleva. Un toque y queda puesta, con el turno entero.
   function elegirPersona(dia, tramoId, areaId) {
     const tramo = tramosTurno().find((t) => String(t.id) === String(tramoId)), area = (HOR.areas || []).find((x) => String(x.id) === String(areaId));
@@ -523,8 +547,11 @@
     const ya = new Set(enCasilla(dia, tramo, area).map((a) => String(a.worker_id)));
     const filas = (HOR.equipo || []).filter((w) => !ya.has(String(w.id))).map((w) => {
       const aus = ausente(w.id, dia), otro = turnosDe(w.id).filter((a) => a.dia === dia), min = minutosDe(w.id), obj = contratoMin(w.id);
-      const nota = aus ? cap(String(aus.tipo || "no disponible").replace("_", " ")) : otro.length ? `ya hace ${segTxt(otro.map((a) => [+a.inicio_min, +a.fin_min]))}` : !puede(w.id, area.id) ? "no es su puesto" : "";
-      return { w, aus, min, obj, nota, orden: (aus ? 4 : 0) + (!puede(w.id, area.id) ? 2 : 0) + (otro.length ? 1 : 0) + (obj != null && min >= obj ? 0.5 : 0) };
+      const pisa = otro.some((a) => +a.inicio_min < +tramo.fin_min && +a.fin_min > +tramo.inicio_min);
+      const corto12 = aus ? null : descansoCorto(w.id, dia, tramo), pasa = obj != null && min + (+tramo.fin_min - +tramo.inicio_min) > obj;
+      const nota = aus ? cap(String(aus.tipo || "no disponible").replace("_", " ")) : pisa ? "ya trabaja a esa hora" : otro.length ? `ya hace ${segTxt(otro.map((a) => [+a.inicio_min, +a.fin_min]))}` : !puede(w.id, area.id) ? "no es su puesto"
+        : corto12 != null ? `solo descansaría ${decH(corto12)} h` : pasa ? "se pasa de su contrato" : "";
+      return { w, aus: aus || pisa, min, obj, nota, orden: (aus || pisa ? 4 : 0) + (!puede(w.id, area.id) ? 2 : 0) + (otro.length || corto12 != null ? 1 : 0) + (pasa ? 0.5 : 0) };
     }).sort((a, b) => a.orden - b.orden || a.min - b.min);
     const ov = modal(`${cap(String(area.nombre).toLowerCase())} · ${nombreDia(dia)}, ${String(tramo.nombre).toLowerCase()}`, `<div class="hcm-lista">${filas.map(({ w, aus, min, obj, nota }) => `<button type="button" data-w="${w.id}" ${aus ? "disabled" : ""}>
         <i style="${colorPersona(w.id)}"></i><b>${esc(nombreCompleto(w))}${nota ? `<small>${esc(nota)}</small>` : ""}</b><span class="tnum">${decH(min)}${obj != null ? ` de ${decH(obj)}` : ""} h</span></button>`).join("")}</div>
@@ -695,7 +722,7 @@
       <button type="button" class="hc-avp ${bloq ? "bloq" : ""}" data-hc="avisos" aria-expanded="${P.verAvisos}">
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l6.5 11.5h-13z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6.5v3.2M8 11.6v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         ${l.length} ${l.length === 1 ? "aviso" : "avisos"}</button>
-      ${P.verAvisos ? l.map((c) => `<span class="hc-av ${c.severidad === "bloquea" ? "bloq" : ""}">${esc(c.mensaje)}</span>`).join("") : ""}</div>`;
+      ${P.verAvisos ? l.map((c) => `<span class="hc-av ${c.severidad === "bloquea" ? "bloq" : ""}">${esc(horAviso(c.mensaje))}</span>`).join("") : ""}</div>`;
   }
 
   // ── La bandeja de abajo ──────────────────────────────────────────────────
@@ -838,7 +865,7 @@
   async function crearSrv(datos, dest) {
     const r = await apiSend("POST", "/api/horarios/asignacion", { ...dest, tipo: "turno", ...datos });
     if (r.semana && HOR.local === dest.local && HOR.lunes === dest.lunes) HOR.semana = r.semana;
-    if (r.aviso?.mensaje) { avisar(r.aviso.mensaje, "aviso"); pintar(); }
+    if (r.aviso?.mensaje) { avisar(horAviso(r.aviso.mensaje), "aviso"); pintar(); }
     return r.asignacion;
   }
 
@@ -1072,6 +1099,12 @@
       } else fijarPropuesta(i);
       return;
     }
+    const nom = e.target.closest(".hcm-gente .hc-ficha[data-act]");
+    if (nom && editable()) {
+      e.preventDefault(); e.stopPropagation();
+      if (String(nom.dataset.id).startsWith("tmp-")) return toast("Guardando ese turno… tócalo otra vez en un momento.");
+      return tocarNombre(nom.dataset.id);
+    }
     const celda = e.target.closest("[data-hc-celda]");
     if (celda && editable()) {
       const fichaGuardada = e.target.closest(".hc-ficha[data-act]");
@@ -1115,7 +1148,7 @@
       }
       else if (k === "dia") { P.dia = t.dataset.dia; P.aviso = ""; pintar(); }
       else if (k === "poner") elegirPersona(t.dataset.dia, t.dataset.tramo, t.dataset.area);
-      else if (k === "avisos-mv") modal("Avisos de la semana", `<ul class="hcm-avisos">${avisosLista().map((c) => `<li class="${c.severidad === "bloquea" ? "bloq" : ""}">${esc(String(c.mensaje).replace(/\d{4}-\d{2}-\d{2}/g, (x) => nombreDia(x).toLowerCase()))}</li>`).join("")}</ul>`);
+      else if (k === "avisos-mv") modal("Avisos de la semana", `<ul class="hcm-avisos">${avisosLista().map((c) => `<li class="${c.severidad === "bloquea" ? "bloq" : ""}">${esc(horAviso(c.mensaje))}</li>`).join("")}</ul>`);
       else if (k === "pers-dia") abrirDia(Number(t.dataset.i));
       else if (k === "fac-nominas") guardarPersonal(null, P.fac.objetivo_pct);
       else if (k === "fac-editar") { P.facEditar = true; pintar(); }

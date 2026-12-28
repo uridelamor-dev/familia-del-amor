@@ -439,7 +439,9 @@ div.hc-pers{cursor:default}
 .hcm-dias .no{background:var(--danger-soft);border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
 .hcm-dias .on{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}.hcm-dias .on small{color:inherit}
 .hcm-dias .on.no{background:var(--danger);border-color:var(--danger);color:#fff}
-.hcm-dia{margin:4px 0 -4px;font-size:24px}.hcm-dia small{font-size:14px;font-weight:600;color:var(--danger)}
+.hcm-cab{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;margin:0 0 -6px}.hcm-cab button{min-height:44px;padding:0 6px;font-size:15px;font-weight:700;color:var(--brand);text-decoration:underline}
+.hcm-que{margin:0 0 16px;font-size:16px}.hcm-dos{display:grid;gap:10px}.hcm-dos .btn{min-height:50px;justify-content:center;font-size:16px}
+.hcm-dia{margin:0;font-size:24px}.hcm-dia small{font-size:14px;font-weight:600;color:var(--danger)}
 .hcm-dinero{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:54px;padding:8px 16px;border-radius:14px;background:var(--surface2);font-size:15px;color:var(--ink);text-align:left}
 .hcm-dinero b{font-size:17px;white-space:nowrap}.hcm-dinero em{font-style:normal;font-weight:700;white-space:nowrap}
 .hcm-dinero.ok{background:var(--success-soft)}.hcm-dinero.ok em{color:var(--success)}.hcm-dinero.no{background:var(--danger-soft)}.hcm-dinero.no em{color:var(--danger)}
@@ -454,7 +456,7 @@ div.hc-pers{cursor:default}
 .hcm-mas{width:44px;height:44px;border-radius:13px;border:1.5px dashed var(--border2);font-size:24px;line-height:1;color:var(--brand)}
 .hcm-libran{margin:0;padding:0 4px;font-size:14.5px;line-height:1.5;color:var(--ink3)}.hcm-libran b{color:var(--ink2)}
 .hcm-pie{position:sticky;bottom:-48px;z-index:6;display:flex;gap:8px;margin:0 -12px -48px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--border)}
-.hcm-pie .hc-eur{margin:0;min-height:48px;padding:0 13px;font-size:14.5px}.hcm-pie .hc-b{min-height:48px;padding:0 14px}.hcm-pie .hc-pub{flex:1;font-size:16px}
+.hcm-pie .hc-eur{margin:0;white-space:nowrap;min-height:48px;padding:0 13px;font-size:14.5px}.hcm-pie .hc-b{min-height:48px;padding:0 14px}.hcm-pie .hc-pub{flex:1;font-size:16px}
 .hcm-pie .hc-b,.hcm-pie .hc-eur{display:flex;align-items:center;justify-content:center}.hcm-pie .hc-mas{position:static}
 .hcm-pie .hc-menu{left:12px;right:12px;top:auto;bottom:calc(100% + 6px);width:auto;max-height:68dvh;overflow:auto}
 /* En el móvil, el menú sin explicaciones y sin las vistas de ordenador: cabe entero. */
