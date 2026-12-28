@@ -866,6 +866,9 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
   if (saraConfigTexto.trim()) systemBlocks.push({ type: "text", text: saraConfigTexto });
 
   const resultadosAcciones = [];
+  // Guardado de verdad: la herramienta dijo que sí. Un rechazo («es a partir de 4 personas») no cuenta.
+  const menuSinGuardar = texto => diceMenuSinGuardar(texto, { tiene: menusReservados, guardado: resultadosAcciones.some(a => /^(registrar|modificar)_reserva$/.test(a.herramienta)
+    && /^(Reserva (registrada|modificada)|Cambio anotado)/.test(a.resultado?.content || "") && !["ninguno", "sin_cambios", undefined, null].includes(a.solicitud?.nuevo_menu ?? a.solicitud?.menu)) });
   const resultadoHorario = () => resultadosAcciones.findLast(a=>a.comprobacionReserva);
   const horarioSinComprobar = texto => rechazoDeAntelacion(texto)&&!resultadoHorario();
   const confirmacion = idioma => confirmacionAcciones(resultadosAcciones.filter(a=>a.herramienta!=='consultar_disponibilidad_reserva'),idioma);
@@ -891,8 +894,7 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       idioma: pista.idioma,
       comprobarTexto:texto=>horarioSinComprobar(texto)
         ? '[CONTROL INTERNO: Has afirmado que es tarde sin comprobarlo. Si conoces local, día y hora, llama a consultar_disponibilidad_reserva. Si falta algún dato, pregunta solo por ese dato. No rechaces ni confirmes por tu cuenta.]'
-        : diceMenuSinGuardar(texto, { tiene: menusReservados, guardado: resultadosAcciones.some(a => /^(registrar|modificar)_reserva$/.test(a.herramienta) && !a.resultado?.is_error
-            && !["ninguno","sin_cambios",undefined,null].includes(a.solicitud?.nuevo_menu ?? a.solicitud?.menu)) })
+        : menuSinGuardar(texto)
           ? { texto: CONTROL_MENU, estricta: true } : null,
       crear: messages => ai.messages.create({
         model: "claude-haiku-4-5-20251001",
@@ -930,6 +932,8 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + reservaCtx + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
     });
     let respuestaFinal = pulirCatalan(revision.respuesta.replace(/\\n/g, "\n").replace(/\*\*/g, "*").trim(), revision.idioma);
+    // Última red: si aun así diría que el menú está apuntado sin estarlo, lo atiende una persona.
+    if (menuSinGuardar(respuestaFinal)) throw new Error('menu_sin_guardar');
     if (confirmaFechaPasada(respuestaFinal, hoyMadridISO())) {
       console.warn("[Sara] iba a confirmar una reserva de un día que ya pasó; se pide aclarar");
       respuestaFinal = textoSeguro('aclaracion', revision.idioma);
