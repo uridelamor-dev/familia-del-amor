@@ -15,6 +15,8 @@ export const FUENTES_AVISOS={
  // Proveedores que han subido precios y que nadie ha dado por hablados.
  precios:{departamento:'Contabilidad',view:'productos',roles:['contabilidad']},
  mantenimiento:{departamento:'Operación',view:'mantenimiento',roles:['encargado']},
+ // Ya cuentan el género en ese local y hace más de una semana del último recuento.
+ inventario:{departamento:'Operación',view:'inventarios',roles:['encargado']},
  reviews:{departamento:'Marketing',view:'reviews',roles:['marketing']},
  // Las conversaciones que esperan a una persona y las quejas de visitas: lo que más corre y no salía (28 dic 2026).
  clientes:{departamento:'Marketing',view:'conversaciones',roles:['marketing']},

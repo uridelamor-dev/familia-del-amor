@@ -35,11 +35,13 @@ test("el recuento distingue un cero real de una valoración ausente o parcial", 
 });
 
 describe("las secciones de Inventarios están siempre", () => {
-  test("son cuatro, y cada una sabe a dónde va", () => {
+  test("son tres, y cada una sabe a dónde va; lo de antes sigue a mano en «La lista»", () => {
     const m = app.match(/const INV_SECCIONES = (\[[\s\S]*?\]);\n/);
     assert.ok(m, "sigue existiendo la lista de secciones");
-    assert.equal((m[1].match(/\["/g) || []).length, 4, "Proveedores, Pedidos, Historial y Recuento mensual");
-    for (const act of ["inv-volver-prov", "inv-pedidos", "inv-historial", "inv-mensual"]) {
+    assert.equal((m[1].match(/\["/g) || []).length, 3, "Contar, Pedidos y La lista");
+    const rec = readFileSync(new URL("../public/panel/recuento.js", import.meta.url), "utf8");
+    for (const act of ["inv-volver-prov", "inv-historial", "inv-mensual"]) assert.ok(rec.includes(`data-act="${act}"`) && app.includes(`act === "${act}"`), act);
+    for (const act of ["rec-inicio", "inv-pedidos", "rec-lista"]) {
       assert.ok(m[1].includes(act), `la sección ${act} tiene su acción`);
       assert.ok(app.includes(`act === "${act}"`), `y esa acción está enganchada`);
     }

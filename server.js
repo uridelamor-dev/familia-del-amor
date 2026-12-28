@@ -155,6 +155,7 @@ import { registrarSala } from "./src/routes/reservas-sala.js";
 import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
 import { registrarMesas } from "./src/routes/reservas-mesas.js";
 import { registrarPreciosCompra, crearPreciosCompra, PRECIOS_COMPRA_SCHEMA } from "./src/routes/precios-compra.js";
+import { registrarRecuento, RECUENTO_SCHEMA } from "./src/routes/recuento.js";
 import { registrarCambiosTurno, CAMBIOS_TURNO_SCHEMA } from "./src/routes/cambios-turno.js";
 import { PRODUCTOS_SCHEMA, crearProductosDiarios } from "./src/modules/agora/productos-diarios.js";
 import { registrarVentasProductos } from "./src/routes/ventas-productos.js";
@@ -2023,6 +2024,7 @@ async function initDB() {
       await client.query(PEDIDOS_OPERATIVA_SCHEMA);
       await client.query(INVENTARIO_MENSUAL_SCHEMA);
       await client.query(INVENTARIO_TAREAS_SCHEMA);
+      await client.query(RECUENTO_SCHEMA);
     } catch (e) { console.error("[DB] inventario:", e.message); }
     // sheet_synced: 1 = proyectada a Sheets; 0 = pendiente (la cola de reintentos la reproyecta desde la BD).
     // Las facturas existentes se asumen sincronizadas (default 1); las nuevas insertan 0 y pasan a 1 al proyectar.
@@ -25199,6 +25201,10 @@ registrarTareasInventario(app,{
   dbGet,dbAll,dbRun,puedeAccederLocal,enviar:sendMensajeLibre,
   modoReal:()=>PROD && process.env.INVENTARIO_ENVIOS_REALES==="1",
 });
+// El recuento en el móvil: un solo recuento por local (28 dic 2026). Va antes que lo demás para que «/recuento» no se confunda con nada.
+registrarRecuento(app, { auth: requireAuth(INV_ROLES), pool, hoy: hoyISO, momento: instanteMadrid, puede: puedeAccederLocal,
+  barrasInv: inventarioDe, barrasCompras: comprasDe, barrasVentas: (l) => barrasDelCentro(l, "ventas"),
+  auditar: (accion, local, autor, detalle) => ficAuditar("inventario", null, accion, autor, { local, detalle }).catch(() => {}) });
 app.get("/api/inventario/mensual/ventas",requireAuth(INV_ROLES),async(req,res,next)=>{
   const {local,mes}=req.query;
   if (!local || !mesInventarioValido(mes) || !puedeAccederLocal(req,local))
@@ -25773,7 +25779,7 @@ async function estadoOperativoPedido(db,ped) {
   const proveedor = await db.get("SELECT * FROM inv_proveedores WHERE id=?",[ped.proveedor_id]);
   const nombre = proveedor?.factura_proveedor || proveedor?.nombre || "";
   const ficha = await db.get("SELECT datos FROM facturas_proveedor_fichas WHERE clave=?",[claveProveedor(nombre)]);
-  const lineas = await db.all(`SELECT p.*,i.multiplo_pedido,i.clave_producto
+  const lineas = await db.all(`SELECT p.*,i.multiplo_pedido,i.clave_producto,i.contar
     FROM inv_pedido_lineas p LEFT JOIN inv_productos i ON i.id=p.producto_id WHERE p.pedido_id=? ORDER BY p.id`,[ped.id]);
   if (ped.expedicion?.pieza) return {proveedor,nombre,pieza:ped.expedicion.pieza,lineas:ped.expedicion.lineas||lineas};
   const fuentes = nombre ? await db.all(`SELECT l.clave,l.descripcion,l.cantidad,l.unidad,l.importe,(${PRECIO_NETO_SQL}) AS precio,a.producto_id

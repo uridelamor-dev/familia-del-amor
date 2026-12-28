@@ -331,6 +331,12 @@ proveedor y dónde sale más barato. Solo líneas en las que cantidad × precio 
 dice «Sí, es lo mismo» (`compras_mismo_producto`, no une productos ni cambia gastos). «Ya lo he hablado» guarda el precio (`compras_precios_vistos`) y calla hasta que vuelva a subir. En la campana de Dirección corre desde 50 €/mes.
 Puro en `src/modules/facturas/precios-compra.js`, rutas en `src/routes/precios-compra.js`; test `precios-compra`.
 
+**Inventario: UN recuento por local, en el móvil (28 dic 2026, Uriel: «los encargados lo harán en el móvil»):** Inventarios → «Contar». La lista (~30 productos, donde se va el dinero) sale de las facturas (`proponerLista`; la prepara Dirección o
+Contabilidad), se dice una vez dónde está cada cosa y desde entonces se cuenta sitio a sitio, un producto por pantalla, en cajas y sueltas (`contar`, sacado del nombre: «C24»). Cada número se guarda en el teléfono y sube solo (sin cobertura se sigue). Al terminar: qué pedir
+(una semana de compras y un cuarto más, o el tope puesto a mano), qué se ha gastado de más (había + entró − hay, contra lo comprado por euro vendido en los dos meses anteriores) y qué factura falta. **El encargado no ve euros.** El pedido lo manda la persona desde SU WhatsApp
+(`wa.me`): el panel no escribe a nadie. Del 26 al día 3 vale como inventario del mes (`inv_cierres_recuento`). La factura mensual y sus albaranes: `entradas`; si no cuadran, ese producto no se compara. Lo de antes (por proveedor, historial, mes a mano) sigue en «La lista» → «Otras formas de contar».
+Puro en `src/modules/inventario/recuento.js`, rutas en `src/routes/recuento.js`, pantalla en `public/panel/recuento.js`; test `recuento`.
+
 **Facturas que entran casi todas solas (28 dic 2026, trabajo 11; Uriel: «Silvia solo repasa si es necesario») — VIENE APAGADO** (`compras_registro_trabajador.amplio`; Compras → Actividad de registro automático). `src/modules/facturas/entrada-sola.js`
 arregla solo lo demostrable (CIF que no pasa el dígito de control con el nombre de la ficha, nombre corto, año bailado, base que suma las filas del IVA) y luego deciden las reglas de siempre. `motivoParaMirar` es la lista de lo que va a Silvia: proveedor
 nuevo, número/importe/fecha que no se leen igual en TODAS las lecturas, posible repetida, no cuadra con albaranes, local por historial dudoso, importe raro. **«Ensayar»** pasa las reglas por lo ya confirmado por una persona y dice en qué fallaría: mirarlo antes

@@ -42,6 +42,11 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
  }
  // Compara todos los locales a la vez: solo para quien los lleva todos.
  if(fuente==='precios')return precios?await precios():[];
+ if(fuente==='inventario'){
+  return (await all(`SELECT local,max(corte) AS ultimo FROM inv_recuentos WHERE estado='cerrado' AND (cardinality($1::text[])=0 OR local=ANY($1))
+    GROUP BY local HAVING max(corte)<to_char($2::date-7,'YYYY-MM-DD')`,[locales,hoy]))
+   .map(r=>({id:`inventario:${r.local}:${r.ultimo}`,local:r.local,sev:'info',titulo:`Toca contar el inventario de ${r.local.replace(/^La Tapeta - /,'')}`,detalle:`El último fue el ${r.ultimo.slice(8)}/${r.ultimo.slice(5,7)}`}));
+ }
  if(fuente==='mantenimiento'){
   return (await all(`SELECT id,local,titulo,creado_en,fecha_objetivo,
     COUNT(*) OVER(PARTITION BY local,titulo) AS repetidas FROM maintenance_issues

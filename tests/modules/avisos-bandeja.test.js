@@ -7,7 +7,7 @@ test('Cada rol recibe sus responsabilidades, no todos los módulos que puede con
  assert.deepEqual(fuentesDeUsuario({rol:'rrhh'}),['rrhh','candidaturas','cambios']);
  assert.deepEqual(fuentesDeUsuario({rol:'contabilidad'}),['facturas','pendientes','precios']);
  assert.deepEqual(fuentesDeUsuario({rol:'marketing'}),['reviews','clientes']);
- assert.deepEqual(fuentesDeUsuario({rol:'encargado'}),['rrhh','cambios','mantenimiento','whatsapp']);
+ assert.deepEqual(fuentesDeUsuario({rol:'encargado'}),['rrhh','cambios','inventario','mantenimiento','whatsapp']);
  assert.deepEqual(fuentesDeUsuario({rol:'trabajador'}),[]);
 });
 test('Quitar un módulo al usuario también retira sus notificaciones',()=>{

@@ -2564,7 +2564,9 @@ const _invTimers = {};
 // proveedores: en cuanto entrabas a configurar o a contar, desaparecían, y para ver un pedido
 // había que salir primero. Como pestañas fijas se ve dónde estás y se cambia de sección desde
 // cualquier sitio.
-const INV_SECCIONES = [["prov", "Proveedores", "inv-volver-prov"], ["pedidos", "Pedidos", "inv-pedidos"], ["historial", "Historial", "inv-historial"], ["mensual","Recuento mensual","inv-mensual"]];
+// Desde el 28 dic 2026 manda el recuento en el móvil (recuento.js); contar proveedor a proveedor, el historial viejo y el mes
+// a mano siguen enteros en «La lista» → «Otras formas de contar».
+const INV_SECCIONES = [["contar", "Contar", "rec-inicio"], ["pedidos", "Pedidos", "inv-pedidos"], ["lista", "La lista", "rec-lista"]];
 function invTabs(activa) {
   return `<div class="seg invsecs">${INV_SECCIONES.map(([k, t, act]) =>
     `<button class="${activa === k ? "on" : ""}" data-act="${act}">${t}</button>`).join("")}</div>`;
@@ -2594,7 +2596,7 @@ async function loadInventario() {
       `<div class="card"><div class="ch"><h3>Elige un establecimiento</h3></div><p class="mut" style="margin:0">Elige el local cuyo inventario quieres abrir.</p><div class="grid g3" style="margin-top:12px">${localesElegibles().map(local=>`<button class="btn card" data-act="estab-pick" data-local="${esc(local)}">${esc(nombreCortoLocal(local))}</button>`).join('')}</div></div>`;
     return;
   }
-  return loadInvProveedores();
+  return loadRecuento();
 }
 
 let INV_MES = "";
@@ -2960,6 +2962,7 @@ async function loadInvPedido(id) {
 }
 function renderInvPedido(j) {
   const ped = j.pedido; const lineas = j.lineas || [];
+  if (ped.recuento_id) return recPedidoHecho(j);
   const editable = ped.estado === "DRAFT";
   const estadoPill = ped.estado.startsWith("RECEIVED") ? '<span class="pill ok">'+(ped.estado==="RECEIVED"?"Recibido":"Recibido con incidencias")+'</span>' : ped.estado === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : ped.estado === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
   const back = { act: "inv-pedidos", label: "Pedidos" };
@@ -3053,8 +3056,8 @@ async function loadInvPedidos() {
   catch (e) { if (vigente() && e.message !== "noauth") view.innerHTML = errorCard(e.message); }
 }
 function renderInvPedidos(list) {
-  const pill = (e) => e === "RECEIVED" ? '<span class="pill ok">Recibido</span>' : e === "RECEIVED_ISSUES" ? '<span class="pill warn">Recibido con incidencias</span>' : e === "APPROVED" ? '<span class="pill ok">Aprobado</span>' : e === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
-  const rows = list.length ? `<div class="card p0"><div class="rows">${list.map((p) => `<div class="row" data-act="inv-ver-pedido" data-id="${p.id}" style="cursor:pointer"><div class="grow"><div class="t1">${esc(p.proveedor_nombre || "—")}</div><div class="t2">${esc((p.creado_en || "").slice(0, 10))} · ${num(p.n_lineas)} línea(s) · ${num(p.total_unidades)} uds</div></div>${pill(p.estado)}</div>`).join("")}</div></div>` : `<div class="card"><div class="mut" style="padding:8px">Aún no hay pedidos en este local.</div></div>`;
+  const pill = (e) => e === "RECEIVED" ? '<span class="pill ok">Recibido</span>' : e === "RECEIVED_ISSUES" ? '<span class="pill warn">Recibido con incidencias</span>' : e === "APPROVED" ? '<span class="pill ok">Pedido</span>' : e === "CANCELLED" ? '<span class="pill bad">Cancelado</span>' : '<span class="pill warn">Borrador</span>';
+  const rows = list.length ? `<div class="card p0"><div class="rows">${list.map((p) => `<div class="row" data-act="inv-ver-pedido" data-id="${p.id}" style="cursor:pointer"><div class="grow"><div class="t1">${esc(p.proveedor_nombre || "—")}</div><div class="t2">${esc(cap(fechaCorta(p.creado_en)))} · ${num(p.n_lineas)} ${Number(p.n_lineas) === 1 ? "producto" : "productos"}</div></div>${pill(p.estado)}</div>`).join("")}</div></div>` : `<div class="card"><div class="mut" style="padding:8px">Aún no hay pedidos en este local.</div></div>`;
   return `${invHeader("Pedidos", esc(INV.local), null, "pedidos")}${rows}`;
 }
 
@@ -24301,6 +24304,8 @@ document.addEventListener("click", (e) => {
   else if (act === "plan-pausa") planPausa(t.getAttribute("data-id"), t.getAttribute("data-activo") === "1");
   else if (act === "plan-ahora") planAhora(t.getAttribute("data-id"));
   else if (act === "plan-borrar") planBorrar(t.getAttribute("data-id"), t.getAttribute("data-titulo"));
+  else if (act === "rec-inicio") loadRecuento();
+  else if (act === "rec-lista") loadRecLista();
   else if (act === "inv-volver-prov") loadInvProveedores();
   else if (act === "inv-volver-conteo") loadInvConteo();
   else if (act === "inv-nuevo-prov") invNuevoProveedor();
