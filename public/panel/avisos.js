@@ -13,6 +13,7 @@ const AV_TEMAS = {
   preguntas: { rol: "direccion", view: "bancos", hoy: () => true, grave: () => true, t: (n, q) => `${q.contabilidad || "Contabilidad"} te pregunta por ${AV_PLURAL(n, "movimiento", "movimientos")} del banco` },
   duplicadas: { rol: "contabilidad", view: "facturas", hoy: () => true, t: (n) => AV_PLURAL(n, "factura que puede estar repetida", "facturas que pueden estar repetidas") },
   candidaturas: { rol: "rrhh", view: "contratacion", hoy: () => true, t: (n) => AV_PLURAL(n, "candidatura sin abrir", "candidaturas sin abrir") },
+  precios: { rol: "contabilidad", view: "productos", grave: (a) => a.extra >= 50, t: (n) => AV_PLURAL(n, "proveedor ha subido precios", "proveedores han subido precios") },
   documentos: { rol: "contabilidad", view: "facturas", t: (n) => AV_PLURAL(n, "documento sin empresa ni local", "documentos sin empresa ni local") },
   facturas: { rol: "contabilidad", view: "facturas", t: (n) => AV_PLURAL(n, "factura por revisar", "facturas por revisar") },
   fichas: { rol: "rrhh", view: "rrhh", t: (n) => AV_PLURAL(n, "persona con datos por completar", "personas con datos por completar") },
@@ -20,7 +21,7 @@ const AV_TEMAS = {
 function avTema(a) {
   if (a.fuente === "clientes") return a.queja ? "quejas" : "clientes";
   if (a.fuente === "facturas") return a.duplicado ? "duplicadas" : "facturas";
-  return { reviews: "resenas", mantenimiento: "averias", cambios: "cambios", preguntas: "preguntas", candidaturas: "candidaturas", pendientes: "documentos", rrhh: "fichas" }[a.fuente] || null;
+  return { reviews: "resenas", mantenimiento: "averias", cambios: "cambios", preguntas: "preguntas", precios: "precios", candidaturas: "candidaturas", pendientes: "documentos", rrhh: "fichas" }[a.fuente] || null;
 }
 /** Avisos → líneas: [{id, titulo, detalle, hoy, crit, view, avisos}]. `extra` = { quien: {rol: nombre}, crece: {ahora, antes} }. */
 function lineasAvisos(avisos, rol, extra = {}) {

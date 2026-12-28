@@ -5,7 +5,7 @@ const ahora=Date.parse('2026-10-28T12:00:00Z');
 const aviso=(fuente,sev='info',dias=0,extra={})=>({id:fuente,fuente,sev,primera:new Date(ahora-dias*86400000).toISOString(),...extra});
 test('Cada rol recibe sus responsabilidades, no todos los módulos que puede consultar',()=>{
  assert.deepEqual(fuentesDeUsuario({rol:'rrhh'}),['rrhh','candidaturas','cambios']);
- assert.deepEqual(fuentesDeUsuario({rol:'contabilidad'}),['facturas','pendientes']);
+ assert.deepEqual(fuentesDeUsuario({rol:'contabilidad'}),['facturas','pendientes','precios']);
  assert.deepEqual(fuentesDeUsuario({rol:'marketing'}),['reviews','clientes']);
  assert.deepEqual(fuentesDeUsuario({rol:'encargado'}),['rrhh','cambios','mantenimiento','whatsapp']);
  assert.deepEqual(fuentesDeUsuario({rol:'trabajador'}),[]);

@@ -154,6 +154,7 @@ import { SALA_SCHEMA, visitaCompatibleConSeguimiento } from "./src/modules/reser
 import { registrarSala } from "./src/routes/reservas-sala.js";
 import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
 import { registrarMesas } from "./src/routes/reservas-mesas.js";
+import { registrarPreciosCompra, crearPreciosCompra, PRECIOS_COMPRA_SCHEMA } from "./src/routes/precios-compra.js";
 import { registrarCambiosTurno, CAMBIOS_TURNO_SCHEMA } from "./src/routes/cambios-turno.js";
 import { PRODUCTOS_SCHEMA, crearProductosDiarios } from "./src/modules/agora/productos-diarios.js";
 import { registrarVentasProductos } from "./src/routes/ventas-productos.js";
@@ -2677,6 +2678,7 @@ async function initDB() {
     } catch (e) {
       console.error("[DB] Aviso: esquema de horarios no inicializado (no fatal):", e.message);
     }
+    try { await client.query(PRECIOS_COMPRA_SCHEMA); } catch (e) { console.error("[DB] precios de compra:", e.message); }
     try { await client.query(CAMBIOS_TURNO_SCHEMA); } catch (e) { console.error("[DB] cambios de turno:", e.message); }
     try { await client.query(COLA_ACCESOS_SCHEMA); } catch (e) { console.error("[DB] cola de accesos:", e.message); }
     // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
@@ -7262,6 +7264,9 @@ app.put("/api/facturas/umbral-producto",requireAuth(['direccion','contabilidad']
     res.json({ok:true});
   } catch(e) { next(e); }
 });
+// Productos → «Precios»: subidas, diferencias entre locales y entre proveedores (28 dic 2026).
+const preciosCompra = crearPreciosCompra({ dbAll: async (s, p) => (await pool.query(toPositional(s), p)).rows, hoy: hoyISO, cuenta: COMPRA_QUE_CUENTA });
+registrarPreciosCompra(app, { auth: [requireAuth(["direccion", "contabilidad"]), soloMandaContabilidad], precios: preciosCompra, dbRun, dbAll });
 registrarEscandallos(app, {
   auth: requireAuth(["direccion", "contabilidad"]), dbAll, dbGet, pool,
   albaranContado: ALBARAN_YA_CONTADO, hoy: hoyISO,
@@ -12902,7 +12907,7 @@ function localesAvisos(req,fuente){
 registrarBandeja(app,{
  auth:requireAuth(['direccion','rrhh','contabilidad','marketing','encargado']),pool,
  ambito:(req,fuente)=>JSON.stringify(localesAvisos(req,fuente)),
- cargar:(client,req,fuente)=>cargarAvisosFuente(client,fuente,{locales:localesAvisos(req,fuente),hoy:hoyISO(),whatsappConnected:isReady()})
+ cargar:(client,req,fuente)=>cargarAvisosFuente(client,fuente,{locales:localesAvisos(req,fuente),hoy:hoyISO(),whatsappConnected:isReady(),precios:mandaEnContabilidad(req.user)?()=>preciosCompra.avisos():null})
 });
 
 app.get('/api/rrhh/avisos-datos',requireAuth(RRHH_ROLES),async(req,res)=>{

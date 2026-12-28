@@ -5641,6 +5641,7 @@ async function avisoIr(aviso){
    if(input){const paso=input.closest('details.promo-step');if(paso)paso.parentElement.querySelectorAll('details.promo-step').forEach(p=>p.open=p===paso);const foco=input.type==='hidden'?input.closest('.field').querySelector('select'):input;foco?.focus();input.closest('.field')?.scrollIntoView({block:'center'});}return;
   }
   if(['facturas','pendientes'].includes(aviso.fuente)){FACF={categoria:'',subcategoria:'',local:'',empresa:'',estado:'',tipo:'',q:'',from:'',to:''};FACTAB='facturas';if(aviso.fuente==='pendientes'){DASH_LOCAL='';SELECCION=[];guardarAmbito();}}
+  if(aviso.fuente==='precios')PCO.vista='precios';
   if(aviso.fuente==='mantenimiento'){MANT_TAB='inc';MANF.estado='';}
   await go(aviso.view);
   try {
@@ -16535,12 +16536,13 @@ function productosCargarPendientes(ov) {
 }
 
 async function loadProductos() {
+  if (PCO.vista === "precios" && mandaContaFE()) return pcoPintar();
   const view = document.getElementById("view");
   facScope();   // el establecimiento lo fija el selector de la barra, como en el resto
   // Sin filtro de fechas por defecto: se ve TODO lo comprado, y el que quiera acotar lo acota.
   // Antes se metían seis meses por su cuenta y la pantalla abría con un filtro puesto que nadie
   // había pedido — y con unas cifras que parecían el total y no lo eran.
-  view.innerHTML = productosHeader() + `<p><button type="button" class="btn" id="productosDetallePendiente">Productos por revisar</button></p><div id="dicRes"></div><div id="compRes"><p class="mut">Cargando…</p></div>`;
+  view.innerHTML = productosHeader() + pcoPestanas() + `<p><button type="button" class="btn" id="productosDetallePendiente">Productos por revisar</button></p><div id="dicRes"></div><div id="compRes"><p class="mut">Cargando…</p></div>`;
   document.getElementById("productosDetallePendiente").onclick=productosDetallePendiente;
   document.getElementById("escAbrir")?.addEventListener("click", () => escListado());
   await refrescarCompras();
@@ -16936,12 +16938,13 @@ function compNotasCompra({ resumen: r, compras }) {
  * saber cuando algo falta o ha subido: cuándo, a quién, cuánto y a qué precio — y luego ver
  * el papel. El enlace va a Drive, que es donde está el original.
  */
-async function comprasHistorial(clave, nombre, configurarUnidad = false) {
+async function comprasHistorial(clave, nombre, configurarUnidad = false, todos = false) {
   const qs = new URLSearchParams({ clave });
-  if (viendoVarios()) qs.set("locales", localesDelAmbito().join(","));
+  if (todos) { /* desde «Precios»: todos los locales y todas las fechas, que es lo que se está comparando */ }
+  else if (viendoVarios()) qs.set("locales", localesDelAmbito().join(","));
   else if (FACF.local) qs.set("local", FACF.local);
-  if (COMP.from) qs.set("from", COMP.from);
-  if (COMP.to) qs.set("to", COMP.to);
+  if (COMP.from && !todos) qs.set("from", COMP.from);
+  if (COMP.to && !todos) qs.set("to", COMP.to);
   let j;
   try { j = await apiRaw("/api/facturas/compras/producto?" + qs); } catch (e) { return toast(e.message); }
   if (configurarUnidad) {

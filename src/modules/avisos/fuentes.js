@@ -6,7 +6,7 @@ import {avisosDatos} from '../rrhh/avisos-datos.js';
 import {localCoincideConReview} from '../reviews/reviews.service.js';
 import {ABIERTOS} from '../mantenimiento/estados.js';
 
-export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappConnected}){
+export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappConnected,precios}){
  const all=async(s,p=[])=>(await client.query(s,p)).rows;
  if(fuente==='rrhh'){
   const rows=await all(`SELECT u.id,u.username,u.nombre,u.local,u.activo,u.fecha_baja,u.telefono,u.puesto,u.fecha_nac,u.email,u.dni,
@@ -40,6 +40,8 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
   return (await all('SELECT id,proveedor,numero_factura,creado_en FROM facturas_pendientes'))
    .map(r=>({id:`pendiente:${r.id}`,documento_id:r.id,sev:'imp',titulo:`Asignar documento de ${r.proveedor||'proveedor pendiente'}`,detalle:r.numero_factura||'Falta asignar empresa y local',desde:r.creado_en}));
  }
+ // Compara todos los locales a la vez: solo para quien los lleva todos.
+ if(fuente==='precios')return precios?await precios():[];
  if(fuente==='mantenimiento'){
   return (await all(`SELECT id,local,titulo,creado_en,fecha_objetivo,
     COUNT(*) OVER(PARTITION BY local,titulo) AS repetidas FROM maintenance_issues

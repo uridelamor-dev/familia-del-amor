@@ -12,6 +12,8 @@ export const FUENTES_AVISOS={
  cambios:{departamento:'RR. HH.',view:'horarios',roles:['rrhh','encargado']},
  facturas:{departamento:'Contabilidad',view:'facturas',roles:['contabilidad']},
  pendientes:{departamento:'Contabilidad',view:'facturas',roles:['contabilidad']},
+ // Proveedores que han subido precios y que nadie ha dado por hablados.
+ precios:{departamento:'Contabilidad',view:'productos',roles:['contabilidad']},
  mantenimiento:{departamento:'Operación',view:'mantenimiento',roles:['encargado']},
  reviews:{departamento:'Marketing',view:'reviews',roles:['marketing']},
  // Las conversaciones que esperan a una persona y las quejas de visitas: lo que más corre y no salía (28 dic 2026).

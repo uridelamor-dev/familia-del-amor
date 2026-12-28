@@ -324,6 +324,11 @@ recordatorio el día antes (Uriel no lo quiere). Precios y platos, los de la car
 son 2 (`propuestaMenus`, texto fijo: no cambiarlo sin enseñárselo). No sale si ya se habló de ellos o si la conversación pasa a una persona.
 Lo que Sara contesta después: `node tools/sara-probar-menu.mjs charla` (gasta IA).
 
+**Precios de compra (28 dic 2026, trabajo 6 de la auditoría):** Productos → «Precios» (Dirección y quien manda en Contabilidad; siempre todos los locales): quién ha subido y cuánto cuesta al mes, qué local paga más al MISMO
+proveedor y dónde sale más barato. Solo líneas en las que cantidad × precio = importe; cada local contra su propio precio de antes; más de un 40 % se aparta como «puede estar mal leído»; dos nombres distintos no se comparan hasta que alguien
+dice «Sí, es lo mismo» (`compras_mismo_producto`, no une productos ni cambia gastos). «Ya lo he hablado» guarda el precio (`compras_precios_vistos`) y calla hasta que vuelva a subir. En la campana de Dirección corre desde 50 €/mes.
+Puro en `src/modules/facturas/precios-compra.js`, rutas en `src/routes/precios-compra.js`; test `precios-compra`.
+
 **Conversaciones, rápida (28 dic 2026):** la lista leía todos los mensajes por cada chat (6-11 s, cada 5 s). Ahora `archivoCTE` lee cada tabla una vez y, con un chat, solo los suyos. No poner subconsultas por fila sobre `eventos`
 ni quitar los `MATERIALIZED`. Test `conversaciones-rapidas`.
 
