@@ -31077,7 +31077,7 @@ const server = app.listen(PORT, async () => {
     const disponibilidad=respuestaDisponibilidadReserva(dia,hora,await disponibilidadReserva(local,dia,hora));
     if(!disponibilidad.ok)return disponibilidad;
     // Un menú que no toca (otro local, pocos comensales) no se guarda en silencio: Sara lo explica antes de reservar.
-    const menu = reserva.menu || "";
+    const menu = reserva.menu === "ninguno" ? "" : reserva.menu || "";
     if (menu) { const c = comprobarMenu(menu, { local, personas }); if (!c.ok) return { ok: false, motivo: c.mensaje }; }
     const creado_en = new Date().toISOString();
     let guardada = false;

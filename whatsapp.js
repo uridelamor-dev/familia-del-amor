@@ -289,7 +289,7 @@ const TOOLS = [
         telefono: { type: "string", description: "Teléfono de contacto del cliente" },
         pendiente: { type: "boolean", description: "true solo si personas > 8 (queda pendiente de confirmación por un encargado)" },
         zona: { type: "string", enum: ["terraza", "interior", "indiferente"], description: "Preferencia terraza/interior. Solo se pregunta en La Tapeta - Blanes, Cooperativa - Blanes y La Tapeta - Lloret; en el resto usa 'indiferente'." },
-        menu: { type: ["string", "null"], enum: [...IDS_MENU, null], description: "Menú de grupo que el cliente ha ELEGIDO de forma expresa. null si no ha elegido ninguno: la reserva se hace igual." }
+        menu: { type: "string", enum: [...IDS_MENU, "ninguno"], description: "Menú de grupo que el cliente ha ELEGIDO de forma expresa. 'ninguno' si no ha elegido: la reserva se hace igual." }
       },
       required: ["local", "dia", "hora", "personas", "nombre_reserva", "telefono", "pendiente", "zona", "menu"],
       additionalProperties: false
@@ -381,7 +381,7 @@ const TOOLS = [
         nueva_hora: { type: ["string", "null"], description: "Nueva hora HH:MM (mediodía 12:30–15:30 o cena 19:30–22:30), o null si no cambia" },
         nuevo_dia: { type: ["string", "null"], description: "Nuevo día YYYY-MM-DD, o null si no cambia" },
         nueva_zona: { type: ["string", "null"], description: "Nueva preferencia de zona: 'terraza', 'interior' o 'indiferente' (solo Blanes/Lloret). null si no cambia." },
-        nuevo_menu: { type: ["string", "null"], enum: [...IDS_MENU, "ninguno", null], description: "Menú de grupo que el cliente ha ELEGIDO para su reserva; 'ninguno' si ya no lo quiere; null si no ha dicho nada del menú." }
+        nuevo_menu: { type: "string", enum: [...IDS_MENU, "quitar", "sin_cambios"], description: "Menú de grupo que el cliente ha ELEGIDO para su reserva; 'quitar' si ya no quiere el que tenía; 'sin_cambios' si no ha dicho nada del menú." }
       },
       required: ["dia", "local", "nuevas_personas", "nueva_hora", "nuevo_dia", "nueva_zona", "nuevo_menu"],
       additionalProperties: false

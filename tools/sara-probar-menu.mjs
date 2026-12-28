@@ -19,7 +19,7 @@ const casos = [
   ["solo pregunta", reserva(), "Qué lleva el Tapeo y cuánto vale?", null],
   ["compara", reserva(), "Cuál es mejor, el tapeo o el compartim?", null],
   ["cambia", reserva("tapeo"), "Al final preferimos el Compartimos en vez del Tapeo", "compartim"],
-  ["lo quita", reserva("tapeo"), "Al final no queremos menú, pediremos de la carta", "ninguno"],
+  ["lo quita", reserva("tapeo"), "Al final no queremos menú, pediremos de la carta", "quitar"],
   ["nueva con menú", "", "Quiero reservar en La Tapeta de Girona el 13 de febrero de 2027 a las 13:30 para 6, a nombre de Rocha, teléfono 600111222, con el menú Tapeo", "tapeo"],
   ["nueva sin menú", "", "Quiero reservar en La Tapeta de Girona el 13 de febrero de 2027 a las 13:30 para 6, a nombre de Rocha, teléfono 600111222", null],
 ];
@@ -31,7 +31,7 @@ for (const [que, ctx, mensaje, espera] of casos) for (let i = 0; i < veces; i++)
     const r = await ai.messages.create({ model: modelo, max_tokens: 1024, system: SYSTEM_PROMPT + "\nCONTENIDO REVISADO DE LAS CARTAS:\nLOCALES AUTORIZADOS: La Tapeta - Lloret; La Tapeta - Girona\n" + carta, tools: TOOLS.filter((t) => t.name !== "pasar_a_persona"), messages });
     texto = r.content.filter((x) => x.type === "text").map((x) => x.text).join(" ");
     const t = r.content.filter((x) => x.type === "tool_use"); if (!t.length) break;
-    for (const x of t) { usos.push(x.name); menu = x.input.nuevo_menu ?? x.input.menu ?? menu; }
+    for (const x of t) { usos.push(x.name); const m = x.input.nuevo_menu ?? x.input.menu; if (m && !["ninguno", "sin_cambios"].includes(m)) menu = m; }
     messages.push({ role: "assistant", content: r.content }, { role: "user", content: t.map((x) => ({ type: "tool_result", tool_use_id: x.id, content: x.name === "consultar_disponibilidad_reserva" ? "Hora disponible." : "Hecho correctamente." })) });
   }
   const bien = menu === espera; if (!bien) mal++;

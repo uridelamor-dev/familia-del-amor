@@ -31,11 +31,11 @@ test("el aviso al grupo: apuntado, cambiado y quitado; sin menú, la reserva sal
   assert.match(avisoMenuGrupo(r, "compartim", f), /Menú cambiado/); assert.match(avisoMenuGrupo({ ...r, menu: "" }, "tapeo", f), /quitado[\s\S]*Ya no quieren el Tapeo/);
   assert.equal(lineaMenu(""), ""); assert.equal(lineaMenu(undefined), "");
 });
-test("Sara: elegirlo es un cambio, repetirlo no, y «ninguno» lo quita", () => {
+test("Sara: elegirlo es un cambio, repetirlo no, y «quitar» lo quita", () => {
   assert.deepEqual(cambiosDe({ menu: "" }, { nuevo_menu: "tapeo" }).cambios, { menu: "tapeo" });
   assert.equal(cambiosDe({ menu: "tapeo" }, { nuevo_menu: "tapeo" }).hayCambios, false);
-  assert.deepEqual(cambiosDe({ menu: "tapeo" }, { nuevo_menu: "ninguno" }).cambios, { menu: "" });
-  assert.equal(cambiosDe({ menu: "tapeo" }, { nuevo_menu: null }).hayCambios, false);
+  assert.deepEqual(cambiosDe({ menu: "tapeo" }, { nuevo_menu: "quitar" }).cambios, { menu: "" });
+  assert.equal(cambiosDe({ menu: "tapeo" }, { nuevo_menu: "sin_cambios" }).hayCambios, false);
   assert.match(contextoReserva([{ local: G, dia: "2027-02-13", hora: "13:30", personas: 6, nombre_reserva: "Rocha", menu: "tapeo" }], { hoy: "2026-12-28" }), /menú Tapeo ya apuntado/);
 });
 test("en la tablet sale el nombre del menú, y nada más", () => {
@@ -51,4 +51,8 @@ function sala(menu, antes = "") {
 test("el panel avisa al grupo solo si el menú cambia", async () => {
   assert.deepEqual((await sala("tapeo")).avisos, [["tapeo", ""]]); assert.deepEqual((await sala("tapeo", "tapeo")).avisos, []);
   assert.deepEqual((await sala(undefined, "tapeo")).avisos, [], "un panel antiguo que no manda el menú no lo borra"); assert.equal((await sala("paella")).code, 400);
+});
+test("ninguna herramienta de Sara mezcla `enum` con varios tipos: el modelo lo rechaza y Sara se queda muda", () => {
+  const wa = leer("whatsapp.js"), tools = wa.slice(wa.indexOf("const TOOLS"), wa.indexOf("const conversaciones = new Map()"));
+  assert.doesNotMatch(tools, /type:\s*\[[^\]]*\],\s*enum/); assert.doesNotMatch(tools, /enum:\s*\[[^\]]*\bnull\b/);
 });

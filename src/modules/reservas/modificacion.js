@@ -69,9 +69,9 @@ export function cambiosDe(reserva = {}, input = {}) {
     resumen.push(`zona: ${zona}`);
   }
 
-  // «ninguno» lo quita; null es que no ha dicho nada del menú.
-  if (input.nuevo_menu != null) {
-    const menu = input.nuevo_menu === "ninguno" ? "" : String(input.nuevo_menu);
+  // «quitar» lo quita; «sin_cambios» (o nada) es que no ha hablado del menú.
+  if (input.nuevo_menu != null && input.nuevo_menu !== "sin_cambios") {
+    const menu = input.nuevo_menu === "quitar" ? "" : String(input.nuevo_menu);
     if (menu !== String(reserva.menu || "")) {
       cambios.menu = menu;
       resumen.push(menu ? `menú ${nombreMenu(menu) || menu}` : "sin menú");
