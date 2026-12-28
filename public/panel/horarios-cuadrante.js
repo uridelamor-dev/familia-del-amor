@@ -538,7 +538,7 @@
     const venta = `<b class="tnum" title="${real ? "Vendido" : "Lo que se suele vender ese día"}">${v > 0 ? (corta ? (v / 1000).toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : esc(hpEur(v))) : "—"}</b>`;
     if (!d) return `<div class="hc-fac-d">${venta}</div>`;
     const est = !corta ? hpEstado(d) : hpMal(d) ? hpHorasTxt(d.sobran) : "✓";
-    return `<button type="button" class="hc-fac-d" data-hc="pers-dia" data-i="${i}" aria-label="${esc(hpEstado(d))}. Ver el día hora a hora">${venta}<span class="est ${hpMal(d) ? "no" : "ok"}">${esc(est)}</span></button>`;
+    return `<button type="button" class="hc-fac-d ${hpMal(d) ? "no" : "ok"}" data-hc="pers-dia" data-i="${i}" aria-label="${esc(hpEstado(d))}. Ver el día hora a hora">${venta}<span class="est">${esc(est)}</span></button>`;
   }
   function filaPersonal() {
     if (!hayVentas()) return "";
