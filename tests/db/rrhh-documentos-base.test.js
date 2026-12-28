@@ -65,8 +65,21 @@ describe("documentos base y nóminas de cada uno", { skip: !(await disponible())
     assert.deepEqual(e, [["cancelado", 1], ["firmado", 1], ["pendiente", 2]]);
   });
   test("nóminas: cada uno solo las suyas, una vez, y si cambia el DNI dejan de verse", async () => {
-    assert.deepEqual(await reparto.repartir(await gente(), "uriel"), { repartidas: 2, personas: 2 });
-    assert.equal((await reparto.repartir(await gente(), "uriel")).repartidas, 0);
+    const todas = (await reparto.plan(await gente())).nuevos.map((r) => `${r.archivo}:${r.pagina}`); assert.equal(todas.length, 2);
+    for (const nada of [undefined, [], "todas"]) await assert.rejects(reparto.repartir(await gente(), "uriel", nada), /Marca las nóminas/);
+    assert.equal((await db.all("SELECT 1 FROM nominas_repartidas")).length, 0, "sin marcar nada, no sale ninguna");
+    assert.equal((await reparto.repartir(await gente(), "nerea", ["999:1"])).repartidas, 0);
+    // Solo la marcada; retirarla la quita de Mi app en el acto y vuelve a esperar el visto bueno.
+    assert.deepEqual(await reparto.repartir(await gente(), "nerea", [todas[0]]), { repartidas: 1, personas: 1, fuera: 0 });
+    assert.equal((await reparto.enviadas()).length, 1);
+    const dueño = (await db.all("SELECT worker_id FROM nominas_repartidas"))[0].worker_id, id = (await reparto.lista(dueño))[0].id;
+    assert.deepEqual(await reparto.retirar([todas[0]], "nerea"), { retiradas: 1 });
+    assert.equal((await reparto.lista(dueño)).length, 0); assert.equal(await reparto.abrir(dueño, id), null, "tampoco con el enlace de antes");
+    const otra = (await reparto.plan(await gente())).nuevos; assert.equal(otra.length, 2); assert.equal(otra.find((r) => `${r.archivo}:${r.pagina}` === todas[0]).retirada, true);
+    await assert.rejects(reparto.ver(await gente(), 999, 1, "nerea"), /no encontrado/);
+    assert.equal((await reparto.repartir(await gente(), "uriel", todas)).repartidas, 2);
+    assert.equal((await reparto.repartir(await gente(), "uriel", todas)).repartidas, 0);
+    assert.deepEqual((await db.all("SELECT accion,actor FROM nominas_reparto_registro ORDER BY id")).map((r) => r.accion + " " + r.actor), ["enviar nerea", "retirar nerea", "enviar uriel", "enviar uriel"]);
     const de = async (id) => (await pide("GET /api/mis-documentos", { user: { id } })).dato.data.filter((x) => x.tipo === "nomina");
     const a = await de(1), b = await de(2);
     assert.equal(a.length, 1); assert.equal(b.length, 1); assert.ok(a[0].id < 0);

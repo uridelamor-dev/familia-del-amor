@@ -268,7 +268,9 @@ manda nada. Los nombres viven en memoria y llegan al enlazar el QR. Puro en `src
   (los contratos, siempre aparte). Los textos viven en
   `rrhh_doc_base` (la semilla, en `documentos-base-textos.js`); cambiar uno ya repartido es otra versión y lo firmado no se toca.
   Los textos los tiene que revisar la gestoría. Puro en `src/modules/rrhh/documentos-base*.js`.
-- **Nóminas a Mi app** (Nóminas → «Nóminas en Mi app», solo Dirección): `nominas_repartidas` apunta qué recibo es de quién; el
+- **Nadie ve su nómina sin visto bueno (28 dic 2026, Uriel):** en Nóminas se miran los recibos, se marcan y solo salen los marcados (`POST /reparto` sin `recibos` da 400). Lo enviado por error se **retira**: deja de verse en
+  el acto y vuelve a esperar (`nominas_reparto_registro`, quién y cuándo). Lo hacen Dirección y Nerea (`permisoNominas` = `visto_bueno`: solo eso, ni costes ni bancos). No volver a un botón que las mande todas sin elegir.
+- **Nóminas a Mi app** (Nóminas → «Visto bueno de las nóminas»): `nominas_repartidas` apunta qué recibo es de quién; el
   PDF sigue cifrado y se descifra al abrirlo. **Solo por DNI exacto y recibos aceptados**, desde 2026-01; si el DNI de la ficha
   cambia, deja de verse. En `/api/mis-documentos` llevan **id negativo**. Puro en `src/modules/rrhh/nominas-repartir.js`.
 

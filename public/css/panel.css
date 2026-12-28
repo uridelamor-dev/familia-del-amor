@@ -130,6 +130,10 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}a{colo
 .nominas-cabecera h1 span{color:var(--ink2);font-size:.65em;font-weight:550;margin-inline-start:8px}
 .nominas-cabecera .acts{align-items:end;justify-content:flex-start;max-width:100%}
 .nominas-cabecera label{display:grid;gap:4px;min-width:0;font-size:12px}
+.nomr{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border)}
+.nomr label{flex:1;min-width:0;display:flex;align-items:center;gap:12px;cursor:pointer}.nomr>span{flex:1;min-width:0}.nomr input{width:20px;height:20px;flex:none}
+.nomr small{display:block;color:var(--ink3);font-size:12.5px}.nomr .pill{margin:4px 6px 0 0}
+.nomr-lista{max-height:60vh;overflow:auto}.nomr-pie{justify-content:space-between;margin:12px 0}.nomr-env{margin-top:14px}.nomr-env>summary{cursor:pointer;font-weight:600;padding:6px 0}.nomr-env input{width:100%;box-sizing:border-box;margin:6px 0 8px}
 .nominas-cabecera select,.nominas-bloque input[type=search]{padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink)}
 .nominas-estados,.nominas-cifras{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .nominas-estados button,.nominas-cifras .card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;padding:13px 15px;color:var(--ink)}

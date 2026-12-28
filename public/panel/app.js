@@ -23550,6 +23550,8 @@ function loadRREquipo() { RRTAB="seguimiento"; return loadRRHH(); }
 function loadNominas() {
   const root = document.getElementById("view");
   const direccion=USER.nominas==="direccion";
+  // Nerea solo da el visto bueno: ni costes, ni bancos, ni cierres.
+  if(USER.nominas==="visto_bueno"){root.innerHTML='<div class="ph"><h1>Nóminas</h1></div><div id="nominasReparto"><p class="mut">Cargando…</p></div>';return nominasRepartoPintar();}
   root.innerHTML = `<div class="ph nominas-cabecera"><h1>Nóminas</h1>
     <div class="acts"><label>Mes <select id="nominas-mes" aria-label="Mes"></select></label>
     <label>Empresa <select id="nominas-empresa" aria-label="Empresa"></select></label>
@@ -23907,7 +23909,7 @@ async function pendientesGuias(departamentos) {
     const r=await apiRaw('/api/facturas/categorias'), cantidad=Number(r.sinEtiquetar);
     return [{href:'#proveedores/categorias',prioridad:2,cantidad,texto:cantidad+' proveedores sin categoría'}];
   });
-  if(USER.nominas)poner('nominas','RR. HH.','Nóminas',async()=>{
+  if(USER.nominas&&USER.nominas!=='visto_bueno')poner('nominas','RR. HH.','Nóminas',async()=>{
     const r=(await apiRaw('/api/rrhh/nominas/meses')).data;
     return r.meses.filter(m=>!m.cerrado).flatMap(m=>(m.avisos?.length?m.avisos:['Pendiente de cierre']).map(a=>({
       href:'#nominas/mes?'+new URLSearchParams({mes:m.periodo,empresa:m.empresa}),

@@ -6334,6 +6334,7 @@ app.put("/api/mi-password", requireAuth(), async (req, res) => {
 const perfilesNominas = configurarPerfilesNominas({
   direccion: process.env.NOMINAS_DIRECCION,
   administracion: process.env.NOMINAS_ADMINISTRACION,
+  vistoBueno: process.env.NOMINAS_VISTO_BUENO,
 });
 const archivoNominas = crearArchivoNominas({pool,clave:process.env.NOMINAS_CLAVE_ARCHIVO,hoy:hoyISO,
  movimientosCuadre:async(db,empresas,periodos)=>{
@@ -27243,7 +27244,7 @@ registrarGuiasDepartamentos(app,{auth:requireAuth(),db:{all:dbAll},transaccion:t
  },
  puedeLeer:(user,id)=>{
   if(id==='nominas-detalle')return permisoNominas(user,perfilesNominas)==='direccion';
-  if(id==='nominas')return Boolean(permisoNominas(user,perfilesNominas));
+  if(id==='nominas')return ['direccion','administracion'].includes(permisoNominas(user,perfilesNominas));
   if(id==='bancos')return puedeAccederBancos(user);
   return modulosEfectivos(user.rol,user.modulos).includes(({proveedores:'facturas',fidelizacion:'promos'})[id]||id);
  }});

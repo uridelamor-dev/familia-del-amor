@@ -169,3 +169,25 @@ test('si el recibo no imprime el coste de empresa, se toma del resumen', () => {
   assert.equal(resultados[0].recibos[0].coste, 125_000);
   assert.doesNotMatch(resultados[0].avisos.join(' '), /no cuadra con los recibos/);
 });
+
+test("visto bueno: Nerea entra solo a revisar y enviar los recibos; al resto de Nóminas, no", async () => {
+  const perfiles = configurarPerfilesNominas({});
+  assert.equal(permisoNominas({ username: "Nerea", rol: "rrhh" }, perfiles), "visto_bueno");
+  for (const u of [{ username: "otra", rol: "rrhh" }, { username: "nerea", rol: "encargado" }]) assert.equal(permisoNominas(u, perfiles), null);
+  const rutas = {}, app = {}; for (const m of ["get", "post", "put", "delete", "patch"]) app[m] = (r, ...f) => { rutas[m + " " + r] = f; };
+  let quien; const pasa = (_q, _s, n) => n();
+  registrarAnalisisNominas(app, { auth: pasa, upload: { single: () => pasa, array: () => pasa }, perfiles, hoy: () => "2026-12-28", usuarioActual: async () => quien,
+    archivo: new Proxy({}, { get: () => async () => [] }), trabajadores: async () => [], ignorados: async () => [],
+    reparto: { plan: async () => ({ nuevos: [], sinFicha: [] }), enviadas: async () => [], repartir: async () => ({}), retirar: async () => ({}), ver: async () => "" } });
+  const llama = async (ruta) => {
+    let http = 200; const res = { set() { return res; }, type() { return res; }, status(n) { http = n; return res; }, json() {}, send() {} };
+    const req = { user: { id: 1 }, body: {}, query: {}, params: { id: "1", pagina: "1" } };
+    for (const f of rutas[ruta]) { let sigue = false; await f(req, res, () => { sigue = true; }); if (!sigue) break; }
+    return http;
+  };
+  quien = { username: "nerea", rol: "rrhh" };
+  const abiertas = []; for (const r of Object.keys(rutas)) if (await llama(r) !== 403) abiertas.push(r);
+  assert.deepEqual(abiertas.sort(), ["get /api/rrhh/nominas/analizar", "get /api/rrhh/nominas/reparto", "get /api/rrhh/nominas/reparto/pdf/:id/:pagina", "post /api/rrhh/nominas/reparto", "post /api/rrhh/nominas/reparto/retirar"]);
+  quien = { username: "silvia", rol: "contabilidad" };
+  for (const r of abiertas.filter((x) => x.includes("reparto"))) assert.equal(await llama(r), 403, r);
+});

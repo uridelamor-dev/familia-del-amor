@@ -73,20 +73,63 @@ function dbEditar(d) {
   });
 }
 
-/** Nóminas → cada trabajador, las suyas. Solo Dirección. */
-async function nominasRepartoPintar() {
+/** Nóminas → cada trabajador, las suyas. Nada sale sin visto bueno (Dirección o Nerea): se miran, se marcan y se envían.
+ *  Lo enviado por error se retira y deja de verse en el acto. */
+const NOM_REP = { marcadas: new Set(), q: "", ver: 30 };
+async function nominasRepartoPintar(datos) {
   const caja = document.getElementById("nominasReparto"); if (!caja) return;
-  let d; try { d = (await apiRaw("/api/rrhh/nominas/reparto")).data; } catch { return; }
-  if (!caja.isConnected) return;
-  const uno = d.nuevas === 1;
-  caja.innerHTML = `<section class="card nominas-bloque"><div class="ch"><h2>Nóminas en Mi app</h2><div class="acts">${d.nuevas ? `<button class="btn sm primary" type="button" data-reparto>Repartir ${num(d.nuevas)}</button>` : ""}</div></div>
-    <p class="mut">${d.nuevas ? `${num(d.nuevas)} ${uno ? "recibo" : "recibos"} de ${num(d.personas)} ${d.personas === 1 ? "persona" : "personas"} sin repartir. ` : "Todo repartido. "}${d.ya ? `Ya ven ${num(d.ya)}. ` : ""}Cada uno ve solo las suyas.</p>
+  let d = datos;
+  if (!d) { try { d = (await apiRaw("/api/rrhh/nominas/reparto")).data; } catch (e) { if (USER.nominas === "visto_bueno") caja.innerHTML = errorCard(e.message); return; } }
+  if (!caja.isConnected || !Array.isArray(d.nuevas)) return;
+  const vivas = new Set(d.nuevas.map((x) => x.k)); for (const k of NOM_REP.marcadas) if (!vivas.has(k)) NOM_REP.marcadas.delete(k);
+  const n = d.nuevas.length, m = NOM_REP.marcadas.size, plano = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const quien = (x) => `<b>${esc(x.persona)}</b><small>${esc(fechaMesLargo(x.periodo))}${x.empresa ? " · " + esc(x.empresa) : ""}</small>${x.otra ? '<span class="pill warn">Hay otra de este mes</span>' : ""}${x.retirada ? '<span class="pill">Retirada antes</span>' : ""}`;
+  const fila = (x) => `<div class="nomr"><label><input type="checkbox" value="${esc(x.k)}" ${NOM_REP.marcadas.has(x.k) ? "checked" : ""}><span>${quien(x)}</span></label><button class="btn sm" type="button" data-nomr-ver="${esc(x.k)}">Ver</button></div>`;
+  const q = plano(NOM_REP.q), hay = d.enviadas.filter((x) => plano(`${x.persona} ${fechaMesLargo(x.periodo)}`).includes(q));
+  const abierto = caja.querySelector(".nomr-env")?.open, sitio = caja.querySelector(".nomr-lista")?.scrollTop || 0;
+  caja.innerHTML = `<section class="card nominas-bloque"><div class="ch"><h2>Visto bueno de las nóminas</h2></div>
+    <p class="mut">${n ? `${num(n)} ${n === 1 ? "espera" : "esperan"} tu visto bueno. Nadie ve la suya hasta que la marques y la envíes.` : "No hay ninguna esperando."}</p>
+    ${n ? `<div class="nomr-lista">${d.nuevas.slice().sort((a, b) => b.periodo.localeCompare(a.periodo) || a.persona.localeCompare(b.persona, "es")).map(fila).join("")}</div>
+      <div class="toolbar nomr-pie"><button class="btn sm" type="button" data-nomr-todas>${m === n ? "Quitar todas" : "Marcar todas"}</button><button class="btn primary" type="button" data-nomr-enviar ${m ? "" : "disabled"}>Dar el visto bueno${m ? ` a ${num(m)}` : ""}</button></div>` : ""}
+    <details class="nomr-env" ${abierto ? "open" : ""}><summary>Ya enviadas <span class="mut">${num(d.enviadas.length)}</span></summary>
+      <input type="search" placeholder="Buscar nombre o mes…" aria-label="Buscar en las enviadas" value="${esc(NOM_REP.q)}">
+      ${hay.slice(0, NOM_REP.ver).map((x) => `<div class="nomr"><span>${quien(x)}</span><button class="btn sm" type="button" data-nomr-ver="${esc(x.k)}">Ver</button><button class="btn sm" type="button" data-nomr-retirar="${esc(x.k)}">Retirar</button></div>`).join("") || '<p class="mut">Ninguna con esa búsqueda.</p>'}
+      ${hay.length > NOM_REP.ver ? `<button class="btn sm" type="button" data-nomr-mas>Ver más (${num(hay.length - NOM_REP.ver)})</button>` : ""}</details>
     ${d.sinFicha.length ? `<details><summary>${num(d.sinFicha.length)} ${d.sinFicha.length === 1 ? "persona se queda" : "personas se quedan"} sin recibirlas</summary><ul>${d.sinFicha.map((x) => `<li>${esc(x.nombre)} · ${esc(x.motivo)}</li>`).join("")}</ul></details>` : ""}</section>`;
-  caja.querySelector("[data-reparto]")?.addEventListener("click", async (e) => {
-    const meses = Object.keys(d.meses).sort();
-    if (!await confirmModal(`${num(d.nuevas)} ${uno ? "recibo" : "recibos"}, de ${fechaMesLargo(meses[0]).toLowerCase()} a ${fechaMesLargo(meses.at(-1)).toLowerCase()}. Cada persona verá los suyos en Mi app, por DNI exacto. No se manda ningún aviso.`, { ok: "Repartir" })) return;
-    e.target.disabled = true;
-    try { const r = (await apiSend("POST", "/api/rrhh/nominas/reparto", {})).data; toast(`${num(r.repartidas)} nóminas repartidas`); } catch (err) { toast(err.message); }
+  if (sitio && caja.querySelector(".nomr-lista")) caja.querySelector(".nomr-lista").scrollTop = sitio; // marcar no mueve la lista
+  const accion = async (b, url, recibos, dicho) => {
+    b.disabled = true;
+    try { const r = (await apiSend("POST", url, { recibos })).data; toast(dicho(r)); } catch (e) { toast(e.message); }
     nominasRepartoPintar();
-  });
+  };
+  caja.onchange = (e) => { if (e.target.type !== "checkbox") return; NOM_REP.marcadas[e.target.checked ? "add" : "delete"](e.target.value); nominasRepartoPintar(d); };
+  caja.oninput = (e) => {
+    if (e.target.type !== "search") return;
+    NOM_REP.q = e.target.value; NOM_REP.ver = 30; nominasRepartoPintar(d);
+    const i = caja.querySelector(".nomr-env input"); i.focus(); i.setSelectionRange(i.value.length, i.value.length);
+  };
+  caja.onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.nomrVer) return nominasRepartoVer(b.dataset.nomrVer);
+    if ("nomrMas" in b.dataset) { NOM_REP.ver += 60; return nominasRepartoPintar(d); }
+    if ("nomrTodas" in b.dataset) { if (m === n) NOM_REP.marcadas.clear(); else d.nuevas.forEach((x) => NOM_REP.marcadas.add(x.k)); return nominasRepartoPintar(d); }
+    if ("nomrEnviar" in b.dataset) {
+      const van = d.nuevas.filter((x) => NOM_REP.marcadas.has(x.k)), dobles = van.filter((x) => x.otra).length;
+      if (!await confirmModal(`${num(van.length)} ${van.length === 1 ? "nómina" : "nóminas"}. Cada persona verá la suya en Mi app en cuanto aceptes.${dobles ? ` Ojo: ${num(dobles)} ${dobles === 1 ? "tiene" : "tienen"} otra del mismo mes.` : ""} No se manda ningún aviso.`, { ok: "Dar el visto bueno" })) return;
+      return accion(b, "/api/rrhh/nominas/reparto", van.map((x) => x.k), (r) => `${num(r.repartidas)} ${r.repartidas === 1 ? "enviada" : "enviadas"}`);
+    }
+    if (b.dataset.nomrRetirar) {
+      const x = d.enviadas.find((y) => y.k === b.dataset.nomrRetirar);
+      if (!await confirmModal(`${x.persona} dejará de ver su nómina de ${fechaMesLargo(x.periodo).toLowerCase()}. Si ya la había descargado, la seguirá teniendo.`, { ok: "Retirar", danger: true })) return;
+      return accion(b, "/api/rrhh/nominas/reparto/retirar", [x.k], () => "Retirada: ya no la ve");
+    }
+  };
+}
+async function nominasRepartoVer(k) {
+  const ov = modal("Nómina", '<div class="nominas-pdf" aria-live="polite">Cargando…</div>'), hueco = ov.querySelector(".nominas-pdf");
+  try {
+    const r = await fetch(`/api/rrhh/nominas/reparto/pdf/${k.split(":").map(Number).join("/")}`, { headers: { Authorization: "Bearer " + token() }, cache: "no-store" });
+    if (!r.ok) throw Error("No se ha podido abrir la nómina.");
+    const blob = await r.blob(); if (hueco.isConnected) facVistaDocumento(hueco, URL.createObjectURL(blob), "application/pdf");
+  } catch (e) { if (hueco.isConnected) hueco.textContent = e.message; }
 }

@@ -21,8 +21,8 @@ test("solo 2026 en adelante, y lo repartido no se repite", () => {
   assert.deepEqual([p.nuevos.map((n) => n.periodo), p.ya], [["2026-02"], 1]);
   assert.equal(nombreNomina("2026-03"), "Nómina Marzo 2026");
 });
-test("repartir nóminas es solo de Dirección, y nada se reparte solo", () => {
-  assert.match(lee("src/modules/rrhh/nominas-panel.js"), /protegido:accion=>protegido\(true,accion\)/);
+test("el visto bueno es de Dirección y de Nerea, y nada se reparte solo", () => {
+  assert.match(lee("src/modules/rrhh/nominas-panel.js"), /protegido:accion=>protegido\(true,accion,true\)/);
   const s = lee("server.js");
   assert.doesNotMatch(s, /repartoNominas\.repartir|documentos-base\/.*repartir/);
 });

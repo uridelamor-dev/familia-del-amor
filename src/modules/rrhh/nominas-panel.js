@@ -4,20 +4,23 @@ import { empresasNominas } from './nominas-lectura.js';
 import { puedeAccederModulo } from "../usuarios/permisos.js";
 import { emparejarNominas, ultimoMesPorEmpresa } from './nominas-enlace.js';
 
-export function configurarPerfilesNominas({ direccion = "direccion,nerea,uriel", administracion = "silvia" } = {}) {
+export function configurarPerfilesNominas({ direccion = "direccion,nerea,uriel", administracion = "silvia", vistoBueno = "nerea" } = {}) {
   const nombres = valor => valor.toLowerCase().split(",").map(u => u.trim()).filter(Boolean);
   return {
     direccion: nombres(direccion || "direccion,nerea,uriel"),
     administracion: [...new Set([...nombres(administracion || "silvia"), "contabilidad"])],
+    vistoBueno: nombres(vistoBueno || "nerea"),
   };
 }
 
 
-export function permisoNominas(usuario, { direccion = [], administracion = [] } = {}) {
+export function permisoNominas(usuario, { direccion = [], administracion = [], vistoBueno = [] } = {}) {
   const nombre = String(usuario?.username || '').trim().toLowerCase();
   if (!nombre || !puedeAccederModulo("nominas", usuario)) return null;
   if (usuario.rol === 'direccion' && direccion.includes(nombre)) return 'direccion';
   if (['rrhh','contabilidad'].includes(usuario.rol) && administracion.includes(nombre)) return 'administracion';
+  // Nerea: solo revisar los recibos y dar el visto bueno para que cada uno vea el suyo. Nada de costes, bancos ni cierres.
+  if (usuario.rol === 'rrhh' && vistoBueno.includes(nombre)) return 'visto_bueno';
   return null;
 }
 
@@ -122,8 +125,10 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
     req.actorNominas = usuario.username;
     next();
   };
-  const protegido = (exigirDireccion, accion) => [auth, comprobar, async (req,res) => {
-    if(exigirDireccion&&req.permisoNominas!=='direccion')return res.status(403).json({ok:false,error:'Disponible solo para Dirección.'});
+  // `conVistoBueno`: además de Dirección, quien da el visto bueno (Nerea). En todo lo demás de Nóminas, ella no entra.
+  const protegido = (exigirDireccion, accion, conVistoBueno = false) => [auth, comprobar, async (req,res) => {
+    const vistoBueno=req.permisoNominas==='visto_bueno';
+    if(vistoBueno?!conVistoBueno:exigirDireccion&&req.permisoNominas!=='direccion')return res.status(403).json({ok:false,error:'Disponible solo para Dirección.'});
     if(!archivo)return res.status(503).json({ok:false,error:'El archivo privado de Nóminas no está configurado.'});
     try { await accion(req,res); }
     catch(e){res.status(e.status||503).json({ok:false,error:e.status?e.message:'No se pudo consultar el archivo privado de Nóminas.'});}
@@ -135,7 +140,7 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   app.post('/api/rrhh/nominas/ficha',...protegido(true,async(req,res)=>{
     res.json({ok:true,data:await archivo.ficha(String(req.body?.nif||'').trim().toUpperCase(),req.actorNominas)});
   }));
-  if(reparto&&trabajadores)registrarRepartoNominas(app,{reparto,protegido:accion=>protegido(true,accion),fichas:trabajadores});
+  if(reparto&&trabajadores)registrarRepartoNominas(app,{reparto,protegido:accion=>protegido(true,accion,true),fichas:trabajadores});
   // Enlace con la ficha de Equipo. La llave es el DNI de la ficha; el nombre solo propone.
   // Solo el perfil de Dirección de Nóminas, como la ficha por NIF.
   if(trabajadores){
@@ -207,7 +212,7 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
   app.post('/api/rrhh/nominas/remesa',...protegido(false,async(req,res)=>{
     res.json({ok:true,data:await archivo.revisarRemesa(req.body||{},req.actorNominas)});
   }));
-  app.post(ruta, auth, comprobar, (req, res, next) => upload.array('archivos', 10)(req, res, error => {
+  app.post(ruta, auth, comprobar, (req, res, next) => req.permisoNominas==='visto_bueno'?res.status(403).json({ok:false,error:'Disponible solo para Dirección.'}):upload.array('archivos', 10)(req, res, error => {
     if (error) return res.status(400).json({ ok:false, error:'Sube hasta 10 PDF, de un máximo de 15 MB cada uno.' });
     next();
   }), async (req, res) => {
