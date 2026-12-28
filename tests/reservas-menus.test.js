@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe, diceMenuSinGuardar } from "../src/modules/reservas/menus.js";
+import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe, diceMenuSinGuardar, propuestaMenus } from "../src/modules/reservas/menus.js";
 import { cambiosDe } from "../src/modules/reservas/modificacion.js";
 import { resumenDelDia } from "../src/modules/reservas/kiosco.js";
 import { contextoReserva } from "../src/modules/messaging/robots.js";
@@ -68,4 +68,18 @@ test("Sara no puede decir «apuntado» sin haberlo guardado (frases reales de la
   let n = 0;
   await assert.rejects(respuestaTrasHerramientas({ mensajes: [], crear: async () => (n++, dice("Apuntado el Tapeo.")), ejecutar: async () => ({}), comprobarTexto: estricto }), /incompleta/);
   assert.equal(n, 2, "se le avisa una vez; si insiste, no sale");
+});
+
+test("se proponen una vez, sin obligar, solo a grupos y donde los hay", () => {
+  for (const [idioma, libre] of [["es", /solo una idea[\s\S]*de la carta/], ["ca", /només una idea[\s\S]*de la carta/], ["en", /just an idea[\s\S]*regular menu/], ["fr", /solo una idea/]]) {
+    const t = propuestaMenus({ local: G, personas: 4, menu: "ninguno", idioma });
+    assert.match(t, libre); assert.match(t, /23/); assert.match(t, /28/); assert.doesNotMatch(t, /rom[aà]ntic/i); assert.equal(diceMenuSinGuardar(t), false);
+  }
+  for (const no of [{ personas: 3 }, { menu: "tapeo" }, { local: "Can Mateu - Tordera" }, { local: "La Tapa Ibérica - Tordera" }]) assert.equal(propuestaMenus({ local: G, personas: 6, menu: "ninguno", idioma: "es", ...no }), "");
+  const wa = leer("whatsapp.js"), i = wa.indexOf("function incluirMenusEnRespuesta("), f = new Function("propuestaMenus", wa.slice(i, wa.indexOf("\n}\n", i) + 2) + ";return incluirMenusEnRespuesta")(propuestaMenus);
+  const acc = (content = "Reserva registrada correctamente.", s = {}) => [{ herramienta: "registrar_reserva", solicitud: { local: G, personas: 6, menu: "ninguno", ...s }, resultado: { is_error: false, content } }];
+  assert.match(f("Hecho", acc(), [{ content: "mesa para 6" }], "es"), /^Hecho\n\nPor si os apetece/);
+  assert.match(f("Hecho", acc("Reserva registrada como PENDIENTE. Un encargado…", { personas: 12 }), [], "es"), /Tapeo/);
+  assert.equal(f("Hecho", acc(), [{ content: "¿qué lleva el Tapeo?" }], "es"), "Hecho", "ya se habló de ellos");
+  assert.equal(f("Hecho", acc("No se ha podido confirmar el registro de la reserva."), [], "es"), "Hecho"); assert.equal(f("Hola", [], [], "es"), "Hola");
 });

@@ -37,6 +37,19 @@ export function lineaMenu(id) {
   return `\n🍽️ Menú *${m.nombre}* (${[`${m.precio} €/persona`, m.bebida].filter(Boolean).join(", ")})\n${m.platos[0].toUpperCase()}${m.platos.slice(1)}.`;
 }
 
+const PROPUESTA = {
+  es: (t, c) => `Por si os apetece, para grupos tenemos dos menús para compartir:\n\n🍽️ *Tapeo* · ${t} € por persona\n🍽️ *Compartim* · ${c} € por persona\n\nLa bebida va aparte. Es solo una idea: también podéis pedir de la carta ese mismo día. Pensadlo con calma y, si os gusta alguno, me lo dices por aquí 😊`,
+  ca: (t, c) => `Per si us ve de gust, per a grups tenim dos menús per compartir:\n\n🍽️ *Tapeo* · ${t} € per persona\n🍽️ *Compartim* · ${c} € per persona\n\nLa beguda va a part. És només una idea: també podeu demanar de la carta el mateix dia. Penseu-hi amb calma i, si us agrada algun, m’ho dius per aquí 😊`,
+  en: (t, c) => `In case you fancy it, we have two sharing menus for groups:\n\n🍽️ *Tapeo* · €${t} per person\n🍽️ *Compartim* · €${c} per person\n\nDrinks are not included. It’s just an idea: you can also order from the regular menu on the day. Take your time and, if you like one, just tell me here 😊`,
+};
+/** Los menús de grupo, dichos UNA vez al confirmar una reserva nueva (28 dic 2026, Uriel: «que se lo piensen, no como una obligación»).
+ *  Texto fijo, no lo escribe la IA: así nunca insiste ni se inventa un precio. El Romántico no se ofrece. '' = no toca. */
+export function propuestaMenus({ local, personas, menu, idioma } = {}) {
+  if (menuDe(menu)) return "";
+  const [t, c] = ["tapeo", "compartim"].map((id) => comprobarMenu(id, { local, personas }).ok && menuDe(id));
+  return t && c ? (PROPUESTA[idioma] || PROPUESTA.es)(t.precio, c.precio) : "";
+}
+
 /** El aviso al grupo cuando el menú se apunta, se cambia o se quita en una reserva que ya tenía. */
 export function avisoMenuGrupo(reserva, antes, fecha) {
   const cual = `${reserva.nombre_reserva} · ${fecha}, ${String(reserva.hora || "").slice(0, 5)} · ${reserva.personas} persona${Number(reserva.personas) === 1 ? "" : "s"}`;
