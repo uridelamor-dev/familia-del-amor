@@ -309,8 +309,8 @@ tu equipo». Un aviso nuevo se añade a un tema, no como línea suelta. Clientes
 **El menú de una reserva (28 dic 2026, Uriel):** `reservas.menu` (`src/modules/reservas/menus.js`: Tapeo, Compartim, Romántico y en qué locales). Sale en Reservas y en la tablet, y el grupo del local se entera (en «Nueva reserva» si nace
 con él; si se apunta después, aviso aparte; nunca al cliente). Sara lo apunta cuando el cliente lo ELIGE (`registrar_reserva.menu`, `modificar_reserva.nuevo_menu`) y exige el mínimo de personas; el panel no. Sin menú, la reserva va igual. No hay
 recordatorio el día antes (Uriel no lo quiere). Precios y platos, los de la carta: test `reservas-menus`.
-**Ofrecerlo (28 dic 2026, Uriel):** al confirmar una reserva nueva de 4 o más en los locales con menú, Sara añade UNA vez Tapeo y Compartim como una idea para pensar, nunca como obligación (`propuestaMenus`, texto fijo). No sale si ya
-se habló de ellos o si la conversación pasa a una persona. El Romántico, solo si lo piden. **APAGADO (`MENUS_AUTORIZADOS`) hasta que Uriel autorice el texto.**
+**Ofrecerlo (28 dic 2026, texto autorizado por Uriel):** al confirmar una reserva nueva en Blanes (con la Cooperativa), Lloret o Girona, Sara añade UNA vez una idea para pensar, nunca una obligación: Tapeo y Compartim si son 4 o más, Romántico si
+son 2 (`propuestaMenus`, texto fijo: no cambiarlo sin enseñárselo). No sale si ya se habló de ellos o si la conversación pasa a una persona.
 Lo que Sara contesta después: `node tools/sara-probar-menu.mjs charla` (gasta IA).
 
 **Conversaciones, rápida (28 dic 2026):** la lista leía todos los mensajes por cada chat (6-11 s, cada 5 s). Ahora `archivoCTE` lee cada tabla una vez y, con un chat, solo los suyos. No poner subconsultas por fila sobre `eventos`

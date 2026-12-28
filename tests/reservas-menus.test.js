@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe, diceMenuSinGuardar, propuestaMenus as proponer, MENUS_AUTORIZADOS } from "../src/modules/reservas/menus.js";
+import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe, diceMenuSinGuardar, propuestaMenus as proponer, MENUS_AUTORIZADOS, frenoMenu } from "../src/modules/reservas/menus.js";
 import { cambiosDe } from "../src/modules/reservas/modificacion.js";
 import { resumenDelDia } from "../src/modules/reservas/kiosco.js";
 import { contextoReserva } from "../src/modules/messaging/robots.js";
@@ -88,4 +88,19 @@ test("se proponen una vez, sin obligar, solo a grupos y donde los hay", () => {
   assert.match(f("Hecho", acc("Reserva registrada como PENDIENTE. Un encargado…", { personas: 12 }), [], "es"), /Tapeo/);
   assert.equal(f("Hecho", acc(), [{ content: "¿qué lleva el Tapeo?" }], "es"), "Hecho", "ya se habló de ellos");
   assert.equal(f("Hecho", acc("No se ha podido confirmar el registro de la reserva."), [], "es"), "Hecho"); assert.equal(f("Hola", [], [], "es"), "Hola");
+});
+
+test("a dos se les propone el Romántico, con lo que lleva; a tres, nada", () => {
+  const o = { local: G, menu: "ninguno", idioma: "es" }, t = proponer({ ...o, personas: 2 });
+  assert.match(t, /Romántico\* · 30 € por persona\nCopa de cava/); assert.doesNotMatch(t, /Tapeo|Compartim/); assert.match(t, /solo una idea/);
+  for (const plato of t.split("\n")[3].split(/, | y /)) assert.ok(MENUS.find((m) => m.id === "romantico").platos.toLowerCase().includes(plato.toLowerCase()), plato);
+  assert.equal(proponer({ ...o, personas: 3 }), ""); assert.equal(proponer({ ...o, personas: 2, local: "Can Mateu - Tordera" }), "");
+});
+
+test("preguntar no es elegir, y mezclar menús lo decide el local", () => {
+  for (const m of ["Cuánto nos saldría en total el de 28 para los 6?", "Qué lleva el Tapeo?", "La bebida entra en el precio?", "Quina diferència hi ha?", "Es obligatorio coger menú?"]) assert.match(frenoMenu(m), /solo PREGUNTA/, m);
+  for (const m of ["Podemos pedir 3 Tapeo y 3 Compartim?", "mitad tapeo y mitad compartim"]) assert.match(frenoMenu(m), /mezclar/, m);
+  for (const m of ["Venga, el de 28", "Ponme el Tapeo. Para 6 ya habrá cantidad imagino", "Ens quedem amb el Compartim", "Al final preferimos el Compartimos en vez del Tapeo", "Perfecto, nos lo apuntas?", "el romántico", "Apúntame el Tapeo, cuánto sería?",
+    "Quiero reservar para 6 con el menú Tapeo"]) assert.equal(frenoMenu(m), "", m);
+  assert.match(leer("whatsapp.js"), /freno && block\.name === "modificar_reserva"\) return/);
 });

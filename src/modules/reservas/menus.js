@@ -37,17 +37,24 @@ export function lineaMenu(id) {
   return `\n🍽️ Menú *${m.nombre}* (${[`${m.precio} €/persona`, m.bebida].filter(Boolean).join(", ")})\n${m.platos[0].toUpperCase()}${m.platos.slice(1)}.`;
 }
 
-/** Hasta que Uriel autorice el texto, Sara NO lo manda (28 dic 2026). Para encenderlo: true. */
-export const MENUS_AUTORIZADOS = false;
+/** Texto autorizado por Uriel el 28 dic 2026 (grupos y Romántico). No cambiarlo sin enseñárselo. En false, no se manda. */
+export const MENUS_AUTORIZADOS = true;
 const PROPUESTA = {
   es: (t, c) => `Por si os apetece, para grupos tenemos dos menús para compartir:\n\n🍽️ *Tapeo* · ${t} € por persona\nBravas, Tortilla, Tiras de pollo, Provolone, Coca de virutas, Queso y Postre\n\n🍽️ *Compartim* · ${c} € por persona\nMini hamburguesas, Jamón de bellota, Croquetas, Huevos rotos, Pulpo y Postre\n\nBebida aparte. Es solo una idea, también podéis pedir de la carta. Si os gusta alguno, dímelo por aquí 😊`,
   ca: (t, c) => `Per si us ve de gust, per a grups tenim dos menús per compartir:\n\n🍽️ *Tapeo* · ${t} € per persona\nBraves, Truita, Tires de pollastre, Provolone, Coca d’encenalls, Formatge i Postres\n\n🍽️ *Compartim* · ${c} € per persona\nMini hamburgueses, Pernil de gla, Croquetes, Ous estrellats, Pop i Postres\n\nBeguda a part. És només una idea, també podeu demanar de la carta. Si us agrada algun, digues-m’ho per aquí 😊`,
   en: (t, c) => `In case you fancy it, we have two sharing menus for groups:\n\n🍽️ *Tapeo* · €${t} per person\nPatatas bravas, Spanish omelette, Chicken strips, Provolone, Coca with cured ham shavings, Cheese and Dessert\n\n🍽️ *Compartim* · €${c} per person\nMini burgers, Iberian ham, Croquettes, Broken eggs, Octopus and Dessert\n\nDrinks not included. It’s just an idea, you can also order from the regular menu. If you like one, just tell me here 😊`,
 };
-/** Los menús de grupo, dichos UNA vez al confirmar una reserva nueva (28 dic 2026, Uriel: «que se lo piensen, no como una obligación»).
- *  Texto fijo, no lo escribe la IA: así nunca insiste ni se inventa un precio. El Romántico no se ofrece. '' = no toca. */
+const PROPUESTA_DOS = {
+  es: (r) => `Por si os apetece, para dos tenemos un menú para compartir:\n\n🍽️ *Romántico* · ${r} € por persona\nCopa de cava, Mini hamburguesas, Queso manchego, Jamón de bellota, Pulpo a la gallega, Pan y Postre\n\nEs solo una idea, también podéis pedir de la carta. Si os gusta, dímelo por aquí 😊`,
+  ca: (r) => `Per si us ve de gust, per a dos tenim un menú per compartir:\n\n🍽️ *Romántico* · ${r} € per persona\nCopa de cava, Mini hamburgueses, Formatge manxec, Pernil de gla, Pop a la gallega, Pa i Postres\n\nÉs només una idea, també podeu demanar de la carta. Si us agrada, digues-m’ho per aquí 😊`,
+  en: (r) => `In case you fancy it, we have a sharing menu for two:\n\n🍽️ *Romántico* · €${r} per person\nGlass of cava, Mini burgers, Manchego cheese, Iberian ham, Galician-style octopus, Bread and Dessert\n\nIt’s just an idea, you can also order from the regular menu. If you like it, just tell me here 😊`,
+};
+/** Los menús de grupo (4 o más) o el Romántico (justo 2), dichos UNA vez al confirmar una reserva nueva (28 dic 2026, Uriel: «que se lo piensen, no como una obligación»).
+ *  Texto fijo, no lo escribe la IA: así nunca insiste ni se inventa un precio. '' = no toca. */
 export function propuestaMenus({ local, personas, menu, idioma, autorizado = MENUS_AUTORIZADOS } = {}) {
   if (!autorizado || menuDe(menu)) return "";
+  const r = comprobarMenu("romantico", { local, personas }).ok && menuDe("romantico");
+  if (r) return (PROPUESTA_DOS[idioma] || PROPUESTA_DOS.es)(r.precio);
   const [t, c] = ["tapeo", "compartim"].map((id) => comprobarMenu(id, { local, personas }).ok && menuDe(id));
   return t && c ? (PROPUESTA[idioma] || PROPUESTA.es)(t.precio, c.precio) : "";
 }
@@ -77,3 +84,16 @@ export function diceMenuSinGuardar(texto, { guardado = false, tiene = [] } = {})
   return false;
 }
 export const CONTROL_MENU = "[CONTROL INTERNO: Has dicho que el menú está apuntado, cambiado o quitado, pero NO se ha guardado nada. Si el cliente lo ha elegido, llama AHORA a modificar_reserva con el día de su reserva y nuevo_menu (o a registrar_reserva si es nueva) y contesta después. Si no lo ha elegido, no digas que está apuntado.]";
+
+// Preguntar no es elegir (28 dic 2026): a «¿cuánto saldría el de 28 para los 6?» Sara lo apuntaba y no contestaba. Se frena aquí, antes de guardar.
+const PREGUNTA_MENU = /\b(?:cuanto|cuanta|quant|quanta|how much|que (?:lleva|incluye|trae|entra|porta|inclou)|diferencia|difference|entra|incluye|incluida?|inclou|cual|quin|which|obligatorio|obligatori)\b/;
+const ELIGE_MENU = /\b(?:pon(?:me|nos|lo|dnos)|apunt\w+|quer(?:emos|ria|riamos)|quiero|coge(?:mos|remos)|elegimos|(?:nos|me|ens|em) qued\w+|prefer\w+|venga|adelante|volem|vull|agafem|agafarem|reservar?|we(?:.ll| want| would)|let.?s)\b/;
+/** '' si puede guardarse; si no, lo que se le dice a Sara para que conteste sin apuntar nada. */
+export function frenoMenu(mensaje) {
+  const t = plano(mensaje);
+  if ((t.match(/\b\d+\s*(?:menus?\s*)?(?:de(?:l)?\s*)?(?:tapeo|compartim(?:os)?)\b/g) || []).length > 1 || /\bmitad\b[^.?]*\bmitad\b|\bmeitat\b[^.?]*\bmeitat\b/.test(t))
+    return "NO se ha guardado ningún menú: el cliente pide mezclar menús en la misma mesa y eso lo decide el local. Dile que lo consultas con el equipo y que se lo confirman; no digas ni que sí ni que no.";
+  if (PREGUNTA_MENU.test(t) && !ELIGE_MENU.test(t))
+    return "NO se ha guardado ningún menú: el cliente solo PREGUNTA, no ha elegido. Contesta a su pregunta con los datos de la carta (si pide el total: precio por persona × personas) y no digas que está apuntado.";
+  return "";
+}

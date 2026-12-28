@@ -1,4 +1,4 @@
-import { IDS_MENU, lineaMenu, propuestaMenus, diceMenuSinGuardar, CONTROL_MENU } from './src/modules/reservas/menus.js';
+import { IDS_MENU, lineaMenu, propuestaMenus, frenoMenu, diceMenuSinGuardar, CONTROL_MENU } from './src/modules/reservas/menus.js';
 import { HORARIO_NAVIDAD_SARA, respuestaHorarioNavidad } from './src/modules/reservas/disponibilidad.js';
 import { HABILIDAD_RESERVAS_SARA, rechazoDeAntelacion, respuestaSinAntelacion } from './src/modules/reservas/habilidad-sara.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
@@ -125,7 +125,7 @@ Ejemplo INCORRECTO (no lo hagas nunca): "¡Claro que sí, podemos reservar este 
 Si un cliente quiere cancelar su reserva: primero confirma con él de qué reserva se trata (normalmente la verás en el contexto de su reserva: local, día y hora). Cuando el cliente confirme que quiere cancelarla, usa la herramienta \`cancelar_reserva\` con el día y los datos de local u hora que ya conoces. Si el cliente no ha identificado la reserva, no uses los datos de su última reserva como si los hubiese confirmado. Si la herramienta indica varias coincidencias, pide solo el dato indicado y no confirmes que se ha cancelado. Después, confírmale con amabilidad que su reserva ha quedado cancelada. Si no encuentras su reserva, pídele el día y el nombre, o dile que llame al local.
 
 ## Menú elegido para una reserva
-Si el cliente ELIGE un menú de grupo de la carta de ese local (Tapeo, Compartim/Compartimos o Romántico), apúntalo: en \`registrar_reserva\` si la reserva es nueva, o con \`modificar_reserva\` (campo nuevo_menu) si ya la tenía. Preguntar el precio o los platos NO es elegirlo. Si no elige ninguno, la reserva se hace igual: el menú nunca es obligatorio. No los ofrezcas por tu cuenta ni insistas: al confirmar una reserva de grupo ya se le mandan solos, una vez, como una idea para pensar. Si dice que se lo pensará o que no, respétalo y no vuelvas a sacarlo. No digas que está apuntado hasta que la herramienta lo confirme.
+Si el cliente ELIGE un menú de grupo de la carta de ese local (Tapeo, Compartim/Compartimos o Romántico), apúntalo: en \`registrar_reserva\` si la reserva es nueva, o con \`modificar_reserva\` (campo nuevo_menu) si ya la tenía. Preguntar el precio, los platos o el total NO es elegirlo: contesta a la pregunta y no guardes nada. Total = precio por persona × personas (28 € × 6 = 168 €). Si pregunta por la bebida de Tapeo o Compartim, dilo directamente: va aparte; no mandes el PDF para eso. NO decidas ni opines sobre: menú para niños, mezclar menús en la misma mesa, cambiar un plato, o alergias e intolerancias. En esos casos di que lo consultas con el equipo del local y que se lo confirman, sin adelantar un sí ni un no. Si no elige ninguno, la reserva se hace igual: el menú nunca es obligatorio. No los ofrezcas por tu cuenta ni insistas: al confirmar una reserva de 2, o de 4 o más, ya se le mandan solos, una vez, como una idea para pensar. Si dice que se lo pensará o que no, respétalo y no vuelvas a sacarlo. No digas que está apuntado hasta que la herramienta lo confirme.
 
 ## Modificaciones (¡NO son cancelaciones!)
 Si un cliente quiere CAMBIAR algo de una reserva que YA tiene (número de personas, hora, día o zona) — por ejemplo "al final seremos 4 en vez de 2" o "¿podemos cambiarlo a las 21:30?" — es una MODIFICACIÓN, NO una cancelación. Usa la herramienta \`modificar_reserva\` (localiza la reserva por su día actual y, si lo sabes, el local; pon en null lo que no cambie). NUNCA canceles y vuelvas a crear la reserva para un cambio: eso confunde al local. Solo usa \`cancelar_reserva\` si el cliente quiere anular la reserva del todo y no venir.
@@ -739,7 +739,7 @@ async function incluirClubEnRespuesta(texto, acciones, telefono, idioma) {
 function incluirMenusEnRespuesta(texto, acciones, historial, idioma) {
   const reserva = acciones.find(a => a.herramienta === 'registrar_reserva' &&
     a.resultado?.is_error === false && /^Reserva registrada/.test(a.resultado.content)); // también las pendientes: más de 8, justo los grupos
-  if (!reserva || [texto, ...historial.map(m => m?.content)].some(t => typeof t === 'string' && /\btapeo\b|\bcompartim(?:os)?\b/i.test(t))) return texto;
+  if (!reserva || [texto, ...historial.map(m => m?.content)].some(t => typeof t === 'string' && /\btapeo\b|\bcompartim(?:os)?\b|(?:men[uú]|combo) rom[aá]ntico/i.test(t))) return texto;
   return [texto, propuestaMenus({ ...reserva.solicitud, idioma })].filter(Boolean).join('\n\n');
 }
 
@@ -919,7 +919,10 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
           return { content: 'La conversación ya está en manos del equipo. No ejecutar ninguna acción adicional.', is_error: true };
         }
         const solicitud = block.name === "cancelar_reserva"
-          ? datosCancelacionConfirmados(block.input, suyos, referencia) : block.input;
+          ? datosCancelacionConfirmados(block.input, suyos, referencia) : { ...block.input };
+        const freno = IDS_MENU.includes(solicitud?.nuevo_menu ?? solicitud?.menu) ? frenoMenu(mensajeUsuario) : '';
+        if (freno && block.name === "modificar_reserva") return { content: freno + ' Si además ha pedido otro cambio en la reserva, repite la herramienta con nuevo_menu «sin_cambios».', is_error: true };
+        if (freno) solicitud.menu = 'ninguno';
         const {comprobacionReserva,...resultado} = await ejecutarHerramienta({...block, input: solicitud}, adjuntoUrl, jid);
         resultadosAcciones.push({ herramienta: block.name, solicitud, resultado, comprobacionReserva });
         return resultado;
