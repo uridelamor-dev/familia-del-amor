@@ -7,7 +7,7 @@ const GRUPO = ["La Tapeta - Blanes", "Cooperativa - Blanes", "La Tapeta - Lloret
 export const MENUS = [
   { id: "tapeo", nombre: "Tapeo", precio: 23, min: 4, locales: GRUPO, platos: "bravas, sumaia, tortilla de patatas, tiras de pollo, provolone, coca de virutas, queso manchego, pan y postre", bebida: "bebida aparte" },
   { id: "compartim", nombre: "Compartim", precio: 28, min: 4, locales: GRUPO, platos: "4 mini hamburguesas, jamón de bellota, surtido de quesos, croquetas, huevos rotos, pulpo a la gallega, pan y postre", bebida: "bebida aparte" },
-  { id: "romantico", nombre: "Romántico", precio: 30, min: 2, max: 2, locales: GRUPO, platos: "copa de cava, 2 mini hamburguesas, queso manchego, jamón de bellota, pulpo a la gallega, pan y postre", bebida: "" },
+  { id: "romantico", nombre: "Romántico", precio: 30, min: 2, max: 2, locales: GRUPO, platos: "copa de cava, 2 mini hamburguesas, queso manchego, jamón de bellota, pulpo a la gallega, pan y postre", bebida: "copa de cava incluida, el resto de la bebida aparte" },
 ];
 export const IDS_MENU = MENUS.map((m) => m.id);
 export const MENU_SCHEMA = `ALTER TABLE reservas ADD COLUMN IF NOT EXISTS menu TEXT NOT NULL DEFAULT '';`;

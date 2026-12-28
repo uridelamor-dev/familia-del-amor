@@ -104,3 +104,9 @@ test("preguntar no es elegir, y mezclar menús lo decide el local", () => {
     "Quiero reservar para 6 con el menú Tapeo"]) assert.equal(frenoMenu(m), "", m);
   assert.match(leer("whatsapp.js"), /freno && block\.name === "modificar_reserva"\) return/);
 });
+
+test("la bebida del Romántico y los niños están en las cartas y en las normas de Sara (Uriel, 28 dic 2026)", () => {
+  for (const f of ["tapeta-lloret-girona", "cooperativa-blanes"]) { const c = leer(`src/modules/messaging/cartas/${f}.txt`); assert.match(c, /Romántico incluye la copa de cava; el resto de la bebida se paga aparte/); assert.match(c, /niños pagan el menú entero: cuentan como una persona más/); }
+  assert.match(leer("whatsapp.js"), /Los niños pagan el menú entero/); assert.doesNotMatch(leer("whatsapp.js"), /menú para niños, mezclar/);
+  assert.match(lineaMenu("romantico"), /copa de cava incluida, el resto de la bebida aparte/);
+});
