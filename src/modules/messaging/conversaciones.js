@@ -1,5 +1,5 @@
 import {tareaHumana,motivoAtencion} from './motivo-atencion.js';
-import { ARCHIVO_CTE, jidBandeja } from './bandeja-historial.js';
+import { ARCHIVO_CTE, archivoCTE, jidBandeja } from './bandeja-historial.js';
 import { IDENTIDAD_CTE, telefonoContacto } from './contacto-conversacion.js';
 // Las conversaciones internas y los grupos nunca entran en la bandeja de clientes.
 export const CLIENTE_SQL = `w.jid ~ '^[0-9]+@(s[.]whatsapp[.]net|lid)$'
@@ -22,9 +22,16 @@ export function registrarConversaciones(app, {auth, pool, enviar, listo, bloquea
  const permiso=auth(['direccion','marketing']);
  const ruta='/api/conversaciones';
  const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){console.error('[Conversaciones]',e.message);res.status(e.status||500).json({ok:false,error:e.status?e.message:'No se pudo completar. Actualiza la conversación antes de volver a enviar.'});}};
+ // La base se gastaba 1,7 s en compilar la consulta (JIT) para leerla en medio. Se apaga solo dentro de esta lectura.
+ const leer=async(sql,params)=>{
+  if(!pool.connect)return pool.query(sql,params);
+  const c=await pool.connect();let roto;
+  try{await c.query('BEGIN READ ONLY; SET LOCAL jit=off');const r=await c.query(sql,params);await c.query('COMMIT');return r;}
+  catch(e){await c.query('ROLLBACK').catch(x=>{roto=x;});throw e;}finally{c.release(roto);}
+ };
  const existe=async jid=>{
   if(!jidValido(jid)) throw Object.assign(Error('Conversación no válida'),{status:400});
-  const r=await pool.query(`WITH ${ARCHIVO_CTE} SELECT w.jid FROM ultimos w WHERE w.jid=$1 AND NOT w.interno AND w.jid NOT LIKE '%@g.us' LIMIT 1`,[jid]);
+  const r=await pool.query(`WITH ${archivoCTE('$1')} SELECT w.jid FROM ultimos w WHERE w.jid=$1 AND NOT w.interno AND w.jid NOT LIKE '%@g.us' LIMIT 1`,[jid]);
   if(!r.rows.length) throw Object.assign(Error('Conversación no disponible'),{status:404});
  };
  const estado=async(jid,pausa,usuario)=>{
@@ -41,13 +48,21 @@ export function registrarConversaciones(app, {auth, pool, enviar, listo, bloquea
   return tomar(0);
  };
  const visibleSQL=`w.jid ~ '^[0-9-]+@(s[.]whatsapp[.]net|lid|g[.]us)$' AND ($1::boolean OR (NOT w.interno AND w.jid NOT LIKE '%@g.us'))`;
- const identidadArchivo=IDENTIDAD_CTE.replace("NULLIF(trim(t.nombre_wa),'')","NULLIF(trim(t.nombre_wa),''),NULLIF(trim(t.nombre_archivo),'')")
-  .replace('LEFT JOIN wa_clientes c ON c.jid=w.jid',`LEFT JOIN LATERAL(SELECT x.* FROM wa_clientes x LEFT JOIN alias a ON a.jid=x.jid WHERE COALESCE(a.canon,x.jid)=w.jid ORDER BY (x.estado_ia='pausada') DESC NULLS LAST,(x.jid=w.jid) DESC LIMIT 1)c ON true`)
-  .replace('LEFT JOIN wa_contacto_vinculos v ON v.jid=t.jid',`LEFT JOIN LATERAL(SELECT x.* FROM wa_contacto_vinculos x LEFT JOIN alias a ON a.jid=x.jid WHERE COALESCE(a.canon,x.jid)=t.jid ORDER BY (x.jid=t.jid) DESC,x.actualizado_en DESC LIMIT 1)v ON true`);
+ // De las identidades de una misma persona manda la pausada y, si no, la propia.
+ const identidadArchivo=`clientes_canon AS MATERIALIZED (
+  SELECT DISTINCT ON(canon) * FROM (SELECT x.*,COALESCE(a.canon,x.jid) AS canon FROM wa_clientes x LEFT JOIN alias a ON a.jid=x.jid) x
+  ORDER BY canon,(estado_ia='pausada') DESC NULLS LAST,(jid=canon) DESC,jid
+ ), vinculos_canon AS MATERIALIZED (
+  SELECT DISTINCT ON(canon) * FROM (SELECT x.*,COALESCE(a.canon,x.jid) AS canon FROM wa_contacto_vinculos x LEFT JOIN alias a ON a.jid=x.jid) x
+  ORDER BY canon,(jid=canon) DESC,actualizado_en DESC
+ ), `+IDENTIDAD_CTE.replace("NULLIF(trim(t.nombre_wa),'')","NULLIF(trim(t.nombre_wa),''),NULLIF(trim(t.nombre_archivo),'')")
+  .replace('LEFT JOIN wa_clientes c ON c.jid=w.jid','LEFT JOIN clientes_canon c ON c.canon=w.jid')
+  .replace('LEFT JOIN wa_contacto_vinculos v ON v.jid=t.jid','LEFT JOIN vinculos_canon v ON v.canon=t.jid');
  app.get(ruta,permiso,wrap(async(req,res)=>{
   const q=String(req.query.q||'').slice(0,100), offset=Math.max(0,Math.floor(Number(req.query.offset)||0));
-  const r=await pool.query(`WITH ${ARCHIVO_CTE}, ${identidadArchivo},
-   no_leidos AS (SELECT e.jid,count(*)::int AS cantidad FROM eventos e
+  const limite=Math.min(500,Math.max(50,Math.floor(Number(req.query.limite)||50)));
+  const r=await leer(`WITH ${ARCHIVO_CTE}, ${identidadArchivo},
+   no_leidos AS MATERIALIZED (SELECT e.jid,count(*)::int AS cantidad FROM eventos e
     LEFT JOIN wa_bandeja_lecturas lectura ON lectura.jid=e.jid AND lectura.usuario=$6
     WHERE e.tipo IN ('recibido','intercambio') AND (lectura.fecha IS NULL OR (e.fecha,e.clave)>(lectura.fecha,lectura.clave)) GROUP BY e.jid)
    SELECT w.*,w.telefono_visible AS telefono, a.estado AS atencion_estado,a.responsable,a.motivo AS atencion_motivo,
@@ -61,13 +76,13 @@ export function registrarConversaciones(app, {auth, pool, enviar, listo, bloquea
    AND ($3::boolean=false OR ${PENDIENTE_SQL})
    AND ($5='todos' OR ($5='clientes' AND NOT w.interno AND w.jid NOT LIKE '%@g.us') OR ($5='internas' AND (w.interno OR w.jid LIKE '%@g.us')))
    AND ($7::boolean=false OR leidos.cantidad>0)
-   ORDER BY COALESCE(w.fijado,0) DESC,w.creado_en::timestamptz DESC NULLS LAST,w.jid LIMIT 51 OFFSET $4`,[req.user?.rol==='direccion',q,req.query.pendientes==='1',offset,['clientes','internas'].includes(req.query.tipo)?req.query.tipo:'todos',String(req.user.username),req.query.no_leidos==='1']);
+   ORDER BY COALESCE(w.fijado,0) DESC,w.creado_en::timestamptz DESC NULLS LAST,w.jid LIMIT ${limite+1} OFFSET $4`,[req.user?.rol==='direccion',q,req.query.pendientes==='1',offset,['clientes','internas'].includes(req.query.tipo)?req.query.tipo:'todos',String(req.user.username),req.query.no_leidos==='1']);
   const sync=await pool.query('SELECT actualizado_en,estado FROM wa_bandeja_sync WHERE id=1');
-  res.json({ok:true,data:r.rows.slice(0,50),mas:r.rows.length>50,total:r.rows[0]?.total||0,sync:sync.rows[0]||null,connected:listo()});
+  res.json({ok:true,data:r.rows.slice(0,limite),mas:r.rows.length>limite,total:r.rows[0]?.total||0,sync:sync.rows[0]||null,connected:listo()});
  }));
  app.get(ruta+'/detalle',permiso,wrap(async(req,res)=>{
   const jid=String(req.query.jid||'');if(!jidBandeja(jid))return res.status(400).json({ok:false,error:'Conversación no válida'});
-  const c=await pool.query(`WITH ${ARCHIVO_CTE}, ${identidadArchivo} SELECT w.*,telefono_visible AS telefono,(w.interno OR w.jid LIKE '%@g.us') AS solo_lectura FROM identidades w WHERE ${visibleSQL} AND w.jid=$2`,[req.user?.rol==='direccion',jid]);
+  const c=await leer(`WITH ${archivoCTE('$2')}, ${identidadArchivo} SELECT w.*,telefono_visible AS telefono,(w.interno OR w.jid LIKE '%@g.us') AS solo_lectura FROM identidades w WHERE ${visibleSQL} AND w.jid=$2`,[req.user?.rol==='direccion',jid]);
   if(!c.rows.length)return res.status(404).json({ok:false,error:'Conversación no disponible'});
   if(jid.endsWith('@lid')&&resolverTelefono){
    const tel=telefonoContacto(await resolverTelefono(jid));
@@ -75,7 +90,7 @@ export function registrarConversaciones(app, {auth, pool, enviar, listo, bloquea
   }
   let cursor=null;try{cursor=req.query.cursor?JSON.parse(String(req.query.cursor)):null;}catch{}
   if(cursor&&(!Array.isArray(cursor)||cursor.length!==2||!Number.isFinite(Date.parse(cursor[0]))))return res.status(400).json({ok:false,error:'Página no válida'});
-  const r=await pool.query(`WITH ${ARCHIVO_CTE} SELECT clave AS id,mensaje,respuesta,tipo,fecha AS creado_en,COALESCE((SELECT jsonb_agg(a.id) FROM wa_adjuntos a JOIN originales o ON o.canon=COALESCE((SELECT canon FROM alias WHERE jid=a.jid),a.jid) AND o.mensaje_id=a.mensaje_id WHERE 'w'||o.id=e.clave),adjuntos) AS adjuntos FROM eventos e WHERE jid=$1 AND ($2::timestamptz IS NULL OR (fecha,clave)<($2::timestamptz,$3::text)) ORDER BY fecha DESC,clave DESC LIMIT 101`,[jid,cursor?.[0]||null,cursor?.[1]||'']);
+  const r=await leer(`WITH ${archivoCTE('$1')} SELECT clave AS id,mensaje,respuesta,tipo,fecha AS creado_en,COALESCE((SELECT jsonb_agg(a.id) FROM wa_adjuntos a JOIN originales o ON o.canon=COALESCE((SELECT canon FROM alias WHERE jid=a.jid),a.jid) AND o.mensaje_id=a.mensaje_id WHERE 'w'||o.id=e.clave),adjuntos) AS adjuntos FROM eventos e WHERE jid=$1 AND ($2::timestamptz IS NULL OR (fecha,clave)<($2::timestamptz,$3::text)) ORDER BY fecha DESC,clave DESC LIMIT 101`,[jid,cursor?.[0]||null,cursor?.[1]||'']);
   const datos=r.rows.slice(0,100).reverse();
   const ids=[...new Set(datos.flatMap(m=>Array.isArray(m.adjuntos)?m.adjuntos:[]))].filter(id=>/^[0-9a-f-]{36}$/i.test(id));
   const archivos=ids.length?(await pool.query("SELECT id,nombre,mime FROM wa_adjuntos WHERE id=ANY($1::uuid[]) AND creado_en >= NOW()-INTERVAL '30 days'",[ids])).rows:[];
@@ -92,7 +107,7 @@ export function registrarConversaciones(app, {auth, pool, enviar, listo, bloquea
  app.post(ruta+'/leer',permiso,wrap(async(req,res)=>{
   const {jid,hasta}=req.body||{};
   if(!jidBandeja(jid)||!Array.isArray(hasta)||hasta.length!==2||!Number.isFinite(Date.parse(hasta[0]))||typeof hasta[1]!=='string')return res.status(400).json({ok:false,error:'Lectura no válida'});
-  const visible=await pool.query(`WITH ${ARCHIVO_CTE} SELECT e.fecha,e.clave FROM eventos e JOIN ultimos w ON w.jid=e.jid WHERE ${visibleSQL} AND w.jid=$2 AND e.fecha=$3::timestamptz AND e.clave=$4`,[req.user?.rol==='direccion',jid,hasta[0],hasta[1]]);
+  const visible=await pool.query(`WITH ${archivoCTE('$2')} SELECT e.fecha,e.clave FROM eventos e JOIN ultimos w ON w.jid=e.jid WHERE ${visibleSQL} AND w.jid=$2 AND e.fecha=$3::timestamptz AND e.clave=$4`,[req.user?.rol==='direccion',jid,hasta[0],hasta[1]]);
   if(!visible.rows.length)return res.status(404).json({ok:false,error:'Mensaje no disponible'});
   await pool.query(`INSERT INTO wa_bandeja_lecturas(usuario,jid,fecha,clave) VALUES($1,$2,$3,$4)
    ON CONFLICT(usuario,jid) DO UPDATE SET fecha=EXCLUDED.fecha,clave=EXCLUDED.clave
@@ -102,7 +117,7 @@ export function registrarConversaciones(app, {auth, pool, enviar, listo, bloquea
  app.get(ruta+'/adjunto/:id',permiso,wrap(async(req,res)=>{
   const jid=String(req.query.jid||''),id=String(req.params.id||'');
   if(!jidBandeja(jid)||!/^[0-9a-f-]{36}$/i.test(id))return res.status(404).json({ok:false,error:'Archivo no disponible'});
-  const r=await pool.query(`WITH ${ARCHIVO_CTE} SELECT a.nombre,a.mime,a.datos FROM wa_adjuntos a LEFT JOIN alias x ON x.jid=a.jid JOIN ultimos w ON w.jid=COALESCE(x.canon,a.jid) WHERE ${visibleSQL} AND w.jid=$2 AND a.id=$3::uuid AND a.creado_en >= NOW()-INTERVAL '30 days'`,[req.user?.rol==='direccion',jid,id]);
+  const r=await pool.query(`WITH ${archivoCTE('$2')} SELECT a.nombre,a.mime,a.datos FROM wa_adjuntos a LEFT JOIN alias x ON x.jid=a.jid JOIN ultimos w ON w.jid=COALESCE(x.canon,a.jid) WHERE ${visibleSQL} AND w.jid=$2 AND a.id=$3::uuid AND a.creado_en >= NOW()-INTERVAL '30 days'`,[req.user?.rol==='direccion',jid,id]);
   const a=r.rows[0];if(!a)return res.status(404).json({ok:false,error:'El archivo ha caducado o no está disponible.'});
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Type':a.mime,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(a.nombre)}`});res.send(a.datos);
  }));

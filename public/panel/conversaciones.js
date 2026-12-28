@@ -23,8 +23,8 @@ async function loadConversaciones(){
   const solicitud=++peticion,version=CONV.version,q=document.getElementById('convQ').value,pend=document.getElementById('convPendientes').checked,noLeidos=document.getElementById('convNoLeidos').checked,tipo=document.getElementById('convTipo')?.value||'clientes';
   try{
    const url='/api/conversaciones?q='+encodeURIComponent(q)+'&pendientes='+(pend?'1':'0')+'&tipo='+tipo+'&no_leidos='+(noLeidos?'1':'0');
-   let r=await apiRaw(url+'&offset='+nuevaPagina);
-   if(refrescar){const cargadas=offset+50;for(let pagina=50;pagina<cargadas&&r.mas;pagina+=50){const siguiente=await apiRaw(url+'&offset='+pagina);r={...siguiente,data:[...r.data,...siguiente.data]};}}
+   // Al refrescar se piden de una vez todas las que ya se ven.
+   const r=await apiRaw(url+'&offset='+nuevaPagina+(refrescar&&offset?'&limite='+Math.min(offset+50,500):''));
    if(CURRENT!=='conversaciones'||!listaRoot.isConnected||solicitud!==peticion)return;
    if(tipo!==(document.getElementById('convTipo')?.value||'clientes')||q!==document.getElementById('convQ').value||pend!==document.getElementById('convPendientes').checked||noLeidos!==document.getElementById('convNoLeidos').checked){repetir=true;return;}
    offset=refrescar?Math.max(0,Math.floor((r.data.length-1)/50)*50):nuevaPagina;
@@ -39,10 +39,11 @@ async function loadConversaciones(){
   }catch(e){if(CURRENT==='conversaciones'&&version===CONV.version)document.getElementById('convResumen').textContent='No se pudo actualizar la lista. Pulsa Buscar para reintentarlo.';}finally{cargando=false;if(repetir&&CURRENT==='conversaciones'&&listaRoot.isConnected){repetir=false;lista(false);}}
  }
  CONV.actualizarLista=()=>lista(false,true);
- await lista(false);
- if(CURRENT!=='conversaciones'||!listaRoot.isConnected)return;
+ // Quien viene de un aviso quiere ESE chat: se abre sin esperar a la lista.
  const destino=convDestinoUrl(typeof location==='undefined'?'':location.hash);
+ const primera=lista(false);
  if(destino)await convAbrir(destino,'Conversación');
+ await primera;
  if(CURRENT!=='conversaciones'||!listaRoot.isConnected)return;
  const timer=setInterval(()=>{if(CURRENT!=='conversaciones'||!listaRoot.isConnected){clearInterval(timer);return;}if(!CONV.busy&&!document.hidden){if(CONV.jid)convRefrescar();lista(false,true);}},5000);
  CONV.timer=timer;

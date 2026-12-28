@@ -48,10 +48,15 @@ export function crearArchivoBandeja(pool){
  };
 }
 // Unificar PN y LID solo cuando WhatsApp entrega la correspondencia explícita.
-export const ARCHIVO_CTE=`alias AS (SELECT jid,COALESCE(telefono_jid,jid) AS canon FROM wa_bandeja_chats),
- originales_base AS (SELECT m.*,COALESCE(a.canon,m.jid) AS canon FROM wa_bandeja_mensajes m LEFT JOIN alias a ON a.jid=m.jid),
+// Se lee cada tabla UNA vez y se junta por conversación. Antes se recorrían todos los mensajes por cada chat: con 1.500 chats
+// la lista tardaba de 6 a 11 segundos, y se pide cada 5 (28 dic 2026). No volver a poner subconsultas por fila sobre `eventos`.
+// Con `jid` (el parámetro, p. ej. '$1') solo se leen los mensajes de esa conversación y de sus otras identidades.
+export function archivoCTE(jid=null){
+ const solo=t=>jid?` WHERE ${t}.jid IN (SELECT jid FROM wa_bandeja_chats WHERE COALESCE(telefono_jid,jid)=${jid}::text UNION SELECT ${jid}::text)`:'';
+ return `alias AS (SELECT jid,COALESCE(telefono_jid,jid) AS canon FROM wa_bandeja_chats),
+ originales_base AS (SELECT m.*,COALESCE(a.canon,m.jid) AS canon FROM wa_bandeja_mensajes m LEFT JOIN alias a ON a.jid=m.jid${solo('m')}),
  originales AS (SELECT DISTINCT ON(canon,mensaje_id) * FROM originales_base ORDER BY canon,mensaje_id,id),
- legados AS (SELECT w.*,COALESCE(a.canon,w.jid) AS canon FROM whatsapp_messages w LEFT JOIN alias a ON a.jid=w.jid),
+ legados AS (SELECT w.*,COALESCE(a.canon,w.jid) AS canon FROM whatsapp_messages w LEFT JOIN alias a ON a.jid=w.jid${solo('w')}),
  eventos AS (
  SELECT 'w'||id AS clave,canon AS jid,fecha,CASE WHEN enviado THEN '' ELSE texto END AS mensaje,CASE WHEN enviado THEN texto ELSE '' END AS respuesta,CASE WHEN enviado THEN 'manual' ELSE 'recibido' END AS tipo,'[]'::jsonb AS adjuntos FROM originales
  UNION ALL
@@ -66,10 +71,17 @@ export const ARCHIVO_CTE=`alias AS (SELECT jid,COALESCE(telefono_jid,jid) AS can
  SELECT DISTINCT COALESCE(a.canon,c.jid) AS jid FROM wa_bandeja_chats c LEFT JOIN alias a ON a.jid=c.jid WHERE c.tiene_chat
  UNION SELECT jid FROM eventos
  UNION SELECT canon FROM legados
+), ultimo_evento AS MATERIALIZED (SELECT DISTINCT ON(jid) * FROM eventos ORDER BY jid,fecha DESC,clave DESC
+), internos AS MATERIALIZED (SELECT DISTINCT canon FROM legados WHERE tipo='interno'
+), fichas_chat AS MATERIALIZED (
+ SELECT COALESCE(a.canon,x.jid) AS canon,max(nombre) AS nombre,max(ultimo_en) AS ultimo_en,bool_or(archivado) AS archivado,max(fijado) AS fijado,bool_or(interno) AS interno
+ FROM wa_bandeja_chats x LEFT JOIN alias a ON a.jid=x.jid GROUP BY 1
 ), ultimos AS (
  SELECT i.jid,e.clave AS id,split_part(i.jid,'@',1) AS telefono,e.mensaje,e.respuesta,e.tipo,
  GREATEST(e.fecha,c.ultimo_en)::text AS creado_en,c.nombre AS nombre_archivo,c.archivado,c.fijado,
- (COALESCE(c.interno,false) OR EXISTS(SELECT 1 FROM legados w WHERE w.canon=i.jid AND w.tipo='interno')) AS interno
- FROM inventario i LEFT JOIN LATERAL(SELECT * FROM eventos e WHERE e.jid=i.jid ORDER BY fecha DESC,clave DESC LIMIT 1)e ON true
- LEFT JOIN LATERAL(SELECT max(nombre) AS nombre,max(ultimo_en) AS ultimo_en,bool_or(archivado) AS archivado,max(fijado) AS fijado,bool_or(interno) AS interno FROM wa_bandeja_chats x LEFT JOIN alias a ON a.jid=x.jid WHERE COALESCE(a.canon,x.jid)=i.jid)c ON true
+ (COALESCE(c.interno,false) OR n.canon IS NOT NULL) AS interno
+ FROM inventario i LEFT JOIN ultimo_evento e ON e.jid=i.jid LEFT JOIN fichas_chat c ON c.canon=i.jid LEFT JOIN internos n ON n.canon=i.jid
 )`;
+}
+// MATERIALIZED a propósito: sin él, la base puede volver a calcular cada paso por cada conversación.
+export const ARCHIVO_CTE=archivoCTE();

@@ -300,6 +300,9 @@ Un lote con el texto o la foto de antes se retira solo (`loteCaducado`). Test `c
 Cada uno ve lo suyo; Dirección, en «Hoy», solo lo grave (queja o cliente de más de un día, reseña mala de 3, avería de 14, WhatsApp, riesgos, preguntas de Silvia, papeles que CRECEN frente a hace dos semanas) y lo demás en «Lo lleva
 tu equipo». Un aviso nuevo se añade a un tema, no como línea suelta. Clientes: fuente `clientes`, sin leer los mensajes. Tests `avisos-lineas` y `tests/db/avisos-clientes`.
 
+**Conversaciones, rápida (28 dic 2026):** la lista leía todos los mensajes por cada chat (6-11 s, cada 5 s). Ahora `archivoCTE` lee cada tabla una vez y, con un chat, solo los suyos. No poner subconsultas por fila sobre `eventos`
+ni quitar los `MATERIALIZED`. Test `conversaciones-rapidas`.
+
 **Reservas y Comunicados (24 dic 2026, Uriel):** Reservas la gestiona también Marketing (Laura, en todos los locales; el total de «Gasto» sigue siendo de Dirección) y
 Comunicados, también RR. HH. (Nerea, en los locales de su ficha).
 
