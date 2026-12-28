@@ -15,13 +15,14 @@
  *    local sería el camino más corto para falsificar un registro de jornada.
  */
 
-const CACHE = "fichar-v12";
+const CACHE = "fichar-v13";
 const ESTATICOS = [
   "/fichar.html",
   "/fichar.js",
   "/fichar.css",
   "/fichar-foto.js",
   "/fichar-musica.js",
+  "/fichar-encaje.js",
   "/fichar-reservas.js",
   "/styles.css",
 ];

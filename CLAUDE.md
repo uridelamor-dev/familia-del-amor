@@ -110,6 +110,9 @@ Instalable como app: `/fichar.webmanifest?t=` (uno por tablet, con su token).
 **Quién está fichado (dic 2026, pedido de Uriel):** en el centro de la barra de arriba, en una sola línea, un icono y el nombre de pila de quien
 está dentro (ámbar = descanso). Solo informa (`pintarDentro`); no es la lista para elegir nombre, que sigue sin existir.
 
+**Cabe todo sin deslizar, en cualquier tablet (28 dic 2026, Uriel):** `fichar.css` («Tablets bajas») la aprieta o la pone en dos columnas y `public/fichar-encaje.js` reduce lo que falte midiendo la pantalla. Al añadir algo al inicio,
+probar bajo y ancho (1024×552) y vertical (600×962). Test `fichar-encaje`.
+
 **Reservas en la tablet (dic 2026):** tarjetas abajo del todo. Se toca una y se marca «Ya han venido», «No han venido» o «Son otros»
 (teclado). Escribe en el `estado_sala` del panel, con `reservas_sala_historial` (autor «Tablet: …»): no hay otro estado aparte.
 Marcada se queda 5 min en verde o rojo (`sala_en`); sin marcar o «Falta la mesa», hasta 3 h desde su hora: pasadas, se va TODO (Uriel). Puro en `src/modules/reservas/marcar-tablet.js` y
