@@ -212,6 +212,7 @@ import { mandaEnMarketing } from "./src/modules/usuarios/marketing-global.js";
 import { plantillaSQL, esPlantilla as esPlantillaConContrato } from "./src/modules/usuarios/plantilla.js";
 import { rellenoDeFusion } from "./src/modules/rrhh/fusion-relleno.js";
 import { queMandar, mensajeAcceso, telefonoOculto } from "./src/modules/usuarios/envio-acceso.js";
+import { crearColaAccesos, COLA_ACCESOS_SCHEMA } from "./src/modules/usuarios/cola-accesos.js";
 import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuentesVentas, visiblesEn, detalleCentro, centroDe } from "./src/modules/locales/centros.js";
 // `activoEnFecha` y `pertenecioAlPeriodo` no se importan: en el servidor esas dos preguntas se
 // hacen en SQL (SQL_ACTIVO_EL_DIA y SQL_ESTUVO_ENTRE) porque hay que filtrar en la consulta,
@@ -2675,6 +2676,7 @@ async function initDB() {
     } catch (e) {
       console.error("[DB] Aviso: esquema de horarios no inicializado (no fatal):", e.message);
     }
+    try { await client.query(COLA_ACCESOS_SCHEMA); } catch (e) { console.error("[DB] cola de accesos:", e.message); }
     // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
     try { await ensureSchemaIpTablet({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
     catch (e) { console.error("[DB] ip por tablet:", e.message); }
@@ -6566,6 +6568,23 @@ app.post("/api/users/:id/reset-password", requireAuth(["direccion"]), async (req
 
 // Mandarle su usuario y contraseña por WhatsApp con un botón (dic 2026). Reglas en
 // src/modules/usuarios/envio-acceso.js. La contraseña no sale en la respuesta ni en el registro.
+const colaAccesos = crearColaAccesos({
+  pool, listo: isReady,
+  datos: async (id) => {
+    const u = await dbGet(`SELECT id, nombre, username, rol, telefono, activo, fecha_baja, pass_temporal, pass_prov_caduca, password_hash, password_prov_enc, pin_visible_enc FROM users WHERE id = ?`, [id]);
+    if (!u || !marcadoActivo(u) || bajaEfectiva(u, hoyISO())) return { motivo: "Está de baja" };
+    if (!String(u.telefono || "").replace(/\D/g, "")) return { motivo: "Se ha quedado sin teléfono" };
+    let password = null, pin = null;
+    try { password = u.pass_temporal && u.password_prov_enc ? leerSecreto(u.password_prov_enc, DOMINIO_PASS_PROV, "enviar-acceso") : null; } catch { password = null; }
+    const coincide = !!password && await bcrypt.compare(password, u.password_hash || "");
+    const d = queMandar({ passTemporal: !!u.pass_temporal, provisional: password, coincide, caducada: provisionalCaducada(u) });
+    if (!d.reusar) return { motivo: d.motivo };
+    try { pin = u.pin_visible_enc ? leerPinVisible(u.pin_visible_enc, LLAVERO, "enviar-acceso") : null; } catch { pin = null; }
+    return { telefono: u.telefono, texto: mensajeAcceso({ nombre: u.nombre, username: u.username, password, pin, rol: u.rol, caduca: u.pass_prov_caduca }) };
+  },
+  enviar: (telefono, texto) => sendMensajeLibre(telefono, texto, { tipoMensaje: "rrhh_acceso", interno: true }),
+  apuntar: async (r) => { const u = await dbGet("SELECT local FROM users WHERE id = ?", [r.worker_id]); await ficAuditar("usuario", r.worker_id, "enviar_acceso", r.autor, { local: u?.local, workerId: r.worker_id, detalle: {} }); },
+});
 app.post("/api/users/:id/enviar-acceso", requireAuth(["direccion", "rrhh"]), async (req, res) => {
   try {
     const u = await dbGet(`SELECT id, nombre, username, rol, local, telefono, activo, fecha_baja, pass_temporal, pass_prov_caduca,
@@ -6584,7 +6603,6 @@ app.post("/api/users/:id/enviar-acceso", requireAuth(["direccion", "rrhh"]), asy
     }
     const coincide = !!password && await bcrypt.compare(password, u.password_hash || "");
     const decision = queMandar({ passTemporal: !!u.pass_temporal, provisional: password, coincide, caducada: provisionalCaducada(u) });
-    let caduca = u.pass_prov_caduca;
     if (!decision.reusar) {
       if (req.body?.nueva !== true) {
         return res.status(409).json({ ok: false, necesitaNueva: true,
@@ -6592,16 +6610,12 @@ app.post("/api/users/:id/enviar-acceso", requireAuth(["direccion", "rrhh"]), asy
       }
       password = provisionalPara(u);
       await aplicarProvisional(u.id, password);
-      caduca = caducidadProvisional();
     }
-    let pin = null;
-    try { pin = u.pin_visible_enc ? leerPinVisible(u.pin_visible_enc, LLAVERO, "enviar-acceso") : null; } catch { pin = null; }
-    await sendMensajeLibre(u.telefono, mensajeAcceso({ nombre: u.nombre, username: u.username, password, pin, rol: u.rol, caduca }),
-      { tipoMensaje: "rrhh_acceso", interno: true });
-    await ficAuditar("usuario", u.id, "enviar_acceso", req.user.username,
-      { local: u.local, workerId: u.id, detalle: { nueva: !decision.reusar, con_pin: !!pin } }).catch(() => {});
+    // Salen de uno en uno: la cola lee la contraseña de la ficha al enviar (src/modules/usuarios/cola-accesos.js).
+    const delante = await colaAccesos.poner(u.id, req.user.username);
+    setTimeout(() => colaAccesos.procesar().catch(() => {}), 200).unref();
     res.json({ ok: true, nueva: !decision.reusar,
-      mensaje: `Enviado por WhatsApp a ${u.nombre || u.username} (${telefonoOculto(u.telefono)}).${decision.reusar ? "" : " Tiene contraseña provisional nueva."}` });
+      mensaje: `${u.nombre || u.username} (${telefonoOculto(u.telefono)}): ${delante ? `en la cola, con ${delante} delante. Sale en unos ${delante * 2} minutos.` : "sale en un par de minutos como mucho."}${decision.reusar ? "" : " Tiene contraseña provisional nueva."}` });
   } catch (e) {
     console.error("[usuarios] enviar acceso:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo enviar. Vuelve a probar: si ya se le puso una provisional nueva, se reenvía esa misma." });
@@ -23898,6 +23912,7 @@ app.get("/api/rrhh/trabajador/:id/ficha", requireAuth(RRHH_ROLES), async (req, r
       documentos,
       alertasDoc: documentosPorCaducar(documentos, hoy, 30),
       enlazadoAgora: !!w.agora_username,
+      accesoEnvio: ["direccion", "rrhh"].includes(req.user.rol) ? await colaAccesos.ultimo(w.id).catch(() => null) : null,
       pin: await (async()=>{
         const p=await dbGet(`SELECT pin_hash IS NOT NULL AS tiene, pin_visible_enc, pin_temporal, pin_actualizado_en, pin_bloqueado_hasta FROM users WHERE id = ?`,[w.id]);
         if(!p)return null;
@@ -31930,6 +31945,7 @@ const server = app.listen(PORT, async () => {
   };
   setTimeout(reintentarSheets, 90 * 1000);
   setInterval(reintentarSheets, 10 * 60 * 1000);
+  if (PROD) setInterval(() => colaAccesos.procesar().catch(() => console.error('[usuarios] cola de accesos pendiente')), 15_000).unref();
   setInterval(()=>procesarAccesosRRHH().catch(()=>console.error('[RRHH] Envío de accesos pendiente')),30_000).unref();
   const repasarIvaHistorico=async()=>{
     if(!(await getConfig('google_drive_refresh_token')))return;

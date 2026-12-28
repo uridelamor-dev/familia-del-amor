@@ -5352,7 +5352,16 @@ function renderRRPin() {
         : '<span class="pill ok">propia</span>'}</div></div>
       <div><div class="t2">PIN de fichaje</div><div class="t1">${estado}
         ${bloqueado ? '<span class="pill bad">bloqueado</span>' : ""}</div></div>
-    </div></div>`;
+    </div>${rrEstadoAcceso(f.accesoEnvio)}</div>`;
+}
+
+/** Cómo va el WhatsApp con su acceso: salen de uno en uno. */
+function rrEstadoAcceso(e) {
+  if (!e) return "";
+  const cuando = `${fechaDia(new Date(e.cuando).toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }))}, ${new Date(e.cuando).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" })}`;
+  const t = { espera: "En la cola: sale en unos minutos.", enviando: "Saliendo ahora…", enviado: `Enviado por WhatsApp · ${cuando}`,
+    revisar: `Mira en WhatsApp si le llegó antes de repetirlo · ${cuando}`, fallo: `No se envió: ${e.motivo || "vuelve a probar"}` }[e.estado];
+  return t ? `<p class="mut" style="margin:12px 0 0">${esc(t)}</p>` : "";
 }
 
 // Restablecer: le pone una provisional nueva (dura 7 días) y tendrá que elegir otra al entrar.

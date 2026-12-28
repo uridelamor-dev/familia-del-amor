@@ -60,7 +60,8 @@ Ya está configurado global `pull.rebase=true` + `rebase.autoStash=true`, así q
 - **Enviar acceso por WhatsApp (dic 2026):** botón en Equipo → ficha → Acceso (y se ofrece al poner
   el teléfono por primera vez). `POST /api/users/:id/enviar-acceso` (dirección y RR. HH.): manda la
   provisional vigente; si ya eligió la suya (nadie la sabe) o caducó, pide confirmar y pone una
-  nueva (`nueva: true`). La contraseña no vuelve en la respuesta ni va al registro. Puro en
+  nueva (`nueva: true`). **Salen de uno en uno, cada 1,5-2,5 min** (`cola-accesos.js`, 28 dic 2026: once seguidos en 75 s acabaron
+  en restricción de WhatsApp); la cola no guarda la contraseña y lo dudoso no se repite solo. La contraseña no vuelve en la respuesta ni va al registro. Puro en
   `src/modules/usuarios/envio-acceso.js`; test `tests/enviar-acceso.test.js`.
 - **«Pedirle que la complete» (dic 2026):** botón en Equipo → ficha → Datos. Manda por WhatsApp un
   enlace personal (`/completar-ficha.html#token`, 7 días, se guarda solo el hash; pedirlo otra vez
