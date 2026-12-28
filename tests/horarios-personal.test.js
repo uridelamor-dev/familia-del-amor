@@ -44,3 +44,7 @@ test("lo ve quien ya veía el dinero, y con ello no se cambia el cuadrante", () 
   assert.ok(html.indexOf("horarios-personal.js") < html.indexOf("horarios-cuadrante.js"));
   assert.doesNotMatch(leer("public/panel/horarios-personal.js"), /apiSend|fetch\(/);
 });
+test("el dinero solo sale al pulsar «€ Facturación»: el cuadrante queda limpio para planificar", () => {
+  const c = leer("public/panel/horarios-cuadrante.js");
+  assert.match(c, /money: false/); assert.match(c, /const hayVentas = \(\) => P\.money &&/); assert.match(c, /if \(!P\.money \|\| P\.facNo\) return;/);
+});

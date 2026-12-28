@@ -163,7 +163,10 @@
   .hc-acc{flex-basis:100%;justify-content:flex-start}
 }
 
-/* Personal según ventas (horarios-personal.js) */
+/* Personal según ventas (horarios-personal.js): solo con «€ Facturación» encendido */
+.hc-eur{margin:4px;min-height:36px;border-radius:10px;font-size:12px;font-weight:700;border:1px solid var(--border2);background:var(--surface);color:var(--brand)}
+.hc-eur.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+.hc-eur-mv{display:none}
 .hc-pers{text-align:left;color:var(--ink);background:none;cursor:pointer;min-height:44px}
 div.hc-pers{cursor:default}
 .hc-pers b small{margin-left:7px;font-size:12px;font-weight:700;color:var(--success)}
@@ -191,6 +194,7 @@ div.hc-pers{cursor:default}
 .hc-ph.no b{color:var(--accent)}.hc-ph.no i{background:var(--accent)}
 @media (max-width:1180px){.hc-pers{display:flex}}
 @media (max-width:720px){
+  .hc-eur-mv{display:block;margin:0;padding:0 12px;min-height:44px;font-size:14px}
   .hc-pers{display:flex;flex-basis:100%;border:0;padding:0}
   .hc-pers-mv{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
   .hc-pers-mv>div{display:flex;flex-direction:column;text-align:center;min-width:0}
