@@ -14195,6 +14195,7 @@ app.post("/api/horarios/semana/:id/nueva-version", requireAuth(HORARIOS_ROLES), 
 registrarCambiosTurno(app, { pool, posicionales: toPositional, dbAll, dbGet, dbRun, requireAuth, ROLES: HORARIOS_ROLES,
   centro: (l) => localCentro(l, "personal"), localPanel: horLocal, puedeLocal: rrhhPuedeLocal, lunesDe, sumaDias, detectar: detectarConflictos, publicar: horPublicarEn,
   reloj: () => ({ hoy: hoyISO(), ahora: isoConOffset(Date.now()) }),
+  activo: async () => (await getConfig("cambios_turno_activos")) === "1", encender: (si) => setConfig("cambios_turno_activos", si ? "1" : "0"),
   auditar: (id, accion, quien, local, workerId) => ficAuditar("cambio_turno", id, accion, quien, { local, workerId }).catch(() => {}),
   cargar: async (s) => {
     const dias = diasSemana(s.lunes);

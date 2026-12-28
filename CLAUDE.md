@@ -235,7 +235,8 @@ Columnas: Planificado (azul), Fichado (ocre), Retribuido (verde). Las fotos, sol
 horas sobran; se toca un día y sale hora a hora. Todo sobre la venta **SIN IVA** (caja ÷ 1,10). Los días ya cerrados usan lo vendido; los demás, la mediana de 8 semanas. El coste por hora: el que ponga Dirección o, si no hay,
 el de las nóminas (`costeDeNominas`: solo meses completos, los que se repiten igual, con las vacaciones dentro). Fórmulas en `public/panel/horarios-personal.js` y `src/modules/horarios/facturacion.js`.
 
-**Cambio de turno entre compañeros (28 dic 2026, trabajo 15):** Mi app → Horario → «Cambiar»: día entero por día entero, de la misma semana y desde mañana. El compañero acepta en Inicio, el encargado aprueba en Horarios (y le
+**Cambio de turno entre compañeros (28 dic 2026, trabajo 15) — CONSTRUIDO Y APAGADO** (Uriel: «aún es pronto»; `config.cambios_turno_activos`, se enciende con `PUT /api/horarios/cambios-turno/activo`, solo Dirección y solo
+cuando él lo diga; apagado no se ve en ningún sitio). Mi app → Horario → «Cambiar»: día entero por día entero, de la misma semana y desde mañana. El compañero acepta en Inicio, el encargado aprueba en Horarios (y le
 sale en la campana) y **solo entonces** se publica una versión nueva con lo planificado cambiado (`horPublicarEn`, la misma función que «Publicar»); si hay un borrador, también se cambia allí. Los avisos de descanso no lo impiden; una
 ausencia, sí. A cada uno se le avisa de lo suyo, nunca de lo del otro. Lo fichado no se toca. No manda WhatsApp. Puro en `src/modules/horarios/cambio-turno.js`, rutas en `src/routes/cambios-turno.js`; test `cambio-turno`.
 

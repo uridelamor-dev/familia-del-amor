@@ -1,7 +1,7 @@
 /* Mi app · cambio de turno entre compañeros (28 dic 2026). Se pide desde Horario y se contesta en
    Inicio. Va aparte de trabajadores.js, que aporta authFetch, escapeHtml, tramosTexto y diaHumano.
    Las reglas las pone siempre el servidor (src/modules/horarios/cambio-turno.js). */
-let CT_HOY = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }), CT_DATOS = [];
+let CT_HOY = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" }), CT_DATOS = [], CT_ACTIVO = false;
 const ctDia = (iso) => { const t = diaHumano(iso, CT_HOY); return t[0].toLowerCase() + t.slice(1); };
 const ctQue = (x) => `<b>${escapeHtml(ctDia(x.dia))}</b> ${escapeHtml(tramosTexto(x.turnos))}`;
 const ctPila = (n) => escapeHtml(String(n || "").split(" ")[0]);
@@ -15,7 +15,7 @@ async function ctPedir(ruta, cuerpo) {
 /** El botón de cada día en «Horario». Hoy no: se cambia, como pronto, el turno de mañana. */
 function ctBoton(dia, hoy) {
   CT_HOY = hoy;
-  if (dia <= hoy) return "";
+  if (!CT_ACTIVO || dia <= hoy) return "";
   const vivo = CT_DATOS.find((c) => ["pendiente", "aceptado"].includes(c.estado) && c.doy.dia === dia);
   return vivo ? `<span class="ct-vivo">Cambio pedido</span>` : `<button type="button" class="ct-btn" data-ct-dia="${dia}">Cambiar</button>`;
 }
@@ -23,7 +23,8 @@ function ctBoton(dia, hoy) {
 /** Inicio: lo que hay que contestar, y cómo va lo mío. */
 async function loadCambiosTurno() {
   const caja = document.getElementById("cambiosTurno"); if (!caja) return;
-  try { CT_DATOS = (await ctPedir("")).data; } catch { return; }
+  try { const j = await ctPedir(""); CT_ACTIVO = j.activo === true; CT_DATOS = j.data; } catch { return; }
+  if (!CT_ACTIVO) { caja.innerHTML = ""; return; }
   const ESTADO = { aprobado: "Aprobado: ya está en tu horario", denegado: "Tu encargado no lo ha aprobado", no_acepta: "No puede cambiártelo", caducado: "Se ha pasado de fecha sin resolverse" };
   let porContestar = 0;
   caja.innerHTML = CT_DATOS.map((c) => {

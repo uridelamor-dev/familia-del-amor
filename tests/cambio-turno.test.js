@@ -54,3 +54,20 @@ test("el horario solo cambia al aprobar, publicando otra versión; ni fichajes n
   assert.doesNotMatch(r, /body[^;\n]*(pide_id|worker_id)/);
   assert.match(s, /publicar: horPublicarEn/);
 });
+
+test("viene apagado: sin encenderlo no hay botón, ni líneas, ni rutas que contesten", async () => {
+  const { registrarCambiosTurno } = await import("../src/routes/cambios-turno.js");
+  const rutas = {}, reg = (m) => (p, ...f) => { rutas[`${m} ${p}`] = f.at(-1); };
+  const nunca = () => { throw Error("no debería mirar nada"); };
+  let encendido = false;
+  registrarCambiosTurno({ get: reg("GET"), post: reg("POST"), put: reg("PUT") }, { requireAuth: () => () => {}, activo: async () => encendido, encender: async (v) => { encendido = v; }, auditar: async () => {},
+    dbAll: nunca, dbGet: nunca, dbRun: nunca, reloj: nunca, localPanel: nunca });
+  const llama = async (k, body) => { const r = { http: 200, set() {}, status(h) { this.http = h; return this; }, json(x) { this.x = x; } }; await rutas[k]({ body, query: {}, params: { id: "1" }, user: { id: 1 } }, r); return r; };
+  for (const [k] of Object.entries(rutas).filter(([k]) => !k.startsWith("PUT"))) {
+    const r = await llama(k, { acepta: true, aprobar: true });
+    if (/^GET .*(cambio-turno|cambios-turno)$/.test(k)) assert.deepEqual(r.x, { ok: true, activo: false, data: [] }, k); else assert.equal(r.http, 404, k);
+  }
+  await llama("PUT /api/horarios/cambios-turno/activo", { activo: true }); assert.equal(encendido, true);
+  assert.match(leer("public/cambio-turno.js"), /CT_ACTIVO = false/); assert.match(leer("public/cambio-turno.js"), /if \(!CT_ACTIVO \|\| dia <= hoy\) return "";/);
+  assert.match(leer("server.js"), /getConfig\("cambios_turno_activos"\)\) === "1"/);
+});

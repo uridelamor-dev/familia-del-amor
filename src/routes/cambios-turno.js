@@ -21,14 +21,26 @@ CREATE INDEX IF NOT EXISTS idx_hor_cambios_turno_local ON hor_cambios_turno (loc
 class Aviso extends Error { constructor(http, m) { super(m); this.http = http; } }
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-export function registrarCambiosTurno(app, { pool, posicionales, dbAll, dbGet, dbRun, requireAuth, ROLES, centro, localPanel, puedeLocal, reloj, lunesDe, sumaDias, cargar, detectar, publicar, auditar }) {
+export function registrarCambiosTurno(app, { pool, posicionales, dbAll, dbGet, dbRun, requireAuth, ROLES, centro, localPanel, puedeLocal, reloj, lunesDe, sumaDias, cargar, detectar, publicar, auditar, activo, encender }) {
   const fallo = (res, e) => {
     if (e instanceof Aviso) return res.status(e.http).json({ ok: false, error: e.message });
     if (e.code === "23505") return res.status(409).json({ ok: false, error: "Ya tienes pedido un cambio para ese día. Cancélalo antes de pedir otro." });
     console.error("[cambio-turno]", e.message);
     res.status(500).json({ ok: false, error: "No se ha podido hacer. Prueba otra vez." });
   };
-  const ruta = (hacer) => async (req, res) => { res.set("Cache-Control", "no-store"); try { res.json({ ok: true, ...(await hacer(req)) }); } catch (e) { fallo(res, e); } };
+  // APAGADO de casa (Uriel, 28 dic 2026: «aún es pronto, vamos a liar a los trabajadores»). Apagado no existe para nadie:
+  // las listas dicen `activo: false` y todo lo demás contesta 404. Se enciende sin publicar, con el PUT de abajo.
+  const ruta = (hacer, { lista = false } = {}) => async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      if (!(await activo())) return lista ? res.json({ ok: true, activo: false, data: [] }) : res.status(404).json({ ok: false, error: "Los cambios de turno todavía no están en marcha." });
+      res.json({ ok: true, activo: true, ...(await hacer(req)) });
+    } catch (e) { fallo(res, e); }
+  };
+  app.put("/api/horarios/cambios-turno/activo", requireAuth(["direccion"]), async (req, res) => {
+    if (typeof req.body?.activo !== "boolean") return res.status(400).json({ ok: false, error: "Di si lo enciendes o lo apagas." });
+    try { await encender(req.body.activo); await auditar(null, req.body.activo ? "encender" : "apagar", req.user.username, null, null); res.json({ ok: true, activo: req.body.activo }); } catch (e) { fallo(res, e); }
+  });
   // Un cambio que no se ha resuelto antes de que llegue uno de sus dos días ya no se puede hacer.
   const caducar = () => dbRun(`UPDATE hor_cambios_turno SET estado = 'caducado', resuelto_en = ? WHERE estado IN ('pendiente','aceptado') AND LEAST(pide_dia, con_dia) <= ?`, [reloj().ahora, reloj().hoy]);
   const publicada = (local, lunes) => dbGet(`SELECT * FROM hor_semanas WHERE local = ? AND lunes = ? AND estado = 'publicado'`, [local, lunes]);
@@ -62,7 +74,7 @@ export function registrarCambiosTurno(app, { pool, posicionales, dbAll, dbGet, d
       if (luego) data[i].avisos = avisosDe(avisosNuevos(conflictosDe(c)(c.asignaciones), conflictosDe(c)(luego), [f.con_id]), f.con_id);
     }
     return { data };
-  }));
+  }, { lista: true }));
 
   app.get("/api/mi-horario/cambio-turno/opciones", requireAuth(), ruta(async (req) => {
     const dia = String(req.query.dia || ""); if (!ISO.test(dia)) throw new Aviso(400, "Día no válido.");
@@ -122,7 +134,7 @@ export function registrarCambiosTurno(app, { pool, posicionales, dbAll, dbGet, d
         imposible: r.error || null, avisos: r.avisos || [], horas });
     }
     return { data };
-  }));
+  }, { lista: true }));
   const total = (asigs, id) => asigs.filter((x) => String(x.worker_id) === String(id) && (x.tipo || "turno") === "turno").reduce((s, x) => s + (+x.fin_min - +x.inicio_min), 0);
   /** ¿Sigue pudiéndose hacer, tal y como lo pidieron, sobre esta semana? */
   function revisar(c, f) {
