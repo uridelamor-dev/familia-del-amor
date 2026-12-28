@@ -98,6 +98,7 @@ export function resumenDelDia(reservas, { ahora = null, ahoraMs = null, max = MA
         hora: r.hora,
         personas: Number(r.personas) || 0,
         nombre: r.nombre,
+        menu: r.menu ? String(r.menu) : null,
         barra: r.barra ? (cortas.get(String(r.barra).trim()) || r.barra) : null,
         pasada,
       };

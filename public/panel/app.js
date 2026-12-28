@@ -2002,9 +2002,20 @@ function resVisita(r) {
   const clase = `res-visita ${mal ? "mal" : v.veredicto === "contento" ? "bien" : ""}`;
   return puedeVer("conversaciones") ? `<button class="${clase}" data-act="seg-conv" data-jid="${esc(v.jid)}" title="Ver la conversación">${cuerpo}</button>` : `<div class="${clase}">${cuerpo}</div>`;
 }
+// Los menús que se pueden elegir (de la carta de cada local). Los da el servidor; si falla, la agenda sale igual.
+let RES_MENUS = [];
+function resMenu(r) {
+  const m = r.menu && RES_MENUS.find((x) => x.id === r.menu);
+  return r.menu ? ` <span class="pill res-menu">Menú ${esc(m ? m.nombre : r.menu)}</span>` : "";
+}
+/** El desplegable de menú: solo si ese local tiene. Con pocos comensales lo dice, pero deja elegir. */
+function resMenuCampo(local, elegido = "") {
+  const hay = RES_MENUS.filter((m) => m.locales.includes(local));
+  return hay.length ? `<label>Menú</label><select name="menu"><option value="">Sin menú · pedirán de la carta</option>${hay.map((m) => `<option value="${esc(m.id)}" ${m.id === elegido ? "selected" : ""}>${esc(m.nombre)} · ${esc(m.precio)} €/persona${m.min > 2 ? ` (desde ${m.min} personas)` : " (2 personas)"}</option>`).join("")}</select>` : "";
+}
 function resResRow(r) {
   const tel = String(r.telefono || "").replace(/[^0-9+]/g, "");
-  return `<div class="agres"><span class="hh">${esc(r.hora || "")}</span><div class="who"><div class="t1">${esc(r.nombre_reserva || "(sin nombre)")}</div><div class="t2">${esBarraSecundariaFE(r.local) ? `<span class="pill barra">${esc(nombreCortoLocal(r.local))}</span> ` : ""}${esc(nombreCortoLocal(r.local || ""))} · ${esc(r.telefono || "")}</div>${resVisita(r)}</div><span class="pill">${esc(r.personas)} pax</span><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}${r.mesa && !r.cuenta ? " · " + esc(r.mesa) : ""}</span>${resCuentaBoton(r)}<button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button>${tel ? `<a class="btn sm" href="tel:${esc(tel)}" title="Llamar">Llamar</a>` : ""}<button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></div>`;
+  return `<div class="agres"><span class="hh">${esc(r.hora || "")}</span><div class="who"><div class="t1">${esc(r.nombre_reserva || "(sin nombre)")}${resMenu(r)}</div><div class="t2">${esBarraSecundariaFE(r.local) ? `<span class="pill barra">${esc(nombreCortoLocal(r.local))}</span> ` : ""}${esc(nombreCortoLocal(r.local || ""))} · ${esc(r.telefono || "")}</div>${resVisita(r)}</div><span class="pill">${esc(r.personas)} pax</span><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}${r.mesa && !r.cuenta ? " · " + esc(r.mesa) : ""}</span>${resCuentaBoton(r)}<button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button>${tel ? `<a class="btn sm" href="tel:${esc(tel)}" title="Llamar">Llamar</a>` : ""}<button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></div>`;
 }
 function renderResDia(list) {
   const a = resAgendaDia(list, RESF.foco);
@@ -2056,7 +2067,7 @@ function renderResSemana(list) {
 function renderResLista(list) {
   const rows = (list || []).slice().sort((a, b) => (a.dia + a.hora).localeCompare(b.dia + b.hora));
   return rows.length
-    ? `<div class="card p0"><div class="tw"><table class="tbl"><thead><tr><th>Día</th><th>Hora</th><th>Local</th><th class="r">Pers.</th><th>Nombre</th><th>Teléfono</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(fechaCorta(r.dia))}</td><td class="tnum">${esc(r.hora)}</td><td>${esc(r.local)}</td><td class="r tnum">${esc(r.personas)}</td><td>${esc(r.nombre_reserva)}</td><td class="mut">${esc(r.telefono)}</td><td class="r"><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}</span><button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button><button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></td></tr>`).join("")}</tbody></table></div></div>`
+    ? `<div class="card p0"><div class="tw"><table class="tbl"><thead><tr><th>Día</th><th>Hora</th><th>Local</th><th class="r">Pers.</th><th>Nombre</th><th>Teléfono</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(fechaCorta(r.dia))}</td><td class="tnum">${esc(r.hora)}</td><td>${esc(r.local)}</td><td class="r tnum">${esc(r.personas)}</td><td>${esc(r.nombre_reserva)}${resMenu(r)}</td><td class="mut">${esc(r.telefono)}</td><td class="r"><span class="pill">${esc(RES_ESTADOS[r.estado_sala] || "Prevista")}</span><button class="btn sm" data-act="res-sala" data-id="${r.id}">Gestionar</button><button class="linkbtn" data-act="cancel" data-id="${r.id}" data-nombre="${esc(r.nombre_reserva)}">Cancelar</button></td></tr>`).join("")}</tbody></table></div></div>`
     : `<div class="card"><div class="mut" style="padding:8px">No hay reservas en ese rango. Prueba a ampliar las fechas o crea una nueva.</div></div>`;
 }
 // El historial: de más reciente a más antigua, con buscador y total. NO lleva el botón de
@@ -2085,7 +2096,7 @@ function renderResHistorial(list) {
       ${/* `fechaCorta` ya trae el día de la semana («dom, 9 ago»): anteponer WD lo duplicaba. */""}
       <td class="mut" style="white-space:nowrap">${cambia ? esc(fechaCorta(r.dia) || r.dia) : ""}</td>
       <td class="tnum">${esc(r.hora || "")}</td>
-      <td>${esc(r.nombre_reserva || "(sin nombre)")}${resVisita(r)}</td>
+      <td>${esc(r.nombre_reserva || "(sin nombre)")}${resMenu(r)}${resVisita(r)}</td>
       <td class="r tnum">${esc(r.personas)}</td>
       <td>${esc(nombreCortoLocal(r.local) || "")}</td>
       <td class="mut" style="white-space:nowrap">${tel ? `<a class="link" href="tel:${esc(tel)}">${esc(r.telefono)}</a>` : ""}</td>
@@ -2210,6 +2221,7 @@ async function loadReservas() {
     };
     // Qué mesa y cuánto, solo para Dirección. Si falla, la agenda sale igual.
     const cuentas = USER.rol === "direccion" ? apiRaw(`/api/reservas-cuentas?from=${from}&to=${to}`).catch(() => null) : null;
+    if (!RES_MENUS.length) RES_MENUS = (await apiRaw("/api/reservas/menus").catch(() => null))?.data || [];
     const j = todas ? await apiRaw(montaUrl("")) : await pidePorLocales(montaUrl, { raw: true });
     RESH.hayMas = !!j.hayMas;
     const datos = j.data || [];
@@ -2242,8 +2254,11 @@ function openNuevaReserva() {
     <div class="field"><label>Personas</label><input type="number" name="personas" min="1" max="50" value="2" required></div>
     <div class="field"><label>Teléfono</label><input type="tel" name="telefono" placeholder="6XXXXXXXX" required></div>
     <div class="field full"><label>Nombre de la reserva</label><input type="text" name="nombre_reserva" required></div>
+    <div class="field full" id="resNuevaMenu"></div>
   </div><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Crear reserva</button></div></form>`;
   const ov = modal("Nueva reserva", body);
+  const selLocal = ov.querySelector('[name="local"]'), pintaMenu = () => { ov.querySelector("#resNuevaMenu").innerHTML = resMenuCampo(selLocal.value); };
+  selLocal.addEventListener("change", pintaMenu); pintaMenu();
   ov.querySelector("#fReserva").addEventListener("submit", async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target).entries());
@@ -2255,13 +2270,13 @@ function openNuevaReserva() {
 function resGestionar(id) {
   const r = RES_DATOS.find((x) => String(x.id) === String(id));
   if (!r) return;
-  const ov = modal("Gestionar · " + r.nombre_reserva, `<form id="resSala"><p class="mut">${esc(fechaCorta(r.dia))} · ${esc(r.hora)} · ${esc(r.personas)} personas · ${esc(r.local)}</p><div class="form-grid"><div class="field full"><label>Nombre</label><input name="nombre_reserva" maxlength="160" required value="${esc(r.nombre_reserva)}"></div><div class="field"><label>Día</label><input name="dia" type="date" required value="${esc(r.dia)}"></div><div class="field"><label>Hora</label><input name="hora" type="time" required value="${esc(r.hora)}"></div><div class="field"><label>Personas</label><input name="personas" type="number" min="1" max="100" required value="${esc(r.personas)}"></div><div class="field"><label>Estado de sala</label><select name="estado_sala">${Object.entries(RES_ESTADOS).map(([v,l]) => `<option value="${v}" ${v === (r.estado_sala || "prevista") ? "selected" : ""}>${l}</option>`).join("")}</select></div><div class="field"><label>Mesa o zona</label><input name="mesa" maxlength="80" value="${esc(r.mesa || "")}" placeholder="Ej. terraza, mesa 4"></div><div class="field full"><label>Notas para el equipo</label><textarea name="notas_sala" maxlength="2000" rows="4">${esc(r.notas_sala || "")}</textarea></div></div><div id="resMesa"></div><p class="mut">Guardar actualiza la agenda y no envía mensajes. Si cambias día, hora o personas, acuerda el cambio con el cliente. Los grupos de 9 o más requieren aceptación del local.</p><div role="alert" id="resSalaError"></div><div class="toolbar"><button type="button" class="btn" data-close>Cerrar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
+  const ov = modal("Gestionar · " + r.nombre_reserva, `<form id="resSala"><p class="mut">${esc(fechaCorta(r.dia))} · ${esc(r.hora)} · ${esc(r.personas)} personas · ${esc(r.local)}</p><div class="form-grid"><div class="field full"><label>Nombre</label><input name="nombre_reserva" maxlength="160" required value="${esc(r.nombre_reserva)}"></div><div class="field"><label>Día</label><input name="dia" type="date" required value="${esc(r.dia)}"></div><div class="field"><label>Hora</label><input name="hora" type="time" required value="${esc(r.hora)}"></div><div class="field"><label>Personas</label><input name="personas" type="number" min="1" max="100" required value="${esc(r.personas)}"></div><div class="field"><label>Estado de sala</label><select name="estado_sala">${Object.entries(RES_ESTADOS).map(([v,l]) => `<option value="${v}" ${v === (r.estado_sala || "prevista") ? "selected" : ""}>${l}</option>`).join("")}</select></div><div class="field"><label>Mesa o zona</label><input name="mesa" maxlength="80" value="${esc(r.mesa || "")}" placeholder="Ej. terraza, mesa 4"></div>${resMenuCampo(r.local, r.menu) ? `<div class="field full">${resMenuCampo(r.local, r.menu)}</div>` : ""}<div class="field full"><label>Notas para el equipo</label><textarea name="notas_sala" maxlength="2000" rows="4">${esc(r.notas_sala || "")}</textarea></div></div><div id="resMesa"></div><p class="mut">Guardar actualiza la agenda y no escribe al cliente. Si cambias el menú, se avisa al grupo de WhatsApp del local. Si cambias día, hora o personas, acuerda el cambio con el cliente. Los grupos de 9 o más requieren aceptación del local.</p><div role="alert" id="resSalaError"></div><div class="toolbar"><button type="button" class="btn" data-close>Cerrar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
   resMesaBloque(ov, r);
   ov.querySelector("form").addEventListener("submit", async (e) => {
     e.preventDefault(); const btn = e.target.querySelector('[type="submit"]'); btn.disabled = true;
     try {
       const data = Object.fromEntries(new FormData(e.target));
-      await apiSend("PATCH", "/api/reservas/" + r.id + "/sala", { estado_sala:data.estado_sala, mesa:data.mesa, notas_sala:data.notas_sala, version_sala: r.version_sala || 0,
+      await apiSend("PATCH", "/api/reservas/" + r.id + "/sala", { estado_sala:data.estado_sala, mesa:data.mesa, notas_sala:data.notas_sala, menu:data.menu, version_sala: r.version_sala || 0,
         reserva: { nombre_reserva:data.nombre_reserva, personas:Number(data.personas), dia:data.dia, hora:data.hora, original: {nombre_reserva:r.nombre_reserva,personas:r.personas,dia:r.dia,hora:r.hora} } });
       ov.remove(); toast("Gestión de sala guardada"); loadReservas();
     } catch (err) { ov.querySelector("#resSalaError").textContent = err.message; btn.disabled = false; }

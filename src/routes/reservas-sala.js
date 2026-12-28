@@ -1,6 +1,8 @@
 import { avisoCierreNavidad, cierreNavidad } from '../modules/reservas/disponibilidad.js';
 import { validarSala, puedeGestionarSala, validarEdicionReserva } from '../modules/reservas/sala.js';
-export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora }) {
+import { comprobarMenu, menuDe } from '../modules/reservas/menus.js';
+// `alCambiarMenu(reserva, antes)` avisa al grupo del local. Si falla, lo guardado sigue guardado.
+export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora, alCambiarMenu }) {
   app.patch('/api/reservas/:id/sala', requireAuth(['direccion', 'encargado', 'marketing']), async (req, res) => {
     const validacion = validarSala(req.body);
     if (validacion.error) return res.status(400).json({ ok: false, error: validacion.error });
@@ -18,13 +20,16 @@ export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora
       const edicion = validarEdicionReserva(antes, req.body.reserva, ahora?.() || {});
       if(edicion.error) return await fail(edicion.status || 400, edicion.error);
       const nueva=edicion.data;
+      // Solo se mira el local: el equipo puede aceptar un Tapeo para tres si quiere. A Sara sí se le exige el mínimo.
+      const menuAntes=antes.menu || '', menu=req.body.menu === undefined ? menuAntes : String(req.body.menu || '');
+      if(menu && menu !== menuAntes && comprobarMenu(menu,{local:antes.local,personas:menuDe(menu)?.min}).ok !== true) return await fail(400,'Ese menú no se hace en este local.');
       if(edicion.cambiaTurno) {
         if(cierreNavidad(nueva.dia,nueva.hora)) return await fail(400,avisoCierreNavidad(nueva.dia));
         const bloqueo=(await db.query('SELECT id FROM bloqueos_reservas WHERE local=$1 AND desde <= $2 AND hasta >= $2 LIMIT 1',[antes.local,nueva.dia])).rows[0];
         if(bloqueo) return await fail(400,'Ese día está bloqueado para reservas en este local.');
       }
       const despues = (await db.query(`UPDATE reservas SET estado_sala=$2, mesa=$3, notas_sala=$4, nombre_reserva=$5, personas=$6, dia=$7, hora=$8, version_sala=version_sala+1,
-        sala_en=CASE WHEN $2='prevista' THEN NULL WHEN estado_sala=$2 THEN sala_en ELSE $9::bigint END WHERE id=$1 RETURNING *`, [antes.id, d.estado_sala, d.mesa, d.notas_sala, nueva.nombre_reserva, nueva.personas, nueva.dia, nueva.hora, Date.now()])).rows[0];
+        sala_en=CASE WHEN $2='prevista' THEN NULL WHEN estado_sala=$2 THEN sala_en ELSE $9::bigint END, menu=$10 WHERE id=$1 RETURNING *`, [antes.id, d.estado_sala, d.mesa, d.notas_sala, nueva.nombre_reserva, nueva.personas, nueva.dia, nueva.hora, Date.now(), menu])).rows[0];
       // Un seguimiento legado se identifica por teléfono, día y local. Si otra reserva ocupa
       // esa misma visita, se conserva; no se reasigna por conjetura a una persona diferente.
       if(edicion.cambia && nueva.dia!==antes.dia) {
@@ -36,6 +41,7 @@ export function registrarSala(app, { pool, requireAuth, localesPermitidos, ahora
 
       await db.query('INSERT INTO reservas_sala_historial (reserva_id,autor,antes,despues) VALUES ($1,$2,$3,$4)', [antes.id, req.user.username, JSON.stringify(antes), JSON.stringify(despues)]);
       await db.query('COMMIT');
+      if(menu !== menuAntes) Promise.resolve(alCambiarMenu?.({ ...despues, menu }, menuAntes)).catch(e => console.error('[Reservas] Aviso del menú:', e.message));
       res.json({ ok: true, data: despues });
     } catch (e) {
       if (db) await db.query('ROLLBACK').catch(() => {});

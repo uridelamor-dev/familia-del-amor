@@ -47,7 +47,7 @@ test("no se puede tocar nada fuera de la lista", () => {
   // Un cambio de local o de teléfono no es «modificar»: es otra reserva, o suplantar a alguien.
   const { cambios } = cambiosDe(R, { ...nada, nuevo_local: "Can Mateu - Tordera", nuevo_telefono: "600000000", nuevas_personas: 4 });
   assert.deepEqual(Object.keys(cambios), ["personas"]);
-  assert.deepEqual(CAMBIABLES, ["personas", "hora", "dia", "zona"]);
+  assert.deepEqual(CAMBIABLES, ["personas", "hora", "dia", "zona", "menu"]);
 });
 
 test("no se puede mover una reserva al pasado", () => {

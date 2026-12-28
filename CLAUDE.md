@@ -300,6 +300,10 @@ Un lote con el texto o la foto de antes se retira solo (`loteCaducado`). Test `c
 Cada uno ve lo suyo; Dirección, en «Hoy», solo lo grave (queja o cliente de más de un día, reseña mala de 3, avería de 14, WhatsApp, riesgos, preguntas de Silvia, papeles que CRECEN frente a hace dos semanas) y lo demás en «Lo lleva
 tu equipo». Un aviso nuevo se añade a un tema, no como línea suelta. Clientes: fuente `clientes`, sin leer los mensajes. Tests `avisos-lineas` y `tests/db/avisos-clientes`.
 
+**El menú de una reserva (28 dic 2026, Uriel):** `reservas.menu` (`src/modules/reservas/menus.js`: Tapeo, Compartim, Romántico y en qué locales). Sale en Reservas y en la tablet, y el grupo del local se entera (en «Nueva reserva» si nace
+con él; si se apunta después, aviso aparte; nunca al cliente). Sara lo apunta cuando el cliente lo ELIGE (`registrar_reserva.menu`, `modificar_reserva.nuevo_menu`) y exige el mínimo de personas; el panel no. Sin menú, la reserva va igual. No hay
+recordatorio el día antes (Uriel no lo quiere). Precios y platos, los de la carta: test `reservas-menus`.
+
 **Conversaciones, rápida (28 dic 2026):** la lista leía todos los mensajes por cada chat (6-11 s, cada 5 s). Ahora `archivoCTE` lee cada tabla una vez y, con un chat, solo los suyos. No poner subconsultas por fila sobre `eventos`
 ni quitar los `MATERIALIZED`. Test `conversaciones-rapidas`.
 

@@ -70,7 +70,7 @@ test('reserva web confirma ahora al socio y espera el alta solo si aún no tiene
  const source=fs.readFileSync(new URL('../server.js',import.meta.url),'utf8');
  let reservar, estado='encontrado'; const confirmadas=[], cola=[];
  const env={app:{post:(_ruta,fn)=>{reservar=fn;}}, Date, console:{log(){}},
-  esLocalSinPublico:()=>false, disponibilidadReserva:async()=>({ok:true,horas:['20:30']}),
+  esLocalSinPublico:()=>false, comprobarMenu:()=>({ok:false}), menuDe:()=>null, disponibilidadReserva:async()=>({ok:true,horas:['20:30']}),
   dbRun:async()=>({id:8}), dbGet:async()=>null, clubEnReserva, consultarClubReserva, TARJETA_ACTIVA:true,
   resolverCarnetSara:async()=>({estado}), DIRECCIONES_RESERVA:{}, upsertLeadFromReserva(){},
   programarSeguimiento:async()=>({ok:true}), isReady:()=>true,

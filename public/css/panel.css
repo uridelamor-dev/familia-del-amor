@@ -1176,6 +1176,7 @@ input[type=date]::-webkit-datetime-edit,input[type=time]::-webkit-datetime-edit,
 .res-visita.mal{border-left-color:#b3261e;background:rgba(179,38,30,.08);color:var(--ink)}.res-visita.bien{border-left-color:#2e7d4f}
 .tbl .res-visita{min-width:210px}.tbl .res-visita.bien{min-width:0;white-space:nowrap}
 button.res-visita{cursor:pointer}button.res-visita:hover{text-decoration:underline}
+.res-menu{background:var(--warning-soft);color:var(--warning);border-color:transparent;font-weight:600;white-space:nowrap}
 .res-seg-b{display:flex;gap:8px;margin-top:6px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
 .agweek{display:grid;grid-template-columns:repeat(7,minmax(120px,1fr));gap:10px;overflow-x:auto}

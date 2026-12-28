@@ -14,7 +14,7 @@ var FicReservas = (function () {
     $("ficResPax").classList.toggle("hidden", cual !== "pax");
     $("ficResMesas").classList.toggle("hidden", cual !== "mesas");
     document.querySelector("#ficRes .fic-resm").classList.toggle("fic-mz", cual === "mesas");
-    var datos = reserva.hora + " · " + reserva.personas + (reserva.personas === 1 ? " persona" : " personas");
+    var datos = reserva.hora + " · " + reserva.personas + (reserva.personas === 1 ? " persona" : " personas") + (reserva.menu ? " · Menú " + reserva.menu : "");
     $("ficResNombre").textContent = cual === "mesas" ? "¿En qué mesa están?" : reserva.nombre || "Sin nombre";
     $("ficResDatos").textContent = (cual === "mesas" ? (reserva.nombre || "Sin nombre") + " · " : "") + datos + (reserva.mesa ? " · " + reserva.mesa : "");
     $("ficResError").textContent = "";

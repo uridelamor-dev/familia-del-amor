@@ -149,6 +149,7 @@ import { GESTION_SCHEMA } from "./src/modules/mantenimiento/gestion.js";
 import { revisarFacturas, fechaValida as fechaFacturaValida } from "./src/modules/facturas/calidad.js";
 import { WEB_SCHEMA } from "./src/modules/web/borradores.js";
 import { registrarBorradoresWeb } from "./src/routes/web-borradores.js";
+import { MENUS, MENU_SCHEMA, comprobarMenu, menuDe, nombreMenu, avisoMenuGrupo } from "./src/modules/reservas/menus.js";
 import { SALA_SCHEMA, visitaCompatibleConSeguimiento } from "./src/modules/reservas/sala.js";
 import { registrarSala } from "./src/routes/reservas-sala.js";
 import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
@@ -1086,6 +1087,7 @@ async function initDB() {
     `);
 
     await client.query(SALA_SCHEMA);
+    await client.query(MENU_SCHEMA);
     await client.query(MESAS_SCHEMA);
     await client.query(PRODUCTOS_SCHEMA);
 
@@ -11003,6 +11005,7 @@ app.get('/api/reservas/disponibilidad', async (req,res) => {
 app.post("/api/reservas", async (req, res) => {
   const { local, personas, dia, hora, telefono, nombre_reserva } = req.body;
   const observaciones = String(req.body.observaciones || "").trim().slice(0,1000);
+  const menu = comprobarMenu(req.body.menu, { local, personas: menuDe(req.body.menu)?.min }).ok ? req.body.menu : "";
   if (!local || !personas || !dia || !hora || !telefono || !nombre_reserva) {
     return res.status(400).json({ ok: false, error: "Faltan campos" });
   }
@@ -11019,12 +11022,12 @@ app.post("/api/reservas", async (req, res) => {
   try {
     const creado_en = new Date().toISOString();
     const rowRes = await dbRun(
-      `INSERT INTO reservas (local, personas, dia, hora, telefono, nombre_reserva, creado_en, notas_sala) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      [local, personas, dia, hora, telefono, nombre_reserva, creado_en, observaciones]
+      `INSERT INTO reservas (local, personas, dia, hora, telefono, nombre_reserva, creado_en, notas_sala, menu) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [local, personas, dia, hora, telefono, nombre_reserva, creado_en, observaciones, menu]
     );
     const reserva_id = rowRes.id;
     const pendiente = parseInt(personas) > 8;
-    const reserva = { reservaId: reserva_id, local, personas, dia, hora, telefono, nombre_reserva, observaciones };
+    const reserva = { reservaId: reserva_id, local, personas, dia, hora, telefono, nombre_reserva, observaciones, menu };
     if (['ca', 'es', 'en'].includes(req.body.idioma)) reserva.idioma = req.body.idioma;
     upsertLeadFromReserva({ nombre_reserva, telefono });
     // AQUÍ NO HABÍA NADA. Las reservas del panel —las de teléfono, las de la puerta— son casi
@@ -11075,7 +11078,21 @@ app.post("/api/reservas", async (req, res) => {
   }
 });
 
-registrarSala(app, { pool, requireAuth, ahora: () => instanteMadrid(new Date()), localesPermitidos: (req, local) => {
+// El menú de una reserva que ya existía se avisa al grupo de SU local; con WhatsApp caído, en cuanto vuelva.
+async function avisarMenuAlGrupo(reserva, antes) {
+  if (reserva.dia < hoyISO()) return;
+  const row = await dbGet(`SELECT group_jid FROM wa_links WHERE local = ?`, [reserva.local]);
+  if (!row?.group_jid) return;
+  const texto = avisoMenuGrupo(reserva, antes, fechaMenu(reserva.dia));
+  const guardar = () => guardarPendienteWA("grupo_texto", row.group_jid, { texto });
+  if (!isReady()) return guardar();
+  // Solo se guarda si es seguro que no ha salido: ante la duda, mejor no repetirlo en el grupo.
+  await sendMensajeAGrupo(row.group_jid, texto).catch((e) => { if (e.message !== "WhatsApp no conectado") throw e; return guardar(); });
+}
+const fechaMenu = (dia) => new Date(dia + "T12:00:00Z").toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+app.get("/api/reservas/menus", requireAuth(["direccion", "encargado", "marketing"]), (_req, res) => res.json({ ok: true, data: MENUS.map(({ id, nombre, precio, min, locales }) => ({ id, nombre, precio, min, locales })) }));
+
+registrarSala(app, { pool, requireAuth, alCambiarMenu: avisarMenuAlGrupo, ahora: () => instanteMadrid(new Date()), localesPermitidos: (req, local) => {
   const scope = localScope(req, local);
   return scope ? barrasDelCentro(scope, "reservas") : (mandaEnMarketing(req.user) ? null : []);
 } });
@@ -15458,7 +15475,7 @@ app.get("/api/fichar/:token", async (req, res) => {
       // «reservas» y no «personal»: en Blanes las dos barras llevan una sola agenda, y la fila
       // guarda de cuál es cada mesa. Es el mismo ámbito que usa la pantalla de Reservas.
       reservas = await dbAll(
-        `SELECT r.id, r.local, r.hora, r.personas::int AS personas, r.nombre_reserva, r.estado_sala, r.sala_en, c.mesa AS mesa_agora
+        `SELECT r.id, r.local, r.hora, r.personas::int AS personas, r.nombre_reserva, r.estado_sala, r.sala_en, r.menu, c.mesa AS mesa_agora
            FROM reservas r LEFT JOIN reserva_cuentas c ON c.reserva_id = r.id WHERE r.local = ANY(?) AND r.dia = ? ORDER BY r.hora ASC, r.id ASC`,
         [barrasDelCentro(disp.local, "reservas"), m.diaNegocio]);
     } catch { /* si falla, el kiosco sigue sirviendo para fichar, que es a lo que viene */ }
@@ -15470,7 +15487,7 @@ app.get("/api/fichar/:token", async (req, res) => {
       foto: await ficFotos.activa(disp.local).catch(() => false),
       dia: m.diaNegocio, hora: m.hora.slice(0, 5), servidorMs: ahora,
       reservas: resumenDelDia(reservas.map((r) => ({
-        id: r.id, estado: r.estado_sala, marcadaMs: r.sala_en, mesa: r.mesa_agora, faltaMesa: conMesas && !r.mesa_agora,
+        id: r.id, estado: r.estado_sala, marcadaMs: r.sala_en, mesa: r.mesa_agora, menu: nombreMenu(r.menu), faltaMesa: conMesas && !r.mesa_agora,
         hora: String(r.hora || "").slice(0, 5),
         personas: Number(r.personas) || 0,
         nombre: String(r.nombre_reserva || "").trim(),
@@ -30949,6 +30966,7 @@ async function procesarPendientesWA() {
         }
         else if (row.tipo === "grupo") await sendNotificacionGrupo(row.destino, reserva);
         else if (row.tipo === "grupo_pendiente") await sendNotificacionGrupoPendiente(row.destino, reserva);
+        else if (row.tipo === "grupo_texto") await sendMensajeAGrupo(row.destino, reserva.texto);
         await dbRun(`DELETE FROM pending_whatsapp WHERE id = ?`, [row.id]);
         console.log(`✅ Pendiente WA enviado (id ${row.id})`);
       } catch (e) {
@@ -31058,12 +31076,15 @@ const server = app.listen(PORT, async () => {
     if (!local || !personas || !dia || !hora || !telefono || !nombre_reserva) return { ok: false, motivo: "Faltan datos de la reserva" };
     const disponibilidad=respuestaDisponibilidadReserva(dia,hora,await disponibilidadReserva(local,dia,hora));
     if(!disponibilidad.ok)return disponibilidad;
+    // Un menú que no toca (otro local, pocos comensales) no se guarda en silencio: Sara lo explica antes de reservar.
+    const menu = reserva.menu || "";
+    if (menu) { const c = comprobarMenu(menu, { local, personas }); if (!c.ok) return { ok: false, motivo: c.mensaje }; }
     const creado_en = new Date().toISOString();
     let guardada = false;
     try {
       const rowRes = await dbRun(
-        `INSERT INTO reservas (local, personas, dia, hora, telefono, nombre_reserva, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-        [local, personas, dia, hora, telefono, nombre_reserva, creado_en]
+        `INSERT INTO reservas (local, personas, dia, hora, telefono, nombre_reserva, creado_en, menu) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        [local, personas, dia, hora, telefono, nombre_reserva, creado_en, menu]
       );
       const reservaId = rowRes.id;
       guardada = true;
@@ -31530,7 +31551,7 @@ const server = app.listen(PORT, async () => {
       // Las suyas desde ayer, por fecha: cuál toca contar lo decide `contextoReserva`. Antes salía la última
       // APUNTADA, aunque fuera de ayer, y solo entre las 200 más nuevas de todos los locales.
       return await dbAll(
-        `SELECT local, dia, hora, personas, nombre_reserva FROM reservas
+        `SELECT local, dia, hora, personas, nombre_reserva, menu FROM reservas
           WHERE dia >= ? AND ${MATCH_TEL9("telefono")} ORDER BY dia, hora LIMIT 20`, [addDaysISO(hoyISO(), -1), cola]);
     } catch (e) {
       console.error("Error en reservaLoader:", e.message);
@@ -31609,6 +31630,8 @@ const server = app.listen(PORT, async () => {
       // quiere cambiar, en vez de confirmarle una modificación que no ha ocurrido.
       if (!hayCambios) return { ok: false, motivo: "sin cambios" };
 
+      const personasFinal = cambios.personas ?? reserva.personas;
+      if (cambios.menu) { const c = comprobarMenu(cambios.menu, { local: reserva.local, personas: personasFinal }); if (!c.ok) return { ok: false, motivo: c.motivo, aviso: c.mensaje }; }
       const destino = cambios.dia || reserva.dia;
       if(cambios.dia || cambios.hora){
         const horaDestino=cambios.hora || reserva.hora;
@@ -31629,6 +31652,7 @@ const server = app.listen(PORT, async () => {
       if (cambios.personas != null) { sets.push("personas = ?"); vals.push(cambios.personas); }
       if (cambios.hora) { sets.push("hora = ?"); vals.push(cambios.hora); }
       if (cambios.dia) { sets.push("dia = ?"); vals.push(cambios.dia); }
+      if (cambios.menu != null) { sets.push("menu = ?"); vals.push(cambios.menu); }
       if (sets.length) {
         vals.push(reserva.id);
         await dbRun(`UPDATE reservas SET ${sets.join(", ")} WHERE id = ?`, vals);
@@ -31638,14 +31662,18 @@ const server = app.listen(PORT, async () => {
 
       // El local se entera SIEMPRE, con el antes y el después: es quien tiene que mover la mesa.
       const row = await dbGet(`SELECT group_jid FROM wa_links WHERE local = ?`, [reserva.local]);
-      if (row?.group_jid && isReady()) {
+      const { menu: menuNuevo, ...otros } = cambios;
+      if (menuNuevo != null) avisarMenuAlGrupo(actualizada, reserva.menu || "").catch((e) => console.error("[Reservas] Aviso del menú:", e.message));
+      if (row?.group_jid && isReady() && Object.keys(otros).length) {
         const detalle = {};
-        for (const k of Object.keys(cambios)) detalle[k] = { antes: reserva[k] ?? "—", despues: cambios[k] };
+        for (const k of Object.keys(otros)) detalle[k] = { antes: reserva[k] ?? "—", despues: cambios[k] };
         sendModificacionGrupo(row.group_jid, actualizada, detalle).catch(() => {});
       }
       // Si al crecer pasa a ser grupo grande, lo confirma el local — el mismo umbral que al
       // reservar. Sara no puede dar por buena una mesa de doce por su cuenta.
-      return { ok: true, reserva: actualizada, cambios, resumen,
+      // Si ahora son menos de los que pide su menú, no se le quita: Sara se lo dice y decide él.
+      const menuCorto = actualizada.menu && cambios.personas != null ? comprobarMenu(actualizada.menu, { local: actualizada.local, personas: personasFinal }) : { ok: true };
+      return { ok: true, reserva: actualizada, cambios, resumen, avisoMenu: menuCorto.ok ? null : menuCorto.mensaje,
         pendiente: quedaPendiente(actualizada.personas), fueraDeFranja: !!v.fueraDeFranja };
     } catch (e) {
       console.error("Error modificando reserva (WA):", e.message);

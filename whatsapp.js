@@ -1,3 +1,4 @@
+import { IDS_MENU, lineaMenu } from './src/modules/reservas/menus.js';
 import { HORARIO_NAVIDAD_SARA, respuestaHorarioNavidad } from './src/modules/reservas/disponibilidad.js';
 import { HABILIDAD_RESERVAS_SARA, rechazoDeAntelacion, respuestaSinAntelacion } from './src/modules/reservas/habilidad-sara.js';
 import { DIRECCIONES_RESERVA } from './src/modules/reservas/direcciones.js';
@@ -122,6 +123,9 @@ Ejemplo INCORRECTO (no lo hagas nunca): "¡Claro que sí, podemos reservar este 
 
 ## Cancelaciones
 Si un cliente quiere cancelar su reserva: primero confirma con él de qué reserva se trata (normalmente la verás en el contexto de su reserva: local, día y hora). Cuando el cliente confirme que quiere cancelarla, usa la herramienta \`cancelar_reserva\` con el día y los datos de local u hora que ya conoces. Si el cliente no ha identificado la reserva, no uses los datos de su última reserva como si los hubiese confirmado. Si la herramienta indica varias coincidencias, pide solo el dato indicado y no confirmes que se ha cancelado. Después, confírmale con amabilidad que su reserva ha quedado cancelada. Si no encuentras su reserva, pídele el día y el nombre, o dile que llame al local.
+
+## Menú elegido para una reserva
+Si el cliente ELIGE un menú de grupo de la carta de ese local (Tapeo, Compartim/Compartimos o Romántico), apúntalo: en \`registrar_reserva\` si la reserva es nueva, o con \`modificar_reserva\` (campo nuevo_menu) si ya la tenía. Preguntar el precio o los platos NO es elegirlo. Si no elige ninguno, la reserva se hace igual: el menú nunca es obligatorio. No digas que está apuntado hasta que la herramienta lo confirme.
 
 ## Modificaciones (¡NO son cancelaciones!)
 Si un cliente quiere CAMBIAR algo de una reserva que YA tiene (número de personas, hora, día o zona) — por ejemplo "al final seremos 4 en vez de 2" o "¿podemos cambiarlo a las 21:30?" — es una MODIFICACIÓN, NO una cancelación. Usa la herramienta \`modificar_reserva\` (localiza la reserva por su día actual y, si lo sabes, el local; pon en null lo que no cambie). NUNCA canceles y vuelvas a crear la reserva para un cambio: eso confunde al local. Solo usa \`cancelar_reserva\` si el cliente quiere anular la reserva del todo y no venir.
@@ -284,9 +288,10 @@ const TOOLS = [
         nombre_reserva: { type: "string", description: "Nombre de quien hace la reserva" },
         telefono: { type: "string", description: "Teléfono de contacto del cliente" },
         pendiente: { type: "boolean", description: "true solo si personas > 8 (queda pendiente de confirmación por un encargado)" },
-        zona: { type: "string", enum: ["terraza", "interior", "indiferente"], description: "Preferencia terraza/interior. Solo se pregunta en La Tapeta - Blanes, Cooperativa - Blanes y La Tapeta - Lloret; en el resto usa 'indiferente'." }
+        zona: { type: "string", enum: ["terraza", "interior", "indiferente"], description: "Preferencia terraza/interior. Solo se pregunta en La Tapeta - Blanes, Cooperativa - Blanes y La Tapeta - Lloret; en el resto usa 'indiferente'." },
+        menu: { type: ["string", "null"], enum: [...IDS_MENU, null], description: "Menú de grupo que el cliente ha ELEGIDO de forma expresa. null si no ha elegido ninguno: la reserva se hace igual." }
       },
-      required: ["local", "dia", "hora", "personas", "nombre_reserva", "telefono", "pendiente", "zona"],
+      required: ["local", "dia", "hora", "personas", "nombre_reserva", "telefono", "pendiente", "zona", "menu"],
       additionalProperties: false
     }
   },
@@ -365,7 +370,7 @@ const TOOLS = [
   },
   {
     name: "modificar_reserva",
-    description: "Modifica una reserva EXISTENTE del cliente (cambiar número de personas, hora, día o zona) SIN cancelarla. Úsala cuando el cliente quiera cambiar algún dato de una reserva que ya tiene (por ejemplo 'en vez de 2 seremos 4'). NO uses cancelar_reserva para esto. Localiza la reserva por su día actual (y el local si lo sabes) y pon en null los campos que NO cambian.",
+    description: "Modifica una reserva EXISTENTE del cliente (cambiar número de personas, hora, día o zona, o apuntarle el menú que ha elegido) SIN cancelarla. Úsala cuando el cliente quiera cambiar algún dato de una reserva que ya tiene (por ejemplo 'en vez de 2 seremos 4'). NO uses cancelar_reserva para esto. Localiza la reserva por su día actual (y el local si lo sabes) y pon en null los campos que NO cambian.",
     strict: true,
     input_schema: {
       type: "object",
@@ -375,9 +380,10 @@ const TOOLS = [
         nuevas_personas: { type: ["integer", "null"], description: "Nuevo número de comensales, o null si no cambia" },
         nueva_hora: { type: ["string", "null"], description: "Nueva hora HH:MM (mediodía 12:30–15:30 o cena 19:30–22:30), o null si no cambia" },
         nuevo_dia: { type: ["string", "null"], description: "Nuevo día YYYY-MM-DD, o null si no cambia" },
-        nueva_zona: { type: ["string", "null"], description: "Nueva preferencia de zona: 'terraza', 'interior' o 'indiferente' (solo Blanes/Lloret). null si no cambia." }
+        nueva_zona: { type: ["string", "null"], description: "Nueva preferencia de zona: 'terraza', 'interior' o 'indiferente' (solo Blanes/Lloret). null si no cambia." },
+        nuevo_menu: { type: ["string", "null"], enum: [...IDS_MENU, "ninguno", null], description: "Menú de grupo que el cliente ha ELEGIDO para su reserva; 'ninguno' si ya no lo quiere; null si no ha dicho nada del menú." }
       },
-      required: ["dia", "local", "nuevas_personas", "nueva_hora", "nuevo_dia", "nueva_zona"],
+      required: ["dia", "local", "nuevas_personas", "nueva_hora", "nuevo_dia", "nueva_zona", "nuevo_menu"],
       additionalProperties: false
     }
   }
@@ -1075,7 +1081,7 @@ async function ejecutarHerramienta(toolUse, adjuntoUrl, jid) {
         // la reserva existe, lo que pasa es que no se puede mover a ese día. Un cliente al que
         // le dices que no tiene reserva cuando sí la tiene cuelga y llama al local enfadado.
         const motivos = {
-          "sin cambios": "No se indicó ningún cambio. Pregúntale al cliente qué quiere modificar (personas, hora, día o zona).",
+          "sin cambios": "No se indicó ningún cambio. Pregúntale al cliente qué quiere modificar (personas, hora, día, zona o menú).",
           fecha_pasada: "Ese día ya ha pasado. Dile que su reserva sigue como estaba y pregúntale a qué día quiere moverla.",
           hora_pasada: "Esa hora ya ha pasado hoy. Su reserva sigue como estaba; pregúntale otra hora o si prefiere otro día.",
           bloqueado: "Ese día el local no acepta reservas. Su reserva sigue como estaba; ofrécele otro día cercano.",
@@ -1085,7 +1091,7 @@ async function ejecutarHerramienta(toolUse, adjuntoUrl, jid) {
         };
         return {
           ...(resultado?.mensaje ? {comprobacionReserva:resultado} : {}),
-          content: resultado?.mensaje || motivos[resultado && resultado.motivo]
+          content: resultado?.mensaje || resultado?.aviso || motivos[resultado && resultado.motivo]
             || "No encuentro una reserva que coincida para modificar. Pídele al cliente el día exacto de su reserva y el nombre, o dile que llame al local.",
           is_error: false
         };
@@ -1100,7 +1106,8 @@ async function ejecutarHerramienta(toolUse, adjuntoUrl, jid) {
       }
       return {
         content: `Reserva modificada correctamente (${resultado.resumen || "modificación"}) y avisado el local. Confírmale al cliente con amabilidad los datos actualizados de su reserva.`
-          + (resultado.fueraDeFranja ? " La hora queda fuera del servicio habitual: dile que el local se lo confirmará." : ""),
+          + (resultado.fueraDeFranja ? " La hora queda fuera del servicio habitual: dile que el local se lo confirmará." : "")
+          + (resultado.avisoMenu ? ` Sobre su menú: ${resultado.avisoMenu} Sigue apuntado hasta que él decida.` : ""),
         is_error: false
       };
     }
@@ -1853,7 +1860,7 @@ export async function sendNotificacionGrupo(groupId, reserva) {
       `⏰ ${reserva.hora}\n` +
       `👥 ${reserva.personas} persona${reserva.personas > 1 ? "s" : ""}` +
       lineaZona(reserva.zona) + `\n` +
-      `📞 ${reserva.telefono}` + (reserva.observaciones ? `\n📝 ${reserva.observaciones}` : "");
+      `📞 ${reserva.telefono}` + (reserva.observaciones ? `\n📝 ${reserva.observaciones}` : "") + lineaMenu(reserva.menu);
     await enviarDesdeAplicacion(groupId, { text: msg });
     console.log(`📤 Notificación enviada al grupo de ${reserva.local}`);
   } catch (err) {
@@ -1872,7 +1879,7 @@ export async function sendNotificacionGrupoPendiente(groupId, reserva) {
       `👥 ${reserva.personas} personas` +
       lineaZona(reserva.zona) + `\n` +
       `📞 ${reserva.telefono}\n` +
-      `📍 ${reserva.local}\n\n` +
+      `📍 ${reserva.local}${lineaMenu(reserva.menu)}\n\n` +
       (reserva.observaciones ? `📝 ${reserva.observaciones}\n\n` : "") + `Responde con *OK* cuando hayas hablado con el cliente.`;
     await enviarDesdeAplicacion(groupId, { text: msg });
     console.log(`📤 Notificación pendiente enviada al grupo de ${reserva.local}`);

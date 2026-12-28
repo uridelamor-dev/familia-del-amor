@@ -11,8 +11,10 @@
 // porque es donde están las decisiones: qué campos se pueden tocar, qué es «ningún cambio», y
 // qué reglas tiene que cumplir el resultado. Lo que toca la base vive en `server.js`.
 
+import { nombreMenu } from "./menus.js";
+
 /** Lo único que se puede cambiar de una reserva. Fuera de esta lista no se toca nada. */
-export const CAMBIABLES = ["personas", "hora", "dia", "zona"];
+export const CAMBIABLES = ["personas", "hora", "dia", "zona", "menu"];
 
 /** Las franjas de servicio, las mismas que Sara tiene en su prompt. */
 export const FRANJAS = [
@@ -65,6 +67,15 @@ export function cambiosDe(reserva = {}, input = {}) {
   if (zona && ["terraza", "interior", "indiferente"].includes(zona) && zona !== String(reserva.zona || "").toLowerCase()) {
     cambios.zona = zona;
     resumen.push(`zona: ${zona}`);
+  }
+
+  // «ninguno» lo quita; null es que no ha dicho nada del menú.
+  if (input.nuevo_menu != null) {
+    const menu = input.nuevo_menu === "ninguno" ? "" : String(input.nuevo_menu);
+    if (menu !== String(reserva.menu || "")) {
+      cambios.menu = menu;
+      resumen.push(menu ? `menú ${nombreMenu(menu) || menu}` : "sin menú");
+    }
   }
 
   return { cambios, hayCambios: Object.keys(cambios).length > 0, resumen: resumen.join(" · ") };

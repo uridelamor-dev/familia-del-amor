@@ -8,6 +8,7 @@
 //
 // Son reglas y no decisiones del modelo: de ellas depende que calle. Ante la duda, contesta.
 
+import { nombreMenu } from "../reservas/menus.js";
 const plano = (t) => String(t || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[’`´]/g, "'").replace(/\s+/g, " ").trim();
 
 const LO_DICE = /\b(?:respuesta|mensaje|contestacion|servicio) automatic[oa]\b|\b(?:resposta|missatge|servei) automatic[a]?\b|\bauto-?(?:reply|respuesta|resposta)\b|\bautomat(?:ic|ed) (?:reply|response|message)\b|\bout of (?:the )?office\b|\b(?:soy|som|soc|es) un (?:bot|robot|asistente virtual|assistent virtual)\b/;
@@ -77,7 +78,7 @@ export function contextoReserva(filas = [], { hoy }) {
   if (!r) return "";
   const n = dias(r.dia, hoy);
   const cuando = n === 0 ? "HOY" : n === 1 ? "MAÑANA" : n === -1 ? "AYER" : n > 1 ? `dentro de ${n} días` : `hace ${-n} días`;
-  const datos = `${r.local}, ${r.dia} (${cuando}) a las ${r.hora}, ${r.personas} persona${r.personas > 1 ? "s" : ""}, a nombre de ${r.nombre_reserva}`;
+  const datos = `${r.local}, ${r.dia} (${cuando}) a las ${r.hora}, ${r.personas} persona${r.personas > 1 ? "s" : ""}, a nombre de ${r.nombre_reserva}${r.menu ? `, con el menú ${nombreMenu(r.menu)} ya apuntado` : ""}`;
   if (n < 0) return ` [CONTEXTO INTERNO: este cliente tuvo una reserva que YA HA PASADO: ${datos}. No la confirmes ni la recuerdes como pendiente. Menciónala solo si él habla de esa visita.]`;
   return ` [CONTEXTO INTERNO: Este cliente tiene una reserva registrada: ${datos}. Háblale de ella solo si su mensaje trata de la reserva; si solo saluda, felicita o da las gracias, no la menciones. NO empieces una reserva nueva salvo que la pida explícitamente.]`;
 }

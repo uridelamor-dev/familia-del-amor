@@ -250,6 +250,12 @@
       // Ni «Cena» ni «Comida»: con la hora en grande delante, ya se sabe.
       // Ya han venido: importa la mesa, no la barra.
       var eti = r.faltaMesa ? "Falta la mesa" : r.mesa || (r.barra ? String(r.barra).split(" - ")[0] : "");
+      if (r.menu) {
+        var men = document.createElement("span");
+        men.className = "fic-res-menu";
+        men.textContent = "Menú " + r.menu;
+        que.appendChild(men);
+      }
       if (eti) {
         var e = document.createElement("span");
         e.className = "fic-res-eti";

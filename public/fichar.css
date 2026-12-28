@@ -522,8 +522,8 @@
 .fic-res:focus-visible { outline: 3px solid #4ade80; outline-offset: 0; }
 .fic-res-hora { display: grid; place-items: center; padding: 0 .85rem; background: var(--r-hora); font-size: 1.3rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .fic-res-que { align-self: center; max-width: 190px; min-width: 0; padding: 0 .2rem 0 .85rem; }
-.fic-res-nom, .fic-res-eti { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fic-res-nom { font-weight: 650; } .fic-res-eti { font-size: .8rem; color: var(--r-suave); }
+.fic-res-nom, .fic-res-eti, .fic-res-menu { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fic-res-nom { font-weight: 650; } .fic-res-eti { font-size: .8rem; color: var(--r-suave); } .fic-res-menu { font-size: .85rem; font-weight: 650; }
 .fic-res-pax { display: flex; align-items: center; gap: .3rem; padding: 0 .95rem 0 .6rem; font-size: 1.1rem; font-weight: 700; }
 .fic-res-pax::before { content: ""; width: 15px; height: 15px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.6V21h16v-1.4c0-3.1-3.6-5.6-8-5.6z'/%3E%3C/svg%3E") center / contain no-repeat; }
 .fic-res.vino { --r-fondo: #2f7a52; --r-hora: #23613f; --r-texto: #fff; --r-suave: #d5efe0; }
