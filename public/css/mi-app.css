@@ -258,3 +258,25 @@
 .bolsa-revision b{display:block;font-size:16px;margin-bottom:4px}
 .bolsa-revision p{margin:0;font-size:14px;line-height:1.45;color:var(--suave)}
 .bolsa-revisado{margin:12px 0 0;font-size:13px;color:var(--suave)}
+
+/* Cambio de turno entre compañeros (cambio-turno.js) */
+.mi-app .sem-detalle .ct-btn{margin-left:auto;min-height:40px;padding:6px 14px;border:1.5px solid color-mix(in srgb,var(--acento) 35%,#fff);border-radius:11px;background:#fff;color:var(--acento);font:600 14px/1 inherit;font-family:inherit;cursor:pointer}
+.mi-app .sem-detalle{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.ct-vivo{margin-left:auto;font-size:13px;font-weight:600;color:#b0650f}
+.mi-app .ct{margin:0 0 14px;padding:16px}.mi-app .ct h3{margin:0 0 6px;font-size:18px}.mi-app .ct p{margin:0 0 8px}
+.ct-cambio{list-style:none;margin:8px 0;padding:0;display:grid;gap:6px}
+.ct-cambio li{display:grid;grid-template-columns:62px 1fr;align-items:baseline;font-size:15.5px}.ct-cambio small{color:var(--suave)}
+.ct-ojo,.ct-op small{color:#b0650f;font-size:13.5px}
+.ct-bot{display:flex;gap:10px;margin-top:12px}.mi-app .ct-bot .btn{flex:1;min-height:46px}
+.mi-app .ct-bien{border-left:4px solid var(--verde)}.mi-app .ct-fin{opacity:.8}
+.ct-hoja{position:fixed;inset:0;z-index:90;display:flex;align-items:flex-end;justify-content:center;background:rgba(20,25,20,.45)}
+.ct-caja{width:100%;max-width:520px;max-height:86dvh;overflow:auto;background:#fff;color:var(--tinta);border-radius:20px 20px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));outline:none}
+.ct-cab{display:flex;justify-content:space-between;align-items:center;font-size:19px}
+.ct-x{width:44px;height:44px;margin:-8px -10px -8px 0;border:0;background:none;font-size:26px;color:var(--suave);cursor:pointer}
+.ct-ops{display:grid;gap:8px;margin:10px 0}
+.ct-op{display:flex;gap:12px;align-items:center;padding:12px 14px;border:1.5px solid var(--borde);border-radius:14px;cursor:pointer}
+.ct-op:has(input:checked){border-color:var(--verde);background:var(--verde-claro)}
+.ct-op input{flex:none;width:20px;height:20px;accent-color:var(--verde)}
+.ct-op span{line-height:1.4}.ct-op span>b:first-child{display:block}.ct-op em{font-style:normal;color:var(--suave)}.ct-op small{display:block}
+.ct-caja .btn{width:100%;min-height:48px;background:var(--verde);border-color:var(--verde);color:#fff}.ct-caja .btn:disabled{opacity:.5}
+@media (min-width:700px){.ct-hoja{align-items:center}.ct-caja{border-radius:20px}}

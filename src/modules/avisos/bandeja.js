@@ -8,6 +8,8 @@ export const AVISOS_SCHEMA=`CREATE TABLE IF NOT EXISTS panel_avisos_historial (
 export const FUENTES_AVISOS={
  rrhh:{departamento:'RR. HH.',view:'rrhh',roles:['rrhh','encargado']},
  candidaturas:{departamento:'RR. HH.',view:'contratacion',roles:['rrhh']},
+ // Cambios de turno que los dos ya han aceptado y esperan el visto bueno.
+ cambios:{departamento:'RR. HH.',view:'horarios',roles:['rrhh','encargado']},
  facturas:{departamento:'Contabilidad',view:'facturas',roles:['contabilidad']},
  pendientes:{departamento:'Contabilidad',view:'facturas',roles:['contabilidad']},
  mantenimiento:{departamento:'Operación',view:'mantenimiento',roles:['encargado']},

@@ -301,12 +301,12 @@
     // Los avisos van en la cabecera, junto a la semana: entre el cuadrante y el equipo se comían
     // una fila entera de altura.
     if (porPersona()) {
-      return `<div class="hc hc-personas">${cab}
+      return `<div class="hc hc-personas">${cab}${hctFranja()}
         <div class="hc-franja">${ed ? "Así queda la semana de cada uno. Toca un turno para cambiarlo; para poner turnos nuevos, vuelve a «Por puesto»." : "Así queda la semana de cada uno. Toca un turno para verlo."}</div>
         ${formPersonal()}${rejillaPersonas()}
         <div class="hc-movil">${listaPersonasMovil()}</div></div>`;
     }
-    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${franjaEstado()}${formPersonal()}${rejilla()}${diasPersonalMovil()}${detallePersonal()}
+    return `<div class="hc ${P.sel ? "hc-con-sel" : ""}">${cab}${hctFranja()}${franjaEstado()}${formPersonal()}${rejilla()}${diasPersonalMovil()}${detallePersonal()}
       ${fueraDeRejilla()}
       ${ed ? `<div class="hc-bandeja" id="hcBandeja">${bandeja()}</div>` : ""}
       <div class="hc-movil">${typeof horListaDias === "function" ? horListaDias() : ""}</div></div>`;
@@ -676,6 +676,7 @@
   }
   window.HOR_PONER_HTML = ponerHtml;
 
+  window.HOR_CUADRANTE_PINTAR = () => pintar();
   function pintar() {
     if (!activo()) return;
     const v = document.getElementById("view");

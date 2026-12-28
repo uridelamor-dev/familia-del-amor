@@ -167,7 +167,7 @@ locales; Uriel lo sabe y lo ha decidido (22 dic 2026). Si el Spotify de dos iPad
 **Dashboard (dic 2026):** cada cifra sale una vez. Cuadro verde (facturado, **comparador siempre a la vista**: Uriel lo usa mucho,
 por cobrar, tickets, reservas), una tarjeta por local en orden fijo, los 7 días anteriores y las 5 categorías mayores de compras.
 **En el móvil el Resumen cabe en una pantalla** (390×750) y Ventas y Compras van en las pestañas de abajo: no añadir bloques ahí.
-Si a un total le falta un local se dice cuál. **Se comparan los mismos locales** en las dos fechas (`mismos-locales.js`): si un TPV no contesta
+Si a un total le falta un local se dice cuál. **Mesas ocupadas (28 dic 2026):** solo cuántas hay, nunca «de 190»: Ágora cuenta todas las mesas creadas, se usen o no. «Cancelaciones superv» no es una mesa. Las abiertas desde hace más de 3 h se marcan. **Se comparan los mismos locales** en las dos fechas (`mismos-locales.js`): si un TPV no contesta
 (a Tribeca y Girona les cambia la IP) sin esto no había diferencia. Recién arrancado sale primero lo guardado en la base (`rapido` en
 `cache-periodo.js`) y luego lo de los TPV; el que no contesta no se vuelve a esperar en 3 min (`saltarCaidas`, solo el Dashboard).
 Prueba visual: servidor falso con Playwright a 1440, 820, 390 y 360.
@@ -230,6 +230,14 @@ A medias o pisando al primero no deja validar (`ficRevSegundo`). No crea fichaje
 **«Retribuido» sale SIEMPRE (24 dic 2026):** un renglón por turno, haya o no planificado y con los fichajes que sean; con varios, cada uno se puede
 dejar fuera («×» → «No cuenta»). Pura en `public/panel/fichajes-turnos.js`, que empareja igual que `emparejar` del servidor (test `fichajes-turnos`, los compara).
 Columnas: Planificado (azul), Fichado (ocre), Retribuido (verde). Las fotos, solo al PULSAR el ojo. El menú lateral se pliega (`barraAlternar`, se recuerda en cada navegador). Test `tests/fichajes-validar-en-sitio.test.js`.
+
+**Personal según ventas (28 dic 2026, trabajo 3 de la auditoría):** en el cuadrante, siempre a la vista para Dirección y RR. HH. (el encargado no ve dinero), qué % de la venta se va en personal cada día y cuántas
+horas sobran; se toca un día y sale hora a hora. Todo sobre la venta **SIN IVA** (caja ÷ 1,10). Los días ya cerrados usan lo vendido; los demás, la mediana de 8 semanas. El coste por hora: el que ponga Dirección o, si no hay,
+el de las nóminas (`costeDeNominas`: solo meses completos, los que se repiten igual, con las vacaciones dentro). Fórmulas en `public/panel/horarios-personal.js` y `src/modules/horarios/facturacion.js`.
+
+**Cambio de turno entre compañeros (28 dic 2026, trabajo 15):** Mi app → Horario → «Cambiar»: día entero por día entero, de la misma semana y desde mañana. El compañero acepta en Inicio, el encargado aprueba en Horarios (y le
+sale en la campana) y **solo entonces** se publica una versión nueva con lo planificado cambiado (`horPublicarEn`, la misma función que «Publicar»); si hay un borrador, también se cambia allí. Los avisos de descanso no lo impiden; una
+ausencia, sí. A cada uno se le avisa de lo suyo, nunca de lo del otro. Lo fichado no se toca. No manda WhatsApp. Puro en `src/modules/horarios/cambio-turno.js`, rutas en `src/routes/cambios-turno.js`; test `cambio-turno`.
 
 Otros puntos: la hora de un fichaje la pone el **servidor** (salvo los diferidos, marcados como
 `kiosco_offline` con su desfase); el PDF del cuadrante se escribe a mano (base-14 + WinAnsi)
@@ -309,7 +317,7 @@ tu equipo». Un aviso nuevo se añade a un tema, no como línea suelta. Clientes
 **El menú de una reserva (28 dic 2026, Uriel):** `reservas.menu` (`src/modules/reservas/menus.js`: Tapeo, Compartim, Romántico y en qué locales). Sale en Reservas y en la tablet, y el grupo del local se entera (en «Nueva reserva» si nace
 con él; si se apunta después, aviso aparte; nunca al cliente). Sara lo apunta cuando el cliente lo ELIGE (`registrar_reserva.menu`, `modificar_reserva.nuevo_menu`) y exige el mínimo de personas; el panel no. Sin menú, la reserva va igual. No hay
 recordatorio el día antes (Uriel no lo quiere). Precios y platos, los de la carta: test `reservas-menus`.
-**Ofrecerlo (28 dic 2026, texto autorizado por Uriel):** al confirmar una reserva nueva en Blanes (con la Cooperativa), Lloret o Girona, Sara añade UNA vez una idea para pensar, nunca una obligación: Tapeo y Compartim si son 4 o más, Romántico si
+**Ofrecerlo (28 dic 2026, texto autorizado por Uriel):** los niños cuentan como una persona más y pagan el menú entero; en el Romántico solo entra la copa de cava. Al confirmar una reserva nueva en Blanes (con la Cooperativa), Lloret o Girona, Sara añade UNA vez una idea para pensar, nunca una obligación: Tapeo y Compartim si son 4 o más, Romántico si
 son 2 (`propuestaMenus`, texto fijo: no cambiarlo sin enseñárselo). No sale si ya se habló de ellos o si la conversación pasa a una persona.
 Lo que Sara contesta después: `node tools/sara-probar-menu.mjs charla` (gasta IA).
 

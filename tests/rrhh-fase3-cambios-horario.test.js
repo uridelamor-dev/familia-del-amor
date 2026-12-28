@@ -59,8 +59,12 @@ describe("la comunicación se genera al publicar, y dentro de la misma transacci
     // Si se hicieran después y fallaran, quedaría un horario publicado del que nadie se ha
     // enterado: el peor de los dos mundos.
     const b = pub();
-    const iIns = b.indexOf("INSERT INTO hor_cambios_comunicados"), iCommit = b.indexOf('client.query("COMMIT")');
-    assert.ok(iIns > 0 && iCommit > iIns);
+    const iPub = b.indexOf("await horPublicarEn("), iCommit = b.indexOf('client.query("COMMIT")');
+    assert.ok(iPub > 0 && iCommit > iPub);
+    // Y dentro de esa función todo va por la conexión de quien llama, que es quien confirma.
+    const fn = b.slice(b.indexOf("async function horPublicarEn("));
+    assert.match(fn, /await q\(\s*`INSERT INTO hor_cambios_comunicados/);
+    assert.doesNotMatch(fn, /COMMIT"|\bdb(All|Get|Run)\(|client\./);
   });
 
   test("la PRIMERA publicación no genera nada", () => {

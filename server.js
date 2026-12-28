@@ -154,6 +154,7 @@ import { SALA_SCHEMA, visitaCompatibleConSeguimiento } from "./src/modules/reser
 import { registrarSala } from "./src/routes/reservas-sala.js";
 import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
 import { registrarMesas } from "./src/routes/reservas-mesas.js";
+import { registrarCambiosTurno, CAMBIOS_TURNO_SCHEMA } from "./src/routes/cambios-turno.js";
 import { PRODUCTOS_SCHEMA, crearProductosDiarios } from "./src/modules/agora/productos-diarios.js";
 import { registrarVentasProductos } from "./src/routes/ventas-productos.js";
 import { crearPuntosReserva } from "./src/modules/fidelizacion/puntos-reserva.js";
@@ -2676,6 +2677,7 @@ async function initDB() {
     } catch (e) {
       console.error("[DB] Aviso: esquema de horarios no inicializado (no fatal):", e.message);
     }
+    try { await client.query(CAMBIOS_TURNO_SCHEMA); } catch (e) { console.error("[DB] cambios de turno:", e.message); }
     try { await client.query(COLA_ACCESOS_SCHEMA); } catch (e) { console.error("[DB] cola de accesos:", e.message); }
     // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
     try { await ensureSchemaIpTablet({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
@@ -12892,9 +12894,9 @@ registrarIdentidad(app,{
 
 // La campana no hereda todos los módulos visibles: cada rol tiene su propia bandeja.
 function localesAvisos(req,fuente){
- if(req.user.rol==='direccion'||(req.user.rol==='rrhh'&&['rrhh','candidaturas'].includes(fuente)))return [];
+ if(req.user.rol==='direccion'||(req.user.rol==='rrhh'&&['rrhh','candidaturas','cambios'].includes(fuente)))return [];
  const permitidos=localesDe(req.user);
- const ambito=['rrhh','candidaturas'].includes(fuente)?'personal':['facturas','pendientes'].includes(fuente)?'compras':null;
+ const ambito=['rrhh','candidaturas','cambios'].includes(fuente)?'personal':['facturas','pendientes'].includes(fuente)?'compras':null;
  return [...new Set(permitidos.flatMap(l=>ambito?barrasDelCentro(l,ambito):[l]))].sort();
 }
 registrarBandeja(app,{
@@ -14039,7 +14041,26 @@ app.post("/api/horarios/semana/:id/publicar", requireAuth(HORARIOS_ROLES), async
     const s = (await q(`SELECT * FROM hor_semanas WHERE id = ? FOR UPDATE`, [req.params.id])).rows[0];
     if (!s) { await client.query("ROLLBACK"); return res.status(404).json({ ok: false, error: "Semana no encontrada" }); }
     if (!rrhhPuedeLocal(req, s.local)) { await client.query("ROLLBACK"); return res.status(403).json({ ok: false, error: "Sin acceso" }); }
+    const quien = req.user.nombre || req.user.username;
+    const { val, comunicadas, conflictos } = await horPublicarEn(q, s, { quien, aceptarAvisos: !!req.body?.aceptar_avisos });
+    if (!val.ok) { await client.query("ROLLBACK"); return res.status(409).json({ ok: false, ...val }); }
+    await client.query("COMMIT");
+    if (comunicadas) {
+      await ficAuditar("horario", s.id, "comunicar_cambios", quien,
+        { local: s.local, detalle: { lunes: s.lunes, version: s.version, afectados: comunicadas } }).catch(() => {});
+    }
+    res.json({ ok: true, version: s.version, afectados: comunicadas,
+      avisos: conflictos.filter((c) => c.severidad === "avisa").length });
+  } catch (e) {
+    try { await client.query("ROLLBACK"); } catch { /* ya deshecha */ }
+    console.error("[horarios] publicar:", e.message);
+    res.status(500).json({ ok: false, error: "No se pudo publicar" });
+  } finally { client.release(); }
+});
 
+// Lo que es publicar, dentro de la transacción de quien llama: el botón «Publicar» y un cambio de
+// turno aprobado (src/routes/cambios-turno.js). Si devuelve val.ok = false no ha escrito nada.
+async function horPublicarEn(q, s, { quien, aceptarAvisos }) {
     const dias = diasSemana(s.lunes);
     const asignaciones = (await q(`SELECT * FROM hor_asignaciones WHERE semana_id = ?`, [s.id])).rows;
     const equipo = (await q(`SELECT id, nombre, username, areas_configuradas_en FROM users WHERE local = ANY(?) AND ${SQL_PLANTILLA}`, [personasDe(s.local)])).rows;
@@ -14072,11 +14093,10 @@ app.post("/api/horarios/semana/:id/publicar", requireAuth(HORARIOS_ROLES), async
                                WHERE u.local = ANY(?) AND a.local = ?`, [personasDe(s.local), s.local])).rows;
     const conflictos = detectarConflictos({ lunes: s.lunes, asignaciones, trabajadores: equipo, areas, tramos,
       ausencias, contratos, necesidades, vecinas, capacidades: indiceCapacidades(capsPub) });
-    const val = validarPublicacion({ estado: s.estado, conflictos, avisosAceptados: req.body?.aceptar_avisos ? true : null });
-    if (!val.ok) { await client.query("ROLLBACK"); return res.status(409).json({ ok: false, ...val }); }
+    const val = validarPublicacion({ estado: s.estado, conflictos, avisosAceptados: aceptarAvisos ? true : null });
+    if (!val.ok) return { val, conflictos, comunicadas: 0 };
 
     const ahora = isoConOffset(Date.now());
-    const quien = req.user.nombre || req.user.username;
 
     // El snapshot que estaba vigente hasta este momento. Se lee AQUÍ, dentro de la misma
     // transacción y antes de tocar nada, porque es contra él contra lo que se va a comparar:
@@ -14129,19 +14149,8 @@ app.post("/api/horarios/semana/:id/publicar", requireAuth(HORARIOS_ROLES), async
       }
     }
 
-    await client.query("COMMIT");
-    if (comunicadas) {
-      await ficAuditar("horario", s.id, "comunicar_cambios", quien,
-        { local: s.local, detalle: { lunes: s.lunes, version: s.version, afectados: comunicadas } }).catch(() => {});
-    }
-    res.json({ ok: true, version: s.version, afectados: comunicadas,
-      avisos: conflictos.filter((c) => c.severidad === "avisa").length });
-  } catch (e) {
-    try { await client.query("ROLLBACK"); } catch { /* ya deshecha */ }
-    console.error("[horarios] publicar:", e.message);
-    res.status(500).json({ ok: false, error: "No se pudo publicar" });
-  } finally { client.release(); }
-});
+    return { val, comunicadas, conflictos };
+}
 
 // Crear una versión nueva a partir de la publicada, para poder cambiarla sin tocarla.
 app.post("/api/horarios/semana/:id/nueva-version", requireAuth(HORARIOS_ROLES), async (req, res) => {
@@ -14181,6 +14190,22 @@ app.post("/api/horarios/semana/:id/nueva-version", requireAuth(HORARIOS_ROLES), 
     responderErrorPanel(req, res, e);
   }
 });
+
+// Cambio de turno entre compañeros: se pide y se acepta en Mi app, se aprueba en Horarios (28 dic 2026).
+registrarCambiosTurno(app, { pool, posicionales: toPositional, dbAll, dbGet, dbRun, requireAuth, ROLES: HORARIOS_ROLES,
+  centro: (l) => localCentro(l, "personal"), localPanel: horLocal, puedeLocal: rrhhPuedeLocal, lunesDe, sumaDias, detectar: detectarConflictos, publicar: horPublicarEn,
+  reloj: () => ({ hoy: hoyISO(), ahora: isoConOffset(Date.now()) }),
+  auditar: (id, accion, quien, local, workerId) => ficAuditar("cambio_turno", id, accion, quien, { local, workerId }).catch(() => {}),
+  cargar: async (s) => {
+    const dias = diasSemana(s.lunes);
+    const [asignaciones, trabajadores, areas, tramos, ctx, vecinas, caps] = await Promise.all([
+      dbAll(`SELECT * FROM hor_asignaciones WHERE semana_id = ? ORDER BY id`, [s.id]),
+      dbAll(`SELECT id, nombre, username, areas_configuradas_en FROM users WHERE local = ANY(?) AND COALESCE(activo,1) = 1 AND ${SQL_PLANTILLA} ORDER BY nombre`, [personasDe(s.local)]),
+      dbAll(`SELECT id, nombre FROM hor_areas WHERE local = ?`, [s.local]),
+      dbAll(`SELECT id, nombre, inicio_min, fin_min, tipo FROM hor_tramos WHERE local = ?`, [s.local]),
+      horContexto(s.local, s.lunes, dias), horVecinas(s.local, dias), horCapacidades(s.local)]);
+    return { asignaciones, fijo: { lunes: s.lunes, trabajadores, areas, tramos, vecinas, capacidades: caps.indice, ...ctx } };
+  } });
 
 // Plantillas: guardar una semana como plantilla y listarlas.
 app.get("/api/horarios/plantillas", requireAuth(HORARIOS_ROLES), async (req, res) => {
@@ -22859,7 +22884,7 @@ app.get("/api/mi-cuadrante", requireAuth(), async (req, res) => {
     // gente haría que se organizaran con horarios que todavía pueden cambiar.
     const semana = await dbGet(
       `SELECT id, version, publicado_en FROM hor_semanas WHERE local = ? AND lunes = ? AND estado = 'publicado'`,
-      [yo.local, lunes]);
+      [localCentro(yo.local, "personal"), lunes]);   // el cuadrante es del centro: quien es de la Cooperativa tiene el suyo en el de Blanes
 
     const dias = diasSemana(lunes);
     if (!semana) return res.json({ ok: true, local: yo.local, lunes, dias, hoy: hoy.diaNegocio, publicado: false, turnos: [] });

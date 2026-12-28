@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="styles.css?v=20261218-rrhh" />
     <link rel="stylesheet" href="/calendar.css">
     <link rel="stylesheet" href="/css/documentos.css?v=20261222b">
-    <link rel="stylesheet" href="/css/mi-app.css?v=20261223" />
+    <link rel="stylesheet" href="/css/mi-app.css?v=20261228a" />
   </head>
   <body class="panel mi-app">
     <header class="top">
@@ -73,6 +73,9 @@
           <p class="form-note" id="cambiosMsg" role="status" aria-live="polite"></p>
           <button class="btn" type="button" id="cambiosOk">Entendido</button>
         </section>
+
+        <!-- Cambios de turno: lo que te pide un compañero y cómo va lo tuyo (cambio-turno.js). -->
+        <div id="cambiosTurno"></div>
 
         <div class="res-grid" id="inicioResumen">
           <button type="button" class="res res-ancho res-horario" data-ir="horario" id="resTurno">
@@ -249,7 +252,8 @@
     <script src="ojo.js"></script>
     <script src="auth.js?v=20261223"></script>
     <script src="datepicker.js"></script>
-    <script src="trabajadores.js?v=20261223c"></script>
+    <script src="cambio-turno.js?v=20261228a"></script>
+    <script src="trabajadores.js?v=20261228a"></script>
     <script src="documentos-trabajador.js?v=20261222b"></script>
     <script src="/calendar.js"></script>
   </body>

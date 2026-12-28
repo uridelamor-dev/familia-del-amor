@@ -22,6 +22,12 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
   return (await all("SELECT id,nombre,creado_en FROM hr_applications WHERE estado='nuevo'"))
    .map(r=>({id:`candidatura:${r.id}`,documento_id:r.id,titulo:`Candidatura pendiente: ${r.nombre||'Sin nombre'}`,detalle:'Revisar candidatura',sev:'info',desde:r.creado_en}));
  }
+ if(fuente==='cambios'){
+  return (await all(`SELECT c.id,c.local,c.lunes,c.respondido_en,LEAST(c.pide_dia,c.con_dia) AS dia,a.nombre AS uno,b.nombre AS otro
+    FROM hor_cambios_turno c JOIN users a ON a.id=c.pide_id JOIN users b ON b.id=c.con_id
+    WHERE c.estado='aceptado' AND LEAST(c.pide_dia,c.con_dia)>$1 AND (cardinality($2::text[])=0 OR c.local=ANY($2))`,[hoy,locales]))
+   .map(r=>({id:`cambio:${r.id}`,documento_id:r.id,local:r.local,lunes:r.lunes,sev:'imp',titulo:`${r.uno} y ${r.otro} se cambian el turno`,detalle:`Hay que aprobarlo antes del ${r.dia.slice(8)}/${r.dia.slice(5,7)}`,desde:r.respondido_en}));
+ }
  if(fuente==='facturas'){
   const rows=await all(`SELECT id,proveedor,numero_factura,local,revisar,iva_estado,dup_estado FROM facturas
    WHERE (cardinality($1::text[])=0 OR local=ANY($1)) AND (

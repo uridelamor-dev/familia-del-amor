@@ -9,7 +9,7 @@ requireRole(["trabajador", ...ROLES_PANEL]).then((user) => {
   loadResumenTurno();
   loadAvisosInicio();
   loadPerfil();
-  loadCuadrante();
+  loadCambiosTurno().finally(loadCuadrante);
   loadRegistro();
   loadAnnouncements();
   loadPulso();
@@ -178,7 +178,7 @@ async function loadCuadrante() {
       return `<li class="${esHoy ? "es-hoy" : ""}${libre ? " es-libre" : ""}">
         <span class="sem-fecha" aria-hidden="true"><small>${DIAS_SEMANA[i].slice(0, 3)}</small><b>${Number(d.slice(8, 10))}</b></span>
         <span class="sem-dia">${DIAS_SEMANA[i]}${esHoy ? ' <em class="sem-hoy">Hoy</em>' : ""}</span>
-        <span class="sem-detalle">${detalle}</span></li>`;
+        <span class="sem-detalle">${detalle}${libre ? "" : ctBoton(d, data.hoy)}</span></li>`;
     }).join("")}</ul>`;
   } catch { /* si falla, la página sigue sirviendo para lo demás */ }
 }
