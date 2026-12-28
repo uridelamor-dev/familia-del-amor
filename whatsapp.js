@@ -919,7 +919,7 @@ async function responderConIA(jid, mensajeUsuario, adjuntoUrl, contextoRetraso, 
       diagnostico: dato => console.warn("[Sara] revisión rechazada", JSON.stringify(dato)),
       fuentes: SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf('## Nuestros locales'), SYSTEM_PROMPT.indexOf('## Carta, platos')) + '\n' + partesFecha + '\n' + reservaCtx + '\n' + saraConfigTexto + '\n' + (campana?.texto || ''),
     });
-    let respuestaFinal = pulirCatalan(revision.respuesta.replace(/\\n/g, "\n").trim(), revision.idioma);
+    let respuestaFinal = pulirCatalan(revision.respuesta.replace(/\\n/g, "\n").replace(/\*\*/g, "*").trim(), revision.idioma);
     if (confirmaFechaPasada(respuestaFinal, hoyMadridISO())) {
       console.warn("[Sara] iba a confirmar una reserva de un día que ya pasó; se pide aclarar");
       respuestaFinal = textoSeguro('aclaracion', revision.idioma);

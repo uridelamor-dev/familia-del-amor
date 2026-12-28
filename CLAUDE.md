@@ -282,6 +282,12 @@ WhatsApp se espera, no se da por fallido (si se cae mientras sale uno, no se apu
 lado hay otro robot (avisa a Laura). Las felicitaciones se contestan sin IA. La reserva que se le cuenta es la próxima, con su día (HOY, MAÑANA…); si ya pasó, se dice. Y
 `confirmaFechaPasada` para cualquier confirmación de un día pasado. Tests `sara-robots` y `sara-entrada`.
 
+**Sara no entra en bucle (28 dic 2026):** la cita que respalda una respuesta se busca por trozos (`citaRespaldada`, `sara-revision.js`), no letra a letra: por eso repetía «¿Me concretas qué necesitas?» teniendo la
+respuesta. Se pregunta una vez; si vuelve a fallar, lo mira una persona. Comprobar con preguntas reales, sin WhatsApp: `node tools/sara-probar-revision.mjs` (gasta IA). Test `sara-bucle`.
+
+**«¿Qué tal la visita?» (28 dic 2026):** quién tiene la pregunta sin contestar se mira en la base y por TELÉFONO (`src/modules/reservas/seguimiento-respuestas.js`), nunca por jid: WhatsApp entrega con `@lid` y no
+coincidía (274 preguntas, 0 respuestas). Contento → reseña; queja → disculpa, aviso a Laura y «Conversaciones»; si habla de otra cosa contesta Sara. Las antiguas se recuperan una vez al conectar WhatsApp, sin escribir a nadie. Se ve abajo en Reservas.
+
 **Audiencias (24 dic 2026):** en el paso 1 de una campaña, «A quién» → «+ Crear audiencia nueva…» (`public/panel/campanas-audiencias.js`): nombre, local, quiénes y
 cuántos son hoy. «Últimos 3 meses» se guarda como tal (`quien`) y se convierte en fechas al usarla. La confirmación de envío dice a cuántos clientes va.
 
