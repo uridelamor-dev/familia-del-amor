@@ -3309,7 +3309,8 @@ function cliQS() { const qs = new URLSearchParams(cliGeografia()); if (CLIF.q) q
 // con los estilos en línea no había forma de darle — ganan a cualquier hoja.
 function cliChk(id, campo, label) { return `<label class="chk"><input type="checkbox" id="${id}" ${CLIF[campo] ? "checked" : ""}> ${esc(label)}</label>`; }
 function cliActionsBar(total) {
-  return `<div class="toolbar" style="margin-top:2px"><button class="btn primary" data-act="cli-masivo" ${total ? "" : "disabled"}>${ic("chat", 15)} Enviar WhatsApp · ${num(total)} contactos filtrados</button><button class="btn" data-act="cli-masivo-email" ${total ? "" : "disabled"}>Enviar email a los filtrados</button></div>`;
+  const h = `<div class="toolbar" style="margin-top:2px"><button class="btn primary" data-act="cli-masivo" ${total ? "" : "disabled"}>${ic("chat", 15)} Enviar WhatsApp · ${num(total)} contactos filtrados</button><button class="btn" data-act="cli-masivo-email" ${total ? "" : "disabled"}>Enviar email a los filtrados</button></div>`;
+  return LC_MOVIL.matches ? lcClientesAcciones(total, h) : h;
 }
 // Cumpleaños: "12 abr 1988 (38)". Sin fecha → "—". La edad solo si el año es plausible.
 function fechaNac(iso) {
@@ -3338,6 +3339,7 @@ function cliOrigen(c) {
 
 function cliTable(rows) {
   if (!rows.length) return `<div class="card"><div class="mut" style="padding:8px">Sin clientes con esos filtros.</div></div>`;
+  if (LC_MOVIL.matches) return lcClientes(rows);
   return `<div class="card p0"><div class="tw"><table class="tbl"><thead><tr><th>Cliente</th><th>Teléfono</th><th>Email</th><th>Población</th><th>Cumpleaños</th><th>Origen</th><th>Última visita</th><th></th></tr></thead><tbody>${rows.map((c) => {
     const tel = c.telefono || ""; const nom = ((c.nombre || "") + " " + (c.apellidos || "")).trim() || "—";
     const baja = c.baja === 1 || c.baja === true;
@@ -4008,13 +4010,15 @@ function renderReviews() {
   const bulk = (REV_SEL.size && revPuedeResponder()) ? `<div class="card" style="margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><b>${REV_SEL.size} seleccionada${REV_SEL.size === 1 ? "" : "s"}</b><div style="flex:1"></div><button class="btn" data-act="rev-sel-none">Quitar selección</button><button class="btn primary" data-act="rev-bulk">✨ Generar borradores IA</button></div>` : "";
   const vacio = REV_SIN_FICHA ? "No hay reseñas de este establecimiento porque su ficha de Google no está vinculada."
     : REV_CONT.total ? "Sin reseñas con este filtro." : "Aún no hay reseñas importadas. Se actualizan automáticamente cada hora.";
-  const body = rows.length ? rows.map(reviewCard).join("") : `<div class="card"><div class="mut" style="padding:8px">${vacio}</div></div>`;
-  const masBtn = REV_HASMORE ? `<div style="text-align:center;margin-top:6px"><button class="btn" data-act="rev-more">Cargar más (${num(REV_DATA.length)}/${num(REV_CONT.total)})</button></div>` : "";
+  const movil = LC_MOVIL.matches, visibles = movil ? lcResenas(rows) : rows;
+  const body = rows.length ? visibles.map(movil ? lcResena : reviewCard).join("") : `<div class="card"><div class="mut" style="padding:8px">${vacio}</div></div>`;
+  const masBtn = movil && rows.length > visibles.length ? lcMas("reviews", rows.length, 10, !REV_HASMORE) : REV_HASMORE ? `<div style="text-align:center;margin-top:6px"><button class="btn" data-act="rev-more">Cargar más (${num(REV_DATA.length)}/${num(REV_CONT.total)})</button></div>` : "";
   // Qué establecimiento se está mirando: lo dice el rótulo, que es lo que antes hacían las
   // píldoras. El que manda es el selector de la barra de arriba.
   const amb = viendoVarios() ? etiquetaAmbito()
     : localActualFE() ? nombreCortoLocal(localActualFE()) : "";
-  return `<div class="ph"><div class="eyebrow">Reputación</div><div class="cli-heading"><h1>Reseñas de Google</h1>${opciones}</div><div class="sub">${revPuedeResponder() ? "Bandeja de gestión · filtra, ordena y responde" : "Lo que dicen los clientes · responder es cosa de dirección"}${amb ? ` · <b>${esc(amb)}</b>` : ""}</div></div>${estadoBanner}${cont}${REV_CUTOFF ? `<p class="mut">Por responder: solo reseñas nuevas desde ${esc(new Date(REV_CUTOFF).toLocaleString("es-ES"))}. Las anteriores están en «Histórico archivado»: no requieren acción; puedes responderlas si lo necesitas.</p>` : ""}${avisoFicha}${nota}${toolbar}${bulk}${body}${masBtn}`;
+  const corte = `${REV_CUTOFF ? `<p class="mut">Por responder: solo reseñas nuevas desde ${esc(new Date(REV_CUTOFF).toLocaleString("es-ES"))}. Las anteriores están en «Histórico archivado»: no requieren acción; puedes responderlas si lo necesitas.</p>` : ""}`;
+  return `<div class="ph"><div class="eyebrow">Reputación</div><div class="cli-heading"><h1>Reseñas de Google</h1>${opciones}</div><div class="sub">${revPuedeResponder() ? "Bandeja de gestión · filtra, ordena y responde" : "Lo que dicen los clientes · responder es cosa de dirección"}${amb ? ` · <b>${esc(amb)}</b>` : ""}</div></div>${movil ? lcResenasCabecera(st, estadoBanner, corte + nota) + avisoFicha + toolbar : estadoBanner + cont + corte + avisoFicha + nota + toolbar}${bulk}${body}${masBtn}`;
 }
 
 /**
@@ -4099,7 +4103,7 @@ async function loadReviews(append = false) {
     const [j, status] = await Promise.all([revPedir(montaUrl), promStatus]);
     if(request!==reviewsFilterRequest || CURRENT!=="reviews") return;
     const data = j.data || [];
-    if (append) REV_DATA = REV_DATA.concat(data);
+    if (append) { REV_DATA = REV_DATA.concat(data); lcSumar("reviews", 10); }
     else { REV_DATA = data; REV_SEL.clear(); }
     REV_CUTOFF = j.cutoff || null;
     REV_CONT = j.contadores || REV_CONT; REV_HASMORE = !!j.hasMore; REV_SIN_FICHA = !!j.sinFicha; REV_STATUS = status || REV_STATUS;
@@ -11268,6 +11272,13 @@ function pintarProveedores() {
   seleccion.querySelector('#provLimpiarSeleccion').onclick=()=>{PROV_SEL.clear();pintarProveedores();};
   caja.querySelectorAll('[data-prov-sel]').forEach(el=>el.onchange=()=>{el.checked?PROV_SEL.add(el.dataset.provSel):PROV_SEL.delete(el.dataset.provSel);pintarProveedores();});
   const todos=caja.querySelector('#provSelTodos');if(todos){const visibles=proveedoresFiltrados();todos.checked=!!visibles.length&&visibles.every(p=>PROV_SEL.has(p.proveedor));todos.indeterminate=visibles.some(p=>PROV_SEL.has(p.proveedor))&&!todos.checked;todos.onchange=()=>{visibles.forEach(p=>todos.checked?PROV_SEL.add(p.proveedor):PROV_SEL.delete(p.proveedor));pintarProveedores();};}
+  // En el móvil: unir y exportar son de ordenador, y las revisiones van plegadas.
+  if (LC_MOVIL.matches) {
+    seleccion.remove();
+    fold.classList.add('lc-prov');heading.textContent=`${num(proveedoresFiltrados().length)} proveedores`;
+    const pl=document.createElement('details');pl.className='lc-pl';pl.innerHTML='<summary><span>Revisiones</span></summary>';
+    heading.after(pl);pl.append(nifRevision,correcciones,herencia);
+  }
   caja.prepend(toolbar);
   pintarProvDuplicados();
   toolbar.querySelector("#provQ").oninput=e=>{PROVF.q=e.target.value;const pos=e.target.selectionStart;pintarProveedores();const input=document.getElementById("provQ");input.focus();input.setSelectionRange(pos,pos);};
@@ -11389,8 +11400,8 @@ function facCategoriasHtml() {
       que hoy solo se puede ver proveedor a proveedor. Empieza por los de arriba: son los que más gastan.
       <b>De las categorías de gasto estructural</b> —alquiler, suministros, gestoría, seguros, marketing— <b>no se lee
       el detalle de la factura</b>: esa línea no es un producto y ensucia «Qué compramos». El gasto sí cuenta.</p>
-    <div class="tw"><table class="tbl"><thead><tr>${CURRENT === "proveedores" ? '<th><input type="checkbox" id="provSelTodos" aria-label="Seleccionar todos los proveedores visibles"></th>' : ""}<th>Proveedor</th><th class="r">Facturas</th><th class="r">Gasto</th><th>Categorías</th><th></th></tr></thead>
-      <tbody>${provs.map(fila).join("") || '<tr><td colspan="5" class="mut">No hay proveedores con estos filtros.</td></tr>'}</tbody></table></div>
+    ${CURRENT === "proveedores" && LC_MOVIL.matches ? lcProveedores(provs) : `<div class="tw"><table class="tbl"><thead><tr>${CURRENT === "proveedores" ? '<th><input type="checkbox" id="provSelTodos" aria-label="Seleccionar todos los proveedores visibles"></th>' : ""}<th>Proveedor</th><th class="r">Facturas</th><th class="r">Gasto</th><th>Categorías</th><th></th></tr></thead>
+      <tbody>${provs.map(fila).join("") || '<tr><td colspan="5" class="mut">No hay proveedores con estos filtros.</td></tr>'}</tbody></table></div>`}
   </details>`;
 }
 
@@ -20981,6 +20992,7 @@ function renderAnaliticaTabla(data) {
   })() : "";
 
   const errores = (data.__errores && data.__errores.length) ? `<div class="mut" style="font-size:12px;margin:6px 2px">${data.__errores.map((e) => `⚠ ${esc(e.local)}: ${esc(e.error)}`).join(" · ")}</div>` : "";
+  if (LC_MOVIL.matches) return resumenControl + lcInforme(data, cols, rows, sort, (c) => nq ? (c.tipo === "pct" ? null : filas.reduce((s2, f) => s2 + (Number(f[c.key]) || 0), 0)) : data.totales && data.totales[c.key]) + errores;
   const tabla = `<div class="card p0"><div class="ch" style="padding:14px 16px 0"><h3>${esc(data.label)}${data.local ? " · " + esc(nombreCortoLocal(data.local)) : ""}</h3><span class="mut" style="font-size:12px">${num(filas.length)}${nq ? ` de ${num(filasTodas.length)}` : ""} filas${data.generado ? " · " + esc(String(data.generado).slice(11, 16)) : ""}</span></div><div class="tw"><table class="tbl"><thead><tr>${th}</tr></thead><tbody>${body}</tbody><tfoot><tr>${totCells}</tr></tfoot></table></div></div>`;
   return resumenControl + chart + tabla + errores;
 }

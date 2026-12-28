@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe, diceMenuSinGuardar, propuestaMenus } from "../src/modules/reservas/menus.js";
+import { MENUS, comprobarMenu, lineaMenu, avisoMenuGrupo, menusDe, diceMenuSinGuardar, propuestaMenus as proponer, MENUS_AUTORIZADOS } from "../src/modules/reservas/menus.js";
 import { cambiosDe } from "../src/modules/reservas/modificacion.js";
 import { resumenDelDia } from "../src/modules/reservas/kiosco.js";
 import { contextoReserva } from "../src/modules/messaging/robots.js";
@@ -70,6 +70,12 @@ test("Sara no puede decir «apuntado» sin haberlo guardado (frases reales de la
   assert.equal(n, 2, "se le avisa una vez; si insiste, no sale");
 });
 
+const propuestaMenus = (o) => proponer({ ...o, autorizado: true });
+test("sin el visto bueno de Uriel no se manda nada; y los platos del mensaje son los de la carta", () => {
+  if (!MENUS_AUTORIZADOS) assert.equal(proponer({ local: G, personas: 6, menu: "ninguno", idioma: "es" }), "");
+  const lineas = propuestaMenus({ local: G, personas: 6, menu: "ninguno", idioma: "es" }).split("🍽️").slice(1).map((l) => l.split("\n")[1]);
+  for (const [i, id] of ["tapeo", "compartim"].entries()) for (const plato of lineas[i].split(/, | y /)) { assert.match(plato, /^\p{Lu}/u); assert.ok(MENUS.find((m) => m.id === id).platos.toLowerCase().includes(plato.toLowerCase()), plato); }
+});
 test("se proponen una vez, sin obligar, solo a grupos y donde los hay", () => {
   for (const [idioma, libre] of [["es", /solo una idea[\s\S]*de la carta/], ["ca", /només una idea[\s\S]*de la carta/], ["en", /just an idea[\s\S]*regular menu/], ["fr", /solo una idea/]]) {
     const t = propuestaMenus({ local: G, personas: 4, menu: "ninguno", idioma });

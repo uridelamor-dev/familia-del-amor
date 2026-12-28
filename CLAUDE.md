@@ -310,7 +310,8 @@ tu equipo». Un aviso nuevo se añade a un tema, no como línea suelta. Clientes
 con él; si se apunta después, aviso aparte; nunca al cliente). Sara lo apunta cuando el cliente lo ELIGE (`registrar_reserva.menu`, `modificar_reserva.nuevo_menu`) y exige el mínimo de personas; el panel no. Sin menú, la reserva va igual. No hay
 recordatorio el día antes (Uriel no lo quiere). Precios y platos, los de la carta: test `reservas-menus`.
 **Ofrecerlo (28 dic 2026, Uriel):** al confirmar una reserva nueva de 4 o más en los locales con menú, Sara añade UNA vez Tapeo y Compartim como una idea para pensar, nunca como obligación (`propuestaMenus`, texto fijo). No sale si ya
-se habló de ellos o si la conversación pasa a una persona. El Romántico, solo si lo piden.
+se habló de ellos o si la conversación pasa a una persona. El Romántico, solo si lo piden. **APAGADO (`MENUS_AUTORIZADOS`) hasta que Uriel autorice el texto.**
+Lo que Sara contesta después: `node tools/sara-probar-menu.mjs charla` (gasta IA).
 
 **Conversaciones, rápida (28 dic 2026):** la lista leía todos los mensajes por cada chat (6-11 s, cada 5 s). Ahora `archivoCTE` lee cada tabla una vez y, con un chat, solo los suyos. No poner subconsultas por fila sobre `eventos`
 ni quitar los `MATERIALIZED`. Test `conversaciones-rapidas`.
@@ -441,6 +442,9 @@ dentro de los locales con el teléfono en la mano. Comprobar a **1440×800 y 390
 nada por hecho (`node tools/barrido-rutas.mjs` ya barre las dos). Lo que más falla: tarjetas que
 se apilan y se comen la pantalla, barras de pestañas que se parten en dos filas, y tablas anchas
 cuya primera columna —pegajosa— deja el dinero fuera de la vista.
+
+**Móvil, pantallas cortas (28 dic 2026):** `public/panel/listas-cortas.js`: hasta 760 px, Clientes, Reseñas, Informes de Analítica y Proveedores salen en filas de 20 en 20 (reseñas, 10) con «Ver más»; en el ordenador, la tabla de siempre. Solo se corta
+lo que se pinta: buscador, totales y envíos cuentan todo. Unir y exportar proveedores, solo en el ordenador. Una lista larga nueva usa `lcTrozo` y `lcMas`. Test `listas-cortas`.
 
 **Guardar no recarga la pantalla (dic 2026):** `public/panel/sin-recargar.js` (el primer script del panel) lo hace para
 todas las vistas: tras un guardado, los datos se vuelven a pedir pero lo de antes se queda a la vista hasta que llega lo

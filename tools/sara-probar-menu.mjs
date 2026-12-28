@@ -1,8 +1,9 @@
 // ¿Entiende Sara cuándo un cliente ELIGE menú? Prueba REAL con su prompt y sus herramientas. Llama al modelo; NO usa WhatsApp ni la base.
 //   node tools/sara-probar-menu.mjs [veces]
+//   node tools/sara-probar-menu.mjs charla   → lo que contesta DESPUÉS de proponer los menús, entero
 import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync } from "node:fs";
-import { IDS_MENU, diceMenuSinGuardar, CONTROL_MENU } from "../src/modules/reservas/menus.js";
+import { IDS_MENU, diceMenuSinGuardar, CONTROL_MENU, propuestaMenus } from "../src/modules/reservas/menus.js";
 import { HABILIDAD_RESERVAS_SARA } from "../src/modules/reservas/habilidad-sara.js";
 import { HERRAMIENTA_CARNET } from "../src/modules/messaging/sara-carnet.js";
 import { contextoReserva } from "../src/modules/messaging/robots.js";
@@ -23,6 +24,21 @@ const casos = [
   ["nueva con menú", "", "Quiero reservar en La Tapeta de Girona el 13 de febrero de 2027 a las 13:30 para 6, a nombre de Rocha, teléfono 600111222, con el menú Tapeo", "tapeo"],
   ["nueva sin menú", "", "Quiero reservar en La Tapeta de Girona el 13 de febrero de 2027 a las 13:30 para 6, a nombre de Rocha, teléfono 600111222", null],
 ];
+if (process.argv[2] === "charla") {
+  const previo = [{ role: "user", content: "Hola, quería reservar en La Tapeta de Girona el 13 de febrero a las 13:30 para 6, a nombre de Rocha" },
+    { role: "assistant", content: "¡Listo, Rocha! Mesa para 6 el sábado 13 de febrero a las 13:30 en La Tapeta de Girona.\n\n" + propuestaMenus({ local: "La Tapeta - Girona", personas: 6, menu: "ninguno", idioma: "es", autorizado: true }) }];
+  for (const m of ["Qué diferencia hay entre los dos?", "La bebida entra en el precio?", "Cuánto nos saldría en total el de 28 para los 6?", "Hay un celíaco en el grupo, puede comer el Tapeo?", "Somos 6 pero 2 son niños, tienen que pagar el menú también?", "Podemos pedir 3 Tapeo y 3 Compartim?", "Se puede cambiar el pulpo por otra cosa?", "Vale, nos lo pensamos", "Es obligatorio coger menú?", "Venga, el de 28"]) {
+    const messages = [...previo, { role: "user", content: `[CONTEXTO INTERNO: hoy es lunes 28/12/2026 12:00.]${reserva()} ${m}` }]; let texto = "", usos = [];
+    for (let v = 0; v < 5; v++) {
+      const r = await ai.messages.create({ model: modelo, max_tokens: 1024, system: SYSTEM_PROMPT + "\nCONTENIDO REVISADO DE LAS CARTAS:\nLOCALES AUTORIZADOS: La Tapeta - Lloret; La Tapeta - Girona\n" + carta, tools: TOOLS, messages });
+      texto = r.content.filter((x) => x.type === "text").map((x) => x.text).join(" "); const t = r.content.filter((x) => x.type === "tool_use"); if (!t.length) break;
+      for (const x of t) usos.push(x.name + (x.input.nuevo_menu ? `(${x.input.nuevo_menu})` : x.input.motivo ? `(${x.input.motivo})` : ""));
+      messages.push({ role: "assistant", content: r.content }, { role: "user", content: t.map((x) => ({ type: "tool_result", tool_use_id: x.id, content: "Hecho correctamente." })) });
+    }
+    console.log(`CLIENTE: ${m}\nSARA${usos.length ? ` [${usos.join(", ")}]` : ""}: ${texto}\n`);
+  }
+  process.exit(0);
+}
 let mal = 0;
 for (const [que, ctx, mensaje, espera] of casos) for (let i = 0; i < veces; i++) {
   const messages = [{ role: "user", content: `[CONTEXTO INTERNO: hoy es lunes 28/12/2026 12:00.]${ctx} ${mensaje}` }];
