@@ -14,6 +14,7 @@ test("lo que se pasa se dice en horas, que es lo que se puede quitar del cuadran
   const d = hpDia({ ...base, min: 30 * 60 });
   assert.equal(d.pct, 42); assert.equal(d.estado, "no"); assert.equal(d.sobran, 300);
   assert.equal(hpEstado(d), "sobran 5 h");
+  assert.equal(d.falta, 1320);   // 420 € ÷ 35 % × 1,10
 });
 test("con el día ya cerrado manda lo vendido, y ahí no hay «justo»", () => {
   const d = hpDia({ ...base, min: 25 * 60, vendido: 2200 });
@@ -37,9 +38,9 @@ test("por horas: se señalan los ratos seguidos con dos o más personas y poca v
   const sola = hpHoras({ turnos: [[720, 1080]], venta: 1100, horas, coste: 14, objetivo: 35 });
   assert.equal(hpRatos(sola, 14, 35).length, 0, "una persona sola siempre hace falta");
 });
-test("lo ve quien ya veía el dinero, y con ello no se cambia el cuadrante", () => {
+test("lo ve también el encargado, pero el coste solo lo cambia Dirección, y con ello no se toca el cuadrante", () => {
   const s = leer("server.js"), html = leer("public/panel/index.html");
-  assert.match(s, /const FAC_ROLES = \["direccion", "rrhh"\]/);
+  assert.match(s, /const FAC_ROLES = \["direccion", "rrhh", "encargado"\]/);
   assert.match(s, /app\.put\("\/api\/horarios\/facturacion", requireAuth\(\["direccion"\]\)/);
   assert.ok(html.indexOf("horarios-personal.js") < html.indexOf("horarios-cuadrante.js"));
   assert.doesNotMatch(leer("public/panel/horarios-personal.js"), /apiSend|fetch\(/);

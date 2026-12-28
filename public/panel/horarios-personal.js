@@ -16,7 +16,9 @@ function hpDia({ min, coste, objetivo, prev, vendido }) {
   const sobran = Math.round(((gasto - (neta * objetivo) / 100) / coste) * 60);
   // Con lo ya vendido no hay duda. Con la previsión, si un día flojo se pasa, va justo.
   const flojo = vendido == null && prev?.lo > 0 && Math.round((gasto / (prev.lo / HP_IVA)) * 100) > objetivo;
-  return { pct: Math.round(pct), sobran: Math.max(0, sobran), gasto, venta, real: vendido != null,
+  // Lo que tendría que marcar la caja (con IVA) para que esa gente quede en el objetivo.
+  const falta = Math.round((gasto / (objetivo / 100)) * HP_IVA);
+  return { pct: Math.round(pct), falta, sobran: Math.max(0, sobran), gasto, venta, real: vendido != null,
     estado: Math.round(pct) > objetivo ? "no" : flojo ? "justo" : "ok" };
 }
 /** La semana: solo los días que se pueden medir, y se dice cuántos son. */
@@ -56,7 +58,7 @@ function hpRatos(horas, coste, objetivo) {
 const hpEstado = (d) => (!d ? "" : d.estado === "no" ? `sobran ${hpHorasTxt(d.sobran)}` : d.estado === "justo" ? "justo" : "bien");
 const hpH = (h) => String(h % 24);
 /** El detalle de un día, debajo del cuadrante. */
-function hpDetalleHtml({ titulo, dia, horas, coste, objetivo }) {
+function hpDetalleHtml({ titulo, dia, horas, coste, objetivo, verGasto }) {
   const ratos = hpRatos(horas, coste, objetivo), max = Math.max(1, ...horas.map((h) => h.venta));
   const frase = !horas.length ? "Aún no tengo las ventas por horas de ese día en este local."
     : ratos.length ? ratos.map((r) => `De ${hpH(r.de)} a ${hpH(r.a)} h hay <b>${hpNum(r.personas)} personas</b> y se venden unos <b>${hpEur(r.venta)}</b> a la hora.`).join("<br>")
@@ -64,7 +66,7 @@ function hpDetalleHtml({ titulo, dia, horas, coste, objetivo }) {
   const barras = horas.map((h) => `<div class="hc-ph ${h.floja ? "no" : ""}" title="${hpH(h.hora)} h: ${hpNum(h.personas)} personas · ${hpEur(h.venta)}">
       <b>${h.personas ? hpNum(h.personas) : "·"}</b><i style="height:${Math.max(2, Math.round((h.venta / max) * 44))}px"></i><span>${hpH(h.hora)}</span></div>`).join("");
   return `<section class="hc-pd"><div class="hc-pd-cab"><b>${titulo} · ${dia.pct} % de personal</b>
-      <span>${hpEur(dia.gasto)} de personal · ${dia.real ? "vendido" : "se suele vender"} ${hpEur(dia.venta)}</span>
+      <span>${verGasto ? `${hpEur(dia.gasto)} de personal · ` : ""}${dia.real ? "vendido" : "se suele vender"} ${hpEur(dia.venta)}</span>
       <button type="button" class="hc-x" data-hc="pers-cerrar" aria-label="Cerrar">×</button></div>
-    <p>${frase}</p>${horas.length ? `<div class="hc-pd-horas">${barras}</div><small>Arriba, cuánta gente hay. La barra, lo que se suele vender a esa hora.</small>` : ""}</section>`;
+    <p>Con esta gente hacen falta <b>${hpEur(dia.falta)}</b> para que el personal no pase del ${objetivo} %.</p><p>${frase}</p>${horas.length ? `<div class="hc-pd-horas">${barras}</div><small>Arriba, cuánta gente hay. La barra, lo que se suele vender a esa hora.</small>` : ""}</section>`;
 }

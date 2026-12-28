@@ -173,7 +173,10 @@ div.hc-pers{cursor:default}
 .hc-pers.no b,.hc-pers.no b small{color:var(--accent)}
 .hc-fac-l{padding:6px 0 6px 14px;font-size:11px;font-weight:600;color:var(--ink3);line-height:1.3;display:flex;flex-direction:column;gap:2px;justify-content:center}
 .hc-fac-l b{font-size:13px;color:var(--ink)}
-.hc-fac-total{background:var(--surface2);position:sticky;bottom:0;z-index:2;border-top:1px solid var(--border)}
+.hc-fac-pie{position:sticky;bottom:0;z-index:2;border-top:1px solid var(--border)}
+.hc-fac-total,.hc-fac-ventas{background:var(--surface2)}.hc-fac-ventas{border-bottom:0}
+.hc-fac-v{padding:7px 2px 2px;min-width:0;text-align:center;display:flex;flex-direction:column}
+.hc-fac-v b{font-size:15px;color:var(--ink)}.hc-fac-v span{font-size:11.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hc-fac-d{margin:4px 3px;padding:6px 2px;min-width:0;min-height:44px;border-radius:10px;text-align:center;display:flex;flex-direction:column;gap:1px;justify-content:center}
 .hc-fac-d b{font-size:15px;color:var(--ink)}
 .hc-fac-d span{font-size:11.5px;font-weight:700;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -201,6 +204,7 @@ div.hc-pers{cursor:default}
   .hc-pers-mv small{font-size:11px;font-weight:700;color:var(--ink3)}
   .hc-pers-mv .hc-fac-d{margin:2px 0 0}.hc-pers-mv .hc-fac-d b{font-size:13.5px}
   .hc-pers-mv .est{display:none}
+  .hc-mv-v{font-size:14px}.hc-pers-mv p{grid-column:1/-1;margin:2px 0 0;font-size:12px;color:var(--ink3)}
   .hc-ph{font-size:10px}.hc-ph b{font-size:10.5px}.hc-pd-horas{gap:2px}
 }
 .hc-fac-edit{font-size:11px;color:var(--brand);text-align:left;text-decoration:underline;padding:0;min-height:24px}
@@ -444,3 +448,6 @@ div.hc-pers{cursor:default}
 .hct{padding:14px 0;border-bottom:1px solid var(--border)}.hct p{margin:0 0 6px;font-size:15px;line-height:1.45}
 .hct-ojo{margin:8px 0;padding:8px 12px 8px 28px;border-radius:10px;background:var(--warning-soft);font-size:14px}
 .hct-no{color:var(--danger)}.hct-bot{display:flex;gap:10px;margin-top:10px}.hct-bot .btn{min-height:44px}
+
+/* Con un día abierto hora a hora, la barra del equipo se aparta: lo que manda es ver los turnos. */
+.hc:has(.hc-pd) .hc-bandeja{display:none}

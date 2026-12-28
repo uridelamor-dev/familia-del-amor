@@ -14679,8 +14679,8 @@ const CONFIG_ROLES = ["direccion", "rrhh", "encargado"];   // el encargado, solo
 
 // «€ Facturación» del cuadrante: cuánto se suele vender cada día de esa semana (de
 // ventas_diarias, solo lectura) y el coste por hora con el que se calcula lo que hay que
-// facturar. Es dinero: lo ven dirección y RR. HH.; el coste solo lo cambia dirección.
-const FAC_ROLES = ["direccion", "rrhh"];
+// facturar. Lo ven dirección, RR. HH. y el encargado en su local; el coste solo lo cambia dirección.
+const FAC_ROLES = ["direccion", "rrhh", "encargado"];   // el encargado, desde el 28 dic 2026 (Uriel): solo lo ve
 // El coste por hora según las nóminas, por local. Leer el archivo es descifrarlo entero: se guarda 6 h.
 const facNominas = new Map();
 async function costeHoraNominas(local) {
@@ -14720,7 +14720,7 @@ app.get("/api/horarios/facturacion", requireAuth(FAC_ROLES), async (req, res) =>
     const real = new Map(vendido.map((v) => [v.dia, Math.round(v.ventas)]));
     res.json({ ok: true, local, lunes,
       // Manda lo que ponga Dirección; si no ha puesto nada, lo que dicen las nóminas.
-      coste_hora: cfg?.coste_hora ?? nominas?.coste_hora ?? null, a_mano: cfg?.coste_hora != null, nominas,
+      coste_hora: cfg?.coste_hora ?? nominas?.coste_hora ?? null, a_mano: cfg?.coste_hora != null, nominas: req.user.rol === "direccion" ? nominas : null,
       vendido: dias.map((d) => real.get(d) || null), horas: repartoHoras(horas, dias), objetivo_pct: cfg?.objetivo_pct ?? FAC_OBJETIVO,
       puedeEditar: req.user.rol === "direccion",
       historia: { desde, hasta }, prevision: facPrevision(filas, dias) });

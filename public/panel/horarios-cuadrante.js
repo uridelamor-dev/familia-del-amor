@@ -508,7 +508,7 @@
   }
 
   // ── Personal según ventas ────────────────────────────────────────────────
-  // Solo al pulsar «€ Facturación», y solo quien ve dinero (dirección y RR. HH.). La cuenta se hace aquí con lo que
+  // Solo al pulsar «€ Facturación», y lo ven dirección, RR. HH. y el encargado (a él no se le dice lo que cuesta la hora). La cuenta se hace aquí con lo que
   // hay en pantalla: cambia en cuanto se toca una casilla. Las fórmulas, en horarios-personal.js.
   const eur = (v) => Math.round(v).toLocaleString("es-ES") + " €";
   const objetivoP = () => Number(P.fac?.objetivo_pct) || 35;
@@ -519,15 +519,16 @@
   const medir = () => (HOR.dias || []).map((dia, i) => (medible()
     ? hpDia({ min: minutosDia(dia), coste: P.fac.coste_hora, objetivo: objetivoP(), prev: P.fac.prevision?.[i], vendido: P.fac.vendido?.[i] }) : null));
 
-  const veDinero = () => ["direccion", "rrhh"].includes(USER?.rol) && !P.facNo;
+  const veDinero = () => ["direccion", "rrhh", "encargado"].includes(USER?.rol) && !P.facNo;
   const botonFacturacion = (mv = "") => (veDinero() ? `<button type="button" class="hc-eur ${mv} ${P.money ? "on" : ""}" data-hc="money" aria-pressed="${P.money}">€ Facturación</button>` : "");
+  const verGasto = () => USER?.rol !== "encargado";
   function bloquePersonal(minSemana) {
     const solo = `<div class="hc-coste"><span>Horas de la semana</span><b class="tnum">${esc(decH(minSemana))} h</b></div>`;
     if (!hayVentas()) return solo;
     if (!medible()) return P.fac.puedeEditar ? `<button type="button" class="hc-coste hc-pers" data-hc="fac-editar"><span>Personal según ventas</span><b>Poner coste por hora</b></button>` : solo;
     const sem = hpSemana(medir(), objetivoP(), P.fac.coste_hora);
     const tag = P.fac.puedeEditar ? "button" : "div";
-    return `<${tag} class="hc-coste hc-pers ${sem?.estado || ""}" ${P.fac.puedeEditar ? 'type="button" data-hc="fac-editar"' : ""} title="${esc(decH(minSemana))} h en la semana${sem ? ` · ${esc(eur(sem.gasto))} de personal` : ""}">
+    return `<${tag} class="hc-coste hc-pers ${sem?.estado || ""}" ${P.fac.puedeEditar ? 'type="button" data-hc="fac-editar"' : ""} title="${esc(decH(minSemana))} h en la semana${sem && verGasto() ? ` · ${esc(eur(sem.gasto))} de personal` : ""}">
       <span>Personal · objetivo ${objetivoP()} %</span><b class="tnum">${sem ? `${sem.pct} %<small>${sem.sobran >= 15 && sem.estado === "no" ? `sobran ${esc(hpHorasTxt(sem.sobran))}` : "bien"}${sem.dias < 7 ? ` · ${sem.dias} de 7 días` : ""}</small>` : "—"}</b></${tag}>`;
   }
 
@@ -535,23 +536,32 @@
     const abierto = P.facDia === i;
     if (!d) return `<div class="hc-fac-d"><b>—</b></div>`;
     return `<button type="button" class="hc-fac-d ${d.estado}${abierto ? " on" : ""}" data-hc="pers-dia" data-i="${i}" aria-expanded="${abierto}"
-      title="${esc(`${eur(d.gasto)} de personal · ${d.real ? "vendido" : "se suele vender"} ${eur(d.venta)}`)}"><b class="tnum">${d.pct} %</b><span class="est">${esc(hpEstado(d))}</span></button>`;
+      title="Ver este día hora a hora"><b class="tnum">${d.pct} %</b><span class="est">${esc(hpEstado(d))}</span></button>`;
+  }
+  // Lo vendido si el día ya ha pasado; si no, lo que se suele vender. Debajo, lo que hace falta con la gente puesta.
+  function celdaVenta(i, d) {
+    const real = P.fac.vendido?.[i], v = real ?? P.fac.prevision?.[i]?.mediana;
+    return `<div class="hc-fac-v" title="${real != null ? "Vendido" : "Lo que se suele vender ese día (últimas 8 semanas)"}"><b class="tnum">${v > 0 ? esc(hpEur(v)) : "—"}</b><span>${d ? `hacen falta ${esc(hpEur(d.falta))}` : v > 0 ? (real != null ? "vendido" : "previsto") : ""}</span></div>`;
   }
   function filaPersonal() {
-    if (!medible()) return "";
-    return `<div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>Personal</b><span>sobre lo que se vende</span></div>${medir().map(celdaPersonal).join("")}</div>`;
+    if (!medible()) return hayVentas() ? `<div class="hc-fac-pie"><div class="hc-fila hc-fac-ventas"><div class="hc-fac-l"><b>Facturación</b></div>${(HOR.dias || []).map((_, i) => celdaVenta(i, null)).join("")}</div></div>` : "";
+    const d = medir();
+    return `<div class="hc-fac-pie"><div class="hc-fila hc-fac-ventas"><div class="hc-fac-l"><b>Facturación</b></div>${(HOR.dias || []).map((_, i) => celdaVenta(i, d[i])).join("")}</div>
+      <div class="hc-fila hc-fac-total"><div class="hc-fac-l"><b>Personal</b></div>${d.map(celdaPersonal).join("")}</div></div>`;
   }
   // En el móvil no hay tabla: los siete días, en una tira.
   function diasPersonalMovil() {
-    if (!medible()) return "";
-    return `<div class="hc-pers-mv">${medir().map((d, i) => `<div><small>${esc(WD[i])}</small>${celdaPersonal(d, i)}</div>`).join("")}</div>`;
+    if (!hayVentas()) return "";
+    const m = medir(), corta = (v) => (v > 0 ? (v / 1000).toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "—");
+    return `<div class="hc-pers-mv">${m.map((d, i) => `<div><small>${esc(WD[i])}</small><b class="hc-mv-v tnum">${corta(P.fac.vendido?.[i] ?? P.fac.prevision?.[i]?.mediana)}</b>${medible() ? celdaPersonal(d, i) : ""}</div>`).join("")}
+      <p>Arriba, lo que se factura (en miles de €)${medible() ? "; debajo, el % que se va en personal" : ""}.</p></div>`;
   }
   function detallePersonal() {
     const i = P.facDia, d = i == null || !medible() ? null : medir()[i];
     if (!d) return "";
     const dia = HOR.dias[i], coste = P.fac.coste_hora, objetivo = objetivoP();
     const horas = hpHoras({ turnos: todos().filter((a) => a.dia === dia).map((a) => [+a.inicio_min, +a.fin_min]), venta: d.venta, horas: P.fac.horas?.[i], coste, objetivo });
-    return hpDetalleHtml({ titulo: `${esc(cap(diaCorto(dia)))} ${Number(dia.slice(-2))}`, dia: d, horas, coste, objetivo });
+    return hpDetalleHtml({ titulo: `${esc(cap(diaCorto(dia)))} ${Number(dia.slice(-2))}`, dia: d, horas, coste, objetivo, verGasto: verGasto() });
   }
   function formPersonal() {
     if (!P.money || !P.facEditar || !P.fac?.puedeEditar) return "";
