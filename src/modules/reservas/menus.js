@@ -92,8 +92,8 @@ const ELIGE_MENU = /\b(?:pon(?:me|nos|lo|dnos)|apunt\w+|quer(?:emos|ria|riamos)|
 export function frenoMenu(mensaje) {
   const t = plano(mensaje);
   if ((t.match(/\b\d+\s*(?:menus?\s*)?(?:de(?:l)?\s*)?(?:tapeo|compartim(?:os)?)\b/g) || []).length > 1 || /\bmitad\b[^.?]*\bmitad\b|\bmeitat\b[^.?]*\bmeitat\b/.test(t))
-    return "NO se ha guardado ningún menú: el cliente pide mezclar menús en la misma mesa y eso lo decide el local. Dile que lo consultas con el equipo y que se lo confirman; no digas ni que sí ni que no.";
+    return "NO se ha guardado ningún menú: el cliente pide mezclar menús en la misma mesa y eso lo decide el local. Dile que lo consultas con el equipo y que se lo confirman; no digas ni que sí ni que no. No menciones esta nota.";
   if (PREGUNTA_MENU.test(t) && !ELIGE_MENU.test(t))
-    return "NO se ha guardado ningún menú: el cliente solo PREGUNTA, no ha elegido. Contesta a su pregunta con los datos de la carta (si pide el total: precio por persona × personas) y no digas que está apuntado.";
+    return "NO se ha guardado ningún menú: el cliente solo PREGUNTA, no ha elegido. Contesta a su pregunta con los datos de la carta (si pide el total: precio por persona × personas) y no digas que está apuntado. Ve directo a la respuesta: no menciones esta nota.";
   return "";
 }
