@@ -2,7 +2,7 @@
    Un producto en cada pantalla, teclado grande y «Siguiente». Cada número se guarda en el teléfono y se manda solo:
    en la cámara no hay cobertura. Las cuentas las hace el servidor (src/modules/inventario/recuento.js). */
 const REC = { d: null, i: 0, orden: [], val: {}, campo: "g", txt: { g: "", p: "" }, avisado: null, turno: 0, r: null };
-const REC_SITIOS = ["Cámara", "Congelador", "Barra", "Almacén", "Cocina"];
+const REC_SITIOS = ["Barra", "Cámara", "Congelador", "Almacén", "Cocina"]; // solo sugerencias: cada local pone los suyos
 const recDia = (iso) => new Intl.DateTimeFormat("es-ES", { weekday: "long", day: "numeric", month: "long" }).format(new Date(String(iso).slice(0, 10) + "T12:00:00"));
 const recN = (x) => String(Math.round(x * 100) / 100).replace(".", ",");
 const recNombre = (s) => { const t = String(s || "").replace(/\s+/g, " ").trim(), l = t.replace(/[^\p{L}]/gu, ""), M = l.replace(/[^\p{Lu}]/gu, "").length; return l && M / l.length > 0.7 ? t.charAt(0) + t.slice(1).toLowerCase() : t; };
@@ -43,8 +43,8 @@ function recSubir() {
   recSubiendo = (async () => {
     for (;;) {
       const cola = recCola.leer(id), k = Object.keys(cola)[0]; if (!k) break;
-      const x = cola[k];
-      try { await apiSend("PUT", `/api/inventario/recuento/${id}/linea`, { producto_id: Number(k), ...x }); }
+      const x = cola[k], [producto_id, sitio_id] = k.split(":").map(Number);
+      try { await apiSend("PUT", `/api/inventario/recuento/${id}/linea`, { producto_id, sitio_id, ...x }); }
       catch (e) { if (!(e.status >= 400 && e.status < 500)) break; toast(e.message); }
       const ahora = recCola.leer(id); if (JSON.stringify(ahora[k]) === JSON.stringify(x)) { delete ahora[k]; recCola.poner(id, ahora); }
     }
@@ -70,24 +70,32 @@ async function loadRecuento() {
 }
 function recPoner(d) {
   REC.d = d; REC.val = {};
-  if (d.abierto) { for (const l of d.abierto.lineas) REC.val[l.producto_id] = l.saltado ? { saltado: true } : { cantidad: l.cantidad }; Object.assign(REC.val, recCola.leer(d.abierto.id)); }
+  if (d.abierto) { for (const l of d.abierto.lineas) REC.val[`${l.producto_id}:${l.sitio_id}`] = l.saltado ? { saltado: true } : { cantidad: l.cantidad }; Object.assign(REC.val, recCola.leer(d.abierto.id)); }
   recOrdenar();
 }
-/** Sitio a sitio, en el orden en que se recorrió la última vez (así viene del servidor). Los sitios, por el primero que sale. */
+/** Lo que hay que contar, sitio a sitio y en el orden en que se recorre. Un producto que está en dos sitios sale dos veces, una en cada uno. */
 function recOrdenar() {
-  const sitios = [...new Set(REC.d.productos.map((p) => p.zona || ""))];
-  REC.orden = sitios.flatMap((z) => REC.d.productos.filter((p) => (p.zona || "") === z));
+  const { sitios, puestos, productos } = REC.d, de = new Map(productos.map((p) => [p.id, p]));
+  const punto = (p, s, ultimo) => Object.assign(Object.create(p), { key: `${p.id}:${s ? s.id : 0}`, sitio: s ? s.id : 0, zona: s ? s.nombre : "", ultimo: ultimo ?? null });
+  REC.orden = sitios.flatMap((s) => puestos.filter((x) => x.sitio === s.id && de.has(x.producto)).map((x) => punto(de.get(x.producto), s, x.ultimo)));
+  const con = new Set(REC.orden.map((p) => p.id)); REC.orden.push(...productos.filter((p) => !con.has(p.id)).map((p) => punto(p, null)));
+}
+const recHechos = () => REC.orden.filter((p) => p.key in REC.val).length;
+const recSitiosDe = (id) => REC.d.puestos.filter((x) => x.producto === id).map((x) => x.sitio);
+function recPonerPuestos(id, sitios) {
+  const antes = REC.d.puestos; REC.d.puestos = [...antes.filter((x) => x.producto !== id || sitios.includes(x.sitio)), ...sitios.filter((s) => !antes.some((x) => x.producto === id && x.sitio === s)).map((sitio) => ({ producto: id, sitio, ultimo: null }))];
+  recOrdenar();
 }
 function recPintarInicio() {
   const d = REC.d, n = d.productos.length, view = document.getElementById("view"), cab = invHeader("Inventario", esc(nombreCortoLocal(d.local)), null, "contar");
   if (!n) {
     view.innerHTML = `<div class="rec">${cab}<div class="card rec-hero"><strong>Aún no hay lista</strong><small>${d.gestiona ? "Sale sola de las facturas: los productos en los que se va el dinero." : "Dirección tiene que prepararla. Es un minuto."}</small>${d.gestiona ? '<button type="button" class="btn primary" data-rec="proponer">Preparar la lista</button>' : ""}</div></div>`; return;
   }
-  const hechos = Object.keys(REC.val).length, dias = d.ultimo ? Math.round((Date.parse(d.hoy) - Date.parse(d.ultimo.corte)) / 86400000) : null;
+  const hechos = recHechos(), dias = d.ultimo ? Math.round((Date.parse(d.hoy) - Date.parse(d.ultimo.corte)) / 86400000) : null;
   const min = Math.max(5, Math.round(n / 3));
   view.innerHTML = `<div class="rec">${cab}<div class="card rec-hero">
     <strong>${d.abierto ? "Recuento a medias" : dias == null ? "El primer recuento" : dias >= 7 ? "Toca contar" : "Está al día"}</strong>
-    <small>${d.abierto ? `Llevas ${num(hechos)} de ${num(n)}` : `${num(n)} productos, unos ${num(min)} minutos`}</small>
+    <small>${d.abierto ? `Llevas ${num(hechos)} de ${num(REC.orden.length)}` : `${num(n)} productos, unos ${num(min)} minutos`}</small>
     <button type="button" class="btn primary" data-rec="empezar">${d.abierto ? "Seguir contando" : "Empezar a contar"}</button>
     ${d.abierto ? '<button type="button" class="linkbtn" data-rec="descartar">Empezar de cero</button>' : '<small style="margin-top:14px">Mejor antes de abrir o al cerrar.</small>'}</div>
     ${d.ultimo ? `<h3 class="rec-h">El último</h3><div class="card p0"><button type="button" class="rec-fila" data-rec="ver" data-id="${d.ultimo.id}"><span><strong>${esc(cap(recDia(d.ultimo.corte)))}</strong><small>Qué pedir y qué se ha gastado</small></span><b>Ver</b></button></div>` : ""}</div>`;
@@ -97,36 +105,69 @@ function recPintarInicio() {
 const recOv = () => document.querySelector(".rec-ov");
 function recAbrir() { if (!recOv()) { const o = document.createElement("div"); o.className = "rec-ov"; o.setAttribute("role", "dialog"); o.setAttribute("aria-label", "Contar"); document.body.append(o); o.addEventListener("click", recClic); document.body.classList.add("rec-contando"); } return recOv(); }
 function recCerrar() { recOv()?.remove(); document.body.classList.remove("rec-contando"); }
-const recPrimeroPendiente = () => REC.orden.findIndex((p) => !(p.id in REC.val));
+const recPrimeroPendiente = () => REC.orden.findIndex((p) => !(p.key in REC.val));
 async function recEmpezar() {
   if (!REC.d.abierto) {
     try { const r = await apiSend("POST", "/api/inventario/recuento/empezar", { local: REC.d.local }); REC.d.abierto = { id: r.id, lineas: [] }; REC.val = {}; } catch (e) { return toast(e.message); }
   }
-  // Primero, dónde está cada cosa: se pregunta una sola vez y desde entonces se cuenta sitio a sitio.
-  if (REC.orden.some((p) => !p.zona)) return recSitio();
+  return recSeguir();
+}
+/** Lo que toque: primero qué sitios hay en este local, después dónde está cada cosa (una sola vez) y luego contar. */
+function recSeguir() {
+  if (!REC.d.sitios.length) return recSitios();
+  if (REC.orden.some((p) => !p.sitio)) return recSitio();
   const i = recPrimeroPendiente(); return i < 0 ? recLista(true) : recIr(i);
 }
-function recSitio() {
-  const faltan = REC.orden.filter((p) => !p.zona), p = faltan[0], total = REC.orden.length;
-  if (!p) { recOrdenar(); recSitiosHechos(); return; }
-  const usados = [...new Set([...REC_SITIOS, ...REC.orden.map((x) => x.zona).filter(Boolean)])];
+/** Los sitios de ESTE local, en el orden en que se recorren. `alAcabar`: adónde se vuelve (si no, a contar). */
+function recSitios(alAcabar) { REC.sit = { lista: REC.d.sitios.map((x) => ({ ...x })), alAcabar }; recPintarSitios(); }
+const recBase = (n) => String(n).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+/** Añade «Congelador». Si ya hay uno, pasan a ser «Congelador 1» y «Congelador 2». */
+function recOtroSitio(lista, base) {
+  const suyos = lista.map((x) => ({ x, m: new RegExp(`^${recBase(base)}(?: (\\d+))?$`).exec(recBase(x.nombre)) })).filter((y) => y.m);
+  if (!suyos.length) return [...lista, { nombre: base }];
+  const solo = suyos.find((y) => !y.m[1]), n = Math.max(0, ...suyos.map((y) => Number(y.m[1]) || 0));
+  if (solo && !n) return [...lista.map((x) => (x === solo.x ? { ...x, nombre: `${x.nombre} 1` } : x)), { nombre: `${base} 2` }];
+  return [...lista, { nombre: `${base} ${n + 1}` }];
+}
+function recPintarSitios() {
+  const { lista, alAcabar } = REC.sit, hay = (b) => lista.some((x) => new RegExp(`^${recBase(b)}(?: \\d+)?$`).test(recBase(x.nombre))), y = document.querySelector(".rec-lista")?.scrollTop || 0;
+  recAbrir().innerHTML = `<div class="rec-top"><button type="button" data-rec="sitios-fuera" aria-label="Salir">✕</button><span></span><i style="width:44px"></i></div>
+    <div class="rec-tit"><h2>¿En qué sitios guardáis cosas?</h2><p>En el orden en que los recorres al contar.</p></div>
+    <div class="rec-lista">${lista.length ? `<div class="card">${lista.map((x, i) => `<div class="rec-fila rec-sit"><button type="button" data-rec="sit-nombre" data-i="${i}" aria-label="Cambiar el nombre de ${esc(x.nombre)}"><i>${i + 1}</i><strong>${esc(x.nombre)}</strong></button><span><button type="button" data-rec="sit-sube" data-i="${i}" aria-label="Subir ${esc(x.nombre)}" ${i ? "" : 'style="visibility:hidden"'}>↑</button><button type="button" data-rec="sit-quita" data-i="${i}" aria-label="Quitar ${esc(x.nombre)}">✕</button></span></div>`).join("")}</div>` : ""}
+      <h3>Añadir</h3><div class="rec-mas">${REC_SITIOS.map((b) => `<button type="button" class="btn" data-rec="sit-mas" data-v="${b}">+ ${hay(b) ? `Otr${/a$/.test(b) ? "a" : "o"} ${b.toLowerCase()}` : b}</button>`).join("")}<button type="button" class="btn" data-rec="sit-otro">+ Escribir otro</button></div></div>
+    <div class="rec-acc" style="grid-template-columns:1fr"><button type="button" class="btn primary" data-rec="sit-guardar" ${lista.length ? "" : "disabled"}>${alAcabar ? "Guardar" : "Siguiente"}</button></div>`;
+  document.querySelector(".rec-lista").scrollTop = y;
+}
+async function recGuardarSitios(b) {
+  const { lista, alAcabar } = REC.sit; b.disabled = true;
+  try {
+    const r = await apiSend("PUT", "/api/inventario/recuento/sitios", { local: REC.d.local, sitios: lista }), ids = new Set(r.sitios.map((x) => x.id));
+    REC.d.sitios = r.sitios; REC.d.puestos = REC.d.puestos.filter((x) => ids.has(x.sitio)); recOrdenar(); REC.sit = null; (alAcabar || recSeguir)();
+  } catch (e) { toast(e.message); b.disabled = false; }
+}
+/** Dónde está cada producto. Un toque y al siguiente; si está en varios sitios, se marcan todos. */
+function recSitio(varios = null) {
+  const faltan = REC.orden.filter((p) => !p.sitio), p = faltan[0], total = REC.d.productos.length;
+  if (!p) return recSitiosHechos();
+  REC.varios = varios;
   recAbrir().innerHTML = `<div class="rec-top"><button type="button" data-rec="salir" aria-label="Salir">✕</button><span><b>${num(total - faltan.length + 1)}</b> de ${num(total)}</span><i style="width:44px"></i></div>
     <div class="rec-barra"><i style="width:${(total - faltan.length) / total * 100}%"></i></div>
-    <div class="rec-prod"><p>¿Dónde está? Solo se pregunta una vez.</p><h2>${esc(recNombre(p.nombre))}</h2><p>${esc(recProv(p.proveedor))}</p></div>
-    <div class="rec-sitios">${usados.map((z) => `<button type="button" class="btn" data-rec="sitio" data-id="${p.id}" data-v="${esc(z)}">${esc(z)}</button>`).join("")}<button type="button" class="btn ancho" data-rec="otro-sitio" data-id="${p.id}">Otro sitio</button>${REC.d.gestiona ? `<button type="button" class="btn ancho" data-rec="quitar" data-id="${p.id}">Esto no hace falta contarlo</button>` : ""}</div>`;
+    <div class="rec-prod"><p>${varios ? "Marca todos los sitios donde hay." : "¿Dónde está? Solo se pregunta una vez."}</p><h2>${esc(recNombre(p.nombre))}</h2><p>${esc(recProv(p.proveedor))}</p></div>
+    <div class="rec-sitios">${REC.d.sitios.map((x) => `<button type="button" class="btn ${varios?.includes(x.id) ? "on" : ""}" data-rec="${varios ? "marca" : "sitio"}" data-id="${p.id}" data-v="${x.id}" ${varios ? `aria-pressed="${varios.includes(x.id)}"` : ""}>${esc(x.nombre)}</button>`).join("")}</div>
+    <div class="rec-acc" style="grid-template-columns:1fr">${varios ? `<button type="button" class="btn primary" data-rec="marcados" data-id="${p.id}" ${varios.length ? "" : "disabled"}>Siguiente</button>` : '<button type="button" class="btn" data-rec="varios">Está en más de un sitio</button>'}</div>
+    <div class="rec-links"><button type="button" data-rec="sitios">Cambiar los sitios</button>${REC.d.gestiona ? `<button type="button" data-rec="quitar" data-id="${p.id}">No hace falta contarlo</button>` : ""}</div>`;
 }
 function recSitiosHechos() {
-  const z = [...new Set(REC.orden.map((p) => p.zona))];
   recAbrir().innerHTML = `<div class="rec-top"><button type="button" data-rec="salir" aria-label="Salir">✕</button><span></span><i style="width:44px"></i></div>
-    <div class="rec-prod"><h2>Ya sabemos dónde está todo</h2><p>Ahora se cuenta sitio a sitio.<br>Empiezas por: <b>${esc(z[0])}</b>.</p></div><div class="rec-acc" style="grid-template-columns:1fr"><button type="button" class="btn primary" data-rec="contar">Empezar a contar</button></div>`;
+    <div class="rec-prod"><h2>Ya sabemos dónde está todo</h2><p>Ahora se cuenta sitio a sitio.<br>Empiezas por: <b>${esc(REC.orden[0].zona)}</b>.</p></div><div class="rec-acc" style="grid-template-columns:1fr"><button type="button" class="btn primary" data-rec="contar">Empezar a contar</button></div>`;
 }
-async function recPonerSitio(id, zona) {
-  const p = REC.orden.find((x) => x.id === id), antes = p.zona; p.zona = zona; recSitio();
-  try { await apiSend("PUT", `/api/inventario/recuento/producto/${id}`, { zona }); } catch (e) { p.zona = antes; toast(e.message); recSitio(); }
+async function recPonerSitio(id, sitios) {
+  recPonerPuestos(id, sitios); recSitio();
+  try { await apiSend("PUT", `/api/inventario/recuento/producto/${id}`, { sitios }); } catch (e) { recPonerPuestos(id, []); toast(e.message); recSitio(); }
 }
 function recIr(i) {
   REC.i = i; REC.avisado = null; REC.campo = "g"; REC.txt = { g: "", p: "" };
-  const p = REC.orden[i], v = REC.val[p.id];
+  const p = REC.orden[i], v = REC.val[p.key];
   if (v && v.cantidad != null) {
     if (!p.contar) REC.txt.g = recN(v.cantidad);
     else { const g = Math.floor(v.cantidad / p.contar.g.v + 1e-6), s = Math.round((v.cantidad - g * p.contar.g.v) / p.contar.p.v * 10) / 10; REC.txt = { g: String(g), p: s ? recN(s) : "" }; }
@@ -135,7 +176,7 @@ function recIr(i) {
   recPintar();
 }
 function recPintar() {
-  const p = REC.orden[REC.i], n = REC.orden.length, z = REC.orden.filter((x) => x.zona === p.zona), hechos = Object.keys(REC.val).length, c = p.contar;
+  const p = REC.orden[REC.i], n = REC.orden.length, z = REC.orden.filter((x) => x.sitio === p.sitio), hechos = recHechos(), c = p.contar;
   const caja = (k, u) => { const t = REC.txt[k], on = !c || REC.campo === k; return `<button type="button" class="${on ? "on" : ""}" data-rec="campo" data-v="${k}"><b class="${t === "" ? "nada" : ""}">${esc(t === "" ? "0" : t)}</b><small>${esc(recU(t === "" ? 0 : t.replace(",", "."), u))}</small></button>`; };
   const dentro = c && (c.p.n === "sueltas" || c.p.n === "sueltos") ? Math.round(c.g.v / c.p.v) : 0;
   const ant = p.ultimo != null ? `La última vez: ${esc(recPalabras(p.ultimo, c, p.unidad))}` : dentro ? `${esc(cap(recU(1, c.g.n)))} de ${num(dentro)}` : `Se cuenta en ${esc(p.unidad || "unidades")}`;
@@ -156,10 +197,10 @@ function recTecla(t) {
 }
 /** Guarda en el teléfono, lo manda por detrás y pasa al siguiente. */
 function recGuardar(x) {
-  const p = REC.orden[REC.i], id = REC.d.abierto.id, cola = recCola.leer(id); REC.val[p.id] = x; cola[p.id] = x; recCola.poner(id, cola); recSubir();
-  const j = REC.orden.findIndex((q, k) => k > REC.i && !(q.id in REC.val)), i = j >= 0 ? j : recPrimeroPendiente();
+  const p = REC.orden[REC.i], id = REC.d.abierto.id, cola = recCola.leer(id); REC.val[p.key] = x; cola[p.key] = x; recCola.poner(id, cola); recSubir();
+  const j = REC.orden.findIndex((q, k) => k > REC.i && !(q.key in REC.val)), i = j >= 0 ? j : recPrimeroPendiente();
   if (i < 0) return recLista(true);
-  const cambia = REC.orden[i].zona !== p.zona; recIr(i); if (cambia) toast(`Ahora, ${REC.orden[i].zona}`);
+  const cambia = REC.orden[i].sitio !== p.sitio; recIr(i); if (cambia) toast(`Ahora, ${REC.orden[i].zona}`);
 }
 function recSiguiente() {
   const p = REC.orden[REC.i], v = recCantidad(REC.txt, p.contar); if (v == null) return;
@@ -171,8 +212,8 @@ function recSiguiente() {
 }
 /** Todo de un vistazo, para repasar o saltar a uno. Al acabar es la pantalla de «Terminar». */
 function recLista(fin = false) {
-  const falta = REC.orden.filter((p) => !(p.id in REC.val)).length, saltados = REC.orden.filter((p) => REC.val[p.id]?.saltado).length;
-  const fila = (p) => { const v = REC.val[p.id]; return `<button type="button" class="rec-fila" data-rec="ir" data-id="${p.id}"><span><strong>${esc(recNombre(p.nombre))}</strong></span><b>${!v ? '<span class="mut">Falta</span>' : v.saltado ? '<span class="pill warn">Saltado</span>' : esc(recPalabras(v.cantidad, p.contar, p.unidad))}</b></button>`; };
+  const falta = REC.orden.length - recHechos(), saltados = REC.orden.filter((p) => REC.val[p.key]?.saltado).length;
+  const fila = (p) => { const v = REC.val[p.key]; return `<button type="button" class="rec-fila" data-rec="ir" data-k="${p.key}"><span><strong>${esc(recNombre(p.nombre))}</strong></span><b>${!v ? '<span class="mut">Falta</span>' : v.saltado ? '<span class="pill warn">Saltado</span>' : esc(recPalabras(v.cantidad, p.contar, p.unidad))}</b></button>`; };
   recAbrir().innerHTML = `<div class="rec-top"><button type="button" data-rec="${fin ? "salir" : "volver"}" aria-label="${fin ? "Salir" : "Volver"}">${fin ? "✕" : "‹"}</button><span><b>${falta ? `Faltan ${num(falta)}` : "Repásalo"}</b></span><i style="width:44px"></i></div><div class="rec-red" hidden></div>
     <div class="rec-lista">${saltados && !falta ? `<p class="mut" style="margin:6px 0 0">Has saltado ${num(saltados)}. Toca para contarlos, o termina así.</p>` : ""}${[...new Set(REC.orden.map((p) => p.zona))].map((z) => `<h3>${esc(z || "Sin sitio")}</h3><div class="card">${REC.orden.filter((p) => p.zona === z).map(fila).join("")}</div>`).join("")}</div>
     <div class="rec-acc" style="grid-template-columns:1fr">${falta ? '<button type="button" class="btn primary" data-rec="contar">Seguir contando</button>' : '<button type="button" class="btn primary" data-rec="terminar">Terminar</button>'}</div>`;
@@ -188,9 +229,9 @@ async function recTerminar(b) {
 }
 /** Cambiar cómo se cuenta o dónde está. Sin salir de contar. */
 function recAjustar(p, alGuardar) {
-  const c = p.contar, u = p.unidad || "unidades", grande = c?.g.v === 1 || !c, dentro = c ? Math.round(c.g.v / c.p.v * 100) / 100 : "";
+  const base = REC.d.productos.find((x) => x.id === p.id), suyos = recSitiosDe(p.id), c = p.contar, u = p.unidad || "unidades", grande = c?.g.v === 1 || !c, dentro = c ? Math.round(c.g.v / c.p.v * 100) / 100 : "";
   const peso = ["kilos", "litros"].includes(u);
-  const ov = modal(recNombre(p.nombre), `<form><label class="rec-campo"><span>Dónde está</span><select name="zona">${[...new Set([p.zona, ...REC_SITIOS, ...REC.orden.map((x) => x.zona)].filter(Boolean))].map((z) => `<option ${z === p.zona ? "selected" : ""}>${esc(z)}</option>`).join("")}<option value="+">Otro sitio…</option></select></label>
+  const ov = modal(recNombre(p.nombre), `<form><div class="rec-campo"><span>Dónde está</span><div class="rec-marcas">${REC.d.sitios.map((x) => `<label><input type="checkbox" name="sitio" value="${x.id}" ${suyos.includes(x.id) ? "checked" : ""}>${esc(x.nombre)}</label>`).join("")}</div></div>
     <label class="rec-campo"><span>Cómo se cuenta</span><select name="modo"><option value="1" ${c ? "" : "selected"}>Solo ${esc(u)}</option><option value="2" ${c ? "selected" : ""}>${peso ? `Por piezas enteras y ${esc(u)}` : u === "unidades" ? "Por cajas y sueltas" : `${esc(cap(u))} y sueltas`}</option></select></label>
     <label class="rec-campo" data-n ${c ? "" : "hidden"}><span>${peso ? `Cuántos ${esc(u)} tiene cada pieza, más o menos` : `Cuántas vienen en cada ${esc(u === "unidades" ? "caja" : recU(1, u))}`}</span><input name="n" inputmode="decimal" value="${esc(String(dentro).replace(".", ","))}"></label>
     ${REC.d.gestiona ? `<label class="rec-campo"><span>Cuánto tiene que haber siempre (vacío: se calcula solo)</span><input name="tope" inputmode="decimal" value="${p.tope ? esc(recN(p.tope)) : ""}" placeholder="En ${esc(u)}"></label>` : ""}
@@ -198,20 +239,21 @@ function recAjustar(p, alGuardar) {
   const f = ov.querySelector("form"); f.modo.onchange = () => { ov.querySelector("[data-n]").hidden = f.modo.value === "1"; };
   const mandar = async (x) => { await apiSend("PUT", `/api/inventario/recuento/producto/${p.id}`, x); };
   f.onsubmit = async (e) => {
-    e.preventDefault(); let zona = f.zona.value; if (zona === "+") { zona = String(await promptModal("¿Dónde está?", { placeholder: "Ej. Terraza", ok: "Guardar" }) || "").trim(); if (!zona) return; }
+    e.preventDefault(); const sitios = [...f.querySelectorAll("[name=sitio]:checked")].map((x) => Number(x.value));
+    if (REC.d.sitios.length && !sitios.length) return toast("Marca dónde está.");
     const n = Number(f.n.value.replace(",", ".")), x = {};
-    if (zona !== p.zona) x.zona = zona;
+    if (sitios.join() !== REC.d.sitios.map((y) => y.id).filter((y) => suyos.includes(y)).join()) x.sitios = sitios;
     if (f.modo.value === "2") {
       if (!(peso ? n > 1 : n >= 2)) return toast("Di cuántos vienen dentro.");
       x.contar = peso ? { g: { n: "piezas", v: n }, p: { n: u, v: 1 } } : u === "unidades" ? { g: { n: "cajas", v: n }, p: { n: "sueltas", v: 1 } } : { g: { n: u, v: 1 }, p: { n: u === "docenas" ? "sueltos" : "sueltas", v: Math.round(1 / n * 1e6) / 1e6 } };
     } else if (c) x.contar = null;
     if (f.tope) { const t = f.tope.value.trim() === "" ? null : Number(f.tope.value.replace(",", ".")); if ((t || null) !== (p.tope || null)) x.tope = t; }
     if (!Object.keys(x).length) return ov.remove();
-    try { await mandar(x); if ("contar" in x) p.contar = x.contar; if (x.zona) p.zona = x.zona; if ("tope" in x) p.tope = x.tope || null; ov.remove(); alGuardar(p); } catch (err) { toast(err.message); }
+    try { await mandar(x); if ("contar" in x) base.contar = x.contar; if ("tope" in x) base.tope = x.tope || null; if (x.sitios) recPonerPuestos(p.id, x.sitios); else recOrdenar(); ov.remove(); alGuardar(p); } catch (err) { toast(err.message); }
   };
   const q = ov.querySelector("[data-quitar]"); if (q) q.onclick = async () => { try { await mandar({ quitar: true }); ov.remove(); alGuardar(null, p); } catch (err) { toast(err.message); } };
 }
-function recFuera(p) { REC.d.productos = REC.d.productos.filter((x) => x.id !== p.id); delete REC.val[p.id]; const id = REC.d.abierto?.id; if (id) { const c = recCola.leer(id); delete c[p.id]; recCola.poner(id, c); } recOrdenar(); }
+function recFuera(p) { REC.d.productos = REC.d.productos.filter((x) => x.id !== p.id); const mia = (k) => k.startsWith(`${p.id}:`); for (const k of Object.keys(REC.val)) if (mia(k)) delete REC.val[k]; const id = REC.d.abierto?.id; if (id) { const c = recCola.leer(id); for (const k of Object.keys(c)) if (mia(k)) delete c[k]; recCola.poner(id, c); } recOrdenar(); }
 
 // ── El resultado ─────────────────────────────────────────────────────────────
 async function recResultado(id) {
@@ -270,9 +312,10 @@ async function loadRecLista() {
   if (turno !== REC.turno) return; recPoner(d); recPintarLista();
 }
 function recPintarLista() {
+  const sitiosBtn = '<button type="button" class="btn" data-rec="sitios-lista">Sitios del local</button>';
   const d = REC.d, view = document.getElementById("view"), fila = (p) => `<button type="button" class="rec-fila" data-rec="editar" data-id="${p.id}"><span><strong>${esc(recNombre(p.nombre))}</strong><small>${esc(recProv(p.proveedor))}</small></span><span class="mut">${esc(p.contar ? `${p.contar.g.n} de ${recN(p.contar.g.v / p.contar.p.v)}` : p.unidad || "")}</span></button>`;
   view.innerHTML = `<div class="rec">${invHeader("La lista", esc(nombreCortoLocal(d.local)), null, "lista")}
-    ${d.gestiona ? `<div class="toolbar"><button type="button" class="btn ${d.productos.length ? "" : "primary"}" data-rec="proponer">${d.productos.length ? "Añadir productos" : "Preparar la lista"}</button></div>` : ""}
+    ${d.gestiona ? `<div class="toolbar"><button type="button" class="btn ${d.productos.length ? "" : "primary"}" data-rec="proponer">${d.productos.length ? "Añadir productos" : "Preparar la lista"}</button>${d.productos.length ? sitiosBtn : ""}</div>` : d.productos.length ? `<div class="toolbar">${sitiosBtn}</div>` : ""}
     ${d.productos.length ? [...new Set(REC.orden.map((p) => p.zona))].map((z) => `<h3 class="rec-h">${esc(z || "Sin sitio todavía")}</h3><div class="card p0">${REC.orden.filter((p) => p.zona === z).map(fila).join("")}</div>`).join("") : '<div class="card"><p class="mut" style="margin:0">Todavía no hay ningún producto.</p></div>'}
     <details style="margin-top:22px"><summary class="mut" style="min-height:44px;line-height:44px;cursor:pointer">Otras formas de contar</summary><div class="rec-op"><button type="button" class="btn" data-rec="historial">Recuentos anteriores</button><button type="button" class="btn" data-act="inv-volver-prov">Contar un solo proveedor</button><button type="button" class="btn" data-act="inv-historial">Historial por proveedor</button><button type="button" class="btn" data-act="inv-mensual">Inventario del mes</button></div></details></div>`;
 }
@@ -296,6 +339,23 @@ async function recHistorial() {
     ov.addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b) { ov.remove(); recResultado(b.dataset.id); } }); } catch (e) { toast(e.message); }
 }
 
+async function recTocarSitios(a, b) {
+  const l = REC.sit.lista, i = Number(b.dataset.i), x = l[i];
+  if (a === "sit-guardar") return recGuardarSitios(b);
+  if (a === "sit-mas") REC.sit.lista = recOtroSitio(l, b.dataset.v);
+  if (a === "sit-sube") [l[i - 1], l[i]] = [l[i], l[i - 1]];
+  if (a === "sit-otro" || a === "sit-nombre") {
+    const n = String(await promptModal(x ? "Cambiar el nombre" : "¿Cómo se llama?", { valor: x?.nombre || "", placeholder: "Ej. Congelador del sótano" }) || "").trim().slice(0, 30); if (!n) return;
+    if (l.some((y) => y !== x && recBase(y.nombre) === recBase(n))) return toast("Ese ya está.");
+    if (x) x.nombre = n; else l.push({ nombre: n });
+  }
+  if (a === "sit-quita") {
+    const n = x.id ? REC.d.puestos.filter((y) => y.sitio === x.id).length : 0;
+    if (n && !await confirmModal(`${n === 1 ? "Hay un producto" : `Hay ${num(n)} productos`} en «${x.nombre}». Si no está en otro sitio, te volveré a preguntar dónde está.`, { ok: "Quitar" })) return;
+    REC.sit.lista = l.filter((y) => y !== x);
+  }
+  recPintarSitios();
+}
 async function recClic(e) {
   const b = e.target.closest?.("[data-rec]"); if (!b || b.disabled) return; e.stopPropagation();
   const a = b.dataset.rec, v = b.dataset.v, id = Number(b.dataset.id), p = () => REC.d.productos.find((x) => x.id === id);
@@ -307,13 +367,19 @@ async function recClic(e) {
   if (a === "atras") return recIr(REC.i - 1);
   if (a === "lista") return recLista();
   if (a === "volver") return recIr(REC.i);
-  if (a === "ir") return recIr(REC.orden.findIndex((x) => x.id === id));
+  if (a === "ir") return recIr(REC.orden.findIndex((x) => x.key === b.dataset.k));
   if (a === "contar") { const i = recPrimeroPendiente(); return i < 0 ? recLista(true) : recIr(i); }
-  if (a === "ajustar") return recAjustar(REC.orden[REC.i], (q, fuera) => { if (!q) { recFuera(fuera); const i = recPrimeroPendiente(); return i < 0 ? recLista(true) : recIr(i); } recOrdenar(); recIr(REC.orden.indexOf(q)); });
+  if (a === "ajustar") return recAjustar(REC.orden[REC.i], (q, fuera) => { if (!q) { recFuera(fuera); const i = recPrimeroPendiente(); return i < 0 ? recLista(true) : recIr(i); } const i = REC.orden.findIndex((x) => x.key === q.key), j = REC.orden.findIndex((x) => x.id === q.id); recIr(i >= 0 ? i : j); });
   if (a === "terminar") return recTerminar(b);
   if (a === "salir") { recCerrar(); return recPintarInicio(); }
-  if (a === "sitio") return recPonerSitio(id, v);
-  if (a === "otro-sitio") { const z = String(await promptModal("¿Dónde está?", { placeholder: "Ej. Terraza", ok: "Guardar" }) || "").trim(); return z ? recPonerSitio(id, z) : undefined; }
+  if (a === "sitio") return recPonerSitio(id, [Number(v)]);
+  if (a === "varios") return recSitio([]);
+  if (a === "marca") return recSitio(REC.varios.includes(Number(v)) ? REC.varios.filter((x) => x !== Number(v)) : [...REC.varios, Number(v)]);
+  if (a === "marcados") return recPonerSitio(id, REC.varios);
+  if (a === "sitios") return recSitios(() => recSeguir());
+  if (a === "sitios-lista") return recSitios(() => { recCerrar(); recPintarLista(); });
+  if (a === "sitios-fuera") { const f = REC.sit?.alAcabar; REC.sit = null; if (f) return f(); recCerrar(); return recPintarInicio(); }
+  if (a.startsWith("sit-")) return recTocarSitios(a, b);
   if (a === "quitar") { const q = p(); try { await apiSend("PUT", `/api/inventario/recuento/producto/${id}`, { quitar: true }); recFuera(q); recSitio(); } catch (err) { toast(err.message); } return; }
   if (a === "empezar") { b.disabled = true; await recEmpezar(); b.disabled = false; return; }
   if (a === "descartar") { if (!await confirmModal("Se borra lo que llevas contado y se empieza otra vez.", { ok: "Empezar de cero", danger: true })) return; try { const r = REC.d.abierto.id; await apiSend("POST", `/api/inventario/recuento/${r}/descartar`, {}); recCola.poner(r, {}); await loadRecuento(); } catch (err) { toast(err.message); } return; }

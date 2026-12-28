@@ -82,6 +82,17 @@ test("contar por la mañana es como quedó anoche, y el del final vale como inve
   assert.equal(R.mesQueCierra("2026-12-31"), "2026-12"); assert.equal(R.mesQueCierra("2027-01-02"), "2026-12"); assert.equal(R.mesQueCierra("2026-12-14"), null);
 });
 
+describe("los sitios de cada local", () => {
+  test("se guardan en su orden, sin repetir y sin aceptar los de otro local", () => {
+    assert.deepEqual(R.sanearSitios([{ id: 2, nombre: " Congelador  1 " }, { id: 99, nombre: "Barra" }, { nombre: "Terraza" }], [{ id: 2 }]).sitios, [{ id: 2, nombre: "Congelador 1" }, { id: null, nombre: "Barra" }, { id: null, nombre: "Terraza" }]);
+    for (const mal of [[], null, [{ nombre: "" }], [{ nombre: "Cámara" }, { nombre: "camara" }], [{ id: 2, nombre: "A" }, { id: 2, nombre: "B" }]]) assert.ok(R.sanearSitios(mal, [{ id: 2 }]).error);
+  });
+  test("lo de varios sitios se suma; si uno se saltó, no se sabe el total", () => {
+    const l = (producto_id, cantidad, saltado = false) => ({ producto_id, cantidad, saltado });
+    assert.deepEqual(R.sumarSitios([l(1, 2), l(1, 0.5), l(2, 3), l(2, null, true), l(3, null, true), l(3, 4), l(4, 0)]), { 1: 2.5, 4: 0 });
+  });
+});
+
 describe("la pantalla", () => {
   const js = readFileSync(new URL("../public/panel/recuento.js", import.meta.url), "utf8");
   const trozo = js.slice(js.indexOf("const recN ="), js.indexOf("// ── Lo que aún no ha subido"));
@@ -97,11 +108,17 @@ describe("la pantalla", () => {
   test("pregunta por un número imposible, igual que el servidor", () => {
     for (const [v, u, s] of [[78, 4, 5], [10, 4, 5], [3, 0, 0], [0, 4, 5], [50, null, null]]) assert.equal(f.recRaro(v, { ultimo: u, semana: s }), R.numeroRaro(v, u, s), `${v}`);
   });
-  test("los sitios van en el orden en que se recorren, no por el abecedario", () => {
-    const REC = { d: { productos: [{ id: 1, zona: "Cocina" }, { id: 2, zona: "Barra" }, { id: 3, zona: "Cocina" }] } };
-    runInNewContext(js.slice(js.indexOf("function recOrdenar"), js.indexOf("function recPintarInicio")) + ";recOrdenar()", { REC });
-    assert.equal(REC.orden.map((p) => p.id).join(), "1,3,2");
-    assert.ok(!/en_recuento AND i\.activo ORDER BY i\.zona/.test(readFileSync(new URL("../src/routes/recuento.js", import.meta.url), "utf8")));
+  const nucleo = (REC) => runInNewContext(js.slice(js.indexOf("function recOrdenar"), js.indexOf("function recPintarInicio")) + js.slice(js.indexOf("const recBase"), js.indexOf("function recPintarSitios")) + ";recOrdenar();({recHechos,recPonerPuestos,recOtroSitio})", { REC });
+  test("se cuenta sitio a sitio, en el orden que ha puesto el local; lo que está en dos sitios sale en los dos", () => {
+    const REC = { val: { "2:7": { cantidad: 1 } }, d: { sitios: [{ id: 9, nombre: "Sótano" }, { id: 7, nombre: "Barra" }], productos: [{ id: 1, nombre: "Cola" }, { id: 2, nombre: "Vino" }, { id: 3, nombre: "Pan" }],
+      puestos: [{ producto: 1, sitio: 9, ultimo: 4 }, { producto: 2, sitio: 7 }, { producto: 1, sitio: 7, ultimo: 2 }] } };
+    const f = nucleo(REC); assert.equal(REC.orden.map((p) => p.key).join(), "1:9,2:7,1:7,3:0"); assert.equal(REC.orden[2].ultimo, 2); assert.equal(REC.orden[0].nombre, "Cola"); assert.equal(f.recHechos(), 1);
+    f.recPonerPuestos(3, [9]); assert.equal(REC.orden.map((p) => p.key).join(), "1:9,3:9,2:7,1:7"); f.recPonerPuestos(1, [7]); assert.equal(REC.orden.map((p) => p.key).join(), "3:9,2:7,1:7");
+  });
+  test("otro congelador: el primero pasa a ser el 1", () => {
+    const { recOtroSitio: o } = nucleo({ val: {}, d: { sitios: [], productos: [], puestos: [] } }), n = (l) => l.map((x) => x.nombre).join();
+    let l = o([{ id: 5, nombre: "Cámara" }], "Congelador"); assert.equal(n(l), "Cámara,Congelador"); l = o(l, "Congelador"); assert.equal(n(l), "Cámara,Congelador 1,Congelador 2"); assert.equal(n(o(l, "Congelador")), "Cámara,Congelador 1,Congelador 2,Congelador 3");
+    l = o([{ id: 5, nombre: "Cámara" }], "Cámara"); assert.equal(n(l), "Cámara 1,Cámara 2"); assert.equal(l[0].id, 5);
   });
   test("el panel no escribe a ningún proveedor: abre el WhatsApp de la persona", () => {
     const ruta = readFileSync(new URL("../src/routes/recuento.js", import.meta.url), "utf8");

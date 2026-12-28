@@ -172,6 +172,28 @@ export function numeroRaro(valor, ultimo, semana) {
   return tope > 0 && valor > Math.max(tope, 3);
 }
 
+/**
+ * Los sitios de un local, en el orden en que se recorren: «Barra», «Congelador 1», «Congelador 2»… Los pone cada local.
+ * Devuelve { sitios: [{ id, nombre }] } (id = null si es nuevo) o { error }.
+ */
+export function sanearSitios(lista, existentes = []) {
+  const ids = new Set(existentes.map((s) => s.id)), vistos = new Set(), usados = new Set(), sitios = [];
+  if (!Array.isArray(lista) || !lista.length) return { error: "Pon al menos un sitio." };
+  if (lista.length > 25) return { error: "Son demasiados sitios." };
+  for (const x of lista) {
+    const nombre = String(x?.nombre || "").replace(/\s+/g, " ").trim().slice(0, 30), k = plano(nombre).toLowerCase(), id = ids.has(Number(x?.id)) ? Number(x.id) : null;
+    if (!nombre) return { error: "Hay un sitio sin nombre." };
+    if (vistos.has(k) || (id && usados.has(id))) return { error: `«${nombre}» está dos veces.` };
+    vistos.add(k); if (id) usados.add(id); sitios.push({ id, nombre });
+  }
+  return { sitios };
+}
+/** Lo contado en cada sitio, sumado por producto. Si en alguno se saltó, no se sabe cuánto hay: ese producto no cuenta. */
+export function sumarSitios(lineas) {
+  const m = new Map(); for (const l of lineas) m.set(l.producto_id, l.saltado || l.cantidad == null || m.get(l.producto_id) === null ? null : (m.get(l.producto_id) || 0) + l.cantidad);
+  return Object.fromEntries([...m].filter(([, v]) => v !== null).map(([k, v]) => [k, red(v)]));
+}
+
 /** De qué día es el recuento: contado por la mañana, es como quedó el día antes (lo de hoy aún no ha entrado ni se ha vendido). */
 export const corteDe = (fecha, hora) => (Number(String(hora).slice(0, 2)) < 13 ? sumaDias(fecha, -1) : fecha);
 /** A qué mes sirve de inventario final: el que se hace del 26 en adelante, o en los tres primeros días del siguiente. */
