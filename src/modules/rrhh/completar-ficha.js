@@ -6,7 +6,9 @@
 // Reglas que no se tocan:
 //   · solo se rellenan HUECOS: lo que ya está en la ficha no se puede pisar desde el enlace;
 //   · el enlace es un token de 32 bytes del que la base solo guarda el hash (igual que el alta);
-//   · pedirlo otra vez anula el enlace anterior.
+//   · pedirlo otra vez anula el enlace anterior;
+//   · el día que empezó NO cambia su fecha de alta: queda apuntado (`inicio_dicho`) y RR. HH. lo acepta
+//     o deja la que había. De esa fecha salen la antigüedad y las vacaciones.
 
 export const COMPLETAR_SCHEMA = `CREATE TABLE IF NOT EXISTS rrhh_completar (
   id SERIAL PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, worker_id INTEGER NOT NULL,
@@ -15,6 +17,8 @@ export const COMPLETAR_SCHEMA = `CREATE TABLE IF NOT EXISTS rrhh_completar (
   creado_por TEXT, hecho_en TIMESTAMPTZ, guardados JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_rrhh_completar_worker ON rrhh_completar (worker_id, estado);`;
+// El día que él dice que empezó, y cuándo lo miró RR. HH. Va aparte de `fecha_alta` a propósito.
+export const INICIO_SCHEMA = `ALTER TABLE rrhh_datos_alta ADD COLUMN IF NOT EXISTS inicio_dicho TEXT, ADD COLUMN IF NOT EXISTS inicio_visto_en TEXT`;
 
 // Lo que puede rellenar el propio trabajador, en el orden en que se le pregunta.
 // `donde`: «users» o «alta» (rrhh_datos_alta).
@@ -22,6 +26,8 @@ export const CAMPOS_TRABAJADOR = [
   { k: "dni", corto: "DNI", label: "DNI o NIE", tipo: "text", donde: "users", ayuda: "Ej.: 12345678Z" },
   { k: "fecha_nac", corto: "fecha de nacimiento", label: "Fecha de nacimiento", tipo: "date", donde: "users" },
   { k: "email", corto: "correo", label: "Correo electrónico", tipo: "email", donde: "users" },
+  { k: "inicio_dicho", corto: "primer día de trabajo", label: "¿Qué día empezaste a trabajar aquí?", tipo: "date", donde: "alta",
+    ayuda: "Si has estado más de una vez, el día que empezaste esta última. Si no lo sabes seguro, míralo en tu contrato o déjalo en blanco." },
   { k: "direccion", corto: "dirección", label: "Dirección (calle, número, piso)", tipo: "text", donde: "alta" },
   { k: "codigo_postal", corto: "código postal", label: "Código postal", tipo: "text", donde: "alta" },
   { k: "poblacion", corto: "población", label: "Población", tipo: "text", donde: "alta" },
@@ -32,6 +38,17 @@ export const CAMPOS_TRABAJADOR = [
 ];
 const POR_CLAVE = Object.fromEntries(CAMPOS_TRABAJADOR.map((c) => [c.k, c]));
 export const TALLAS = ["XS", "S", "M", "L", "XL", "XXL"];
+
+/** El día que dice que empezó: un día real, no futuro y no antes de cumplir 14. Devuelve el error o null. */
+export function errorInicio(v, { hoy, nacimiento = null } = {}) {
+  const s = String(v ?? "").trim();
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(s + "T00:00:00Z") : null;
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) return "Revisa el día en que empezaste.";
+  if (s > hoy) return "El día en que empezaste no puede ser futuro.";
+  const nac = String(nacimiento || "").slice(0, 10);
+  if (s < "1960-01-01" || (/^\d{4}-/.test(nac) && Number(s.slice(0, 4)) - Number(nac.slice(0, 4)) < 14)) return "Revisa el año en que empezaste.";
+  return null;
+}
 
 const vacio = (v) => v == null || String(v).trim() === "";
 

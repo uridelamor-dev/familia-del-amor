@@ -41,7 +41,7 @@ const dias = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a +
  */
 export function construirAtencion({
   jornadas = [], ausenciasPendientes = [], turnosTrasBaja = [], documentos = [],
-  contratosSolapados = [], sinAreas = [], cambiosSinVer = [], hoy = null, local = null,
+  contratosSolapados = [], sinAreas = [], cambiosSinVer = [], iniciosPorMirar = [], hoy = null, local = null,
 } = {}) {
   const asuntos = [];
   const add = (a) => asuntos.push({ local, ...a });
@@ -113,6 +113,15 @@ export function construirAtencion({
       persona: { id: c.worker_id, nombre: c.nombre }, fecha: null,
       texto: `${c.nombre} tiene ${c.n} contrato(s) que se pisan: no se puede saber cuántas horas tiene`,
       accion: { etiqueta: "Abrir ficha", destino: "ficha", worker_id: c.worker_id },
+    });
+  }
+  for (const i of iniciosPorMirar) {
+    const d = (v) => String(v || "").slice(0, 10).split("-").reverse().join("/");
+    add({
+      grupo: "equipo", tipo: "inicio_por_mirar", nivel: "decision", clave: `inicio:${i.worker_id}`,
+      persona: { id: i.worker_id, nombre: i.nombre }, fecha: null,
+      texto: `${i.nombre} dice que empezó el ${d(i.inicio_dicho)}. En su ficha pone ${d(i.fecha_alta) || "nada"}`,
+      accion: { etiqueta: "Mirar", destino: "ficha", worker_id: i.worker_id },
     });
   }
   for (const w of sinAreas) {

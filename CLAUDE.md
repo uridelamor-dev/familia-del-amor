@@ -68,6 +68,8 @@ Ya está configurado global `pull.rebase=true` + `rebase.autoStash=true`, así q
   anula el anterior) que pide SOLO lo que falta y puede poner él: DNI, nacimiento, correo,
   dirección, cuenta y tallas. Nunca pisa lo que ya hay. Puro en `src/modules/rrhh/completar-ficha.js`.
   El acceso del alta confirmada usa el mismo mensaje que el botón (`mensajeAcceso`, a Mi app).
+  **También se le pregunta qué día empezó** (28 dic 2026, Uriel): NO cambia `fecha_alta`; queda en `rrhh_datos_alta.inicio_dicho`, sale en «Necesita tu atención» y en su ficha, y RR. HH. pulsa
+  «Poner esa fecha» (`corregir-fechas`) o «Dejar la que hay». No se pregunta si la fecha ya se corrigió o si aún no ha entrado.
 - No commitear credenciales reales; el `.env` no va al repo.
 
 ## Cifrado de secretos en reposo (`DATA_ENC_KEY`)

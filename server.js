@@ -73,7 +73,7 @@ import { avisosDatos } from './src/modules/rrhh/avisos-datos.js';
 import { guardarPinVisible, leerPinVisible, abrirPinVisibleInterno } from './src/modules/rrhh/pin-visible.js';
 import { crearEnvioAccesos } from './src/modules/rrhh/acceso-bienvenida.js';
 import { CONFIRMACION_SCHEMA, registrarConfirmaciones, hashToken } from './src/modules/rrhh/confirmacion-alta.js';
-import { COMPLETAR_SCHEMA, queFalta as queFaltaCompletar, camposParaPagina, repartir as repartirCompletar, mensajeCompletar, listaCorta as listaCortaCompletar, TALLAS as TALLAS_COMPLETAR } from './src/modules/rrhh/completar-ficha.js';
+import { COMPLETAR_SCHEMA, INICIO_SCHEMA, errorInicio, queFalta as queFaltaCompletar, camposParaPagina, repartir as repartirCompletar, mensajeCompletar, listaCorta as listaCortaCompletar, TALLAS as TALLAS_COMPLETAR } from './src/modules/rrhh/completar-ficha.js';
 import { generarPinProvisional } from './src/modules/rrhh/pin-provisional.js';
 import { evaluarArranque } from "./src/modules/rrhh/puesta-en-marcha.js";
 import { capturarAsync, manejadorErrores, responderError, mensajePublico, fichaIncidencia, referencia as referenciaError, INCIDENCIAS_SCHEMA } from "./src/modules/errores/errores.js";
@@ -2387,6 +2387,7 @@ async function initDB() {
       direccion TEXT, iban TEXT, tipo_jornada TEXT, tipo_contrato TEXT, talla_ropa TEXT
     )`);
     await client.query('ALTER TABLE rrhh_datos_alta ADD COLUMN IF NOT EXISTS codigo_postal TEXT, ADD COLUMN IF NOT EXISTS poblacion TEXT, ADD COLUMN IF NOT EXISTS pais TEXT, ADD COLUMN IF NOT EXISTS talla_camiseta TEXT, ADD COLUMN IF NOT EXISTS talla_sudadera TEXT');
+    await client.query(INICIO_SCHEMA);
     for (const col of ['fecha_conversacion TEXT', 'asunto TEXT', 'interlocutor TEXT', 'canal TEXT', 'acuerdos TEXT']) {
       await client.query(`ALTER TABLE hr_worker_notes ADD COLUMN IF NOT EXISTS ${col}`);
     }
@@ -13260,11 +13261,28 @@ registrarConfirmaciones(app, {
 // ── «Completa tu ficha» por WhatsApp (dic 2026) ─────────────────────────────
 // Reglas en src/modules/rrhh/completar-ficha.js. Solo rellena huecos; nunca pisa lo que hay.
 async function fichaParaCompletar(workerId) {
-  const u = await dbGet(`SELECT id, nombre, telefono, local, activo, fecha_baja, dni, fecha_nac, email FROM users WHERE id = ?`, [workerId]);
+  const u = await dbGet(`SELECT id, nombre, telefono, local, activo, fecha_alta, fecha_baja, dni, fecha_nac, email FROM users WHERE id = ?`, [workerId]);
   if (!u) return null;
-  const a = await dbGet(`SELECT direccion, codigo_postal, poblacion, pais, iban, talla_camiseta, talla_sudadera FROM rrhh_datos_alta WHERE worker_id = ?`, [workerId]) || {};
-  return { ...u, ...a };
+  const a = await dbGet(`SELECT direccion, codigo_postal, poblacion, pais, iban, talla_camiseta, talla_sudadera, inicio_dicho FROM rrhh_datos_alta WHERE worker_id = ?`, [workerId]) || {};
+  return { ...u, ...a, inicio_dicho: a.inicio_dicho || (await inicioSabido(u) ? u.fecha_alta : null) };
 }
+// ¿Hace falta preguntarle cuándo empezó? No, si RR. HH. ya miró esa fecha (o la corrigió) o si aún no ha entrado.
+async function inicioSabido(u) {
+  if (String(u.fecha_alta || "").slice(0, 10) > hoyISO()) return true;
+  return !!(await dbGet(`SELECT 1 AS si WHERE EXISTS (SELECT 1 FROM rrhh_datos_alta WHERE worker_id = ? AND inicio_visto_en IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM fic_auditoria WHERE entidad = 'usuario' AND accion = 'corregir_fechas' AND entidad_id::text = ?)`, [u.id, String(u.id)]));
+}
+// Dejar la fecha que había: lo que dijo se conserva, pero ya no se pregunta ni sale por mirar.
+app.post("/api/rrhh/trabajador/:id/inicio-visto", requireAuth(["direccion", "rrhh"]), async (req, res) => {
+  try {
+    const w = await dbGet(`SELECT id, nombre, local, fecha_alta FROM users WHERE id = ?`, [Number(req.params.id) || 0]);
+    if (!w || !rrhhPuedeLocal(req, w.local || "")) return res.status(404).json({ ok: false, error: "No encontrado" });
+    const r = await dbRun(`UPDATE rrhh_datos_alta SET inicio_visto_en = ? WHERE worker_id = ? AND inicio_dicho IS NOT NULL RETURNING inicio_dicho`, [new Date().toISOString(), w.id]);
+    if (!r?.inicio_dicho) return res.status(409).json({ ok: false, error: "No hay ninguna fecha por mirar." });
+    await ficAuditar("usuario", w.id, "inicio_descartado", req.user.username, { local: w.local, workerId: w.id, detalle: { dijo: r.inicio_dicho, se_queda: w.fecha_alta } }).catch(() => {});
+    res.json({ ok: true, mensaje: "Se queda la fecha que había." });
+  } catch (e) { console.error("[rrhh] inicio visto:", e.message); res.status(500).json({ ok: false, error: "No se pudo guardar" }); }
+});
 app.post("/api/rrhh/trabajador/:id/pedir-completar", requireAuth(["direccion", "rrhh"]), async (req, res) => {
   try {
     const f = await fichaParaCompletar(Number(req.params.id) || 0);
@@ -13318,6 +13336,11 @@ app.post("/api/completar-ficha/guardar", async (req, res) => {
     const v = sanearDatosAlta(enviado, hoyISO());
     if (!v.ok) { await client.query("ROLLBACK"); return res.status(400).json({ ok: false, error: v.errores.join(" ") }); }
     const f = await fichaParaCompletar(c.worker_id);
+    if (enviado.inicio_dicho) {
+      const mal = errorInicio(enviado.inicio_dicho, { hoy: hoyISO(), nacimiento: f?.fecha_nac || v.datos.fecha_nac });
+      if (mal) { await client.query("ROLLBACK"); return res.status(400).json({ ok: false, error: mal }); }
+      v.datos.inicio_dicho = String(enviado.inicio_dicho).trim();
+    }
     const { users, alta } = repartirCompletar(v.datos, c.campos, f || {});
     const nUsers = Object.keys(users), nAlta = Object.keys(alta);
     if (!nUsers.length && !nAlta.length) { await client.query("ROLLBACK"); return res.status(400).json({ ok: false, error: "No has rellenado nada todavía." }); }
@@ -13331,6 +13354,8 @@ app.post("/api/completar-ficha/guardar", async (req, res) => {
       await q(`INSERT INTO rrhh_datos_alta (worker_id) VALUES (?) ON CONFLICT (worker_id) DO NOTHING`, [c.worker_id]);
       // Solo huecos, también aquí dentro: COALESCE deja lo que ya hubiera.
       await q(`UPDATE rrhh_datos_alta SET ${nAlta.map((k) => `${k} = COALESCE(NULLIF(${k}, ''), ?)`).join(", ")} WHERE worker_id = ?`, [...nAlta.map((k) => alta[k]), c.worker_id]);
+      // Si dice la misma que ya había, no hay nada que mirar.
+      if (alta.inicio_dicho && alta.inicio_dicho === String(f?.fecha_alta || "").slice(0, 10)) await q(`UPDATE rrhh_datos_alta SET inicio_visto_en = ? WHERE worker_id = ?`, [new Date().toISOString(), c.worker_id]);
     }
     const quedan = camposParaPagina(c.campos, { ...f, ...users, ...alta });
     await q(`UPDATE rrhh_completar SET estado = ?, hecho_en = NOW(), guardados = ?::jsonb WHERE id = ?`,
@@ -23953,6 +23978,11 @@ app.get("/api/rrhh/trabajador/:id/ficha", requireAuth(RRHH_ROLES), async (req, r
     if (!rrhhPuedeLocal(req, w.local)) return res.status(403).json({ ok: false, error: "Sin acceso a este trabajador" });
     const privado = puedeVerPrivado(req.user.rol);
     if (privado) Object.assign(w, await dbGet(`SELECT direccion, codigo_postal, poblacion, pais, iban, tipo_jornada, tipo_contrato, talla_ropa, talla_camiseta, talla_sudadera FROM rrhh_datos_alta WHERE worker_id = ?`, [w.id]) || {});
+    if (privado) {
+      const i = await dbGet(`SELECT inicio_dicho, inicio_visto_en FROM rrhh_datos_alta WHERE worker_id = ?`, [w.id]).catch(() => null);
+      w.inicio_por_mirar = i?.inicio_dicho && !i.inicio_visto_en ? i.inicio_dicho : null;
+      w.inicio_sin_preguntar = !i?.inicio_dicho && !(await inicioSabido(w).catch(() => true));
+    }
     const contratoAlta = await dbGet(`SELECT id, desde, horas_semana FROM hor_contratos WHERE worker_id = ? AND desde <= ? AND (hasta IS NULL OR hasta >= ?) ORDER BY desde DESC LIMIT 1`, [w.id, hoyISO(), hoyISO()]);
     if (privado) w.horas_semana = contratoAlta?.horas_semana ?? null;
     const pinAlta = await dbGet(`SELECT pin_hash IS NOT NULL AS tiene FROM users WHERE id = ?`, [w.id]);
@@ -23999,7 +24029,7 @@ app.get("/api/rrhh/atencion", requireAuth(RRHH_ROLES), async (req, res) => {
     const p = periodoDe(hoy, { diaInicio: cfg?.dia_inicio_periodo ?? 1 });
     const enc = esEncargado(req);
 
-    const [jornadas, ausPend, trasBaja, docs, contratos, sinAreas, cambios] = await Promise.all([
+    const [jornadas, ausPend, trasBaja, docs, contratos, sinAreas, cambios, inicios] = await Promise.all([
       // Jornadas del periodo que piden una decisión. Se reutiliza el cálculo de la fase 1,
       // que ya está optimizado, en vez de recorrer persona × día otra vez.
       ficCalcularPeriodo(local, sumaDias(hoy, -13), hoy, { cfg })
@@ -24033,6 +24063,10 @@ app.get("/api/rrhh/atencion", requireAuth(RRHH_ROLES), async (req, res) => {
                JOIN users u ON u.id = c.worker_id JOIN hor_semanas s ON s.id = c.semana_id
               WHERE u.local = ANY(?) AND c.entendido_en IS NULL AND s.lunes >= ?
               ORDER BY s.lunes LIMIT 30`, [personasDe(local), sumaDias(hoy, -7)]).catch(() => []),
+      // El día que dicen que empezaron, por aceptar. El encargado no toca fechas de alta: no se le enseña.
+      enc ? [] : dbAll(`SELECT u.id AS worker_id, u.nombre, u.fecha_alta, a.inicio_dicho FROM rrhh_datos_alta a JOIN users u ON u.id = a.worker_id
+              WHERE u.local = ANY(?) AND a.inicio_dicho IS NOT NULL AND a.inicio_visto_en IS NULL AND COALESCE(u.activo,1) = 1
+              ORDER BY u.nombre`, [personasDe(local)]).catch(() => []),
     ]);
 
     const solapados = contratosSolapados(contratos);
@@ -24056,6 +24090,7 @@ app.get("/api/rrhh/atencion", requireAuth(RRHH_ROLES), async (req, res) => {
                       return { ...d, diasRestantes: dr, estado: dr < 0 ? "vencido" : "porCaducar" }; }),
       contratosSolapados: [...porWorker].map(([id, n]) => ({ worker_id: Number(id), nombre: nombreDe.get(id) || "—", n: n + 1 })),
       sinAreas,
+      iniciosPorMirar: inicios,
       cambiosSinVer: cambios.map((c) => ({ ...c, primer_dia: c.lunes })),
     });
 
@@ -24376,6 +24411,7 @@ app.post("/api/rrhh/trabajador/:id/corregir-fechas", requireAuth(["direccion", "
     await q(`UPDATE rrhh_periodos SET fecha_alta = ?, fecha_baja = ? WHERE id = ?`, [nuevaAlta, nuevaBaja, actual.id]);
     // `users` se mantiene sincronizado en la MISMA transacción: son la misma verdad.
     await q(`UPDATE users SET fecha_alta = ?, fecha_baja = ? WHERE id = ?`, [nuevaAlta, nuevaBaja, w.id]);
+    if (alta !== undefined) await q(`UPDATE rrhh_datos_alta SET inicio_visto_en = ? WHERE worker_id = ?`, [new Date().toISOString(), w.id]);
     await client.query("COMMIT");
     invalidarInternos();
 
