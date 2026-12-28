@@ -21,3 +21,4 @@ test("si cabe no se toca; si no, se reduce lo justo", () => {
 test("la tablet lo carga, también sin internet", () => {
   assert.match(leer("fichar.html"), /src="fichar-encaje\.js"/); assert.match(leer("fichar-sw.js"), /"\/fichar-encaje\.js"/);
 });
+test("la hora va encima de Llegada y Salida: el inicio no se parte en columnas", () => assert.doesNotMatch(leer("fichar.css"), /\.fic-inicio[^{]*\{[^}]*grid-template-columns/));

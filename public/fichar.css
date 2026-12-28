@@ -591,20 +591,18 @@
   .fic-tic { width: 96px; height: 96px; margin-bottom: 1rem; font-size: 3rem; }
   .fic-salir { margin-top: 1.2rem; }
 }
-/* Baja y ancha: el reloj a la izquierda y los botones a la derecha; el PIN, con el teclado al lado. */
+/* Baja y ancha: el inicio de siempre, más pequeño (la hora ENCIMA de Llegada y Salida, nunca al lado: Uriel, 28 dic 2026),
+   para que debajo quepan la música y las reservas. El PIN sí va con el teclado al lado. */
 @media (orientation: landscape) and (max-height: 640px) and (min-width: 700px) {
-  .fic-head { padding: .45rem 1.25rem; }
-  .fic-main { padding: .6rem 1.25rem; }
+  .fic-head { padding: .35rem 1.25rem; }
+  .fic-main { padding: .5rem 1.25rem; }
   .fic-paso { max-width: 1120px; }
-  .fic-inicio:not(.hidden) { display: grid; grid-template-columns: 1fr 1.25fr; column-gap: 2rem; align-items: center; }
-  .fic-inicio > * { grid-column: 1 / -1; min-width: 0; }
-  .fic-inicio > .fic-fecha { grid-column: 1; grid-row: 1; align-self: end; }
-  .fic-inicio > .fic-reloj-grande { grid-column: 1; grid-row: 2; align-self: start; margin: 0; font-size: min(15vw, 24vh); }
-  .fic-inicio > .fic-botones { grid-column: 2; grid-row: 1 / span 2; flex-wrap: nowrap; }
-  .fic-boton { flex-basis: 0; min-height: 104px; font-size: 1.8rem; }
-  .fic-musica { margin-top: .8rem; }
-  .fic-inicio .fic-dia { margin-top: .7rem; }
-  .fic-dia-tit { margin-bottom: .35rem; }
+  .fic-fecha { font-size: 1.1rem; }
+  .fic-reloj-grande { font-size: 16vh; margin: 0 0 .6rem; }
+  .fic-boton { min-height: 84px; font-size: 1.7rem; }
+  .fic-inicio .fic-musica { margin-top: .7rem; padding: .5rem .9rem; gap: .45rem .9rem; }
+  .fic-inicio .fic-dia { margin-top: .6rem; }
+  .fic-dia-tit { margin-bottom: .3rem; }
   #ficPasoPin:not(.hidden) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2rem; align-items: center; max-width: 900px; margin: 0 auto; }
   #ficPasoPin > * { grid-column: 1; }
   #ficPasoPin > .fic-teclado { grid-column: 2; grid-row: 1 / span 5; width: 100%; gap: .6rem; }

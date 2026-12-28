@@ -1,5 +1,5 @@
 /* Que en la tablet se vea SIEMPRE todo sin deslizar (28 dic 2026, Uriel: en La Tapa Ibérica y Can Mateu las tablets son otras).
- * No depende del modelo: se mide la pantalla. Primero la hoja de estilos la aprieta o la pone en dos columnas (fichar.css, «Tablets
+ * No depende del modelo: se mide la pantalla. Primero la hoja de estilos la aprieta (fichar.css, «Tablets
  * bajas») y, si aún no cabe, aquí se reduce lo justo. Si cabe, no se toca nada. Si esto fallara, se vería como antes. */
 (function () {
   "use strict";
