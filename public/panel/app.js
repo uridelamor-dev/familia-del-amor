@@ -13874,7 +13874,8 @@ async function facMetricasRegistro(){
   caja.innerHTML=`${d.ajustes?`<form data-auto-ajustes><h3>Registro en segundo plano</h3>
    <label><input type="checkbox" name="activo" ${d.ajustes.activo?'checked':''}> Registrar compras comprobadas</label>
    <label>Límite diario <input type="number" name="maximo" min="1" max="500" required value="${esc(d.ajustes.maximo)}"></label>
-   <button class="btn sm" type="submit">Guardar ajustes</button><p role="status"></p></form>`:''}<h3>Registro por semana</h3><ul>${d.semanas.map(s=>`<li>${esc(s.semana)} · ${s.registrados?Math.round(s.automaticos/s.registrados*100):0}% · ${s.automaticos} de ${s.registrados}</li>`).join('')||'<li>Sin registros</li>'}</ul>
+   <label><input type="checkbox" name="amplio" ${d.ajustes.amplio?'checked':''}> Casi todas solas: a revisión, solo lo dudoso</label>
+   <button class="btn sm" type="submit">Guardar ajustes</button> <button class="btn sm" type="button" data-auto-ensayo>Ensayar con lo ya confirmado</button><p role="status"></p></form>`:''}<h3>Registro por semana</h3><ul>${d.semanas.map(s=>`<li>${esc(s.semana)} · ${s.registrados?Math.round(s.automaticos/s.registrados*100):0}% · ${s.automaticos} de ${s.registrados}</li>`).join('')||'<li>Sin registros</li>'}</ul>
    <h3>Causas de revisión más frecuentes</h3><ol>${d.causas.map(c=>`<li>${esc(c.causa)} · ${c.total}</li>`).join('')||'<li>Sin avisos de esta semana</li>'}</ol>
    <h3>Últimas decisiones automáticas</h3>${d.recientes.map(f=>`<div class="row"><span class="grow">#${esc(f.id)} · ${esc(f.motivo)}</span>
      <button type="button" class="btn sm" data-deshacer-auto="${esc(f.id)}">Deshacer</button></div>`).join('')}`;
@@ -13885,10 +13886,11 @@ async function facMetricasRegistro(){
    boton.disabled=true;
    const estado=ajustes.querySelector('[role=status]');
    try{
-    await apiSend('PUT',FAC_AUTO_RUTA+'/ajustes',{activo:ajustes.elements.activo.checked,maximo:Number(ajustes.elements.maximo.value)});
+    await apiSend('PUT',FAC_AUTO_RUTA+'/ajustes',{activo:ajustes.elements.activo.checked,maximo:Number(ajustes.elements.maximo.value),amplio:ajustes.elements.amplio.checked});
     estado.textContent='Ajustes guardados.';
    }catch(error){estado.textContent=error.message;}finally{boton.disabled=false;}
   };
+  caja.querySelector('[data-auto-ensayo]')?.addEventListener('click',e=>facEnsayoRegistro(e.currentTarget,ajustes.querySelector('[role=status]')));
   caja.querySelectorAll('[data-deshacer-auto]').forEach(b=>b.onclick=async()=>{
    if(!await confirmModal('¿Devolver este documento a revisión?',{ok:'Deshacer'}))return;
    b.disabled=true;
@@ -13896,6 +13898,16 @@ async function facMetricasRegistro(){
    catch(e){toast(e.message);b.disabled=false;}
   });
  }catch(e){caja.textContent=e.message;}
+}
+/** Pasa por las reglas nuevas las compras que ya confirmó una persona. Solo mira. */
+async function facEnsayoRegistro(boton,estado){
+ boton.disabled=true;
+ const t=[];let hasta='';
+ try{
+  do{const r=await apiRaw(FAC_AUTO_RUTA+'/ensayo?hasta='+hasta);t.push(...r.data);hasta=r.siguiente||'';estado.textContent=`Ensayando… ${num(t.length)} compras`;}while(hasta&&t.length<400);
+  const solas=t.filter(x=>x.solo),mal=solas.filter(x=>x.distinto.length);
+  estado.innerHTML=`De ${num(t.length)} compras que confirmó una persona, <b>${num(solas.length)}</b> habrían entrado solas y <b>${num(mal.length)}</b> con algún dato distinto.${mal.length?'<br>'+mal.slice(0,12).map(x=>`#${esc(x.compra)} ${esc(x.proveedor)}: ${esc(x.distinto.join(', '))}`).join('<br>'):''}`;
+ }catch(e){estado.textContent=e.message;}finally{boton.disabled=false;}
 }
 async function facReglasAprendidas(){
  const ov=modal('Reglas aprendidas','<div data-auto>Cargando…</div>');

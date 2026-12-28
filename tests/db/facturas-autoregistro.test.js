@@ -14,7 +14,7 @@ test('vista previa de Compras en PostgreSQL: solo lectura, PDF preferido, reserv
   await db.raw(RECEPCION_SCHEMA);
   await db.raw(AUTOREGISTRO_SCHEMA);
   await db.raw(`CREATE TABLE facturas(id serial PRIMARY KEY,numero_factura text,tipo text,empresa text,local text,nif text,proveedor text,total numeric,
-    dup_estado text,file_hash text,base_imponible numeric);
+    dup_estado text,file_hash text,base_imponible numeric,fecha text);
     CREATE TABLE facturas_locales(local text,empresa text,cif text);
     CREATE TABLE facturas_proveedor_alias(nif text,proveedor text,clave text);
     CREATE TABLE facturas_proveedor_fichas(clave text,datos jsonb);
@@ -101,5 +101,43 @@ test('vista previa de Compras en PostgreSQL: solo lectura, PDF preferido, reserv
   assert.deepEqual(ampliada.data.find(f=>Number(f.id)===4794).imputacion.partes.map(p=>p.centimos),[2420,3630,6050]);
   assert.deepEqual(await originales(),sinMutar);
 
+ }finally{await db.fin();}
+});
+
+test('«Casi todas solas» en PostgreSQL: un CIF mal leído entra con el de la ficha, apagado no cambia nada y el ensayo compara con lo confirmado',async t=>{
+ if(!await disponible())return t.skip(motivoSalto());
+ const db=await conEsquema();
+ try{
+  await db.raw(RECEPCION_SCHEMA+AUTOREGISTRO_SCHEMA+`CREATE TABLE facturas(id serial PRIMARY KEY,numero_factura text,tipo text,empresa text,local text,nif text,proveedor text,total numeric,
+    dup_estado text,file_hash text,base_imponible numeric,fecha text);
+    CREATE TABLE facturas_locales(local text,empresa text,cif text); CREATE TABLE facturas_proveedor_alias(nif text,proveedor text,clave text);
+    CREATE TABLE facturas_proveedor_fichas(clave text,datos jsonb); CREATE TABLE config(key text PRIMARY KEY,value text); CREATE TABLE ventas_diarias(local text,dia text,ventas numeric);
+    INSERT INTO facturas_proveedor_alias VALUES ('B63190037','BON PA 2003, S.L.','bon pa');
+    INSERT INTO facturas_locales VALUES ('La Tapeta - Blanes','SLU','B70799135');
+    INSERT INTO facturas(numero_factura,tipo,empresa,local,nif,total,base_imponible,fecha) VALUES ('2026020001','albaran','SLU','La Tapeta - Blanes','B63190037',55,50,'2026-12-01'),('2026020760','albaran','SLU','La Tapeta - Blanes','B63190037',110,100,'2026-12-20');`);
+  await db.raw(IMPUTACION_COMPRAS_SCHEMA);
+  const hoy=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date());
+  const leer=(numero_factura,nif,fecha=hoy)=>({tipo:'albaran',titulo_documento:'ALBARÁN',proveedor:'BON PA 2003, S.L.',nif_proveedor:nif,nif_receptor:'B70799135',numero_factura,direccion_entrega:'Muralla 28',fecha,
+   evidencia_emisor:{nombre_literal:'BON PA 2003, S.L.',nif_literal:nif,ubicacion_nif:'cabecera'},base_imponible:100,cuota_iva:10,total:110,iva_desglose:[{base:100,tipo:10,cuota:10}]});
+  const meter=(id,estado,resultado,creado=new Date())=>db.run(`INSERT INTO facturas_recepciones(id,clave,hash,canal,local,nombre,mime,estado,original,resultado,creado) VALUES (?,?,?,'Manual','La Tapeta - Blanes','D','image/jpeg',?,?,?::jsonb,?) RETURNING id`,
+   [id,String(id),String(id),estado,Buffer.from('x'),JSON.stringify(resultado),creado]);
+  const mal=leer('2026020999','B63190301');
+  await meter(1,'revision',{contraste:{primera:mal,segunda:leer('2026020999','B63190001')}});
+  const c=leer('2026020760','B63190001','2026-12-20');
+  await meter(2,'registrado',{facturaId:2,revisionPrevia:{avisos:[],contraste:{primera:c,segunda:c}}},new Date('2026-12-21T10:00:00Z'));
+  const rutas=new Map();
+  registrarAutoRegistro(Object.fromEntries(['get','post','put','delete'].map(m=>[m,(ruta,_a,fn)=>rutas.set(m+' '+ruta,fn)])),{auth:null,db,reservadaFactura:'FALSE',scope:()=>[],actor:()=>'u',conBloqueo:fn=>fn(),transaccion:fn=>fn(db)});
+  const llamar=async(m,sufijo,extra={})=>{let r;await rutas.get(m+' /api/facturas/auto-registro'+sufijo)({query:{},params:{},body:{},user:{rol:'direccion'},...extra},{setHeader(){},status(){return this;},json(x){r=x;}},e=>{throw e;});return r;};
+  let p=(await llamar('get','/vista-previa')).data[0];
+  assert.equal(p.accion,'revisar');assert.match(p.motivo,/NIF impreso/,'apagado, como siempre');
+  await llamar('put','/ajustes',{body:{activo:true,maximo:100,amplio:true}});
+  p=(await llamar('get','/vista-previa')).data[0];
+  assert.equal(p.accion,'registrar');assert.match(p.motivo,/CIF mal leído/);
+  await llamar('put','/ajustes',{body:{activo:true,maximo:50}});
+  assert.equal(JSON.parse((await db.get("SELECT value FROM config WHERE key='compras_registro_trabajador'")).value).amplio,true,'cambiar el límite no lo apaga');
+  const e=await llamar('get','/ensayo');
+  assert.equal(e.data.length,1);assert.equal(e.data[0].solo,true,e.data[0].motivo);assert.deepEqual(e.data[0].distinto,[]);
+  await db.raw("UPDATE facturas SET total=120 WHERE id=2");
+  assert.deepEqual((await llamar('get','/ensayo')).data[0].distinto,['total']);
  }finally{await db.fin();}
 });

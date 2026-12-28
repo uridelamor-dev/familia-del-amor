@@ -657,7 +657,7 @@ const recepcionFacturas = crearRecepcion({
      motivo:'Posible documento emitido por el grupo. Confírmalo en la vista previa.'};
    if(!confirmado&&previsto.accion==='registrar'){
     const motivo=previsto.trabajadorSeguro ? await reservarRegistroTrabajador(db,f.id) :
-     'Comprueba el original y el local propuesto antes de registrar.';
+     previsto.paraMirar||'Comprueba el original y el local propuesto antes de registrar.';
     if(motivo)plan={...previsto,accion:'revisar',codigo:'lectura',campo:'local',motivo,motivoLocal:previsto.motivo};
    }
    const auto={accion:plan.accion,codigo:plan.codigo,motivo:plan.motivo,compraId:plan.compraId,

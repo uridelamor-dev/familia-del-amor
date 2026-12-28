@@ -329,6 +329,11 @@ proveedor y dónde sale más barato. Solo líneas en las que cantidad × precio 
 dice «Sí, es lo mismo» (`compras_mismo_producto`, no une productos ni cambia gastos). «Ya lo he hablado» guarda el precio (`compras_precios_vistos`) y calla hasta que vuelva a subir. En la campana de Dirección corre desde 50 €/mes.
 Puro en `src/modules/facturas/precios-compra.js`, rutas en `src/routes/precios-compra.js`; test `precios-compra`.
 
+**Facturas que entran casi todas solas (28 dic 2026, trabajo 11; Uriel: «Silvia solo repasa si es necesario») — VIENE APAGADO** (`compras_registro_trabajador.amplio`; Compras → Actividad de registro automático). `src/modules/facturas/entrada-sola.js`
+arregla solo lo demostrable (CIF que no pasa el dígito de control con el nombre de la ficha, nombre corto, año bailado, base que suma las filas del IVA) y luego deciden las reglas de siempre. `motivoParaMirar` es la lista de lo que va a Silvia: proveedor
+nuevo, número/importe/fecha que no se leen igual en TODAS las lecturas, posible repetida, no cuadra con albaranes, local por historial dudoso, importe raro. **«Ensayar»** pasa las reglas por lo ya confirmado por una persona y dice en qué fallaría: mirarlo antes
+de encender o de tocar una regla. Tests `facturas-entrada-sola` y `tests/db/facturas-autoregistro`.
+
 **Conversaciones, rápida (28 dic 2026):** la lista leía todos los mensajes por cada chat (6-11 s, cada 5 s). Ahora `archivoCTE` lee cada tabla una vez y, con un chat, solo los suyos. No poner subconsultas por fila sobre `eventos`
 ni quitar los `MATERIALIZED`. Test `conversaciones-rapidas`.
 

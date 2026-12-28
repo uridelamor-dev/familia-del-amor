@@ -201,11 +201,12 @@ export function decidirAutoRegistro({id,datos,segunda,avisos=[],original=true,ca
   return revisar('numero');
  const tiposIva=(d.iva_desglose||[]).map(r=>Number(r.tipo));
  const reglasFormato=(contexto.reglas||[]).filter(r=>r.tipo===d.tipo&&r.patron===patron&&r.ivas?.length);
- if(tiposIva.length&&reglasFormato.length&&!reglasFormato.some(r=>tiposIva.every(t=>r.ivas.includes(t))))
+ const mismosIvas=contexto.amplio&&segunda&&JSON.stringify(tiposIva)===JSON.stringify((segunda.iva_desglose||[]).map(r=>Number(r.tipo)))&&tiposIva.every(t=>[0,2,4,5,7.5,10,21].includes(t));
+ if(!mismosIvas&&tiposIva.length&&reglasFormato.length&&!reglasFormato.some(r=>tiposIva.every(t=>r.ivas.includes(t))))
   return revisar('fiscal','Los tipos de IVA impresos difieren del formato confirmado de este proveedor');
  const pruebas=[titular.regla,fecha.regla,nif?(contexto.altaProveedor?'alta con NIF impreso y validado':'NIF del maestro'):'Emisor sin NIF impreso','cuadro fiscal y formato de número'];
  if(referenciasAlbaranValidas(d.referencias_albaranes).length)pruebas.push('referencias de albarán impresas');
- return {accion:'registrar',codigo:'confianza',motivo:pruebas.join(' · '),local:titular.local,datos:d,comun:titular.comun,eventos,identidadLote,altaProveedor:contexto.altaProveedor,sinNif:!nif};
+ return {accion:'registrar',codigo:'confianza',motivo:pruebas.join(' · '),local:titular.local,datos:d,comun:titular.comun,reglaLocal:titular.regla,eventos,identidadLote,altaProveedor:contexto.altaProveedor,sinNif:!nif};
 }
 
 export const firmaPrevista = filas => createHash('sha256').update(JSON.stringify(filas.map(f=>[f.id,f.version,f.accion,f.motivo,f.local,f.compraId,f.recepcionOriginal,f.albaranes,f.imputacion,f.eventos,f.datos]))).digest('hex');

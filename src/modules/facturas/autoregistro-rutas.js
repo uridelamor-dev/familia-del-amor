@@ -5,6 +5,7 @@ import { aplicarEvidenciaCompra, avisosEvidenciaCabecera, claseNoCompra } from '
 import { aliasConMaestro, ALIAS_FICHA_SQL } from './proveedor-fiscal.js';
 import {EMPRESA_EVENTOS,reglaImputacion,planRepartoCompra} from './imputacion-compras.js';
 import {claveProveedor} from './categorias.js';
+import {compararConConfirmada,localSeguro,marcasDelMaestro,motivoParaMirar,prepararLecturas} from './entrada-sola.js';
 import {normNif,nifValido} from './emisor.js';
 import {leerReglasLocal, entregaDeLecturas, recuperarEntregaPdf, proponerLocalCompra, TITULARES_LOCALES} from './reglas-local-compra.js';
 import {conciliarDocumentos} from './conciliar-decision.js';
@@ -25,7 +26,8 @@ async function leerIdentidadAuto(db){
     ?db.get("SELECT nif FROM compras_otras_empresas WHERE clave='viva-la-pepa'"):null),
   db.all(ALIAS_FICHA_SQL),
  ]);
- return contextoIdentidadAuto(fichas,nuestras,eventos,[...aliasConMaestro(fichas),...aliasFichas]);
+ const contexto=contextoIdentidadAuto(fichas,nuestras,eventos,[...aliasConMaestro(fichas),...aliasFichas]);
+ return {...contexto,marcas:marcasDelMaestro(contexto.maestro)};
 }
 
 import {cotejarNumeros} from './albaranes-vinculos.js';
@@ -52,12 +54,12 @@ export const AUTO_RECEPCIONES_ELEGIBLES = `id NOT IN (3147,3025) AND NOT EXISTS 
 const claveAjustesTrabajador='compras_registro_trabajador';
 export async function ajustesRegistroTrabajador(db){
  const fila=await db.get('SELECT value FROM config WHERE key=?',[claveAjustesTrabajador]);
- if(!fila)return {activo:true,maximo:30};
+ if(!fila)return {activo:true,maximo:30,amplio:false};
  try{
-  const {activo,maximo}=JSON.parse(fila.value);
-  if(typeof activo==='boolean'&&Number.isInteger(maximo)&&maximo>=1&&maximo<=500)return {activo,maximo};
+  const {activo,maximo,amplio}=JSON.parse(fila.value);
+  if(typeof activo==='boolean'&&Number.isInteger(maximo)&&maximo>=1&&maximo<=500)return {activo,maximo,amplio:amplio===true};
  }catch{}
- return {activo:false,maximo:30};
+ return {activo:false,maximo:30,amplio:false};
 }
 
 // El trabajador de recepciones mantiene el bloqueo compartido hasta guardar su resultado.
@@ -91,7 +93,7 @@ export function registroSeguroTrabajador(plan,{primera,segunda,maestro,reglasEnt
  return destinos.every(p=>p?.local===plan.local)&&cuadraFiscalAutomatico(d);
 }
 
-export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura='FALSE',identidades}={}){
+export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura='FALSE',identidades,amplio,excluir,sinRegla}={}){
  const r=f.resultado||{}, primeraOriginal=origenDato(r), segundaOriginal=segundaLectura(r);
  if(protegida(f.id)||(f.hash&&await db.get('SELECT 1 FROM facturas_recepciones WHERE id IN (3147,3025) AND hash=? LIMIT 1',[f.hash])))
   return pendiente('protegido');
@@ -104,22 +106,30 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   ?pendiente('foto','Pide una copia legible del original')
   :{accion:'reintentar',codigo:'lectura',motivo:'Reintentar la lectura guardada'};
  if(!primeraOriginal || !segundaOriginal)return pendiente('lectura','Falta contrastar la lectura del original');
- const primera=aplicarEvidenciaCompra(primeraOriginal);
- const segunda=aplicarEvidenciaCompra(segundaOriginal);
+ // «Casi todas solas» viene apagado: se enciende en Ajustes después de mirar el ensayo.
+ if(amplio==null)amplio=(await ajustesRegistroTrabajador(db)).amplio;
+ let primera=aplicarEvidenciaCompra(primeraOriginal);
+ let segunda=aplicarEvidenciaCompra(segundaOriginal);
  const clase=claseNoCompra(primera);
  if(clase && clase===claseNoCompra(segunda) && !r.avisos?.some(a=>['paginas_ausentes','varias_facturas'].includes(a.codigo)))
   return {accion:'descartar',codigo:'informativo',motivo:clase,datos:{...primera,_claseNoCompra:clase}};
- const tercera=r.contraste?.tercera&&aplicarEvidenciaCompra(r.contraste.tercera);
+ let tercera=r.contraste?.tercera&&aplicarEvidenciaCompra(r.contraste.tercera);
+ let contexto=identidades||await leerIdentidadAuto(db);
+ const sinArreglar=primera;
+ let notas=[];
+ if(amplio)({primera,segunda,tercera,contexto,notas}=prepararLecturas({primera,segunda,tercera,contexto,recibida:diaMadrid(f.creado)}));
  const cabecera=cabeceraContrastada(primera,segunda,tercera);
  const datos=aplicarEvidenciaCompra({...primera,...r.datos,...Object.fromEntries(['titulo_documento','direccion_entrega','pedido_por','codigo_cliente']
   .filter(k=>primera[k]!=null&&primera[k]!=='').map(k=>[k,primera[k]]))});
+ // Lo arreglado manda sobre la lectura guardada; lo que no se ha tocado queda como estaba.
+ if(primera!==sinArreglar)for(const k of ['proveedor','nif_proveedor','evidencia_emisor','fecha','base_imponible','cuota_iva','porcentaje_iva','iva_desglose'])
+  if(JSON.stringify(primera[k])!==JSON.stringify(sinArreglar[k]))datos[k]=primera[k];
  if(cabecera){
   for(const campo of camposContrastados)datos[campo]=cabecera[campo]??null;
   datos.evidencia_total=cabecera.evidencia_total;
  }
  const entrega=entregaDeLecturas(primera,segunda,tercera,r.datos);
  if(entrega)datos.direccion_entrega=entrega;
- const contexto=identidades||await leerIdentidadAuto(db);
  const lecturas=[primera,segunda,r.datos,r.contraste?.tercera];
  const verificado=emisorEurocompteVerificado(f.id,lecturas)||emisorEurocompteEventos(f.id,lecturas);
  const eventos=verificado?.nif_receptor===contexto.nifEventos
@@ -149,20 +159,20 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
     UNION ALL SELECT 1 FROM facturas_proveedor_fichas WHERE ${cifSql("datos->>'nif'")}=? LIMIT 1`,[nif,nif]):null,
   db.get("SELECT to_regclass('compras_reglas_aprendidas') AS tabla").then(r=>r?.tabla
    ?db.all('SELECT id,datos FROM compras_reglas_aprendidas WHERE nif=? AND retirado IS NULL ORDER BY id',[nif]):[]),
-  db.all(`SELECT f.id,f.numero_factura,f.tipo,f.local,f.empresa,f.total,f.dup_estado,${reservadaFactura} AS reservada,
+  db.all(`SELECT f.id,f.numero_factura,f.fecha,f.tipo,f.local,f.empresa,f.total,f.dup_estado,${reservadaFactura} AS reservada,
     COALESCE(NULLIF(r.resultado->'datos'->>'nif_receptor',''),l.cif) AS receptor,r.resultado->'datos'->>'codigo_cliente' AS codigo
     FROM facturas f LEFT JOIN facturas_locales l ON l.local=f.local
     LEFT JOIN LATERAL(SELECT resultado FROM facturas_recepciones WHERE resultado->>'facturaId'=f.id::text ORDER BY id DESC LIMIT 1) r ON TRUE
     WHERE (${cifSql('f.nif')}=? AND ?<>'' OR ${cifSql('f.nif')}='' AND LOWER(TRIM(f.proveedor))=LOWER(TRIM(?)))
-    AND COALESCE(f.dup_estado,'') NOT IN ('duplicado','duplicada','informativa')
+    AND COALESCE(f.dup_estado,'') NOT IN ('duplicado','duplicada','informativa') ${excluir?'AND f.id<>'+Number(excluir):''}
     ORDER BY f.id DESC`,[nif,nif,identidad.proveedor||''])
  ]);
- const memoria=reglas.map(({id,datos})=>({...datos,id}));
+ const memoria=reglas.map(({id,datos})=>({...datos,id})).filter(x=>!sinRegla||String(x.recepcionId)!==String(sinRegla));
  const fiables=historial.filter(h=>!h.reservada&&!protegida(h.id)&&h.dup_estado!=='duda');
  const altaProveedor=Boolean((!maestro&&!identidad.maestro&&nif&&identidad.alta)||sinNifAcreditado);
  const plan=decidirAutoRegistro({...f,datos,segunda:cabecera?{...cabecera,fecha:segunda.fecha,proveedor:segunda.proveedor}:segunda,avisos:r.avisos,original:Boolean(f.original??f.tiene_original),
   creado:diaMadrid(f.creado)},{
-   hoy:diaMadrid(ahora),identidad,maestro:!!maestro,altaProveedor,sinNifAcreditado,imputacion,reglasEntrega,
+   hoy:diaMadrid(ahora),identidad,maestro:!!maestro,altaProveedor,sinNifAcreditado,imputacion,reglasEntrega,amplio,
    reglas:memoria,historial:fiables,duplicados:fiables,
    patrones:[...fiables.filter(h=>h.tipo===tipo).map(h=>patronNumero(h.numero_factura)),...memoria.filter(r=>r.tipo===tipo).map(r=>r.patron)]
  });
@@ -173,11 +183,14 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
   if(localImpreso?.local&&localImpreso.local===plan.local)plan.motivoLocal=localImpreso.motivo;
  }
  const faltaEntrega=recuperada?.legible&&!datos.direccion_entrega&&TITULARES_LOCALES[titular]?.length>1;
- if(faltaEntrega&&(plan.codigo==='local'||plan.accion==='registrar'))
+ if(faltaEntrega&&(plan.codigo==='local'||plan.accion==='registrar'&&!(amplio&&localSeguro(plan.reglaLocal))))
   return {...pendiente('local','El original no indica dirección de entrega'),identidadLote:plan.identidadLote};
  if(plan.accion!=='registrar')return plan;
+ // Las dos lecturas dicen lo mismo y las cuentas salen: un aviso sobre cómo se llama el total o el título ya no aporta nada.
+ const igualYCuadra=amplio&&cuadraFiscalAutomatico(plan.datos)&&cuadraFiscalAutomatico({...segunda,tipo:plan.datos.tipo})&&Number(plan.datos.total)===Number(segunda.total);
  const avisos=(r.avisos||[]).filter(a=>{
   const campo=a.campo||a.clave;
+  if(igualYCuadra&&(['total','base_imponible','cuota_iva','porcentaje_iva','iva_desglose'].includes(campo)||campo==='titulo_documento'&&tipoPorTitulo(primera)===tipoPorTitulo(segunda)))return false;
   if(['nota_manuscrita','titulo_combinado'].includes(a.codigo))return true;
   if(campo==='fecha'||campo==='local'||campo==='numero_factura')return false;
   if(esAvisoDetalle(a))return false;
@@ -202,6 +215,7 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
  const posibleDuplicado=historial.some(h=>numeroComparable(h.numero_factura)===numeroComparable(plan.datos.numero_factura));
  plan.trabajadorSeguro=registroSeguroTrabajador(plan,{primera,segunda,maestro:!!maestro&&identidad.maestro,
   reglasEntrega,recibida:diaMadrid(f.creado),imputacion,posibleDuplicado});
+ if(notas.length)plan.motivo+=' · '+notas.join(' · ');
  const referencias=referenciasAlbaranValidas(plan.datos.referencias_albaranes);
  if(plan.datos.tipo==='factura'&&(referencias.length||fechasAlbaranesImpresas(plan.datos).length)) {
   const cuenta=await db.get('SELECT empresa FROM facturas_locales WHERE local=?',[plan.local]);
@@ -218,6 +232,10 @@ export async function planRecepcionAuto(db,f,{ahora=new Date(),reservadaFactura=
    if(uniones.faltantes?.length)plan.motivo+=' · quedan '+uniones.faltantes.length+' albaranes por llegar';
   }
  }
+ if(amplio){
+  plan.paraMirar=motivoParaMirar(plan,{primera,segunda,tercera,maestro:!!maestro&&identidad.maestro,posibleDuplicado,historial:fiables,cuadra:cuadraFiscalAutomatico});
+  plan.trabajadorSeguro=!plan.paraMirar;
+ }
  return plan;
 }
 
@@ -226,6 +244,7 @@ export async function planPendientesAuto(tx,{locales=[],bloquear=false,...opcion
    FROM facturas_recepciones r WHERE estado IN ('revision','paginas','error') AND ${AUTO_RECEPCIONES_ELEGIBLES}
    ${locales.length?'AND r.local=ANY(?::text[])':''} ORDER BY id ${bloquear?'FOR UPDATE':''}`,locales.length?[locales]:[]);
   const identidades=await leerIdentidadAuto(tx);
+  if(opciones.amplio==null)opciones.amplio=(await ajustesRegistroTrabajador(tx)).amplio;
   const casos=[];
   const porIdentidad=new Map();
   for(const f of fila){
@@ -316,17 +335,37 @@ export function registrarAutoRegistro(app,{auth,db,transaccion,reservadaFactura,
  }));
  app.put(ruta+'/ajustes',auth,wrap(async(req,res)=>{
   if(!mandaEnContabilidad(req.user))return res.status(403).json({error:'Solo Dirección o quien lleva toda la contabilidad puede cambiar el registro automático.'});
-  const {activo,maximo}=req.body||{};
-  if(typeof activo!=='boolean'||!Number.isInteger(maximo)||maximo<1||maximo>500)
+  const {activo,maximo,amplio}=req.body||{};
+  if(typeof activo!=='boolean'||amplio!==undefined&&typeof amplio!=='boolean'||!Number.isInteger(maximo)||maximo<1||maximo>500)
    return res.status(400).json({error:'Indica un límite de 1 a 500 documentos al día.'});
   await transaccion(async tx=>{
    const antes=await ajustesRegistroTrabajador(tx);
+   const despues={activo,maximo,amplio:amplio??antes.amplio};
    await tx.run('INSERT INTO config(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-    [claveAjustesTrabajador,JSON.stringify({activo,maximo})]);
+    [claveAjustesTrabajador,JSON.stringify(despues)]);
    await tx.run('INSERT INTO config(key,value) VALUES (?,?)',['compras_registro_ajustes:'+randomUUID(),
-    JSON.stringify({autor:actor(req),antes,despues:{activo,maximo}})]);
+    JSON.stringify({autor:actor(req),antes,despues})]);
   });
   res.json({ok:true});
+ }));
+ // El ensayo: pasa por las reglas nuevas lo que ya confirmó una persona y dice en qué se habría equivocado. No escribe nada.
+ app.get(ruta+'/ensayo',auth,wrap(async(req,res)=>{
+  if(!mandaEnContabilidad(req.user))return res.status(403).json({error:'Solo Dirección o quien lleva toda la contabilidad.'});
+  const hasta=/^\d+$/.test(String(req.query.hasta||''))?Number(req.query.hasta):2147483647, amplio=req.query.amplio!=='0';
+  const filas=await db.all(`SELECT r.id,r.hash,r.local,r.canal,r.nombre,r.mime,r.creado,r.resultado,TRUE AS tiene_original FROM facturas_recepciones r
+   WHERE r.estado='registrado' AND r.id<? AND r.resultado->'revisionPrevia'->'contraste'->'segunda' IS NOT NULL AND r.resultado->>'facturaId' IS NOT NULL
+   AND ${AUTO_RECEPCIONES_ELEGIBLES} ORDER BY r.id DESC LIMIT 40`,[hasta]);
+  const identidades=await leerIdentidadAuto(db), data=[];
+  for(const f of filas){
+   const v=f.resultado.revisionPrevia, final=await db.get('SELECT nif,proveedor,numero_factura,total::float AS total,base_imponible::float AS base_imponible,fecha,tipo,local,dup_estado FROM facturas WHERE id=?',[Number(f.resultado.facturaId)]);
+   if(!final)continue;
+   // Se le enseña lo mismo que se leyó aquel día, sin la decisión de la persona ni la regla que aprendió de ella.
+   const plan=await planRecepcionAuto(db,{...f,estado:'revision',original:null,resultado:{contraste:v.contraste,avisos:v.avisos}},{reservadaFactura,identidades,amplio,excluir:f.resultado.facturaId,sinRegla:f.id});
+   const solo=plan.accion==='registrar'&&plan.trabajadorSeguro;
+   data.push({id:f.id,compra:f.resultado.facturaId,proveedor:final.proveedor,solo,accion:plan.accion,motivo:plan.paraMirar||plan.motivo,distinto:plan.accion==='registrar'?compararConConfirmada(plan,final):null});
+  }
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({ok:true,siguiente:filas.length===40?filas.at(-1).id:null,data});
  }));
  app.get(ruta+'/metricas',auth,wrap(async(req,res)=>{
   const locales=scope(req), filtro=locales.length?'AND local=ANY(?::text[])':'', params=locales.length?[locales]:[];
