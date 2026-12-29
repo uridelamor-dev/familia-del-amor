@@ -138,6 +138,7 @@ Clientes → nombre → «Qué ha tomado» (Dirección y Marketing). Total de to
 **Una tablet para varios locales (dic 2026):** Fichajes → Tablets → «Quién ficha aquí» (`fic_dispositivos.locales_extra`; en la
 Oficina ficha también la tienda). El fichaje se guarda en el local de **la persona** (`localDelFichaje`), nunca en el de la tablet:
 son empresas distintas. El PIN no se repite entre locales que comparten tablet. Puro en `src/modules/fichajes/tablet-compartida.js`.
+**Quien trabaja en dos locales y cada uno le paga sus horas (29 dic 2026, Uriel):** excepción a «una ficha por persona»: UNA FICHA POR LOCAL, cada una con su PIN, contrato, cuadrante y bolsa (Marita: Can Mateu y Tribeca; Marc Saez: La Tapa Ibérica y Tribeca). No juntarlas ni apuntar un local en la tablet del otro: su PIN mandaría las horas al local que no es.
 
 **Fichar sin internet.** La tablet guarda la página (service worker), la lista del equipo y, por
 persona, una **huella PBKDF2 del PIN** que crea la primera vez que esa persona ficha con internet
