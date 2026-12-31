@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 import vm from 'node:vm';
+import { propuestaMenus } from '../src/modules/reservas/menus.js';
 import {recuperarCarnet,telefonoCarnet,instruccionesCarnet,HERRAMIENTA_CARNET,notaClubReserva,clubEnReserva,consultarClubReserva} from '../src/modules/messaging/sara-carnet.js';
 const opciones={telefono:'34600111222',base:'https://familiadelamor.org',activo:true,hoy:'2026-11-04'};
 test('devuelve el carnet existente sin modificar datos ni crear otro',async()=>{
