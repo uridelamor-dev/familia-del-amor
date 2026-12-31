@@ -1,7 +1,7 @@
 // Rutas de /pendientes/. Las reglas, en src/modules/rrhh/pendientes-rrhh.js.
 // Los datos (horas, teléfono, nombre, fechas, baja) se guardan por las rutas de siempre de la ficha, con sus comprobaciones y
 // su registro. Aquí solo se dice qué falta y se apunta lo que no cambia la ficha: «sigue aquí», «de vacaciones», «no lo sé».
-import { preguntas, hastaCuando, faltaDe, TIPOS } from "../modules/rrhh/pendientes-rrhh.js";
+import { preguntas, hastaCuando, faltaDe, enTanda, lunesDe, clave, TIPOS, POR_TANDA } from "../modules/rrhh/pendientes-rrhh.js";
 
 export function registrarPendientesRRHH(app, { auth, soloDireccion, pool, dbAll, plantilla, hoy, puedeLocal, activo, encender, auditar }) {
   const personas = async () => dbAll(`SELECT u.id,u.nombre,u.local,u.telefono,u.fecha_alta,u.creado_en,a.tipo_jornada,
@@ -22,7 +22,24 @@ export function registrarPendientesRRHH(app, { auth, soloDireccion, pool, dbAll,
   };
   // Dirección ve lo que RR. HH. no sabe; con ?como=rrhh, lo mismo que le sale a ella.
   const como = (req) => req.user.rol === "direccion" && req.query.como !== "rrhh" ? "direccion" : "rrhh";
-  app.get("/api/rrhh/pendientes", auth, ruta(async (req) => ({ para: como(req), hoy: hoy(), preguntas: await lista(como(req), (l) => puedeLocal(req, l)) })));
+  // Las 15 de esta semana. La tanda se guarda: si lo deja a medias, al volver sigue con las que le quedaban y no con 15 nuevas.
+  async function tanda(req, otra = false) {
+    const todas = await lista("rrhh", (l) => puedeLocal(req, l)), lunes = lunesDe(hoy()), c = await pool.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SELECT pg_advisory_xact_lock(hashtext('pendientes-rrhh'))");
+      const ya = (await c.query("SELECT claves FROM rrhh_pendientes_tandas WHERE lunes=$1 ORDER BY id DESC LIMIT 1", [lunes])).rows[0];
+      let r = ya ? enTanda(todas, ya.claves) : null;
+      if (todas.length && (!r || (otra && !r.preguntas.length))) {
+        const claves = todas.slice(0, POR_TANDA).map(clave);
+        await c.query("INSERT INTO rrhh_pendientes_tandas(lunes,claves,autor) VALUES($1,$2,$3)", [lunes, JSON.stringify(claves), req.user.username]);
+        r = enTanda(todas, claves);
+      }
+      await c.query("COMMIT"); return r || { preguntas: [], hechas: 0, mas: 0 };
+    } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+  }
+  const ver = async (req, otra) => ({ para: como(req), hoy: hoy(), tope: POR_TANDA, ...(como(req) === "rrhh" ? await tanda(req, otra) : { preguntas: await lista("direccion", (l) => puedeLocal(req, l)), hechas: 0, mas: 0 }) });
+  app.get("/api/rrhh/pendientes", auth, ruta((req) => ver(req, false)));
+  app.post("/api/rrhh/pendientes/mas", auth, ruta((req) => ver(req, true)));
   app.post("/api/rrhh/pendientes/dicho", auth, ruta(async (req) => {
     const id = Number(req.body?.worker_id) || 0, { tipo, dicho } = req.body || {}, para = como(req);
     const hasta = hastaCuando(dicho, { hoy: hoy(), esDireccion: para === "direccion" });

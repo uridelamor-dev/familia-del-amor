@@ -27,9 +27,14 @@ describe("qué falta", () => {
 });
 
 describe("qué se pregunta", () => {
-  const gente = [p(2, { tiene_horas: false, nombre: "Zoe" }), p(1, { ha_fichado: false, tiene_horas: false })];
+  const gente = [p(2, { tiene_horas: false, nombre: "Zoe Gil" }), p(1, { ha_fichado: false, tiene_horas: false })];
   test("primero lo que corre, junto por persona; lo demás espera", () => assert.equal(claves(P.preguntas(gente, {}, { hoy })), "1:sigue,1:horas,2:horas"));
-  test("al acabar lo que corre sale el resto", () => assert.equal(claves(P.preguntas([p(2, { nombre: "Zoe" })], {}, { hoy })), "2:nombre"));
+  test("lo demás va detrás de todo lo que corre", () => assert.equal(claves(P.preguntas([p(3, { nombre: "Alba" }), p(2, { nombre: "Zoe Gil", tiene_horas: false })], {}, { hoy })), "2:horas,3:nombre"));
+  test("la tanda de la semana: sigue donde estaba y dice cuántas quedan fuera", () => {
+    const todas = P.preguntas(Array.from({ length: 20 }, (_, i) => p(i + 1, { tiene_horas: false })), {}, { hoy }), claves = todas.slice(0, P.POR_TANDA).map(P.clave);
+    assert.equal(P.POR_TANDA, 15); let t = P.enTanda(todas, claves); assert.deepEqual([t.preguntas.length, t.hechas, t.mas], [15, 0, 5]);
+    t = P.enTanda(todas.filter((q) => !claves.slice(0, 8).includes(P.clave(q))), claves); assert.deepEqual([t.preguntas.length, t.hechas, t.mas], [7, 8, 5]);
+  });
   test("lo contestado calla un mes y vuelve si sigue igual", () => {
     const d = { "1:sigue": { dicho: "si", hasta: P.hastaCuando("si", { hoy, esDireccion: false }) } };
     assert.equal(claves(P.preguntas(gente, d, { hoy })), "1:horas,2:horas");
@@ -48,16 +53,10 @@ describe("qué se pregunta", () => {
 
 describe("el WhatsApp", () => {
   test("el texto es el de Uriel: dos líneas", () => assert.equal(P.mensajePendientes("Nerea"), "Nerea, cosas pendientes de ti en el panel:\nhttps://familiadelamor.org/pendientes/"));
-  test("en enero, los lunes; después, el primer día laborable del mes", () => {
-    assert.deepEqual(["2026-12-28", "2027-01-01", "2027-01-04", "2027-01-05", "2027-01-25"].map((f) => P.claveAviso(f)), [null, null, "2027-01-04", null, "2027-01-25"]);
-    assert.equal(P.claveAviso("2027-02-01"), "2027-02"); assert.equal(P.claveAviso("2027-02-10"), "2027-02");
-    assert.equal(P.claveAviso("2027-05-01"), null); assert.equal(P.claveAviso("2027-05-03"), "2027-05");
-    assert.equal(P.claveAviso("2027-03-01", ["2027-03-01"]), null); assert.equal(P.claveAviso("2027-03-02", ["2027-03-01"]), "2027-03");
-  });
+  test("todos los lunes, desde enero", () => assert.deepEqual(["2026-12-28", "2027-01-01", "2027-01-04", "2027-01-05", "2027-02-01", "2027-02-08"].map((f) => P.claveAviso(f)), [null, null, "2027-01-04", null, "2027-02-01", "2027-02-08"]));
   const montar = ({ activo = true, n = 3, hora = "10:05:00", falla = false } = {}) => {
     const ya = new Map(), sale = [];
     const pool = { query: async (s, v) => {
-      if (/FROM hor_festivos/.test(s)) return { rows: [] };
       if (/^SELECT 1/.test(s)) return { rows: ya.has(v[0]) ? [1] : [] };
       if (/^INSERT/.test(s)) { if (ya.has(v[0])) return { rows: [] }; ya.set(v[0], v[1]); return { rows: [{ clave: v[0] }] }; }
       ya.set(v[0], v[1]); return { rows: [] };

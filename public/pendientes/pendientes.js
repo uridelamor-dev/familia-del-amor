@@ -4,7 +4,7 @@ const app = document.getElementById("app"), COMO = new URLSearchParams(location.
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fecha = (f) => f ? f.slice(0, 10).split("-").reverse().join("/") : "";
 const corto = (l) => String(l || "").replace(/^La Tapeta - /, "").replace(/ - (Tordera|Palafolls)$/, "");
-const E = { lista: [], hechas: 0, para: "rrhh", hoy: "", ultima: null, otra: false };
+const E = { lista: [], hechas: 0, para: "rrhh", hoy: "", ultima: null, mas: 0, tope: 15, mirado: false };
 
 function alLogin() { localStorage.removeItem("token"); location.href = "/login.html?regreso=/pendientes/"; }
 async function api(metodo, url, cuerpo) {
@@ -102,17 +102,20 @@ function confirmarBaja(q, d, { plan, firma }) {
     if (a === "si") hacer(q, () => api("POST", `/api/rrhh/trabajador/${q.worker_id}/baja`, { fecha_baja: d, firma, motivo: "Ya no trabaja aquí (formulario de pendientes)" }), "de baja", { fuera: true });
   };
 }
+/** Se acabó la tanda. Se vuelve a mirar: puede haber más cosas, y entonces decide ella si sigue ahora o el lunes. */
 function final() {
-  if (E.hechas && !E.otra) { E.otra = true; return cargar(); }   // puede quedar la segunda tanda
-  app.onclick = null;
-  app.innerHTML = `<section class="preg fin"><div class="ok" aria-hidden="true">✓</div><h1>${E.para === "direccion" ? "No hay dudas por resolver" : "Está todo al día"}</h1><p class="nota">${E.hechas ? "Gracias. Ya puedes cerrar esta página." : "No tienes nada pendiente."}</p></section>
-    ${E.para === "direccion" && !COMO ? '<div class="ops"><a class="b" style="text-align:center;text-decoration:none" href="?como=rrhh">Ver lo que le sale a RR. HH.</a></div>' : ""}`;
+  if (E.hechas && !E.mirado) return cargar();
+  const n = Math.min(E.mas, E.tope), dir = E.para === "direccion";
+  app.innerHTML = `<section class="preg fin"><div class="ok" aria-hidden="true">✓</div><h1>${dir ? "No hay dudas por resolver" : E.mas ? "Listo por esta semana" : "Está todo al día"}</h1>
+    <p class="nota">${E.mas ? "Hay más cosas pendientes de tu decisión.<br>Si tienes un momento, seguimos. Si no, te las mando el lunes." : dir ? "" : "Gracias. Ya puedes cerrar esta página."}</p></section>
+    <p class="mal" role="alert" hidden></p>${E.mas ? `<div class="ops"><button type="button" class="b si" data-a="mas">${n === 1 ? "Contestar 1 más" : `Contestar ${n} más`}</button></div>` : dir && !COMO ? '<div class="ops"><a class="b" style="text-align:center;text-decoration:none" href="?como=rrhh">Ver lo que le sale a RR. HH.</a></div>' : ""}`;
+  app.onclick = async (e) => {
+    if (!e.target.closest("[data-a=mas]")) return;
+    mal(""); parar(true); try { poner(await api("POST", "/api/rrhh/pendientes/mas" + COMO)); } catch (x) { parar(false); mal(x.message); }
+  };
 }
+function poner(r) { Object.assign(E, { lista: r.preguntas, hechas: r.hechas, mas: r.mas, tope: r.tope, para: r.para, hoy: r.hoy, ultima: null, mirado: !r.preguntas.length }); pintar(); }
 async function cargar() {
-  try {
-    const r = await api("GET", "/api/rrhh/pendientes" + COMO);
-    if (E.lista.length === 0 && r.preguntas.length) { E.hechas = 0; E.ultima = null; E.otra = false; }
-    Object.assign(E, { lista: r.preguntas, para: r.para, hoy: r.hoy }); pintar();
-  } catch (e) { app.innerHTML = `<p class="espera">${esc(e.message)}</p>`; }
+  try { poner(await api("GET", "/api/rrhh/pendientes" + COMO)); } catch (e) { app.innerHTML = `<p class="espera">${esc(e.message)}</p>`; }
 }
 if (localStorage.getItem("token")) cargar(); else alLogin();

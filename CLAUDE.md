@@ -272,9 +272,9 @@ que nadie sabe, `activo = 0`) y su usuario, contraseña y permiso pasan a la fic
 encargados y oficina; es la que se instala en el móvil (`start_url` del manifest). El panel
 sigue en `/panel/`. Si caduca la sesión dentro de Mi app, vuelve al login de Mi app.
 
-**Pendientes de Nerea (31 dic 2026, Uriel):** `/pendientes/` (pide usuario; Dirección y RR. HH.). UNA pregunta por pantalla sobre lo que falta: quién no ficha, horas de contrato, móvil y, solo cuando eso está a cero, nombre
-completo y primer día. Lo contestado va a la ficha por las rutas de siempre (también la baja) y no vuelve a salir; «No lo sé» pasa a Dirección (campana, `dudas`). Aviso por WhatsApp solo a ella y solo si hay algo: enero de 2027, los lunes; después, el
-primer día laborable del mes. Texto fijo de dos líneas, el de Uriel: recibe muchos mensajes, no alargarlo. **El aviso VIENE APAGADO** (`config.pendientes_rrhh_aviso`, `PUT /api/rrhh/pendientes/aviso`, Dirección). Verlo como ella: `/pendientes/?como=rrhh`.
+**Pendientes de Nerea (31 dic 2026, Uriel):** `/pendientes/` (pide usuario; Dirección y RR. HH.). UNA pregunta por pantalla sobre lo que falta: primero quién no ficha, horas de contrato y móvil;
+después, nombre completo y primer día. **15 como mucho por semana** (`rrhh_pendientes_tandas`: si lo deja a medias sigue donde estaba) y al acabar un botón para 15 más; si no, el lunes. Lo contestado va a la ficha por las rutas de siempre (también la baja) y no
+vuelve a salir; «No lo sé» pasa a Dirección (campana, `dudas`). Aviso por WhatsApp cada lunes a partir de las 10, solo a ella y solo si hay algo. Texto fijo de dos líneas, el de Uriel: recibe muchos mensajes, no alargarlo. **El aviso VIENE APAGADO** (`config.pendientes_rrhh_aviso`, `PUT /api/rrhh/pendientes/aviso`, Dirección). Verlo como ella: `/pendientes/?como=rrhh`.
 Puro en `src/modules/rrhh/pendientes-rrhh.js`, rutas en `src/routes/pendientes-rrhh.js`; test `pendientes-rrhh`.
 
 **Teléfonos desde WhatsApp (dic 2026):** `GET /api/rrhh/telefonos-whatsapp` (solo Dirección, **sin pantalla**: Uriel no la
