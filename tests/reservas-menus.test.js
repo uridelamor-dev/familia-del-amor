@@ -110,3 +110,16 @@ test("la bebida del Romántico y los niños están en las cartas y en las normas
   assert.match(leer("whatsapp.js"), /Los niños pagan el menú entero/); assert.doesNotMatch(leer("whatsapp.js"), /menú para niños, mezclar/);
   assert.match(lineaMenu("romantico"), /copa de cava incluida, el resto de la bebida aparte/);
 });
+
+test("las reservas de la web y del panel también llevan la idea de los menús (31 dic 2026: solo salía hablando con Sara)", async () => {
+  const wa = leer("whatsapp.js"), a = wa.indexOf("const menusReserva ="), b = wa.indexOf("export async function sendNotificacionGrupo(");
+  const salen = [], env = { propuestaMenus: propuestaMenus, clientReady: true, sock: {}, formatPhone: (t) => t, perfilLoader: null, fechaConfirmacion: () => "viernes, 2 de enero", notaClubReserva: async () => "", carnetResolver: null, DIRECCIONES_RESERVA: {}, zonaConfirmacion: () => "",
+    enviarDesdeAplicacion: async (_j, m) => salen.push(m.text), addSaraToHistorial: () => {}, onMensajeSaliente: null, console };
+  const [una, pend] = new Function(...Object.keys(env), wa.slice(a, b).replaceAll("export ", "") + ";return [sendConfirmacionCliente, sendConfirmacionPendienteCliente]")(...Object.values(env));
+  const r = { local: "Cooperativa - Blanes", dia: "2027-01-02", hora: "21:00", personas: 2, nombre_reserva: "Ana", menu: null };
+  const di = async (f, x) => { salen.length = 0; await f("600", { ...r, ...x }); assert.equal(salen.length, 1, "un solo mensaje"); return salen[0]; };
+  assert.match(await di(una, {}), /^✅ \*Reserva confirmada\*[\s\S]+Ana\n\nPor si os apetece, para dos/);
+  assert.match(await di(una, { personas: "6" }), /Tapeo[\s\S]+Compartim/); assert.match(await di(una, { personas: 5, idioma: "ca" }), /Per si us ve de gust/);
+  assert.match(await di(pend, { personas: 12 }), /^⏳[\s\S]+\n\nPor si os apetece, para grupos/);
+  for (const no of [{ personas: 3 }, { personas: 6, menu: "tapeo" }, { local: "Can Mateu - Tordera", personas: 6 }, { personas: 6, menusOmitir: true }]) assert.doesNotMatch(await di(una, no), /apetece|menú/i);
+});

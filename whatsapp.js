@@ -1827,6 +1827,9 @@ function fechaConfirmacion(dia, idioma) {
   }).format(fecha);
 }
 
+// Las reservas de la web y del panel (casi todas) también llevan la idea de los menús, igual que las que apunta Sara: una vez por reserva.
+const menusReserva = (reserva, idioma) => { const t = reserva.menusOmitir ? '' : propuestaMenus({ ...reserva, idioma }); return t && '\n' + t; };
+
 export async function sendConfirmacionCliente(telefono, reserva, consultaClub) {
   if (!clientReady || !sock) return false;
   try {
@@ -1839,7 +1842,7 @@ export async function sendConfirmacionCliente(telefono, reserva, consultaClub) {
     const nota = reserva.clubOmitir ? '' : await notaClubReserva({local: reserva.local, telefono, idioma, consultar: carnetResolver, resultado: consultaClub});
     const msg = ['✅ *' + (titulos[idioma] || titulos.es) + '*', resumen,
       DIRECCIONES_RESERVA[reserva.local], reserva.nombre_reserva, zonaConfirmacion(reserva.zona, idioma),
-      nota ? '\n' + nota : ''].filter(Boolean).join('\n');
+      nota ? '\n' + nota : '', menusReserva(reserva, idioma)].filter(Boolean).join('\n');
     await enviarDesdeAplicacion(jid, { text: msg });
     addSaraToHistorial(jid, msg);
     if (onMensajeSaliente) await onMensajeSaliente({ jid, mensaje: msg, tipoMensaje: 'reserva_confirmada', idioma });
@@ -1859,7 +1862,7 @@ export async function sendConfirmacionPendienteCliente(telefono, reserva) {
     const fecha = fechaConfirmacion(reserva.dia, idioma);
     const unidad = {es:'personas',ca:'persones',en:'guests'};
     const msg = '⏳ *' + (titulos[idioma] || titulos.es) + '*\n' +
-      reserva.local + ' · ' + fecha + ', ' + reserva.hora + ' · ' + reserva.personas + ' ' + (unidad[idioma] || unidad.es);
+      reserva.local + ' · ' + fecha + ', ' + reserva.hora + ' · ' + reserva.personas + ' ' + (unidad[idioma] || unidad.es) + (menusReserva(reserva, idioma) && '\n' + menusReserva(reserva, idioma));
     await enviarDesdeAplicacion(jid, { text: msg });
     addSaraToHistorial(jid, msg);
     if (onMensajeSaliente) await onMensajeSaliente({ jid, mensaje: msg, tipoMensaje: 'reserva_pendiente', idioma });

@@ -339,7 +339,7 @@ tu equipo». Un aviso nuevo se añade a un tema, no como línea suelta. Clientes
 con él; si se apunta después, aviso aparte; nunca al cliente). Sara lo apunta cuando el cliente lo ELIGE (`registrar_reserva.menu`, `modificar_reserva.nuevo_menu`) y exige el mínimo de personas; el panel no. Sin menú, la reserva va igual. No hay
 recordatorio el día antes (Uriel no lo quiere). Precios y platos, los de la carta: test `reservas-menus`.
 **Ofrecerlo (28 dic 2026, texto autorizado por Uriel):** los niños cuentan como una persona más y pagan el menú entero; en el Romántico solo entra la copa de cava. Al confirmar una reserva nueva en Blanes (con la Cooperativa), Lloret o Girona, Sara añade UNA vez una idea para pensar, nunca una obligación: Tapeo y Compartim si son 4 o más, Romántico si
-son 2 (`propuestaMenus`, texto fijo: no cambiarlo sin enseñárselo). No sale si ya se habló de ellos o si la conversación pasa a una persona.
+son 2 (`propuestaMenus`, texto fijo: no cambiarlo sin enseñárselo). **También en la confirmación de las reservas de la web y del panel** (`menusReserva`, 31 dic 2026: son casi todas y no lo llevaban). No sale si ya se habló de ellos o si la conversación pasa a una persona.
 Lo que Sara contesta después: `node tools/sara-probar-menu.mjs charla` (gasta IA).
 
 **Precios de compra (28 dic 2026, trabajo 6 de la auditoría):** Productos → «Precios» (Dirección y quien manda en Contabilidad; siempre todos los locales): quién ha subido y cuánto cuesta al mes, qué local paga más al MISMO

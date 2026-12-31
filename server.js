@@ -26097,7 +26097,7 @@ app.post("/api/whatsapp/test", requireAuth(["direccion"]), async (req, res) => {
     dia: "2026-05-20",
     hora: "14:00",
     personas: 2,
-    nombre_reserva: "Prueba WhatsApp", clubOmitir: true
+    nombre_reserva: "Prueba WhatsApp", clubOmitir: true, menusOmitir: true
   });
   res.json({ ok: true, mensaje: `Mensaje de prueba enviado a ${telefono}` });
 });

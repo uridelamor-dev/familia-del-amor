@@ -44,7 +44,7 @@ test('la confirmación en cola espera el alta y reintenta el envío que no sali�
   {id:2,tipo:'confirmacion',destino:'600111222',reserva_json:JSON.stringify({...reserva,reservaId:200})}];
  const env={console:{log(){},error(){}},Date:class extends Date{static now(){return hora;}},
   isReady:()=>true, clientReady:true, sock:{}, dbAll:async()=>filas.filter(r=>!eliminadas.includes(r.id)),dbRun:async(_sql,[id])=>eliminadas.push(id),
-  dbGet:async(_sql,[id])=>id===100?reserva:null, formatPhone:()=> 'test', DIRECCIONES_RESERVA:{}, addSaraToHistorial(){}, onMensajeSaliente:null, notaClubReserva, clubEnReserva, consultarClubReserva,
+  dbGet:async(_sql,[id])=>id===100?reserva:null, formatPhone:()=> 'test', DIRECCIONES_RESERVA:{}, addSaraToHistorial(){}, onMensajeSaliente:null, notaClubReserva, clubEnReserva, consultarClubReserva, propuestaMenus,
   resolverCarnetSara:async()=>{lecturas++;return carnet?{estado:'encontrado'}:{estado:'sin_carnet',url:'https://example.test/alta.html'};},
   carnetResolver:async()=> ({estado:'encontrado'}),
   enviarDesdeAplicacion:async(_jid,{text})=>{if(!socketDisponible)throw Error('desconectado');enviados.push(text);},
