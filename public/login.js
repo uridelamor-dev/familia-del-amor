@@ -33,6 +33,7 @@ function destinoLogin(rol) {
   if (ES_MI_APP && rol) return "/trabajadores.html";
   const regreso=new URLSearchParams(location.search).get("regreso");
   if(ROLE_REDIRECT[rol]&&/^#guias(?:\/[a-z0-9-]+){0,2}$/.test(regreso||""))return PANEL+regreso;
+  if(regreso==="/pendientes/"&&["rrhh","direccion"].includes(rol))return regreso;
   return ROLE_REDIRECT[rol]||"/";
 }
 

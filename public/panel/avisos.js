@@ -11,6 +11,7 @@ const AV_TEMAS = {
   averias: { rol: "encargado", view: "mantenimiento", hoy: (a) => a.sev === "crit" || a.vencida || a.dias >= 7, grave: (a) => a.sev === "crit" || a.dias >= 14, t: (n) => AV_PLURAL(n, "avería abierta", "averías abiertas"), tg: (n) => AV_PLURAL(n, "avería parada", "averías paradas") },
   inventario: { rol: "encargado", view: "inventarios", hoy: () => true, t: (n) => n === 1 ? "Toca contar el inventario" : `Toca contar el inventario en ${n} locales` },
   cambios: { rol: "encargado", view: "horarios", hoy: () => true, t: (n) => AV_PLURAL(n, "cambio de turno por aprobar", "cambios de turno por aprobar") },
+  dudas: { rol: "direccion", view: "rrhh", hoy: () => true, grave: () => true, t: (n, q) => `${q.rrhh || "RR. HH."} no sabe ${AV_PLURAL(n, "cosa", "cosas")} del equipo` },
   preguntas: { rol: "direccion", view: "bancos", hoy: () => true, grave: () => true, t: (n, q) => `${q.contabilidad || "Contabilidad"} te pregunta por ${AV_PLURAL(n, "movimiento", "movimientos")} del banco` },
   duplicadas: { rol: "contabilidad", view: "facturas", hoy: () => true, t: (n) => AV_PLURAL(n, "factura que puede estar repetida", "facturas que pueden estar repetidas") },
   candidaturas: { rol: "rrhh", view: "contratacion", hoy: () => true, t: (n) => AV_PLURAL(n, "candidatura sin abrir", "candidaturas sin abrir") },
@@ -22,7 +23,7 @@ const AV_TEMAS = {
 function avTema(a) {
   if (a.fuente === "clientes") return a.queja ? "quejas" : "clientes";
   if (a.fuente === "facturas") return a.duplicado ? "duplicadas" : "facturas";
-  return { reviews: "resenas", mantenimiento: "averias", inventario: "inventario", cambios: "cambios", preguntas: "preguntas", precios: "precios", candidaturas: "candidaturas", pendientes: "documentos", rrhh: "fichas" }[a.fuente] || null;
+  return { reviews: "resenas", mantenimiento: "averias", inventario: "inventario", cambios: "cambios", dudas: "dudas", preguntas: "preguntas", precios: "precios", candidaturas: "candidaturas", pendientes: "documentos", rrhh: "fichas" }[a.fuente] || null;
 }
 /** Avisos → líneas: [{id, titulo, detalle, hoy, crit, view, avisos}]. `extra` = { quien: {rol: nombre}, crece: {ahora, antes} }. */
 function lineasAvisos(avisos, rol, extra = {}) {

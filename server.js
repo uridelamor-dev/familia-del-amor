@@ -216,6 +216,8 @@ import { plantillaSQL, esPlantilla as esPlantillaConContrato } from "./src/modul
 import { rellenoDeFusion } from "./src/modules/rrhh/fusion-relleno.js";
 import { queMandar, mensajeAcceso, telefonoOculto } from "./src/modules/usuarios/envio-acceso.js";
 import { crearColaAccesos, COLA_ACCESOS_SCHEMA } from "./src/modules/usuarios/cola-accesos.js";
+import { PENDIENTES_RRHH_SCHEMA, crearAvisoPendientes } from "./src/modules/rrhh/pendientes-rrhh.js";
+import { registrarPendientesRRHH } from "./src/routes/pendientes-rrhh.js";
 import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuentesVentas, visiblesEn, detalleCentro, centroDe } from "./src/modules/locales/centros.js";
 // `activoEnFecha` y `pertenecioAlPeriodo` no se importan: en el servidor esas dos preguntas se
 // hacen en SQL (SQL_ACTIVO_EL_DIA y SQL_ESTUVO_ENTRE) porque hay que filtrar en la consulta,
@@ -2684,6 +2686,7 @@ async function initDB() {
     try { await client.query(PRECIOS_COMPRA_SCHEMA); } catch (e) { console.error("[DB] precios de compra:", e.message); }
     try { await client.query(CAMBIOS_TURNO_SCHEMA); } catch (e) { console.error("[DB] cambios de turno:", e.message); }
     try { await client.query(COLA_ACCESOS_SCHEMA); } catch (e) { console.error("[DB] cola de accesos:", e.message); }
+    try { await client.query(PENDIENTES_RRHH_SCHEMA); } catch (e) { console.error("[DB] pendientes de RR. HH.:", e.message); }
     // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
     try { await ensureSchemaIpTablet({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
     catch (e) { console.error("[DB] ip por tablet:", e.message); }
@@ -13285,6 +13288,16 @@ app.post("/api/rrhh/trabajador/:id/inicio-visto", requireAuth(["direccion", "rrh
     res.json({ ok: true, mensaje: "Se queda la fecha que había." });
   } catch (e) { console.error("[rrhh] inicio visto:", e.message); res.status(500).json({ ok: false, error: "No se pudo guardar" }); }
 });
+// ── /pendientes/: lo que le falta por poner a RR. HH. (dic 2026) ────────────
+const pendientesActivo = async () => (await dbGet("SELECT value FROM config WHERE key = 'pendientes_rrhh_aviso'"))?.value === "1";
+const pendientesRRHH = registrarPendientesRRHH(app, { auth: requireAuth(["direccion", "rrhh"]), soloDireccion: requireAuth(["direccion"]), pool, dbAll,
+  plantilla: plantillaSQL, hoy: hoyISO, puedeLocal: rrhhPuedeLocal, activo: pendientesActivo,
+  encender: (si) => dbRun(`INSERT INTO config (key, value, updated_at) VALUES ('pendientes_rrhh_aviso', ?, CURRENT_TIMESTAMP) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`, [si ? "1" : "0"]),
+  auditar: (accion, autor) => ficAuditar("pendientes_rrhh", 0, accion, autor).catch(() => {}) });
+const avisarPendientesRRHH = crearAvisoPendientes({ pool, listo: () => isReady(), activo: pendientesActivo, reloj: () => instanteMadrid(new Date()),
+  enviar: (tel, texto) => sendMensajeLibre(tel, texto, { interno: true }), cuantas: async () => (await pendientesRRHH.lista("rrhh")).length,
+  // Lo lleva Nerea (Uriel, 31 dic 2026): solo ella, por ahora.
+  quien: () => dbGet("SELECT nombre, telefono FROM users WHERE username = 'nerea' AND rol = 'rrhh' AND COALESCE(activo,1) = 1") });
 app.post("/api/rrhh/trabajador/:id/pedir-completar", requireAuth(["direccion", "rrhh"]), async (req, res) => {
   try {
     const f = await fichaParaCompletar(Number(req.params.id) || 0);
@@ -31283,6 +31296,7 @@ const server = app.listen(PORT, async () => {
   setAtencionEntrada(atencionWA);
   if (PROD) setInterval(() => void procesarPendientesWA(), 20_000).unref();
   if(PROD)setInterval(()=>recordarBancos().then(()=>recordarFacturas()).catch(e=>console.error('[Bancos] Recordatorio:',e.message)),60000).unref();
+  if(PROD)setInterval(()=>avisarPendientesRRHH().catch(e=>console.error('[pendientes-rrhh] aviso:',e.message)),60000).unref();
   if (PROD) setInterval(() => atencionWA.tick().catch(e => console.error("[Atención WA]", e.message)), 60000).unref();
   // Se ha cortado la sesión con una campaña saliendo: puede ser una restricción (24 dic 2026). Se para todo lo
   // comercial y no sigue solo: insistir en cuanto vuelve es la forma de pasar de un día a un bloqueo largo.

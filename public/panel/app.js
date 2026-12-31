@@ -5647,6 +5647,7 @@ async function refrescarAvisosRR(forzar=true){
 // Lleva al sitio donde se resuelve un aviso. La campana en sí está en /panel/avisos.js.
 async function avisoIr(aviso){
   if(!aviso)return;
+  if(aviso.fuente==='dudas'){location.href='/pendientes/';return;}
   if(aviso.fuente==='clientes'){location.hash='#conversaciones/'+encodeURIComponent(aviso.jid);return;}
   if(aviso.local&&aviso.fuente!=='reviews'){DASH_LOCAL=aviso.local;SELECCION=[];guardarAmbito();}
   if(aviso.fuente==='rrhh'){

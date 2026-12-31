@@ -30,6 +30,8 @@ export async function guardarHorasFicha(client,{workerId,horas,desde,hoy,autor,t
   if(actual && Number(actual.horas_semana)===n)return;
   if(rows.some(c=>c.desde>desde && (!c.hasta || c.hasta>=c.desde)))throw error('Ya existe un cambio de contrato posterior. Revísalo en la ficha laboral.');
   if(desde<hoy)throw error('Para conservar el histórico, aplica el cambio desde hoy o una fecha posterior.');
+  // Corregir lo que empieza ese mismo día: es una errata, no un cambio de contrato. Sin esto quedaba una fila que acababa antes de empezar.
+  if(actual && actual.desde===desde){await client.query('UPDATE hor_contratos SET horas_semana=$1 WHERE id=$2',[n,actual.id]);return;}
   const anterior=new Date(desde+'T12:00:00Z');anterior.setUTCDate(anterior.getUTCDate()-1);
   if(actual)await client.query('UPDATE hor_contratos SET hasta=$1 WHERE id=$2',[anterior.toISOString().slice(0,10),actual.id]);
   await client.query('INSERT INTO hor_contratos(worker_id,desde,hasta,horas_semana,dias_semana,creado_en,creado_por) VALUES($1,$2,$3,$4,$5,$6,$7)',[workerId,desde,actual?.hasta||null,n,actual?.dias_semana||null,new Date().toISOString(),autor]);

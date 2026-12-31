@@ -76,6 +76,13 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
     return {id:`cliente:${r.jid}`,jid:r.jid,queja,sev:queja?'crit':'imp',titulo:r.nombre||(r.jid.endsWith('@lid')?'Cliente de WhatsApp':'+'+r.jid.split('@')[0]),
      detalle:String(r.resumen||(r.motivo==='pidio_persona'?'Ha pedido hablar con una persona':'')).slice(0,140),desde:r.desde};});
  }
+ if(fuente==='dudas'){
+  return (await all(`SELECT d.*,u.nombre,u.local FROM (SELECT DISTINCT ON (worker_id,tipo) id,worker_id,tipo,dicho,hasta,creado_en FROM rrhh_pendientes_dichos ORDER BY worker_id,tipo,id DESC) d
+    JOIN users u ON u.id=d.worker_id WHERE d.dicho='no_se' AND d.hasta IS NULL AND COALESCE(u.activo,1)=1 AND (NULLIF(u.fecha_baja,'') IS NULL OR u.fecha_baja>=$1)
+    AND CASE d.tipo WHEN 'horas' THEN NOT EXISTS(SELECT 1 FROM hor_contratos c WHERE c.worker_id=u.id AND (c.hasta IS NULL OR c.hasta>=$1))
+      WHEN 'telefono' THEN COALESCE(u.telefono,'')='' WHEN 'nombre' THEN position(' ' in trim(COALESCE(u.nombre,'')))=0 ELSE TRUE END`,[hoy]))
+   .map(r=>({id:`duda:${r.worker_id}:${r.tipo}`,local:r.local,sev:'imp',titulo:r.nombre,detalle:{sigue:'¿Trabaja ahora aquí?',horas:'Horas de contrato',telefono:'Móvil',nombre:'Nombre completo',inicio:'Primer día de trabajo'}[r.tipo]||'',desde:r.creado_en}));
+ }
  if(fuente==='preguntas'){
   return (await all(`SELECT q.movimiento_id AS id,q.creado_en,m.concepto,m.importe::text AS importe,to_char(m.fecha,'DD/MM/YYYY') AS fecha
     FROM banco_preguntas q JOIN banco_movimientos m ON m.id=q.movimiento_id WHERE q.resuelta_en IS NULL AND NOT m.anulado`))
