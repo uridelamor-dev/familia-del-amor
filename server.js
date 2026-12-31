@@ -218,6 +218,10 @@ import { queMandar, mensajeAcceso, telefonoOculto } from "./src/modules/usuarios
 import { crearColaAccesos, COLA_ACCESOS_SCHEMA } from "./src/modules/usuarios/cola-accesos.js";
 import { PENDIENTES_RRHH_SCHEMA, crearAvisoPendientes } from "./src/modules/rrhh/pendientes-rrhh.js";
 import { registrarPendientesRRHH } from "./src/routes/pendientes-rrhh.js";
+import { COPIAS_SCHEMA, crearCopias } from "./src/modules/copias/servicio.js";
+import { crearDrive as crearDriveCopias } from "./src/modules/copias/drive.js";
+import { registrarCopias } from "./src/routes/copias.js";
+import { ARCHIVOS_PRIVADOS_SCHEMA, crearArchivosPrivados } from "./src/modules/rrhh/archivos-privados.js";
 import { ambitoDeRuta, canonico as localCentro, barras as barrasDelCentro, fuentesVentas, visiblesEn, detalleCentro, centroDe } from "./src/modules/locales/centros.js";
 // `activoEnFecha` y `pertenecioAlPeriodo` no se importan: en el servidor esas dos preguntas se
 // hacen en SQL (SQL_ACTIVO_EL_DIA y SQL_ESTUVO_ENTRE) porque hay que filtrar en la consulta,
@@ -1033,6 +1037,9 @@ const uploadFacturaMem = multer({ storage: multer.memoryStorage(), limits: { fil
 // imágenes de la web y las fotos: cerrarlo de golpe rompería tres cosas ajenas a RR.HH.
 const rrhhDocsDir = path.join(__dirname, "private_uploads", "rrhh");
 if (!fs.existsSync(rrhhDocsDir)) fs.mkdirSync(rrhhDocsDir, { recursive: true });
+
+// El disco se vacía en cada publicación (así se perdieron 22 currículos y 2 fotos de DNI): lo que vale es la copia de la base.
+const archivosPrivados = crearArchivosPrivados({ dir: rrhhDocsDir, q: (sql, p) => pool.query(sql, p) });
 
 const uploadsTmpDir = path.join(__dirname, "tmp_uploads");
 if (!fs.existsSync(uploadsTmpDir)) fs.mkdirSync(uploadsTmpDir, { recursive: true });
@@ -2686,6 +2693,8 @@ async function initDB() {
     try { await client.query(PRECIOS_COMPRA_SCHEMA); } catch (e) { console.error("[DB] precios de compra:", e.message); }
     try { await client.query(CAMBIOS_TURNO_SCHEMA); } catch (e) { console.error("[DB] cambios de turno:", e.message); }
     try { await client.query(COLA_ACCESOS_SCHEMA); } catch (e) { console.error("[DB] cola de accesos:", e.message); }
+    try { await client.query(COPIAS_SCHEMA); } catch (e) { console.error("[DB] copias de seguridad:", e.message); }
+    try { await client.query(ARCHIVOS_PRIVADOS_SCHEMA); } catch (e) { console.error("[DB] archivos privados:", e.message); }
     try { await client.query(PENDIENTES_RRHH_SCHEMA); } catch (e) { console.error("[DB] pendientes de RR. HH.:", e.message); }
     // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
     try { await ensureSchemaIpTablet({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
@@ -12343,8 +12352,13 @@ app.post("/api/hr/applications", (req, res, next) => {
   if (req.file) {
     const fin = finalizeCvUpload({ tmpPath: req.file.path, filename: req.file.filename, originalname: req.file.originalname, publicDir: uploadsDir });
     if (!fin.ok) { console.warn("[HR] CV descartado (contenido no válido):", req.file.originalname); req.file = null; }
+    // Es un dato personal: se guarda como los demás documentos de personal, con sesión para abrirlo.
+    else {
+      try { fs.renameSync(path.join(uploadsDir, req.file.filename), path.join(rrhhDocsDir, req.file.filename)); await archivosPrivados.guardar(req.file.filename); }
+      catch (e) { console.error("[HR] guardar CV:", e.message); }
+    }
   }
-  const cv_url = req.file ? `/uploads/${req.file.filename}` : "";
+  const cv_url = req.file ? `rrhh:${req.file.filename}` : "";
   const creado_en = new Date().toISOString();
   try {
     await dbRun(
@@ -12374,7 +12388,7 @@ app.post("/api/hr/applications", (req, res, next) => {
       sendMensajeLibre("622065974", lineas.join("\n"), { interno: true })
         .then(() => {
           if (req.file) {
-            const cvBuffer = fs.readFileSync(path.join(uploadsDir, req.file.filename)); // ya publicado por finalizeCvUpload
+            const cvBuffer = fs.readFileSync(path.join(rrhhDocsDir, req.file.filename));
             return sendDocumentoLibre("622065974", cvBuffer, req.file.originalname, req.file.mimetype, { interno: true });
           }
         })
@@ -12403,11 +12417,22 @@ app.get("/api/hr/applications", requireAuth(["rrhh", "direccion"]), async (req, 
     if (from) { where.push(`creado_en >= ?`); params.push(from); }
     if (to) { where.push(`creado_en <= ?`); params.push(to); }
     const sql = `SELECT * FROM hr_applications ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY creado_en DESC`;
-    const rows = await dbAll(sql, params);
+    const rows = (await dbAll(sql, params)).map(({ cv_url, ...c }) => ({ ...c, cv: !!cv_url }));
     res.json({ ok: true, data: rows });
   } catch (e) {
     res.status(500).json({ ok: false, error: "Error leyendo candidaturas" });
   }
+});
+
+app.get("/api/hr/applications/:id/cv", requireAuth(["rrhh", "direccion"]), async (req, res) => {
+  try {
+    const c = await dbGet("SELECT cv_url FROM hr_applications WHERE id = ?", [Number(req.params.id) || 0]);
+    const fichero = path.basename(String(c?.cv_url || "").replace(/^rrhh:/, ""));
+    const ruta = !fichero ? null : await archivosPrivados.ruta(fichero) || [path.join(uploadsDir, fichero)].find((p) => fs.existsSync(p));
+    if (!ruta) return res.status(404).json({ ok: false, error: "Este currículum se perdió en una publicación antigua. Mira si está en tu WhatsApp." });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.sendFile(ruta);
+  } catch (e) { console.error("[HR] abrir CV:", e.message); res.status(500).json({ ok: false, error: "No se pudo abrir el currículum" }); }
 });
 
 app.put("/api/hr/applications/:id", requireAuth(["rrhh", "direccion"]), async (req, res) => {
@@ -12854,7 +12879,7 @@ registrarFirmasPanel(app,{
   const url=String(doc.url||'');
   if(url.startsWith('lote:')){const {rows:[r]}=await pool.query('SELECT contenido FROM rrhh_doc_archivos WHERE id=$1 AND worker_id=$2',[url.slice(5),doc.worker_id]);if(!r)throw Error('Archivo no disponible');return r.contenido;}
   if(!url.startsWith('rrhh:')&&!url.startsWith('/uploads/'))throw Error('Sube el archivo en PDF antes de solicitar firma.');
-  const nombre=path.basename(url.startsWith('rrhh:')?url.slice(5):url),ruta=[path.join(rrhhDocsDir,nombre),path.join(uploadsDir,nombre)].find(p=>fs.existsSync(p));
+  const nombre=path.basename(url.startsWith('rrhh:')?url.slice(5):url),ruta=await archivosPrivados.ruta(nombre)||[path.join(uploadsDir,nombre)].find(p=>fs.existsSync(p));
   if(!ruta)throw Error('Archivo no disponible');return fs.promises.readFile(ruta);
  }
 });
@@ -13298,6 +13323,11 @@ const avisarPendientesRRHH = crearAvisoPendientes({ pool, listo: () => isReady()
   enviar: (tel, texto) => sendMensajeLibre(tel, texto, { interno: true }), cuantas: async () => (await pendientesRRHH.lista("rrhh")).length,
   // Lo lleva Nerea (Uriel, 31 dic 2026): solo ella, por ahora.
   quien: () => dbGet("SELECT nombre, telefono FROM users WHERE username = 'nerea' AND rol = 'rrhh' AND COALESCE(activo,1) = 1") });
+// ── Copia de seguridad de cada noche a Drive (31 dic 2026) ──────────────────
+const driveCopias = crearDriveCopias({ token: getDriveAccessToken });
+const copiasPanel = crearCopias({ pool, llavero: LLAVERO, drive: driveCopias, getConfig, setConfig,
+  reloj: () => { const r = instanteMadrid(new Date()); return { fecha: r.fecha, hora: Math.floor(r.minutoDia / 60), hhmm: r.hora.slice(0, 5) }; } });
+registrarCopias(app, { soloDireccion: requireAuth(["direccion"]), copias: copiasPanel, pool, drive: driveCopias });
 app.post("/api/rrhh/trabajador/:id/pedir-completar", requireAuth(["direccion", "rrhh"]), async (req, res) => {
   try {
     const f = await fichaParaCompletar(Number(req.params.id) || 0);
@@ -24638,7 +24668,9 @@ registrarBorradoresFirma(app, {
   leerPdf: async doc => {
     const guardada=String(doc.url||"");
     if(!guardada.startsWith("rrhh:")) throw new Error("Documento fuera del archivo privado");
-    const contenido=await fs.promises.readFile(path.join(rrhhDocsDir,path.basename(guardada.slice(5))));
+    const ruta=await archivosPrivados.ruta(path.basename(guardada.slice(5)));
+    if(!ruta) throw new Error("El archivo ya no está");
+    const contenido=await fs.promises.readFile(ruta);
     const {PDFDocument}=await import("pdf-lib");
     const pdf=await PDFDocument.load(contenido);
     if(!pdf.getPageCount()) throw new Error("PDF sin páginas");
@@ -24674,11 +24706,11 @@ app.post("/api/rrhh/trabajador/:id/documento", requireAuth(RRHH_ROLES), (req, re
     // dos validaciones de fichero distintas, que es como acaban divergiendo.
     const fin = finalizeCvUpload({ tmpPath: req.file.path, filename: req.file.filename, originalname: req.file.originalname, publicDir: uploadsDir });
     if (!fin.ok) return res.status(400).json({ ok: false, error: "Archivo no válido (tipo o contenido)" });
-    try { fs.renameSync(path.join(uploadsDir, req.file.filename), path.join(rrhhDocsDir, req.file.filename)); }
+    try { fs.renameSync(path.join(uploadsDir, req.file.filename), path.join(rrhhDocsDir, req.file.filename)); await archivosPrivados.guardar(req.file.filename); }
     catch (e) {
       // Si no se puede sacar de `public/`, NO se guarda: quedaría un DNI accesible por URL,
       // que es justo lo que este cambio viene a cerrar.
-      try { fs.unlinkSync(path.join(uploadsDir, req.file.filename)); } catch { /* ya no está */ }
+      for (const d of [uploadsDir, rrhhDocsDir]) try { fs.unlinkSync(path.join(d, req.file.filename)); } catch { /* ya no está */ }
       console.error("[rrhh] documento a privado:", e.message);
       return res.status(500).json({ ok: false, error: "No se pudo guardar el documento de forma segura" });
     }
@@ -24730,6 +24762,7 @@ app.get("/api/rrhh/documento/:id/archivo", requireAuth(RRHH_ROLES), async (req, 
 
     const fichero = path.basename(guardada.startsWith("rrhh:") ? guardada.slice(5) : guardada);
     if (!fichero || fichero === "." || fichero === "..") return res.status(404).json({ ok: false, error: "Documento no encontrado" });
+    await archivosPrivados.ruta(fichero); // si el disco se vació, vuelve a ponerlo desde la base
     const candidatos = [path.join(rrhhDocsDir, fichero), path.join(uploadsDir, fichero)];
     const ruta = candidatos.find((c) => fs.existsSync(c));
     if (!ruta) return res.status(404).json({ ok: false, error: "El archivo ya no está" });
@@ -24764,7 +24797,8 @@ app.delete("/api/rrhh/documento/:id", requireAuth(RRHH_ROLES), async (req, res) 
     if(suelto.startsWith('lote:')) await pool.query('DELETE FROM rrhh_doc_archivos WHERE id=$1 AND worker_id=$2',[suelto.slice(5),doc.worker_id]);
     if(suelto.startsWith('dni:')) await pool.query('DELETE FROM rrhh_identidad_adjuntos WHERE id=$1 AND worker_id=$2',[suelto.slice(4),doc.worker_id]);
     if (suelto.startsWith("rrhh:")) {
-      try { fs.unlinkSync(path.join(rrhhDocsDir, path.basename(suelto.slice(5)))); } catch { /* ya no estaba */ }
+      // El currículum de quien se contrató es el mismo archivo en su ficha y en su candidatura.
+      if (!(await dbGet("SELECT 1 FROM hr_applications WHERE cv_url = ? UNION ALL SELECT 1 FROM hr_documentos WHERE url = ? LIMIT 1", [suelto, suelto]))) await archivosPrivados.borrar(path.basename(suelto.slice(5)));
     }
     res.json({ ok: true });
   } catch (e) { responderErrorPanel(req, res, e); }
@@ -31296,6 +31330,7 @@ const server = app.listen(PORT, async () => {
   setAtencionEntrada(atencionWA);
   if (PROD) setInterval(() => void procesarPendientesWA(), 20_000).unref();
   if(PROD)setInterval(()=>recordarBancos().then(()=>recordarFacturas()).catch(e=>console.error('[Bancos] Recordatorio:',e.message)),60000).unref();
+  if(PROD)setInterval(()=>copiasPanel.tick().catch(e=>console.error('[copias]',e.message)),60000).unref();
   if(PROD)setInterval(()=>avisarPendientesRRHH().catch(e=>console.error('[pendientes-rrhh] aviso:',e.message)),60000).unref();
   if (PROD) setInterval(() => atencionWA.tick().catch(e => console.error("[Atención WA]", e.message)), 60000).unref();
   // Se ha cortado la sesión con una campaña saliendo: puede ser una restricción (24 dic 2026). Se para todo lo

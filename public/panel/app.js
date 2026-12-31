@@ -4405,7 +4405,7 @@ function renderRRCand(rows) {
   rows = rows || [];
   const estOpts = ['<option value="">Todos los estados</option>'].concat(["nuevo", "revisando", "contratada", "descartada"].map((e) => `<option value="${e}" ${RRF.estado === e ? "selected" : ""}>${cap(e)}</option>`)).join("");
   const toolbar = listFilterBar("candidaturas",{title:"Candidaturas",state:RRF,placeholder:"Nombre, puesto…",fields:[{key:"estado",label:"Estado",options:[["","Todos"],...Object.keys(CAND_EST).map(v=>[v,cap(v)])]}],apply:()=>loadRRHH()});
-  const table = rows.length ? `<div class="card p0"><div class="tw"><table class="tbl"><thead><tr><th>Candidato</th><th>Puesto</th><th>Población</th><th>Estado</th><th>Fecha</th><th>CV</th><th>Mover a</th></tr></thead><tbody>${rows.map((c) => `<tr><td>${esc(c.nombre)}<div class="t2">${esc(c.telefono || "")}</div></td><td>${esc(c.puesto || "")}</td><td>${esc(c.poblacion || "")}</td><td><span class="pill ${CAND_EST[c.estado] || ""}">${esc(cap(c.estado || "nuevo"))}</span></td><td class="mut">${esc((c.creado_en || "").slice(0, 10))}</td><td>${c.cv_url ? `<a class="btn" href="${esc(c.cv_url)}" target="_blank" rel="noopener">Ver ↗</a>` : '<span class="mut">—</span>'}</td><td class="r" style="white-space:nowrap">${["revisando", "contratada", "descartada"].filter((e) => e !== c.estado).map((e) => e === "contratada" ? `<button class="linkbtn" style="color:var(--brand)" data-act="cand-contratar" data-id="${c.id}" data-nombre="${esc(c.nombre)}">Contratar</button>` : `<button class="linkbtn" style="color:var(--brand)" data-act="cand-estado" data-id="${c.id}" data-estado="${e}">${cap(e)}</button>`).join(" · ")}</td></tr>`).join("")}</tbody></table></div></div>` : `<div class="card"><div class="mut" style="padding:8px">Sin candidaturas con esos filtros.</div></div>`;
+  const table = rows.length ? `<div class="card p0"><div class="tw"><table class="tbl"><thead><tr><th>Candidato</th><th>Puesto</th><th>Población</th><th>Estado</th><th>Fecha</th><th>CV</th><th>Mover a</th></tr></thead><tbody>${rows.map((c) => `<tr><td>${esc(c.nombre)}<div class="t2">${esc(c.telefono || "")}</div></td><td>${esc(c.puesto || "")}</td><td>${esc(c.poblacion || "")}</td><td><span class="pill ${CAND_EST[c.estado] || ""}">${esc(cap(c.estado || "nuevo"))}</span></td><td class="mut">${esc((c.creado_en || "").slice(0, 10))}</td><td>${c.cv ? `<button class="btn" data-act="cand-cv" data-id="${c.id}">Ver ↗</button>` : '<span class="mut">—</span>'}</td><td class="r" style="white-space:nowrap">${["revisando", "contratada", "descartada"].filter((e) => e !== c.estado).map((e) => e === "contratada" ? `<button class="linkbtn" style="color:var(--brand)" data-act="cand-contratar" data-id="${c.id}" data-nombre="${esc(c.nombre)}">Contratar</button>` : `<button class="linkbtn" style="color:var(--brand)" data-act="cand-estado" data-id="${c.id}" data-estado="${e}">${cap(e)}</button>`).join(" · ")}</td></tr>`).join("")}</tbody></table></div></div>` : `<div class="card"><div class="mut" style="padding:8px">Sin candidaturas con esos filtros.</div></div>`;
   return toolbar + table;
 }
 // ── Seguimiento (maestro-detalle) ──
@@ -5684,7 +5684,7 @@ async function avisoIr(aviso){
     const rows=await api('/api/hr/applications?id='+encodeURIComponent(id));
     const c=rows?.find(x=>String(x.id)===String(id));
     if(!c)throw Error('La candidatura ya no está disponible');
-    const ficha=modal('Candidatura · '+c.nombre,`<p>${esc(c.puesto||'Puesto sin indicar')} · ${esc(c.poblacion||'')}</p><p>${esc(c.telefono||'')} · ${esc(c.email||'')}</p><p>Estado: <b>${esc(cap(c.estado||'nuevo'))}</b></p>${c.cv_url?`<a class="btn" href="${esc(c.cv_url)}" target="_blank" rel="noopener">Ver currículum ↗</a>`:''}<div class="toolbar" style="margin-top:16px;flex-wrap:wrap">${['revisando','descartada'].filter(e=>e!==c.estado).map(e=>`<button class="btn" data-act="cand-estado" data-id="${esc(c.id)}" data-estado="${e}">${e==='revisando'?'Marcar en revisión':'Descartar'}</button>`).join('')}${c.estado!=='contratada'?`<button class="btn primary" data-act="cand-contratar" data-id="${esc(c.id)}" data-nombre="${esc(c.nombre)}">Contratar</button>`:''}</div>`);
+    const ficha=modal('Candidatura · '+c.nombre,`<p>${esc(c.puesto||'Puesto sin indicar')} · ${esc(c.poblacion||'')}</p><p>${esc(c.telefono||'')} · ${esc(c.email||'')}</p><p>Estado: <b>${esc(cap(c.estado||'nuevo'))}</b></p>${c.cv?`<button class="btn" data-act="cand-cv" data-id="${esc(c.id)}">Ver currículum ↗</button>`:''}<div class="toolbar" style="margin-top:16px;flex-wrap:wrap">${['revisando','descartada'].filter(e=>e!==c.estado).map(e=>`<button class="btn" data-act="cand-estado" data-id="${esc(c.id)}" data-estado="${e}">${e==='revisando'?'Marcar en revisión':'Descartar'}</button>`).join('')}${c.estado!=='contratada'?`<button class="btn primary" data-act="cand-contratar" data-id="${esc(c.id)}" data-nombre="${esc(c.nombre)}">Contratar</button>`:''}</div>`);
     ficha.addEventListener('click',e=>{if(e.target.closest('[data-act="cand-estado"], [data-act="cand-contratar"]'))ficha.remove();});
    } else if(aviso.fuente==='fidelizacion'){
     modal(aviso.titulo,`<p>${esc(aviso.detalle||'')}</p>`);
@@ -6618,8 +6618,20 @@ function renderUsuarios(list) {
   return `<div class="ph ph-users"><div><h1>Usuarios</h1><div class="sub">Gestiona quién puede entrar, a qué locales y con qué permisos.</div></div><div class="acts"><button class="btn" data-act="user-arranque">Contraseñas de arranque</button><button class="btn primary" data-act="user-nuevo">+ Nuevo usuario</button></div></div>
   <div class="users-toolbar"><label class="field"><span>Buscar usuario</span><input id="usersSearch" type="search" placeholder="Nombre, usuario o establecimiento" value="${esc(USERS_QUERY)}"></label><label class="field"><span>Rol</span><select id="usersRole"><option value="">Todos los roles</option>${ROLES_USUARIO.map(r=>`<option value="${r}" ${USERS_ROLE===r?'selected':''}>${USER_ROLE_LABELS[r]}</option>`).join('')}</select></label><span class="mut" id="usersCount" aria-live="polite"></span></div>
   ${loc?`<p class="mut users-scope-note">Mostrando cuentas asignadas a ${esc(nombreCortoLocal(loc))}. Para ver también las cuentas globales, selecciona todos los establecimientos arriba.</p>`:''}
-  <div class="card users-list">${cards}<div id="usersEmpty" class="users-empty" ${rows.length?'hidden':''}><b>${rows.length?'No hay coincidencias':'No hay usuarios en este ámbito'}</b><p class="mut">${rows.length?'Prueba otro nombre o cambia el filtro de rol.':'Cambia el establecimiento seleccionado o crea una cuenta.'}</p></div></div>`;
+  <div class="card users-list">${cards}<div id="usersEmpty" class="users-empty" ${rows.length?'hidden':''}><b>${rows.length?'No hay coincidencias':'No hay usuarios en este ámbito'}</b><p class="mut">${rows.length?'Prueba otro nombre o cambia el filtro de rol.':'Cambia el establecimiento seleccionado o crea una cuenta.'}</p></div></div><div id="copiasPanel"></div>`;
 }
+// La copia de seguridad de cada noche: una línea al pie de Usuarios. Si falla, sale en la campana.
+async function pintarCopias() {
+  const h = document.getElementById("copiasPanel"); if (!h) return;
+  try {
+    const c = (await apiRaw("/api/copias")).data; if (!h.isConnected) return;
+    const cuando = c.ultima && ((d) => `el ${d.toLocaleDateString("es-ES", { weekday: "long" })} ${d.getDate()} de ${d.toLocaleDateString("es-ES", { month: "long" })} a las ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`)(new Date(c.ultima.cuando));
+    const t = c.haciendo ? "Haciendo una ahora. Tarda unos minutos." : c.fallo ? `La última ha fallado.${cuando ? ` La anterior, ${cuando}, está bien.` : ""}` : cuando ? `La última, ${cuando}. ${c.guardadas === 1 ? "Hay 1 guardada" : `Hay ${c.guardadas} guardadas`} en Drive.` : "Todavía no hay ninguna.";
+    h.innerHTML = `<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px"><div style="flex:1 1 220px"><b>Copia de seguridad</b><div class="mut">${esc(t)}</div></div>${c.haciendo ? "" : '<button class="btn sm" data-act="copia-ahora">Hacer una ahora</button>'}</div>`;
+    if (c.haciendo) setTimeout(pintarCopias, 10000);
+  } catch { h.innerHTML = ""; }
+}
+async function copiaAhora(b) { b.disabled = true; try { await apiSend("POST", "/api/copias", {}); } catch (e) { toast(e.message); } pintarCopias(); }
 function wireUsuariosList() {
   const search=document.getElementById('usersSearch'), role=document.getElementById('usersRole');
   const filter=()=>{USERS_QUERY=search.value;USERS_ROLE=role.value;const q=USERS_QUERY.trim().toLocaleLowerCase('es');let count=0;document.querySelectorAll('.user-row').forEach(row=>{row.hidden=!!((USERS_ROLE&&row.dataset.userRole!==USERS_ROLE)||(q&&!row.dataset.userSearch.includes(q)));if(!row.hidden)count++;});document.getElementById('usersCount').textContent=`${count} cuenta${count===1?'':'s'}`;document.getElementById('usersEmpty').hidden=count>0;};
@@ -6670,7 +6682,7 @@ async function openArranque() {
     } catch (err) { e.target.disabled = false; e.target.textContent = "Reintentar"; toast(err.message); }
   });
 }
-async function loadUsuarios() { const view = document.getElementById("view"); view.innerHTML = skeleton(); try { USERS = await api("/api/users"); view.innerHTML = renderUsuarios(USERS); wireUsuariosList(); } catch (e) { if (e.message !== "noauth") view.innerHTML = errorCard(e.message); } }
+async function loadUsuarios() { const view = document.getElementById("view"); view.innerHTML = skeleton(); try { USERS = await api("/api/users"); view.innerHTML = renderUsuarios(USERS); wireUsuariosList(); pintarCopias(); } catch (e) { if (e.message !== "noauth") view.innerHTML = errorCard(e.message); } }
 
 // Checkboxes de módulos para un rol. `sel` = Set de ids marcados. Dirección → todos, fijos.
 function modsCheckboxesHtml(rol, sel) {
@@ -10058,9 +10070,9 @@ async function ficDescargarCsv(url, nombrePorDefecto) {
 // cabecera de sesión y devolvería un 401 en forma de fichero.
 // Los documentos de RR.HH. ya no viven en `public/`: se piden con la sesión y se abren desde
 // memoria. Un <a href> directo devolvería un 401 en forma de página en blanco.
-async function rrVerDocumento(id) {
+async function rrVerDocumento(id, ruta = `/api/rrhh/documento/${encodeURIComponent(id)}/archivo`) {
   try {
-    const r = await fetch(`/api/rrhh/documento/${encodeURIComponent(id)}/archivo`,
+    const r = await fetch(ruta,
       { headers: { Authorization: "Bearer " + token() } });
     if (!r.ok) {
       let msg = "No se pudo abrir el documento";
@@ -24368,6 +24380,8 @@ document.addEventListener("click", (e) => {
   else if (act === "rr-tab") rrTab(t.getAttribute("data-tab"));
   else if (act === "rr-contr-tab") { RRCONTR = t.getAttribute("data-tab"); loadRRHH(); }
   else if (act === "rr-filtrar") applyRRFilter();
+  else if (act === "cand-cv") rrVerDocumento(0, `/api/hr/applications/${encodeURIComponent(t.getAttribute("data-id"))}/cv`);
+  else if (act === "copia-ahora") copiaAhora(t);
   else if (act === "cand-estado") candEstado(t.getAttribute("data-id"), t.getAttribute("data-estado"));
   else if (act === "rr-ficha-tab") rrFichaTab(t.dataset.tab);
   else if (act === "rr-worker") rrSelWorker(t.getAttribute("data-id"));

@@ -88,6 +88,15 @@ firma de la wallet (`wallet_config.datos_enc`) van cifrados en la base. Reglas:
   `--restaurar`. Se lanza desde el `run` del deployment, nunca desde una ruta HTTP.
 - Ver **ADR 0005** para el porqué, el procedimiento de despliegue y la vuelta atrás.
 
+## Copias de seguridad (31 dic 2026, Uriel)
+- **Cada noche, desde las 4:00**, la base entera sale comprimida y cifrada al Drive de `facturas@la-tapeta.com` («Copias de seguridad del panel»), sin pasar por el disco. `src/modules/copias/`: `volcado.js` (el .sql, desde Node:
+  sin `pg_dump` ni dependencias), `cifrado.js`, `drive.js`, `reglas.js` (pura), `servicio.js`. Tres intentos; se quedan 30 días y la primera de cada mes durante un año (7 y 3 si el Drive va justo). El día 1 se baja y se abre sola.
+- Si pasan 30 h sin copia, sale en la campana de Dirección. Se ve y se lanza a mano al pie de **Usuarios**.
+- **La clave sale de `DATA_ENC_KEY`**: sin ella guardada fuera de Replit, la copia no se abre; y sin `NOMINAS_CLAVE_ARCHIVO` no se leen las nóminas de dentro. Recuperar: `scripts/abrir-copia.mjs` (cabecera) y `psql` en una base VACÍA.
+- Si se usa algo que el volcado no sabe escribir (tablas partidas, dominios, RLS…), la copia FALLA y avisa. La prueba `tests/db/copias.test.js` compara con `pg_dump` (`PG_BIN`, `TEST_DATABASE_URL`).
+- Además, en Replit: volver a cualquier momento de 7 días y copia diaria de 7 días (lo máximo del plan).
+- **Nada se guarda solo en disco: Replit lo vacía al publicar.** Así se perdieron 22 currículos y 2 fotos de DNI. Los documentos sueltos y los currículos van por `archivosPrivados` (`src/modules/rrhh/archivos-privados.js`); lo de `/api/upload`, a `uploads_copia`.
+
 ## Imágenes
 - Compresión de galería: `~/.claude/scripts/gallery-import.sh <prefijo> <glob-origen>` (usa `sips`, no hay PIL).
 

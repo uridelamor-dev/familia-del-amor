@@ -648,7 +648,7 @@ async function loadHrApplications() {
           <td>${escapeHtml(a.telefono)}</td>
           <td>${escapeHtml(a.puesto)}</td>
           <td><span class="badge-estado ${escapeHtml(a.estado)}">${escapeHtml(a.estado)}</span></td>
-          <td>${a.cv_url ? `<a href="${encodeURI(a.cv_url)}" target="_blank" rel="noopener">Ver CV</a>` : "—"}</td>
+          <td>${a.cv ? "En el panel" : "—"}</td>
           <td class="row gap-sm">
             <button class="btn ghost btn-sm hr-status" data-id="${a.id}" data-status="en_proceso">En proceso</button>
             <button class="btn ghost btn-sm hr-status" data-id="${a.id}" data-status="cerrado">Cerrar</button>

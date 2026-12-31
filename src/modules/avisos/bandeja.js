@@ -22,6 +22,8 @@ export const FUENTES_AVISOS={
  clientes:{departamento:'Marketing',view:'conversaciones',roles:['marketing']},
  // Lo que RR. HH. no sabe contestar en /pendientes/.
  dudas:{departamento:'RR. HH.',view:'rrhh',roles:[]},
+ // La copia de seguridad de cada noche, solo si no se hace.
+ copias:{departamento:'Dirección',view:'usuarios',roles:[]},
  preguntas:{departamento:'Contabilidad',view:'bancos',roles:[]},
  fidelizacion:{departamento:'Marketing',view:'promos',roles:[]},
  riesgos:{departamento:'Dirección',view:'dashboard',roles:[]},

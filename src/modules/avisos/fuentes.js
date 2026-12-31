@@ -4,6 +4,8 @@ import { aPosicionales } from '../db/posicionales.js';
 import {getDashboard} from '../dashboard/dashboard.service.js';
 import {avisosDatos} from '../rrhh/avisos-datos.js';
 import {localCoincideConReview} from '../reviews/reviews.service.js';
+import {leerCopias} from '../copias/servicio.js';
+import {avisoCopias} from '../copias/reglas.js';
 import {ABIERTOS} from '../mantenimiento/estados.js';
 
 export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappConnected,precios}){
@@ -83,6 +85,7 @@ export async function cargarAvisosFuente(client,fuente,{locales=[],hoy,whatsappC
       WHEN 'telefono' THEN COALESCE(u.telefono,'')='' WHEN 'nombre' THEN position(' ' in trim(COALESCE(u.nombre,'')))=0 ELSE TRUE END`,[hoy]))
    .map(r=>({id:`duda:${r.worker_id}:${r.tipo}`,local:r.local,sev:'imp',titulo:r.nombre,detalle:{sigue:'¿Trabaja ahora aquí?',horas:'Horas de contrato',telefono:'Móvil',nombre:'Nombre completo',inicio:'Primer día de trabajo'}[r.tipo]||'',desde:r.creado_en}));
  }
+ if(fuente==='copias'){const a=avisoCopias(await leerCopias(client));return a?[a]:[];}
  if(fuente==='preguntas'){
   return (await all(`SELECT q.movimiento_id AS id,q.creado_en,m.concepto,m.importe::text AS importe,to_char(m.fecha,'DD/MM/YYYY') AS fecha
     FROM banco_preguntas q JOIN banco_movimientos m ON m.id=q.movimiento_id WHERE q.resuelta_en IS NULL AND NOT m.anulado`))
