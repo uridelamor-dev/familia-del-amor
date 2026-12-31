@@ -19,7 +19,7 @@ describe("modulosDeRol", () => {
   });
   test("contabilidad ve solo su subconjunto", () => {
     const m = modulosDeRol("contabilidad");
-    assert.ok(m.includes("facturas") && m.includes("analitica") && m.includes("dashboard"));
+    assert.ok(m.includes("facturas") && m.includes("analitica") && !m.includes("dashboard"));
     assert.ok(!m.includes("reservas") && !m.includes("usuarios"));
   });
   test("rol desconocido → sin módulos", () => {

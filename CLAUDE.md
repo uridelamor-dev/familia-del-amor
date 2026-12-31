@@ -148,6 +148,7 @@ Clientes → nombre → «Qué ha tomado» (Dirección y Marketing). Total de to
 Oficina ficha también la tienda). El fichaje se guarda en el local de **la persona** (`localDelFichaje`), nunca en el de la tablet:
 son empresas distintas. El PIN no se repite entre locales que comparten tablet. Puro en `src/modules/fichajes/tablet-compartida.js`.
 **Quien trabaja en dos locales y cada uno le paga sus horas (29 dic 2026, Uriel):** excepción a «una ficha por persona»: UNA FICHA POR LOCAL, cada una con su PIN, contrato, cuadrante y bolsa (Marita: Can Mateu y Tribeca; Marc Saez: La Tapa Ibérica y Tribeca). No juntarlas ni apuntar un local en la tablet del otro: su PIN mandaría las horas al local que no es.
+**Su PIN es el mismo en los dos** (31 dic 2026, Uriel): `users.misma_persona` une las fichas (`PUT /api/fichajes/misma-persona`, Dirección, sin pantalla) y cambiarlo en una lo cambia en la otra (`ficMismaPersona`).
 
 **Fichar sin internet.** La tablet guarda la página (service worker), la lista del equipo y, por
 persona, una **huella PBKDF2 del PIN** que crea la primera vez que esa persona ficha con internet
@@ -176,7 +177,7 @@ fichar (`public/fichar-musica.js`): si falla, se esconde. Secrets `SPOTIFY_CLIEN
 ve nada. **El permiso caduca a los 6 meses** (lo impone Spotify): el panel avisa un mes antes. Spotify no permite el uso en
 locales; Uriel lo sabe y lo ha decidido (22 dic 2026). Si el Spotify de dos iPads del mismo local está cruzado, «Intercambiar con…» cambia las conexiones sin cerrar sesión (`intercambiar`). Puro en `src/modules/musica/spotify.js`, tests `musica-*`.
 
-**Dashboard (dic 2026):** cada cifra sale una vez. Cuadro verde (facturado, **comparador siempre a la vista**: Uriel lo usa mucho,
+**Dashboard (dic 2026): SOLO Dirección** (31 dic 2026, Uriel: «los encargados no deben ver nunca el dashboard»; tampoco contabilidad). Cada cifra sale una vez. Cuadro verde (facturado, **comparador siempre a la vista**: Uriel lo usa mucho,
 por cobrar, tickets, reservas), una tarjeta por local en orden fijo, los 7 días anteriores y las 5 categorías mayores de compras.
 **En el móvil el Resumen cabe en una pantalla** (390×750) y Ventas y Compras van en las pestañas de abajo: no añadir bloques ahí.
 Si a un total le falta un local se dice cuál. **Mesas ocupadas (28 dic 2026):** solo cuántas hay, nunca «de 190»: Ágora cuenta todas las mesas creadas, se usen o no. «Cancelaciones superv» no es una mesa. Las abiertas desde hace más de 3 h se marcan. **Se comparan los mismos locales** en las dos fechas (`mismos-locales.js`): si un TPV no contesta

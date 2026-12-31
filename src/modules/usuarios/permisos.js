@@ -14,7 +14,8 @@ export const CATALOGO_MODULOS = [
   { id: "bancos", label: "Bancos", roles: ["direccion", "contabilidad"], porLocal: false },
   { id: "conversaciones", label: "Conversaciones", roles: ["direccion", "marketing"], porLocal: false },
   { id: "tienda", label: "Tienda / Lotes", roles: ["direccion", "marketing"], porLocal: false },
-  { id: "dashboard", label: "Dashboard", roles: ["direccion", "encargado", "contabilidad"], porLocal: true },
+  // SOLO Dirección (Uriel, 31 dic 2026: «el dashboard solo lo veamos yo y mi padre»). Ni encargados ni contabilidad.
+  { id: "dashboard", label: "Dashboard", roles: ["direccion"], porLocal: true },
   { id: "reservas", label: "Reservas", roles: ["direccion", "encargado", "marketing"], porLocal: true },
   { id: "comunicados", label: "Comunicados", roles: ["direccion", "encargado", "rrhh"], porLocal: false },
   { id: "mantenimiento", label: "Mantenimiento", roles: ["direccion", "encargado"], porLocal: true },

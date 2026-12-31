@@ -2695,6 +2695,8 @@ async function initDB() {
     try { await client.query(COLA_ACCESOS_SCHEMA); } catch (e) { console.error("[DB] cola de accesos:", e.message); }
     try { await client.query(COPIAS_SCHEMA); } catch (e) { console.error("[DB] copias de seguridad:", e.message); }
     try { await client.query(ARCHIVOS_PRIVADOS_SCHEMA); } catch (e) { console.error("[DB] archivos privados:", e.message); }
+    // Quien tiene una ficha en cada local (cada empresa le paga lo suyo) es una sola persona: apunta a la primera de sus fichas.
+    try { await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS misma_persona INTEGER"); } catch (e) { console.error("[DB] misma persona:", e.message); }
     try { await client.query(PENDIENTES_RRHH_SCHEMA); } catch (e) { console.error("[DB] pendientes de RR. HH.:", e.message); }
     // Música de la tablet: aparte, para que un fallo aquí no roce los fichajes.
     try { await ensureSchemaIpTablet({ run: (sql, p = []) => client.query(toPositional(sql), p) }); }
@@ -11253,7 +11255,7 @@ function acotarDashboard(data, locales) {
   return data;
 }
 
-app.get("/api/dashboard", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res, next) => {
+app.get("/api/dashboard", requireAuth(["direccion"]), async (req, res, next) => {
   try {
     // Ámbito por local: un usuario con local asignado (y rol ≠ dirección) solo ve SU local.
     // Pasa por localScope: con varios establecimientos asignados hay que respetar el que se
@@ -11520,7 +11522,7 @@ app.get('/api/dashboard/locales-ahora', requireAuth(['direccion','encargado','co
 });
 
 // Resumen diario independiente del periodo elegido en los gráficos.
-app.get("/api/dashboard/hoy", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res, next) => {
+app.get("/api/dashboard/hoy", requireAuth(["direccion"]), async (req, res, next) => {
   try {
     const locales = localesDashboardEnDirecto(req);
     res.setHeader("Cache-Control", "no-store");
@@ -11729,7 +11731,7 @@ app.get('/api/dashboard/gastos',requireAuth(['direccion','encargado','contabilid
 });
 
 const cachePeriodoDashboard = crearCachePeriodo();
-app.get("/api/dashboard/periodo", requireAuth(["direccion", "encargado", "contabilidad"]), async (req, res) => {
+app.get("/api/dashboard/periodo", requireAuth(["direccion"]), async (req, res) => {
   try {
     // Ámbito por local: un usuario con local asignado (y rol ≠ dirección) solo ve SU local.
     // Pasa por localScope: con varios establecimientos asignados hay que respetar el que se
@@ -15535,12 +15537,21 @@ async function ficCandidatosPin(locales, { excepto = null } = {}) {
     [locales, hoy, Number(excepto) || 0]);
 }
 
+// Todas las fichas de esta persona, la suya incluida («su PIN es su PIN», Uriel, 31 dic 2026).
+async function ficMismaPersona(id) {
+  return dbAll(`SELECT f.id, f.nombre, f.local, f.pin_hash FROM users f JOIN users yo ON yo.id = ?
+                 WHERE f.id = yo.id OR COALESCE(f.misma_persona, f.id) = COALESCE(yo.misma_persona, yo.id) ORDER BY f.id`, [Number(id) || 0]);
+}
+
 // ¿Ya lo usa otra persona del mismo centro? Dos con el mismo PIN harían imposible saber
 // quién ficha, así que se exige que sea distinto al ponerlo.
 async function ficPinEnUso(pin, local, workerId) {
   // Si comparten tablet con otro local, tampoco puede repetirse con la gente de ese otro.
   const tablets = await dbAll(`SELECT local, locales_extra FROM fic_dispositivos WHERE activo AND revocado_en IS NULL`, []);
-  const otros = await ficCandidatosPin(localesQueCompartenPin(local, tablets, personasDe), { excepto: workerId });
+  // Quien tiene ficha en dos locales lleva el mismo PIN en los dos: tiene que estar libre en ambos.
+  const suyas = await ficMismaPersona(workerId), ids = new Set(suyas.map((f) => f.id));
+  const locales = [...new Set([local, ...suyas.map((f) => f.local).filter(Boolean)].flatMap((l) => localesQueCompartenPin(l, tablets, personasDe)))];
+  const otros = (await ficCandidatosPin(locales, { excepto: workerId })).filter((c) => !ids.has(c.id));
   if (!otros.length) return false;
   const { encontrados } = await elegirPorPin(pin, otros, { clave: await ficClaveBusqueda(), comparar: bcrypt.compare });
   return encontrados.length > 0;
@@ -21262,8 +21273,8 @@ app.put("/api/fichajes/pin/:workerId", requireAuth(FICHAJES_ROLES), async (req, 
     if (await ficPinEnUso(pin, w.local, w.id)) return res.status(409).json({ ok: false, error: FIC_PIN_EN_USO });
 
     await dbRun(
-      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_busqueda = ?, pin_len = ?, pin_temporal = ?, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ?`,
-      [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), await ficPinBusqueda(pin), pin.length, !elegido, isoConOffset(Date.now()), w.id]);
+      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_busqueda = ?, pin_len = ?, pin_temporal = ?, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ANY(?)`,
+      [await bcrypt.hash(pin, 10), guardarPinVisible(pin, LLAVERO), await ficPinBusqueda(pin), pin.length, !elegido, isoConOffset(Date.now()), (await ficMismaPersona(w.id)).map((f) => f.id)]);
     // En auditoría queda QUIÉN lo cambió y CUÁNDO. El PIN, evidentemente, no.
     await ficAuditar("pin", w.id, "asignar", req.user.username, { local: w.local, workerId: w.id });
     res.json({ ok: true, mensaje: elegido ? `PIN elegido por ${w.nombre} guardado.` : `PIN asignado a ${w.nombre}. Dile que lo cambie desde su perfil.` });
@@ -21271,6 +21282,20 @@ app.put("/api/fichajes/pin/:workerId", requireAuth(FICHAJES_ROLES), async (req, 
     console.error("[fichajes] pin:", e.message);
     res.status(500).json({ ok: false, error: "No se pudo asignar el PIN" });
   }
+});
+
+// Dos fichas, una persona: desde aquí cambiar el PIN en una lo cambia en la otra. No junta nada más (horas, contrato, bolsa).
+app.put("/api/fichajes/misma-persona", requireAuth(["direccion"]), async (req, res) => {
+  try {
+    const [a, b] = [Number(req.body?.a) || 0, Number(req.body?.b) || 0];
+    const f = await dbAll(`SELECT id, nombre, local, misma_persona FROM users WHERE id = ANY(?)`, [[a, b]]);
+    if (a === b || f.length !== 2) return res.status(400).json({ ok: false, error: "Hacen falta dos fichas." });
+    if (localCentro(f[0].local, "personal") === localCentro(f[1].local, "personal")) return res.status(400).json({ ok: false, error: "Son del mismo local: ahí tiene que haber una sola ficha." });
+    const cabeza = f.find((x) => x.id === a).misma_persona || a;
+    await dbRun(`UPDATE users SET misma_persona = ? WHERE id = ANY(?)`, [cabeza, [a, b]]);
+    await ficAuditar("pin", b, "misma_persona", req.user.username, { workerId: b, detalle: { con: a } });
+    res.json({ ok: true, fichas: (await ficMismaPersona(a)).map((x) => ({ id: x.id, nombre: x.nombre, local: x.local })) });
+  } catch (e) { console.error("[fichajes] misma persona:", e.message); res.status(500).json({ ok: false, error: "No se ha podido guardar" }); }
 });
 
 // ── PUESTA EN MARCHA ─────────────────────────────────────────────────────────
@@ -21332,6 +21357,13 @@ app.post("/api/fichajes/arranque/pines", requireAuth(FICHAJES_SOLO_DIRECCION), a
       [personasDe(local), fecha, fecha]);
     const dados = [];
     for (const w of sinPin) {
+      // Si ya ficha en otro local, aquí entra con el mismo PIN: no se le da otro.
+      const otra = (await ficMismaPersona(w.id)).find((f) => f.id !== w.id && f.pin_hash);
+      if (otra) {
+        await dbRun(`UPDATE users u SET pin_hash = o.pin_hash, pin_visible_enc = o.pin_visible_enc, pin_busqueda = o.pin_busqueda, pin_len = o.pin_len, pin_temporal = o.pin_temporal,
+          pin_actualizado_en = o.pin_actualizado_en FROM users o WHERE u.id = ? AND o.id = ? AND u.pin_hash IS NULL`, [w.id, otra.id]);
+        continue;
+      }
       let pin = generarPinProvisional();
       for (let i = 0; i < 20 && await ficPinEnUso(pin, local, w.id); i++) pin = generarPinProvisional();
       // `pin_hash IS NULL` otra vez: si alguien le ha puesto uno mientras tanto, no se pisa.
@@ -21396,8 +21428,8 @@ app.put("/api/mi-pin", requireAuth(), async (req, res) => {
     if (!miPinCupo(yo.id)) return res.status(429).json({ ok: false, error: "Has probado muchos PIN seguidos. Espera un rato o pídeselo a tu encargado." });
     if (await ficPinEnUso(nuevo, yo.local, yo.id)) return res.status(409).json({ ok: false, error: FIC_PIN_EN_USO });
     await dbRun(
-      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_busqueda = ?, pin_len = ?, pin_temporal = FALSE, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ?`,
-      [await bcrypt.hash(nuevo, 10), guardarPinVisible(nuevo, LLAVERO), await ficPinBusqueda(nuevo), nuevo.length, isoConOffset(Date.now()), yo.id]);
+      `UPDATE users SET pin_hash = ?, pin_visible_enc = ?, pin_busqueda = ?, pin_len = ?, pin_temporal = FALSE, pin_actualizado_en = ?, pin_intentos = 0, pin_bloqueado_hasta = NULL WHERE id = ANY(?)`,
+      [await bcrypt.hash(nuevo, 10), guardarPinVisible(nuevo, LLAVERO), await ficPinBusqueda(nuevo), nuevo.length, isoConOffset(Date.now()), (await ficMismaPersona(yo.id)).map((f) => f.id)]);
     await ficAuditar("pin", yo.id, "cambio_propio", req.user.username, { local: yo.local, workerId: yo.id });
     res.json({ ok: true, mensaje: "PIN actualizado." });
   } catch (e) { res.status(500).json({ ok: false, error: "No se pudo cambiar el PIN" }); }
