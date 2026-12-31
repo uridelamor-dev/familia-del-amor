@@ -6266,9 +6266,8 @@ app.post("/api/auth/login", async (req, res) => {
     // La contraseña de ejemplo no deja entrar: es pública. Se da un pase de 15 minutos que SOLO
     // sirve para elegir otra (requireAuth corta todo lo demás) y el login pide la nueva ahí mismo.
     // En local se puede seguir usando con PERMITIR_PASSWORD_EJEMPLO=1 (pruebas).
-    // Excepción decidida por Uriel (20 dic 2026), sabiendo el riesgo: el usuario «direccion»
-    // puede seguir entrando con ella. Para nadie más.
-    if (password === PASSWORD_EJEMPLO && user.username !== "direccion" && process.env.PERMITIR_PASSWORD_EJEMPLO !== "1") {
+    // Sin excepciones: la cuenta «direccion», que la tenía, está cerrada desde el 31 dic 2026.
+    if (password === PASSWORD_EJEMPLO && process.env.PERMITIR_PASSWORD_EJEMPLO !== "1") {
       const pase = jwt.sign({ id: user.id, username: user.username, rol: user.rol, solo_cambiar: true, tv: versionToken(user) }, JWT_SECRET, { expiresIn: "15m" });
       return res.json({ ok: false, cambiarPassword: true, pase,
         error: "Esa contraseña es la de ejemplo y ya no sirve. Elige una nueva para entrar." });
