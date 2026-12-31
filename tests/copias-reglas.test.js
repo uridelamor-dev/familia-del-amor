@@ -46,6 +46,14 @@ test("un documento de personal sobrevive a que se vacíe el disco", async () => 
   assert.equal(fs.readFileSync(await a.ruta("dni.pdf"), "utf8"), "hola"); assert.equal(await a.ruta("otro.pdf"), null); assert.equal(await a.ruta("../../../etc/passwd"), null);
   await a.borrar("dni.pdf"); assert.equal(await a.ruta("dni.pdf"), null);
 });
+test("va en otro proceso: si se cae, se dice por qué y el panel sigue", async () => {
+  const { EventEmitter } = await import("node:events"), { aparte } = await import("../src/modules/copias/servicio.js");
+  const falso = (codigo, err) => (cmd, args) => { const h = new EventEmitter(); h.stderr = new EventEmitter(); h.kill = () => {}; assert.ok(args.some((x) => x.endsWith("scripts/copia-seguridad.mjs"))); setImmediate(() => { if (err) h.stderr.emit("data", err); h.emit("close", codigo, codigo === null ? "SIGKILL" : null); }); return h; };
+  await aparte(["hacer", 3], { lanzar: falso(0) });
+  await assert.rejects(aparte(["hacer", 3], { lanzar: falso(1, "uno\nDrive ha contestado 500\n") }), /^Error: Drive ha contestado 500$/);
+  await assert.rejects(aparte(["probar"], { lanzar: falso(null) }), /SIGKILL/);
+  assert.match(fs.readFileSync(new URL("../server.js", import.meta.url), "utf8"), /ejecutar: \(\.\.\.a\) => copiaAparte/);
+});
 test("cableado: nada de personal se guarda solo en disco ni se abre sin sesión", () => {
   const s = fs.readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.equal(s.match(/await archivosPrivados\.guardar\(req\.file\.filename\)/g).length, 2);

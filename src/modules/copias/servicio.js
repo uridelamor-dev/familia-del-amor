@@ -1,8 +1,11 @@
 // La copia de cada noche: base → comprimida → cifrada → Drive, sin pasar por el disco.
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { volcar } from "./volcado.js";
 import { abrir, sellar } from "./cifrado.js";
 import { avisoCopias, copiasQueSobran, driveJusto, nombreCopia, tocaCopia } from "./reglas.js";
 
+const GUION = fileURLToPath(new URL("../../../scripts/copia-seguridad.mjs", import.meta.url));
 export const COPIAS_SCHEMA = `CREATE TABLE IF NOT EXISTS copias_seguridad (
   id SERIAL PRIMARY KEY, dia TEXT NOT NULL, estado TEXT NOT NULL DEFAULT 'haciendo', empezada TIMESTAMPTZ NOT NULL DEFAULT now(), acabada TIMESTAMPTZ,
   archivo TEXT, nombre TEXT, bytes BIGINT, md5 TEXT, tablas INTEGER, filas BIGINT, error TEXT, autor TEXT NOT NULL DEFAULT 'solo', borrada TIMESTAMPTZ, probada TIMESTAMPTZ);
@@ -12,7 +15,19 @@ const callar = () => {};
 const fila = (r) => ({ ...r, empezada: new Date(r.empezada).toISOString(), bytes: r.bytes == null ? null : Number(r.bytes) });
 export const leerCopias = async (q) => (await q.query(SQL_COPIAS)).rows.map(fila);
 
-export function crearCopias({ pool, llavero, drive, reloj, getConfig, setConfig, log = console }) {
+/** Lanza la copia en OTRO proceso, con la prioridad más baja: dentro del panel lo dejaba sin procesador ni memoria (31 dic 2026). */
+export function aparte(args, { lanzar = spawn, limite = 3 * 3600000 } = {}) {
+  return new Promise((bien, mal) => {
+    const h = lanzar(process.execPath, ["--max-old-space-size=256", GUION, ...args.map(String)], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, MALLOC_ARENA_MAX: "2" } });
+    let err = ""; const t = setTimeout(() => h.kill("SIGKILL"), limite); t.unref?.();
+    h.stderr?.on("data", (b) => { err = (err + b).slice(-600); });
+    h.on("error", (e) => { clearTimeout(t); mal(e); });
+    h.on("close", (codigo, senal) => { clearTimeout(t); codigo === 0 ? bien() : mal(new Error(err.trim().split("\n").at(-1) || `La copia se ha parado (${senal || codigo})`)); });
+  });
+}
+
+/** `ejecutar(accion, id)`: el panel pasa `aparte`; sin él (el propio guion y las pruebas) se hace aquí mismo. */
+export function crearCopias({ pool, llavero, drive, reloj, getConfig, setConfig, log = console, ejecutar = null }) {
   const claves = () => [llavero.actual, llavero.anterior].filter(Boolean);
   async function hacer(autor = "solo") {
     if (!llavero.puedeCifrar) throw Object.assign(new Error("Falta DATA_ENC_KEY: no se saca una copia sin cifrar."), { status: 409 });
@@ -21,7 +36,16 @@ export function crearCopias({ pool, llavero, drive, reloj, getConfig, setConfig,
     await pool.query("UPDATE copias_seguridad SET estado='mal',acabada=now(),error='Se quedó a medias' WHERE estado='haciendo' AND empezada<now()-interval '1 hour'");
     const { rows: [c] } = await pool.query("INSERT INTO copias_seguridad(dia,autor) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id", [r.fecha, autor]);
     if (!c) throw Object.assign(new Error("Ya se está haciendo una copia."), { status: 409 });
-    const acabar = (async () => {
+    if (ejecutar) return { id: c.id, acabar: ejecutar("hacer", c.id).then(() => true, async (e) => {
+      log.error("[copias]", e.message);
+      await pool.query("UPDATE copias_seguridad SET estado='mal',acabada=now(),error=$2 WHERE id=$1 AND estado='haciendo'", [c.id, String(e.message).slice(0, 300)]).catch(() => {});
+      return false;
+    }) };
+    return { id: c.id, acabar: trabajar(c.id) };
+  }
+  async function trabajar(id) {
+    const r = reloj(), c = { id };
+    {
       let client = null, fallo = null;
       try {
         const antes = await getConfig("copias_drive_carpeta"), carpeta = await drive.carpeta("Copias de seguridad del panel", antes);
@@ -38,8 +62,7 @@ export function crearCopias({ pool, llavero, drive, reloj, getConfig, setConfig,
         await pool.query("UPDATE copias_seguridad SET estado='mal',acabada=now(),error=$2 WHERE id=$1", [c.id, String(e.message).slice(0, 300)]).catch(() => {});
       } finally { if (client && !fallo) client.off("error", callar); client?.release(fallo || undefined); }
       return !fallo;
-    })();
-    return { id: c.id, acabar };
+    }
   }
   /** Solo borra archivos que ha subido este módulo, y solo después de que la de hoy esté comprobada en Drive. */
   async function limpiar(bytes) {
@@ -48,6 +71,7 @@ export function crearCopias({ pool, llavero, drive, reloj, getConfig, setConfig,
   }
   /** Baja la última copia, la descifra entera y cuenta las filas: que se puede abrir de verdad, no solo que existe. */
   async function probar() {
+    if (ejecutar) return ejecutar("probar");
     const c = (await leerCopias(pool)).find((x) => x.estado === "bien" && x.archivo && !x.borrada);
     if (!c) throw Object.assign(new Error("Todavía no hay ninguna copia."), { status: 409 });
     const { filas, tablas } = await contar(abrir(await drive.bajar(c.archivo), { claves: claves() }));
@@ -68,7 +92,7 @@ export function crearCopias({ pool, llavero, drive, reloj, getConfig, setConfig,
     return { ultima: u ? { cuando: u.empezada, bytes: u.bytes, tablas: u.tablas, filas: Number(u.filas) } : null, guardadas: bien.filter((c) => !c.borrada).length,
       haciendo: copias.some((c) => c.estado === "haciendo"), fallo: copias[0]?.estado === "mal" ? copias[0].error : null, probada: bien.map((c) => c.probada).filter(Boolean).sort().at(-1) || null, aviso: avisoCopias(copias), cifra: llavero.puedeCifrar };
   }
-  return { hacer, probar, tick, estado, limpiar };
+  return { hacer, trabajar, probar, tick, estado, limpiar };
 }
 
 /** Cuenta tablas y filas de un volcado sin cargarlo. De cada línea solo mira el principio: una fila puede llevar un PDF entero. */

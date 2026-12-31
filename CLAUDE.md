@@ -90,7 +90,7 @@ firma de la wallet (`wallet_config.datos_enc`) van cifrados en la base. Reglas:
 
 ## Copias de seguridad (31 dic 2026, Uriel)
 - **Cada noche, desde las 4:00**, la base entera sale comprimida y cifrada al Drive de `facturas@la-tapeta.com` («Copias de seguridad del panel»), sin pasar por el disco. `src/modules/copias/`: `volcado.js` (el .sql, desde Node:
-  sin `pg_dump` ni dependencias), `cifrado.js`, `drive.js`, `reglas.js` (pura), `servicio.js`. Tres intentos; se quedan 30 días y la primera de cada mes durante un año (7 y 3 si el Drive va justo). El día 1 se baja y se abre sola.
+  sin `pg_dump` ni dependencias), `cifrado.js`, `drive.js`, `reglas.js` (pura), `servicio.js`. **Va en otro proceso con la prioridad más baja** (`scripts/copia-seguridad.mjs`): dentro del panel lo dejaba lento. Tres intentos; se quedan 30 días y la primera de cada mes durante un año (7 y 3 si el Drive va justo). El día 1 se baja y se abre sola.
 - Si pasan 30 h sin copia, sale en la campana de Dirección. Se ve y se lanza a mano al pie de **Usuarios**.
 - **La clave sale de `DATA_ENC_KEY`**: sin ella guardada fuera de Replit, la copia no se abre; y sin `NOMINAS_CLAVE_ARCHIVO` no se leen las nóminas de dentro. Recuperar: `scripts/abrir-copia.mjs` (cabecera) y `psql` en una base VACÍA.
 - Si se usa algo que el volcado no sabe escribir (tablas partidas, dominios, RLS…), la copia FALLA y avisa. La prueba `tests/db/copias.test.js` compara con `pg_dump` (`PG_BIN`, `TEST_DATABASE_URL`).

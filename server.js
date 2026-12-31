@@ -218,7 +218,7 @@ import { queMandar, mensajeAcceso, telefonoOculto } from "./src/modules/usuarios
 import { crearColaAccesos, COLA_ACCESOS_SCHEMA } from "./src/modules/usuarios/cola-accesos.js";
 import { PENDIENTES_RRHH_SCHEMA, crearAvisoPendientes } from "./src/modules/rrhh/pendientes-rrhh.js";
 import { registrarPendientesRRHH } from "./src/routes/pendientes-rrhh.js";
-import { COPIAS_SCHEMA, crearCopias } from "./src/modules/copias/servicio.js";
+import { COPIAS_SCHEMA, crearCopias, aparte as copiaAparte } from "./src/modules/copias/servicio.js";
 import { crearDrive as crearDriveCopias } from "./src/modules/copias/drive.js";
 import { registrarCopias } from "./src/routes/copias.js";
 import { ARCHIVOS_PRIVADOS_SCHEMA, crearArchivosPrivados } from "./src/modules/rrhh/archivos-privados.js";
@@ -13326,7 +13326,7 @@ const avisarPendientesRRHH = crearAvisoPendientes({ pool, listo: () => isReady()
   quien: () => dbGet("SELECT nombre, telefono FROM users WHERE username = 'nerea' AND rol = 'rrhh' AND COALESCE(activo,1) = 1") });
 // ── Copia de seguridad de cada noche a Drive (31 dic 2026) ──────────────────
 const driveCopias = crearDriveCopias({ token: getDriveAccessToken });
-const copiasPanel = crearCopias({ pool, llavero: LLAVERO, drive: driveCopias, getConfig, setConfig,
+const copiasPanel = crearCopias({ pool, llavero: LLAVERO, drive: driveCopias, getConfig, setConfig, ejecutar: (...a) => copiaAparte(a.filter((x) => x != null)),
   reloj: () => { const r = instanteMadrid(new Date()); return { fecha: r.fecha, hora: Math.floor(r.minutoDia / 60), hhmm: r.hora.slice(0, 5) }; } });
 registrarCopias(app, { soloDireccion: requireAuth(["direccion"]), copias: copiasPanel, pool, drive: driveCopias });
 app.post("/api/rrhh/trabajador/:id/pedir-completar", requireAuth(["direccion", "rrhh"]), async (req, res) => {
