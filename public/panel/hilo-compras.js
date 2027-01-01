@@ -49,7 +49,7 @@ function hcoHilo(p, m, local = "") {
   const P = [[p.inventario, p.inventario ? "ok" : ""], [p.pedido, !p.pedido ? "" : p.pedidosTarde ? "no" : "ok"], [p.albaran, p.albaran ? "ok" : ""],
     [p.factura, p.pedir || p.unir || p.revisar ? "no" : p.factura ? "ok" : ""], [p.pagada, p.falta ? "no" : p.factura && p.pagada >= p.factura ? "ok" : ""]];
   // Inventario y pedidos empiezan ahora: si no hay, se dice una vez y en gris, no como un fallo.
-  const vacio = !p.inventario && !p.pedido ? "Todavía no hay inventario ni pedidos hechos en el panel." : !p.inventario ? "Todavía no hay ningún inventario de este mes." : "";
+  const vacio = !p.inventario && !p.pedido ? "Este mes no hay inventario ni pedidos en el panel." : !p.inventario ? "Este mes no hay ningún inventario." : "";
   return `<ol class="nomc-hilo">${P.map(([v, s], i) => `<li class="${s}"><${i ? `button type="button" data-hco-paso="${i}"` : 'button type="button" data-hco-inv="1"'}><b>${v ? num(v) : "—"}</b><span>${HCO_PASOS[i]}</span></button></li>`).join("")}</ol>${vacio && !local ? `<p class="nomc-banco">${vacio}</p>` : ""}`;
 }
 const HCO_TAREA = {
