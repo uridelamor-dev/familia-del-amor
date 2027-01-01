@@ -3,12 +3,12 @@ import { hiloCompras, DESDE } from "../modules/facturas/hilo-compras.js";
 import { pedidoPrueba } from "../modules/inventario/pedido-operativa.js";
 import { ALBARAN_VINCULADO_SQL } from "../modules/facturas/fecha-listado.js";
 
-/** `cuenta`: la condición de siempre (sin dudas ni repetidos). Se lee desde un mes antes para saber quién entrega con albarán. */
+/** `cuenta`: la condición de siempre (sin dudas ni repetidos). Viva la Pepa va aparte, como en el resto de Compras. Se lee desde un mes antes para saber quién entrega con albarán. */
 export async function cargarHiloCompras(all, { hoy, locales = [], cuenta = "true", enRevision = "false" }) {
   const [documentos, duenos, pedidos, recuentos, bancos, recepciones] = await Promise.all([
     all(`SELECT id,local,empresa,COALESCE(tipo,'factura') AS tipo,fecha,proveedor,nif,total::float AS total,pagado,vencimiento,conciliado_con,sin_albaran_por,factura_mensual_id,
       (tipo='albaran' AND ${ALBARAN_VINCULADO_SQL}) AS vinculado FROM facturas
-      WHERE fecha>=? AND COALESCE(tipo,'factura') IN ('factura','ticket','albaran') AND (tipo='albaran' OR (factura_mensual_id IS NULL AND NOT COALESCE(ticket_mensual_pendiente,FALSE))) AND ${cuenta}`, ["2026-09-01"]),
+      WHERE fecha>=? AND COALESCE(tipo,'factura') IN ('factura','ticket','albaran') AND (tipo='albaran' OR (factura_mensual_id IS NULL AND NOT COALESCE(ticket_mensual_pendiente,FALSE))) AND local<>'empresa:viva-la-pepa' AND ${cuenta}`, ["2026-09-01"]),
     all("SELECT local,empresa FROM facturas_locales WHERE NULLIF(empresa,'') IS NOT NULL ORDER BY local"),
     all("SELECT p.id,p.local,p.estado,p.observaciones,p.creado_en,p.entrega_deseada,v.nombre AS proveedor FROM inv_pedidos p JOIN inv_proveedores v ON v.id=p.proveedor_id WHERE p.creado_en>=?", [DESDE + "-01"]),
     all("SELECT local,to_char(cerrado_en AT TIME ZONE 'Europe/Madrid','YYYY-MM-DD') AS dia FROM inv_recuentos WHERE estado='cerrado' AND cerrado_en IS NOT NULL"),
