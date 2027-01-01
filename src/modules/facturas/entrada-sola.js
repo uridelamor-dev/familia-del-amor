@@ -85,7 +85,7 @@ export function prepararLecturas({ primera, segunda, tercera, contexto, recibida
   return { primera: arreglar(primera), segunda: arreglar(segunda), tercera: arreglar(tercera), contexto: { ...contexto, maestro }, notas: [...notas] };
 }
 
-const FUERTES = /código de cliente|dirección confirmada|local recordado|local fijo|único local|canal de WhatsApp|proveedor |Pedido por|NIF /i;
+const FUERTES = /nombre del local impreso|código de cliente|dirección confirmada|local recordado|local fijo|único local|canal de WhatsApp|proveedor |Pedido por|NIF /i;
 /** El local, ¿sale de una regla y no de «casi siempre»? El historial solo vale si es siempre el mismo y ya van cinco. */
 export function localSeguro(regla = "") {
   const h = /historial .*\((\d+) de (\d+)\)/.exec(regla);

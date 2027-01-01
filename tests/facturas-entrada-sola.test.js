@@ -83,3 +83,14 @@ test("viene apagado y el ensayo no escribe", () => {
   const e = s.slice(s.indexOf("app.get(ruta+'/ensayo'"), s.indexOf("app.get(ruta+'/metricas'"));
   assert.doesNotMatch(e, /\b(db|tx)\.run\(|UPDATE |INSERT |DELETE /);
 });
+
+// 1 ene 2027: 232 parados; en los del correo casi lo único que faltaba era el local, y el papel lo decía.
+test("el nombre del local impreso vale como dirección de entrega; «Girona» suelto, no", async () => {
+  const { localPorNombre, localParaAutoRegistro } = await import("../src/modules/facturas/autoregistro.js"), { TITULARES_LOCALES } = await import("../src/modules/facturas/reglas-local-compra.js");
+  const slu = TITULARES_LOCALES.B70799135, mateu = TITULARES_LOCALES["46535781L"];
+  for (const [d, l, p] of [[{ nombre_receptor: "TRIBECA (MATEO DEL AMOR )" }, "Tribeca - Palafolls", mateu], [{ nombre_receptor: "LA TAPA IBERICA MATEO DEL AMOR SALINAS" }, "La Tapa Ibérica - Tordera", mateu], [{ direccion_entrega: "LA TAPETA GIRONA" }, "La Tapeta - Girona", slu],
+    [{ local_receptor: "LA COOPERATIVA (BLANES)" }, "La Tapeta - Blanes", slu]]) assert.equal(localPorNombre(d, p), l);
+  for (const d of [{ nombre_receptor: "DEL AMOR URIEL, S.L.U." }, { direccion_entrega: "PERE QUART 13, TORDERA, GIRONA" }, { nombre_receptor: "LA TAPETA GIRONA", pedido_por: "LA TAPETA LLORET" }, { nombre_receptor: "TRIBECA" }]) assert.equal(localPorNombre(d, slu), null, JSON.stringify(d));
+  const r = localParaAutoRegistro({ nif_receptor: "B70799135", proveedor: "Virutas", direccion_entrega: "LA TAPETA LLORET" }, {});
+  assert.deepEqual([r.local, localSeguro(r.regla)], ["La Tapeta - Lloret", true]);
+});

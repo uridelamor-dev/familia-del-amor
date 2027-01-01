@@ -71,12 +71,21 @@ export function fechaParaAutoRegistro(raw,recepcion,hoy,corroborada){
  const otra=parse(corroborada);
  return candidatos.find(c=>c.fecha===otra)||candidatos[0]||null;
 }
+// «LA TAPETA GIRONA», «TRIBECA (MATEO DEL AMOR)»: el papel nombra el local en el bloque del cliente. Solo si lleva el nombre de la casa:
+// «Girona» suelto puede ser la provincia. Si nombra dos, o uno de otro titular, no se elige.
+const NOMBRE_CASA=/\b(?:tapeta|cooperativa|tapa iberica|tribeca|can mateu|botiga d en mateu)\b/;
+export function localPorNombre(d,permitidos){
+ const nombrados=new Set([d.nombre_receptor,d.local_receptor,d.pedido_por,d.direccion_entrega].filter(v=>NOMBRE_CASA.test(normal(v))).map(v=>canonizarLocal(v)).filter(Boolean));
+ return nombrados.size===1&&permitidos.includes([...nombrados][0])?[...nombrados][0]:null;
+}
 export function localParaAutoRegistro(d,{reglasEntrega,reglas=[],historial=[],canalLocal,imputacion}={}){
  const titular=normNif(d.nif_receptor), permitidos=TITULARES_LOCALES[titular]||[];
  const entrega=proponerLocalCompra(d,reglasEntrega);
  if(entrega?.conflicto)return pendiente('local',entrega.motivo);
  if((d.direccion_entrega||d.pedido_por)&&entrega?.local&&entrega.motivo!=='Este titular solo tiene un local.')
   return {local:entrega.local,regla:entrega.motivo};
+ const nombrado=localPorNombre(d,permitidos);
+ if(nombrado)return {local:nombrado,regla:'nombre del local impreso'};
  const codigo=numero(d.codigo_cliente);
  if(codigo){
   const candidatos=new Set([...reglas.filter(r=>r.receptor===titular&&numero(r.codigo)===codigo),
@@ -164,7 +173,7 @@ export function decidirAutoRegistro({id,datos,segunda,avisos=[],original=true,ca
   return {accion:'duplicado',codigo:'nif_numero_total',motivo:'Mismo NIF, número e importe',compraId:seguros[0].id,local:titular.local,datos:d};
  }
  const localDuplicado=titular.local||canonizarLocal(local);
- const identidadLote=consistente&&!proforma&&!combinado&&nif&&receptor&&localDuplicado&&d.numero_factura&&Number.isFinite(cents(d.total))
+ const identidadLote=consistente&&!proforma&&!combinado&&nif&&receptor&&localDuplicado&&d.numero_factura&&(Number.isFinite(cents(d.total))||d.tipo==='albaran')
   ?JSON.stringify([nif,receptor,localDuplicado,numero(d.numero_factura),cents(d.total),d.tipo]):null;
  const revisar=(codigo,motivo)=>({...pendiente(codigo,motivo),identidadLote,
   ...(titular.local?{local:titular.local,motivoLocal:titular.regla}:{})});
