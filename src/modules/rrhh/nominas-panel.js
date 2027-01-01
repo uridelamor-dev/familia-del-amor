@@ -1,4 +1,5 @@
 import { registrarRepartoNominas } from './nominas-repartir.js';
+import { registrarCuadroNominas } from '../../routes/nominas-cuadro.js';
 import { analizarPDFNominas } from './nominas-pdf.js';
 import { empresasNominas } from './nominas-lectura.js';
 import { puedeAccederModulo } from "../usuarios/permisos.js";
@@ -109,7 +110,7 @@ export function resumenNominasVisible(analisis, permiso) {
   };
 }
 
-export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null, locales = null, ignorados = null, reparto = null }) {
+export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usuarioActual, archivo, analizar = analizarPDFNominas, trabajadores = null, alCambiar = null, locales = null, ignorados = null, reparto = null, cuadro = null }) {
   // Tras guardar o aceptar nóminas: crear las fichas de quien aún no está en Equipo. Nunca
   // bloquea ni hace fallar la respuesta.
   const avisar = (actor) => { if (alCambiar) Promise.resolve().then(() => alCambiar(actor)).catch(() => {}); };
@@ -141,6 +142,11 @@ export function registrarAnalisisNominas(app, { auth, upload, perfiles, hoy, usu
     res.json({ok:true,data:await archivo.ficha(String(req.body?.nif||'').trim().toUpperCase(),req.actorNominas)});
   }));
   if(reparto&&trabajadores)registrarRepartoNominas(app,{reparto,protegido:accion=>protegido(true,accion,true),fichas:trabajadores});
+  if(cuadro){
+    // La sesión y el permiso, antes de aceptar un solo byte.
+    const recibir=(req,res,next)=>upload.array('archivos',10)(req,res,e=>e?res.status(400).json({ok:false,error:'Sube hasta 10 PDF, de un máximo de 15 MB cada uno.'}):next());
+    registrarCuadroNominas(app,{protegido,subida:[auth,comprobar,recibir],cuadro,archivo,avisar});
+  }
   // Enlace con la ficha de Equipo. La llave es el DNI de la ficha; el nombre solo propone.
   // Solo el perfil de Dirección de Nóminas, como la ficha por NIF.
   if(trabajadores){

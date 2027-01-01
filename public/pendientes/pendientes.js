@@ -4,12 +4,12 @@ const app = document.getElementById("app"), COMO = new URLSearchParams(location.
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fecha = (f) => f ? f.slice(0, 10).split("-").reverse().join("/") : "";
 const corto = (l) => String(l || "").replace(/^La Tapeta - /, "").replace(/ - (Tordera|Palafolls)$/, "");
-const E = { lista: [], hechas: 0, para: "rrhh", hoy: "", ultima: null, mas: 0, tope: 15, mirado: false };
+const E = { lista: [], hechas: 0, para: "rrhh", hoy: "", ultima: null, mas: 0, tope: 15, mirado: false, docs: [], docsN: 0, docsHechos: 0, dicho: null };
 
 function alLogin() { localStorage.removeItem("token"); location.href = "/login.html?regreso=/pendientes/"; }
 async function api(metodo, url, cuerpo) {
   let r, j;
-  try { r = await fetch(url, { method: metodo, headers: { Authorization: "Bearer " + localStorage.getItem("token"), "Content-Type": "application/json" }, body: cuerpo && JSON.stringify(cuerpo) }); }
+  try { r = await fetch(url, { method: metodo, headers: { Authorization: "Bearer " + localStorage.getItem("token"), ...(cuerpo instanceof FormData ? {} : { "Content-Type": "application/json" }) }, body: cuerpo instanceof FormData ? cuerpo : cuerpo && JSON.stringify(cuerpo) }); }
   catch { throw new Error("No hay conexión. Prueba otra vez."); }
   if (r.status === 401) { alLogin(); throw new Error("Vuelve a entrar."); }
   try { j = await r.json(); } catch { throw new Error("No se ha podido guardar. Prueba otra vez."); }
@@ -46,6 +46,43 @@ function marco(q, dentro, abajo) {
     <div class="barra"><i style="width:${E.hechas / n * 100}%"></i></div>
     <section class="preg"><p class="quien">${esc(corto(q.local))}</p>${dentro}</section>${abajo}`;
   window.scrollTo(0, 0);
+}
+const MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const mes = (p) => `${MES[Number(p.slice(5, 7)) - 1]} de ${p.slice(0, 4)}`;
+/** Los documentos de nóminas que faltan, uno por pantalla. Da igual qué PDF se suba en cada una: el panel mira de qué es y tacha lo que ya no falte. */
+function documento() {
+  const d = E.docs[0], n = E.docsN, v = E.docsHechos;
+  app.innerHTML = `<div class="arriba"><span><b>${v + 1}</b> de ${n}</span><span>Documentos de nóminas</span></div><div class="barra"><i style="width:${v / n * 100}%"></i></div>
+    <section class="preg"><p class="quien">${esc(d.empresa)}</p><h1>${esc(d.texto)}</h1><p class="nota">${esc(d.nota || "El PDF que manda la gestoría. Puedes elegir varios a la vez.")}</p>${E.dicho ? `<ul class="dicho">${E.dicho}</ul>` : ""}</section>
+    <p class="mal" role="alert" hidden></p><div class="ops"><label class="b si sube"><span>Subir PDF</span><input type="file" accept="application/pdf,.pdf" multiple></label><button type="button" class="b" data-a="luego">Aún no lo tengo</button></div>`;
+  window.scrollTo(0, 0); E.dicho = null;
+  app.onclick = (e) => { if (e.target.closest("[data-a=luego]")) { E.docs.shift(); E.docsHechos++; E.luego = (E.luego || 0) + 1; seguir(); } };
+  const i = app.querySelector("input"); i.onchange = () => { if (i.files.length) subir([...i.files]); };
+}
+const seguir = () => E.docs.length ? documento() : pintar();
+function leido(x) {
+  const que = (x.partes || []).map((p) => `${esc(p.empresa)}, ${mes(p.periodo)}: ${[p.recibos && `${p.recibos} ${p.recibos === 1 ? "nómina" : "nóminas"}`, p.resumen && "resumen de costes"].filter(Boolean).join(" y ")}`).join("<br>");
+  const r = { dentro: ["", "Guardado"], por_confirmar: ["", "Guardado"], repetido: ["", "Ya lo teníamos"], no_leido: ["no", "Guardado, pero no lo hemos sabido leer. Lo mirará Dirección."] }[x.estado] || ["no", "No se ha guardado"];
+  return `<li>${esc(x.nombre)}<small class="${r[0]}">${r[1]}</small>${que ? `<small>${que}</small>` : ""}</li>`;
+}
+async function subir(todos) {
+  mal(""); if (todos.length > 10) return mal("Como mucho, 10 PDF a la vez.");
+  const grande = todos.find((f) => f.size > 15 * 1024 * 1024), otro = todos.find((f) => !/\.pdf$/i.test(f.name) && f.type !== "application/pdf");
+  if (otro) return mal(`«${otro.name}» no es un PDF.`); if (grande) return mal(`«${grande.name}» pesa demasiado (más de 15 MB).`);
+  const b = app.querySelector(".sube"); b.classList.add("va"); b.querySelector("span").textContent = "Subiendo…"; parar(true);
+  try {
+    const f = new FormData(); todos.forEach((x) => f.append("archivos", x));
+    const r = await api("POST", "/api/rrhh/nominas/subir", f);
+    E.dicho = r.archivos.map(leido).join("");
+    const quedan = new Set((await api("GET", "/api/rrhh/pendientes" + COMO)).documentos.map((d) => d.k)), antes = E.docs.length;
+    E.docs = E.docs.filter((d) => quedan.has(d.k)); E.docsHechos += antes - E.docs.length;
+    if (!E.docs.length) return subidos(); documento();
+  } catch (e) { E.dicho = null; documento(); mal(e.message); }
+}
+/** Lo último que ha subido se enseña antes de pasar a las preguntas. */
+function subidos() {
+  app.innerHTML = `<section class="preg"><h1>Documentos subidos</h1><ul class="dicho">${E.dicho}</ul></section><div class="ops"><button type="button" class="b si" data-a="ya">Seguir</button></div>`;
+  E.dicho = null; app.onclick = (e) => { if (e.target.closest("[data-a=ya]")) pintar(); };
 }
 /** `campo`: se está escribiendo la respuesta en vez de tocarla. */
 function pintar(campo = false) {
@@ -106,7 +143,8 @@ function confirmarBaja(q, d, { plan, firma }) {
 function final() {
   if (E.hechas && !E.mirado) return cargar();
   const n = Math.min(E.mas, E.tope), dir = E.para === "direccion";
-  app.innerHTML = `<section class="preg fin"><div class="ok" aria-hidden="true">✓</div><h1>${dir ? "No hay dudas por resolver" : E.mas ? "Listo por esta semana" : "Está todo al día"}</h1>
+  app.innerHTML = `<section class="preg fin"><div class="ok" aria-hidden="true">✓</div><h1>${dir ? "No hay dudas por resolver" : E.mas ? "Listo por esta semana" : E.luego ? "Listo por ahora" : "Está todo al día"}</h1>
+    ${E.luego ? `<p class="nota">${E.luego === 1 ? "Queda 1 documento" : `Quedan ${E.luego} documentos`} por subir. Cuando lo tengas, entra por este mismo enlace.</p>` : ""}
     <p class="nota">${E.mas ? "Hay más cosas pendientes de tu decisión.<br>Si tienes un momento, seguimos. Si no, te las mando el lunes." : dir ? "" : "Gracias. Ya puedes cerrar esta página."}</p></section>
     <p class="mal" role="alert" hidden></p>${E.mas ? `<div class="ops"><button type="button" class="b si" data-a="mas">${n === 1 ? "Contestar 1 más" : `Contestar ${n} más`}</button></div>` : dir && !COMO ? '<div class="ops"><a class="b" style="text-align:center;text-decoration:none" href="?como=rrhh">Ver lo que le sale a RR. HH.</a></div>' : ""}`;
   app.onclick = async (e) => {
@@ -114,7 +152,10 @@ function final() {
     mal(""); parar(true); try { poner(await api("POST", "/api/rrhh/pendientes/mas" + COMO)); } catch (x) { parar(false); mal(x.message); }
   };
 }
-function poner(r) { Object.assign(E, { lista: r.preguntas, hechas: r.hechas, mas: r.mas, tope: r.tope, para: r.para, hoy: r.hoy, ultima: null, mirado: !r.preguntas.length }); pintar(); }
+function poner(r) { Object.assign(E, { lista: r.preguntas, hechas: r.hechas, mas: r.mas, tope: r.tope, para: r.para, hoy: r.hoy, ultima: null, mirado: !r.preguntas.length });
+  // Los documentos se enseñan una vez por visita: «aún no lo tengo» no vuelve a salir al acabar las preguntas.
+  if (!E.docsVistos) { E.docsVistos = true; E.docs = r.documentos || []; E.docsN = E.docs.length; }
+  seguir(); }
 async function cargar() {
   try { poner(await api("GET", "/api/rrhh/pendientes" + COMO)); } catch (e) { app.innerHTML = `<p class="espera">${esc(e.message)}</p>`; }
 }

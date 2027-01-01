@@ -80,3 +80,41 @@ describe('Archivo privado de Nóminas', {skip:await disponible()?false:motivoSal
     assert.equal(ajeno.pendientes.find(p=>p.id===ajeno.nuevos[0]).admitePeriodo,false);
   });
 });
+
+describe('Nóminas: lo que no se entendió se vuelve a leer, y lo que no es nómina se aparta', {skip:await disponible()?false:motivoSalto()}, ()=>{
+  let base, archivo, sabe=false;
+  const clave=Buffer.alloc(32,7).toString('base64');
+  before(async()=>{
+    base=await conEsquema(); await base.raw(NOMINAS_SCHEMA);
+    archivo=crearArchivoNominas({pool:{query:base.raw,connect:async()=>({query:base.raw,release(){}})},clave,hoy:()=>'2026-12-01',
+      separar:async(_p,ps)=>new Map(ps.map(n=>[n,Buffer.from('%PDF- uno')])),
+      leer:async b=>b.includes('carta')?['Una carta cualquiera']:[sabe?pagina:pagina.replace('800,00','')]});
+  });
+  after(()=>base?.fin());
+  test('un PDF que se aprende a leer pasa a esperar confirmación: nunca entra solo',async()=>{
+    const r=await archivo.agregar([{pdf:Buffer.from('%PDF- roto'),nombre:'a.pdf'},{pdf:Buffer.from('%PDF- carta'),nombre:'b.pdf'}],{actor,canal:'email'});
+    assert.deepEqual(r.porArchivo.map(x=>x.estado),['no_leido','no_leido']);
+    assert.deepEqual(r.pendientes.map(p=>p.admitePeriodo),[false,false]);
+    assert.equal(r.pendientes[0].detalle[0].pagina,1);
+    sabe=true;
+    assert.deepEqual(await archivo.releer(),{mirados:0,leidos:0},'con el mismo lector no se repite');
+    await base.raw("UPDATE nominas_archivo SET lector=NULL");
+    assert.deepEqual(await archivo.releer(),{mirados:2,leidos:1});
+    const l=await archivo.listar(actor), p=l.pendientes.find(x=>x.admitePeriodo);
+    assert.deepEqual(p.partes,[{empresa:'Del Amor Uriel SLU',periodo:'2026-10',recibos:1,resumen:false}]);
+    assert.equal((await archivo.recibosAceptados()).length,0);
+    await archivo.aceptarPeriodo(p.id,actor);
+    assert.equal((await archivo.recibosAceptados()).length,1);
+  });
+  test('apartar no borra y se puede devolver; lo ya aceptado no se aparta',async()=>{
+    const p=(await archivo.listar(actor)).pendientes[0];
+    await archivo.apartar(p.id,actor);
+    assert.equal((await archivo.listar(actor)).pendientes.length,0);
+    assert.deepEqual((await archivo.apartados()).map(x=>x.id),[String(p.id)]);
+    assert.equal((await base.raw('SELECT count(*)::int AS n FROM nominas_archivo')).rows[0].n,2);
+    await archivo.apartar(p.id,actor,false);
+    assert.equal((await archivo.listar(actor)).pendientes.length,1);
+    const ya=(await base.raw('SELECT id FROM nominas_archivo WHERE revision IS NULL')).rows[0].id;
+    await assert.rejects(archivo.apartar(ya,actor),/ya no está por revisar/);
+  });
+});

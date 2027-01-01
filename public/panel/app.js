@@ -4429,15 +4429,15 @@ function rreIniciales(t) { return String(t || "?").trim().split(/\s+/).map((x) =
 async function nominasRecordatorioPintar() {
   const caja = document.getElementById("nominasRecordatorio"); if (!caja) return;
   let d; try { d = (await apiRaw("/api/rrhh/nominas/recordatorio")).data; } catch { return; }
-  const ESTADO = { enviado: "enviado", nada_falta: "no hacía falta: estaba todo", revisar: "no se pudo enviar", enviando: "enviándose" };
+  const ESTADO = { enviado: "enviado", nada_falta: "no hacía falta: estaba todo", con_lunes: "iba en el de los lunes", revisar: "no se pudo enviar", enviando: "enviándose" };
   const u = d.historial[0];
   const ultimo = u ? `Último: ${ESTADO[u.estado] || u.estado}, ${esc(String(u.actualizado_en).slice(8, 10) + "/" + String(u.actualizado_en).slice(5, 7))} (${esc(fechaMesLargo(u.periodo).toLowerCase())}).` : "Aún no se ha enviado ninguno.";
-  const n = d.vistaPrevia.faltas.reduce((s, f) => s + f.falta.length, 0);
-  caja.innerHTML = `<section class="card nominas-bloque"><div class="ch"><h2>Recordatorio a Nerea</h2></div>
-    <p class="mut">Por WhatsApp el día 1 y, si sigue faltando algo, el día 5, a las 10:00. Si no falta nada, no se le escribe. ${ultimo}</p>
-    ${n ? `<details><summary>Si fuera hoy, le pediría ${n} ${n === 1 ? "documento" : "documentos"} de ${esc(fechaMesLargo(d.vistaPrevia.periodo).toLowerCase())} · ver el mensaje</summary>
+  const n = d.vistaPrevia.faltas.length;
+  caja.innerHTML = `<section class="card nominas-bloque">
+    <p class="mut" style="margin-top:0">Por WhatsApp los días 1 y 5, a las 10:00, solo si falta algo. Lleva a su enlace de pendientes, donde lo sube. Si cae en lunes, va en el de los lunes. ${ultimo}</p>
+    ${n ? `<details><summary>Si fuera hoy, le pediría ${n} ${n === 1 ? "documento" : "documentos"} · ver el mensaje</summary>
       <pre style="white-space:pre-wrap;font:inherit;font-size:13px;margin:10px 0 0;padding:12px;border-radius:10px;background:var(--surface2)">${esc(d.vistaPrevia.texto)}</pre></details>`
-      : `<p class="mut">De ${esc(fechaMesLargo(d.vistaPrevia.periodo).toLowerCase())} no falta nada.</p>`}
+      : `<p class="mut">Ahora no falta nada.</p>`}
     <form class="nominas-recor-tel" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
       <label for="nomRecTel" class="mut" style="font-size:13px">A la vez, avisarme a mí por WhatsApp al</label>
       <input id="nomRecTel" inputmode="tel" placeholder="tu móvil" value="${esc(d.telefonoDireccion || "")}" style="min-height:36px;border-radius:10px;border:1px solid var(--border2);padding:0 10px;width:150px;font:inherit">
@@ -23617,23 +23617,16 @@ async function loadTienda() {
 }
 function loadRRContratacion() { RRTAB="contratacion"; return loadRRHH(); }
 function loadRREquipo() { RRTAB="seguimiento"; return loadRRHH(); }
-function loadNominas() {
+// Las cuentas de UNA empresa y mes (importes, bancos, cierre). La pantalla que se abre es la de public/panel/nominas.js.
+function nominasDetalle(mesInicial,empresaInicial) {
   const root = document.getElementById("view");
   const direccion=USER.nominas==="direccion";
-  // Nerea solo da el visto bueno: ni costes, ni bancos, ni cierres.
-  if(USER.nominas==="visto_bueno"){root.innerHTML='<div class="ph"><h1>Nóminas</h1></div><div id="nominasReparto"><p class="mut">Cargando…</p></div>';return nominasRepartoPintar();}
-  root.innerHTML = `<div class="ph nominas-cabecera"><h1>Nóminas</h1>
+  root.innerHTML = `<button type="button" class="linkbtn nomc-volver" data-nomc="inicio">‹ Nóminas</button><div class="ph nominas-cabecera"><h1>Cuentas del mes</h1>
     <div class="acts"><label>Mes <select id="nominas-mes" aria-label="Mes"></select></label>
     <label>Empresa <select id="nominas-empresa" aria-label="Empresa"></select></label>
     <button id="nominas-subir" class="btn primary" type="button">Subir documentos</button></div></div>
-    <p class="mut">Aquí compruebas los recibos y los pagos del mes. Empieza por «Qué falta para cerrar».</p><p role="status" id="nominas-estado"></p>
+    <p role="status" id="nominas-estado"></p>
     <div id="nominas-resultado" class="nominas-resultado"></div>`;
-  const formularioSubida=()=>`<form id="nominas-form">
-      <p class="mut">Añade los recibos y el resumen del mes para cotejarlos. El análisis se muestra en esta pantalla.</p>
-      <p><label>Archivos PDF <input type="file" name="archivos" multiple accept=".pdf,application/pdf" required></label></p>
-      <button class="btn primary" type="submit">Analizar PDF</button>
-      ${archivoDisponible?'<button class="btn" name="archivar" type="submit">Archivar para revisión</button>':""}
-      <p role="status"></p></form>`;
   const estado = root.querySelector("#nominas-estado");
   const resultado = root.querySelector("#nominas-resultado");
   const selectorMes=root.querySelector("#nominas-mes"),selectorEmpresa=root.querySelector("#nominas-empresa");
@@ -23643,7 +23636,7 @@ function loadNominas() {
   const detalleAviso = a => a.motivo.replace(/\b20\d{2}-\d{2}\b/g, fechaMesLargo);
   const cabeceras = {Authorization:"Bearer "+token()};
   let mesesArchivados=[],archivoDisponible=false,datosMes=null;
-  let desdeGuia=location.hash.startsWith("#nominas/mes?")?new URLSearchParams(location.hash.split("?")[1]):null;
+  let desdeGuia=mesInicial?new URLSearchParams({mes:mesInicial,empresa:empresaInicial||""}):null;
   const cargosNomina = {tgss:"Seguridad Social",irpf:"IRPF · modelo 111",embargos:"Embargos"};
   const opt=(valor,texto)=>`<option value="${esc(valor)}">${esc(texto)}</option>`;
   const pintar = (datos=datosMes) => {
@@ -23675,7 +23668,7 @@ function loadNominas() {
     const avisosMes=m.avisos.filter(a=>!/primera documentación|^faltan recibos$/i.test(a)&&
       !(avisoVacaciones&&/total de la empresa no cuadra/i.test(a)));
     const faltas=[
-      ...avisos.map(a=>linea(esc(detalleAviso(a)))),
+      ...avisos.filter(a=>!/mezcla periodos/.test(a.motivo)).map(a=>linea(esc(detalleAviso(a)))),
       ...(!m.recibos?[linea(`${titular} · faltan los recibos de ${esc(mesTexto)}.`,subir)]:[]),
       ...avisosMes.map(a=>linea(`${titular} · ${esc(a)}`,/falta (resumen|recibo)/i.test(a)?subir:"")),
       ...(pendientesMes.length?[linea(`${titular} · ${pendientesMes.length} PDF por verificar.`,
@@ -23692,16 +23685,7 @@ function loadNominas() {
     const filaLocal=(l,nivel=false)=>`<tr${nivel?' class="nominas-subcentro" hidden':''}><th scope="row">${esc(l.nombre||l.local)}
       ${l.subcentros?.length?` <button type="button" class="linkbtn" data-desglosar aria-expanded="false">${l.subcentros.some(s=>s.nombre==="La Cooperativa")?"incl. La Cooperativa":"Desglose"}</button>`:""}</th>
       <td data-l="Personas">${l.trabajadores}</td>${[["Coste",l.coste],["Líquido",l.liquido],["Pagado",l.pagado],["Diferencia",l.diferencia]].map(([t,n])=>`<td data-l="${t}">${esc(euros(n))}</td>`).join("")}</tr>`;
-    // Carga de muchos meses a la vez (el año entero): aceptar de una vez los PDF que solo esperan
-    // a que Dirección confirme el mes. Los que tienen un problema de documento no entran.
-    const aceptables=direccion?pendientes.filter(p=>p.admitePeriodo&&p.id!=null):[];
-    const mesesAcept=[...new Set(aceptables.flatMap(p=>p.periodos))].sort();
-    const bloqueTodos=aceptables.length>1?`<section class="card nominas-bloque nominas-todos"><div class="ch"><h2>${aceptables.length} PDF esperan que confirmes su mes</h2><div class="acts">
-        <button class="btn sm primary" type="button" data-aceptar-todos>Aceptar todos</button></div></div>
-      <p class="mut">${mesesAcept.length?`De ${esc(fechaMesLargo(mesesAcept[0]).toLowerCase())} a ${esc(fechaMesLargo(mesesAcept.at(-1)).toLowerCase())}. `:""}Son meses antiguos o el primer PDF de un mes. Al aceptarlos cuentan en los totales y en la ficha de cada trabajador, y se crean las fichas de quien aún no esté en Equipo.</p></section>`:"";
-    if(direccion)setTimeout(()=>{nominasRecordatorioPintar();nominasRepartoPintar();},0);
-    resultado.innerHTML=`${bloqueTodos}<div id="nominasReparto"></div><div id="nominasRecordatorio"></div>
-      <div class="nominas-estados">${todas.filter(e=>!otrasEmpresas.includes(e)||e===empresa).map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
+    resultado.innerHTML=`<div class="nominas-estados">${todas.filter(e=>!otrasEmpresas.includes(e)||e===empresa).map(e=>{const [clase,rotulo]=tituloEstado(porEmpresa.get(e));return `<button type="button" class="card${e===empresa?" seleccionada":""}" data-empresa-nomina="${esc(e)}" aria-pressed="${e===empresa}"><strong>${esc(e)}</strong><span class="pill ${clase}">${rotulo}</span></button>`;}).join("")}</div>
       <div class="nominas-cifras">${[
         ["Coste empresa",euros(m.coste),""],
         ["A pagar",euros(m.liquidoResumen??m.liquido),m.liquidoResumen!=null&&m.liquidoResumen!==m.liquido?"Según resumen de nómina":"Líquido"],
@@ -23726,7 +23710,7 @@ function loadNominas() {
   resultado.onclick=async e=>{
     const empresa=e.target.closest("[data-empresa-nomina]");
     if(empresa){selectorEmpresa.value=empresa.dataset.empresaNomina;pintar();return;}
-    if(e.target.closest("[data-abrir-subida]"))return abrirSubida();
+    if(e.target.closest("[data-abrir-subida]"))return nomSubir(()=>nominasDetalle(selectorMes.value,selectorEmpresa.value));
     if(e.target.closest("#nominas-remesa"))return abrirRemesa();
     const ficha=e.target.closest("[data-ficha-nif]");
     if(ficha)return abrirFicha(ficha.dataset.fichaNif);
@@ -23737,17 +23721,6 @@ function loadNominas() {
       const mostrar=desglose.getAttribute("aria-expanded")==="false";
       desglose.setAttribute("aria-expanded",String(mostrar));
       for(let fila=desglose.closest("tr").nextElementSibling;fila?.classList.contains("nominas-subcentro");fila=fila.nextElementSibling)fila.hidden=!mostrar;
-      return;
-    }
-    if(e.target.closest("[data-aceptar-todos]")){
-      const ids=(datosMes.pendientes||[]).filter(p=>p.admitePeriodo&&p.id!=null).map(p=>String(p.id));
-      const meses=[...new Set((datosMes.pendientes||[]).filter(p=>p.admitePeriodo).flatMap(p=>p.periodos))].sort().map(p=>fechaMesLargo(p));
-      if(!await confirmModal(`¿Aceptar ${ids.length} PDF? Meses: ${meses.join(", ")}. Confirma que cada PDF es del mes que dice.`,{ok:"Aceptar todos"}))return;
-      try{
-        const r=await apiSend("POST","/api/rrhh/nominas/periodo/todos",{ids});
-        toast(`${r.aceptados} PDF aceptados${r.fallos?.length?` · ${r.fallos.length} no se pudieron aceptar`:""}`);
-        pintar((await apiRaw("/api/rrhh/nominas/meses")).data);
-      }catch(error){toast(error.message);}
       return;
     }
     const periodo=e.target.closest("[data-periodo-nomina]");
@@ -23769,7 +23742,7 @@ function loadNominas() {
     }catch(error){toast(error.message);}
   };
   selectorMes.onchange=selectorEmpresa.onchange=()=>{if(datosMes)pintar();};
-  root.querySelector("#nominas-subir").onclick=abrirSubida;
+  root.querySelector("#nominas-subir").onclick=()=>nomSubir(()=>nominasDetalle(selectorMes.value,selectorEmpresa.value));
   apiRaw("/api/rrhh/nominas/analizar").then(async j => {
     if(!estado.isConnected)return;
     archivoDisponible=j.archivo;
@@ -23879,43 +23852,6 @@ function loadNominas() {
       const descarga=caja.querySelector("a[download]");
       if(descarga){descarga.download="recibo.pdf";descarga.textContent="Descargar recibo";}
     }catch(error){if(caja.isConnected)caja.textContent=error.message;}
-  }
-  function abrirSubida(){
-    const dialogo=modal("Subir documentos",formularioSubida());
-    const form=dialogo.querySelector("form"),mensaje=form.querySelector("[role=status]");
-    form.onsubmit=async evento=>{
-      evento.preventDefault();
-      const botones=form.querySelectorAll("button");
-      botones.forEach(b=>b.disabled=true);
-      mensaje.textContent="Leyendo los PDF…";
-      try{
-        const archivar=evento.submitter?.name==="archivar";
-        const r=await fetch("/api/rrhh/nominas/analizar"+(archivar?"?archivar=1":""),{
-          method:"POST",headers:cabeceras,body:new FormData(form),
-        });
-        if(await fueraDeSesion(r))return;
-        const j=await r.json();
-        if(!r.ok||!j.ok)throw new Error(j.error||"No se pudo analizar el envío.");
-        if(archivar){
-          const {data}=await apiRaw("/api/rrhh/nominas/meses");
-          mesesArchivados=data.meses;
-          pintar(data);
-          mensaje.textContent=`${j.guardados||0} PDF archivados para revisión.`;
-          return;
-        }
-        mensaje.textContent=j.data.meses.length?"Análisis completado.":"No se han identificado nóminas en el envío.";
-        const anterior=form.querySelector(".nominas-analisis");
-        anterior?.remove();
-        const analisis=document.createElement("ul");
-        analisis.className="nominas-analisis";
-        analisis.innerHTML=[
-          ...j.data.meses.map(m=>`<li>${esc(m.empresa)} · ${esc(fechaMesLargo(m.periodo))} · ${recibos(m.recibos)}</li>`),
-          ...j.data.avisos.map(a=>`<li>${esc(detalleAviso(a))}</li>`),
-          ...j.data.meses.flatMap(m=>m.avisos.map(a=>`<li>${esc(m.empresa)} · ${esc(a)}</li>`)),
-        ].join("");
-        mensaje.after(analisis);
-      }catch(error){mensaje.textContent=error.message;}finally{botones.forEach(b=>b.disabled=false);}
-    };
   }
 }
 document.addEventListener('click',e=>{

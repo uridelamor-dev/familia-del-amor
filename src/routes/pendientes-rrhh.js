@@ -3,7 +3,7 @@
 // su registro. Aquí solo se dice qué falta y se apunta lo que no cambia la ficha: «sigue aquí», «de vacaciones», «no lo sé».
 import { preguntas, hastaCuando, faltaDe, enTanda, lunesDe, clave, TIPOS, POR_TANDA } from "../modules/rrhh/pendientes-rrhh.js";
 
-export function registrarPendientesRRHH(app, { auth, soloDireccion, pool, dbAll, plantilla, hoy, puedeLocal, activo, encender, auditar }) {
+export function registrarPendientesRRHH(app, { auth, soloDireccion, pool, dbAll, plantilla, hoy, puedeLocal, activo, encender, auditar, documentos = async () => [] }) {
   const personas = async () => dbAll(`SELECT u.id,u.nombre,u.local,u.telefono,u.fecha_alta,u.creado_en,a.tipo_jornada,
       CASE WHEN a.inicio_visto_en IS NULL THEN a.inicio_dicho END AS inicio_dicho,
       (a.inicio_visto_en IS NOT NULL OR EXISTS(SELECT 1 FROM fic_auditoria f WHERE f.entidad='usuario' AND f.accion='corregir_fechas' AND f.entidad_id::text=u.id::text)) AS alta_sabida,
@@ -37,7 +37,9 @@ export function registrarPendientesRRHH(app, { auth, soloDireccion, pool, dbAll,
       await c.query("COMMIT"); return r || { preguntas: [], hechas: 0, mas: 0 };
     } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
   }
-  const ver = async (req, otra) => ({ para: como(req), hoy: hoy(), tope: POR_TANDA, ...(como(req) === "rrhh" ? await tanda(req, otra) : { preguntas: await lista("direccion", (l) => puedeLocal(req, l)), hechas: 0, mas: 0 }) });
+  // Los documentos de nóminas van aparte de las 15: se suben allí mismo y salen primero. Si no se pueden mirar, las preguntas salen igual.
+  const papeles = async (req) => como(req) === "rrhh" ? await documentos(req).catch((e) => { console.error("[pendientes-rrhh] documentos:", e.message); return []; }) : [];
+  const ver = async (req, otra) => ({ documentos: await papeles(req), para: como(req), hoy: hoy(), tope: POR_TANDA, ...(como(req) === "rrhh" ? await tanda(req, otra) : { preguntas: await lista("direccion", (l) => puedeLocal(req, l)), hechas: 0, mas: 0 }) });
   app.get("/api/rrhh/pendientes", auth, ruta((req) => ver(req, false)));
   app.post("/api/rrhh/pendientes/mas", auth, ruta((req) => ver(req, true)));
   app.post("/api/rrhh/pendientes/dicho", auth, ruta(async (req) => {

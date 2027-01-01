@@ -300,7 +300,14 @@ manda nada. Los nombres viven en memoria y llegan al enlazar el QR. Puro en `src
   Los textos los tiene que revisar la gestoría. Puro en `src/modules/rrhh/documentos-base*.js`.
 - **Nadie ve su nómina sin visto bueno (28 dic 2026, Uriel):** en Nóminas se miran los recibos, se marcan y solo salen los marcados (`POST /reparto` sin `recibos` da 400). Lo enviado por error se **retira**: deja de verse en
   el acto y vuelve a esperar (`nominas_reparto_registro`, quién y cuándo). Lo hacen Dirección y Nerea (`permisoNominas` = `visto_bueno`: solo eso, ni costes ni bancos). No volver a un botón que las mande todas sin elegir.
-- **Nóminas a Mi app** (Nóminas → «Visto bueno de las nóminas»): `nominas_repartidas` apunta qué recibo es de quién; el
+- **Nóminas, de un vistazo (1 ene 2027, Uriel: «es difícil de entender desde un punto de vista humano»):** `public/panel/nominas.js`. «Por hacer» (cada línea con su botón), el mes con su hilo por empresa (HORARIO → FICHADO → NÓMINA → ENVIADA → COBRADA) y
+  el año entero en una tabla. **Sin importes**: lo ven también Nerea y Silvia (a ella, sin nombres); los importes, en «Ver cuentas» (`nominasDetalle`, la pantalla de antes). El estado lo decide el servidor: `src/modules/rrhh/nominas-cuadro.js` (pura), rutas en `src/routes/nominas-cuadro.js`. Lo del banco es informativo, no una
+  tarea. «Ha fichado y no tiene nómina» solo sale cuando ese mes han llegado las de TODAS las empresas. Test `nominas-cuadro`.
+- **El lector de nóminas** rechaza un PDF entero si una página no se entiende, y así se perdieron las 32 de la SLU de noviembre: un permiso de nacimiento sale con el recibo EN BLANCO. Ahora eso son 0 € (`enBlanco`), los huecos del resumen se colocan por columna (si uno no encaja, no se adivina), un resumen de dos hojas se junta y Viva la Pepa, sin
+  centros, también se lee. Al enseñarle algo, subir `VERSION_LECTOR`: lo no entendido se relee solo al arrancar y queda **por confirmar**, nunca dentro. «No es una nómina» aparta el PDF sin borrarlo (`apartado_en`). Muestras inventadas en `tests/fixtures/nominas`.
+- **Los documentos que faltan, en el enlace de Nerea (1 ene 2027):** `/pendientes/` los pide primero, uno por pantalla, con «Subir PDF» y «Aún no lo tengo»; no cuentan en las 15. Qué se pide: `documentosPorPedir` (nóminas de cualquier mes; resumen y liquidaciones, solo del último). Los WhatsApp del día 1 y 5 son dos líneas con ese enlace, y si caen en lunes
+  basta el de los lunes. Nerea puede subir (`/api/rrhh/nominas/subir`), no confirmar.
+- **Nóminas a Mi app** (Nóminas → «Ver las ya enviadas» / «Mirar y enviar»): `nominas_repartidas` apunta qué recibo es de quién; el
   PDF sigue cifrado y se descifra al abrirlo. **Solo por DNI exacto y recibos aceptados**, desde 2026-01; si el DNI de la ficha
   cambia, deja de verse. En `/api/mis-documentos` llevan **id negativo**. Puro en `src/modules/rrhh/nominas-repartir.js`.
 

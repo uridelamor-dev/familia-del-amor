@@ -79,7 +79,7 @@ const NOM_REP = { marcadas: new Set(), q: "", ver: 30 };
 async function nominasRepartoPintar(datos) {
   const caja = document.getElementById("nominasReparto"); if (!caja) return;
   let d = datos;
-  if (!d) { try { d = (await apiRaw("/api/rrhh/nominas/reparto")).data; } catch (e) { if (USER.nominas === "visto_bueno") caja.innerHTML = errorCard(e.message); return; } }
+  if (!d) { try { d = (await apiRaw("/api/rrhh/nominas/reparto")).data; } catch (e) { caja.innerHTML = errorCard(e.message); return; } }
   if (!caja.isConnected || !Array.isArray(d.nuevas)) return;
   const vivas = new Set(d.nuevas.map((x) => x.k)); for (const k of NOM_REP.marcadas) if (!vivas.has(k)) NOM_REP.marcadas.delete(k);
   const n = d.nuevas.length, m = NOM_REP.marcadas.size, plano = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();

@@ -1,0 +1,39 @@
+197                  5
+EMPRESA                                                         TRABAJADOR
+EMPRESA DE EJEMPLO                                              PERSONA INVENTADA, UNA
+                                                                N.I.F.: 12345678Z
+
+
+C.I.F.   B70799135
+Cód.cta. de cotización a la Seg.Social       17119552228
+                                                                                         Código cto      100
+Período de Liquidación: del01 de    Noviembre   al30   de   Noviembre        2026           Total días           30
+I. DEVENGOS
+
+      Salario Base
+
+
+
+
+                                                A. TOTAL DEVENGADO
+
+
+      Contingencias comunes              %
+
+
+
+
+                                                B. TOTAL A DEDUCIR (1+2+3+4+5)
+                                                LIQUIDO TOTAL A PERCIBIR (A-B)
+                                                                                               2.026
+
+
+
+
+                                                                  1.734,42                                     409,32
+
+
+
+
+  Coste Total Empresa                                                                                          557,62
+

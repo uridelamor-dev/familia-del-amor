@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS nominas_archivo (
   actor TEXT NOT NULL, creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE nominas_archivo ADD COLUMN IF NOT EXISTS revision TEXT;
+ALTER TABLE nominas_archivo ADD COLUMN IF NOT EXISTS lector TEXT;
+ALTER TABLE nominas_archivo ADD COLUMN IF NOT EXISTS apartado_en TIMESTAMPTZ;
+ALTER TABLE nominas_archivo ADD COLUMN IF NOT EXISTS apartado_por TEXT;
 CREATE TABLE IF NOT EXISTS nominas_recibos_pdf (
   archivo BIGINT NOT NULL REFERENCES nominas_archivo(id),
   pagina INTEGER NOT NULL CHECK (pagina BETWEEN 1 AND 150),
@@ -57,6 +60,18 @@ const validarIBAN = valor => {
   return iban;
 };
 
+// Súbelo al enseñarle algo nuevo al lector: los PDF que no se entendieron se vuelven a leer solos al arrancar.
+export const VERSION_LECTOR='2027-01-01';
+const soloNombre=avisos=>avisos.length>0&&avisos.every(a=>/mes del nombre del PDF/.test(a.motivo));
+// Por qué un PDF tiene que esperar a una persona. null: entra solo.
+export function motivoRevision(lectura,{hoy,cerrado=false,conocido=()=>false}){
+  if(!lectura.documentos.length||(lectura.avisos.length&&!soloNombre(lectura.avisos)))return 'documento';
+  if(cerrado)return 'cerrado';
+  if(lectura.avisos.length)return 'nombre';
+  if(lectura.documentos.some(d=>ordenMes(hoy)-ordenMes(d.periodo)>3))return 'antiguo';
+  return lectura.documentos.every(d=>conocido(d.fiscal+':'+d.periodo))?null:'mes_nuevo';
+}
+
 function identidad(d) {
   return [d.fiscal,d.periodo,d.formato,d.formato.startsWith('recibo') ? d.nif : d.formato === 'resumenA' ? d.centro+':'+d.pagina : d.pagina].join(':');
 }
@@ -98,10 +113,10 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
     } finally { db.release(); }
   }
   async function leerArchivo(db) {
-    const {rows} = await db.query('SELECT id,huella,versiones,revision FROM nominas_archivo ORDER BY id');
+    const {rows} = await db.query('SELECT id,huella,versiones,revision,canal,actor,creado_en FROM nominas_archivo WHERE apartado_en IS NULL ORDER BY id');
     const elegidos=(await db.query('SELECT identidad,archivo_id FROM nominas_version_elegida')).rows;
     const elecciones=new Map(elegidos.map(f=>[f.identidad,String(f.archivo_id)]));
-    return rows.map(f=>({id:f.id,revision:f.revision,elecciones,...JSON.parse(descifrar(f.versiones,'lectura:'+f.huella).toString())}));
+    return rows.map(f=>({id:f.id,revision:f.revision,canal:f.canal,actor:f.actor,creadoEn:f.creado_en,elecciones,...JSON.parse(descifrar(f.versiones,'lectura:'+f.huella).toString())}));
   }
   async function completarDias(archivos) {
     for(const archivo of archivos.filter(a=>a.documentos.some(d=>d.formato.startsWith('recibo')&&!('dias' in d)))){
@@ -183,6 +198,7 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
     const resultado=cotejarNominas([{documentos:[...seleccionados.values()].flat(),avisos:[]}],{mesActual:hoy().slice(0,7)});
     const motivos={
       documento:'Formato de nómina o titular sin verificar.',
+      nombre:'El nombre del archivo dice un mes y el documento otro. Dirección debe revisar el periodo.',
       cerrado:'El mes está cerrado. Dirección debe reabrirlo antes de incorporar este PDF.',
       antiguo:'Documento de hace más de tres meses. Dirección debe revisar el periodo.',
       mes_nuevo:'Primera documentación del mes. Dirección debe revisar el periodo.',
@@ -192,6 +208,12 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       periodos:[...new Set(a.documentos.map(d=>d.periodo))],
       empresas:[...new Set(a.documentos.map(d=>d.empresa))],
       admitePeriodo:a.revision!=='documento',
+      tipo:a.revision,canal:a.canal,creadoEn:a.creadoEn,detalle:(a.avisos||[]).map(({pagina,motivo})=>({pagina,motivo})),
+      partes:[...a.documentos.reduce((m,d)=>{
+        const k=d.empresa+'|'+d.periodo,x=m.get(k)||{empresa:d.empresa,periodo:d.periodo,recibos:0,resumen:false};
+        if(d.formato.startsWith('recibo'))x.recibos++;else x.resumen=true;
+        return m.set(k,x);
+      },new Map()).values()],
     }));
     for(const archivo of archivos.filter(a=>a.revision==='mes_nuevo')){
       for(const grupo of resultado.resultados){
@@ -223,7 +245,7 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       entradas.push({indice,digest,lectura,pdf:archivo.pdf,recibos});
     }
     return transaccion(async db=>{
-      const avisos=[], nuevos=[];
+      const avisos=[], nuevos=[], porArchivo=archivos.map(()=>({estado:'repetido',partes:[],detalle:[]}));
       const anteriores=await leerArchivo(db);
       const paginasVistas=new Set(anteriores.flatMap(a=>a.documentos.map(d=>d.huella)));
       const conocidos=new Set(anteriores.filter(a=>!a.revision).flatMap(a=>a.documentos.map(d=>d.fiscal+':'+d.periodo)));
@@ -240,22 +262,60 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
           const control=await db.query('SELECT cerrado_en FROM nominas_control WHERE fiscal=$1 AND periodo=$2',[fiscal,periodo]);
           if(control.rows[0]?.cerrado_en)cerrado=true;
         }
-        const revision=!lectura.documentos.length||lectura.avisos.length?'documento':cerrado?'cerrado':
-          lectura.documentos.some(d=>ordenMes(hoy())-ordenMes(d.periodo)>3)?'antiguo':
-          [...grupos].some(g=>!conocidos.has(g))?'mes_nuevo':null;
-        const r=await db.query(`INSERT INTO nominas_archivo(huella,versiones,original,canal,actor,revision)
-          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(huella) DO NOTHING RETURNING id`,
-        [digest,cifrar(Buffer.from(JSON.stringify(lectura)),'lectura:'+digest),cifrar(pdf,'original:'+digest),canal,actor,revision]);
+        const revision=motivoRevision(lectura,{hoy:hoy(),cerrado,conocido:g=>conocidos.has(g)});
+        const r=await db.query(`INSERT INTO nominas_archivo(huella,versiones,original,canal,actor,revision,lector)
+          VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(huella) DO NOTHING RETURNING id`,
+        [digest,cifrar(Buffer.from(JSON.stringify(lectura)),'lectura:'+digest),cifrar(pdf,'original:'+digest),canal,actor,revision,VERSION_LECTOR]);
         if(!r.rowCount){avisos.push({archivo:indice+1,motivo:'PDF ya archivado. No se ha duplicado.'});continue;}
         lectura.documentos.forEach(d=>paginasVistas.add(d.huella));
         nuevos.push(r.rows[0].id);
+        porArchivo[indice]={estado:revision==='documento'?'no_leido':revision?'por_confirmar':'dentro',detalle:lectura.avisos.map(({pagina,motivo})=>({pagina,motivo})),
+          partes:[...grupos].map(g=>{const ds=lectura.documentos.filter(d=>d.fiscal+':'+d.periodo===g),n=ds.filter(d=>d.formato.startsWith('recibo')).length;
+            return {empresa:ds[0].empresa,periodo:ds[0].periodo,recibos:n,resumen:n<ds.length};})};
         for(const [pagina,bytes] of recibos)await guardarRecibo(db,r.rows[0].id,pagina,bytes);
         await registrar(db,actor,'subida:'+canal,String(r.rows[0].id));
       }
       const lecturaEnvio=cotejarNominas(entradas.filter(e=>e.lectura).map(e=>({...e.lectura,avisos:[]})));
       const resultado=estado(await leerArchivo(db));
-      return {...await conCuadre(db,resultado), avisos:[...lecturaEnvio.avisos,...avisos], nuevos};
+      return {...await conCuadre(db,resultado), avisos:[...lecturaEnvio.avisos,...avisos], nuevos, porArchivo};
     });
+  }
+  // Un PDF que no se entendió no se queda perdido: cuando el lector aprende algo, se vuelve a leer. Nunca entra solo: pasa a esperar
+  // que Dirección confirme de qué mes es, como cualquier otro.
+  async function releer(actor='sistema',{todos=false}={}) {
+    const {rows}=await pool.query(`SELECT id,huella,original,versiones FROM nominas_archivo
+      WHERE revision='documento' AND apartado_en IS NULL AND ($1 OR COALESCE(lector,'')<>$2) ORDER BY id`,[todos,VERSION_LECTOR]);
+    let leidos=0;
+    for(const r of rows){
+      let lectura;
+      try{lectura=leerNominas(await leer(descifrar(r.original,'original:'+r.huella)),'',{otrasEmpresas:await otrasEmpresas(pool)});}catch{continue;}
+      const antes=JSON.parse(descifrar(r.versiones,'lectura:'+r.huella).toString());
+      // El nombre del archivo no se guarda: si entonces ya se avisó de que no casaba con el mes, se sigue diciendo.
+      if(lectura.documentos.length&&!lectura.avisos.length)lectura.avisos.push(...(antes.avisos||[]).filter(a=>soloNombre([a])));
+      const revision=motivoRevision(lectura,{hoy:hoy()});
+      await transaccion(async db=>{
+        const cerrados=revision==='documento'?[]:(await db.query('SELECT fiscal,periodo FROM nominas_control WHERE cerrado_en IS NOT NULL')).rows;
+        const cerrado=lectura.documentos.some(d=>cerrados.some(c=>c.fiscal===d.fiscal&&c.periodo===d.periodo));
+        const hecho=await db.query("UPDATE nominas_archivo SET versiones=$1,revision=$2,lector=$3 WHERE id=$4 AND revision='documento' AND apartado_en IS NULL",
+          [cifrar(Buffer.from(JSON.stringify(lectura)),'lectura:'+r.huella),cerrado?'cerrado':revision,VERSION_LECTOR,r.id]);
+        if(hecho.rowCount&&revision!=='documento'){leidos++;await registrar(db,actor,'releído',String(r.id));}
+      });
+    }
+    return {mirados:rows.length,leidos};
+  }
+  // «No es una nómina» (un finiquito, una notificación…): deja de salir por revisar. No se borra y se puede devolver.
+  async function apartar(id,actor,si=true) {
+    if(!/^\d{1,15}$/.test(String(id)))throw error('Selecciona un documento.');
+    return transaccion(async db=>{
+      const r=await db.query(si?'UPDATE nominas_archivo SET apartado_en=now(),apartado_por=$2 WHERE id=$1 AND revision IS NOT NULL AND apartado_en IS NULL'
+        :'UPDATE nominas_archivo SET apartado_en=NULL,apartado_por=$2 WHERE id=$1 AND apartado_en IS NOT NULL',[id,actor]);
+      if(!r.rowCount)throw error('Ese documento ya no está por revisar.',409);
+      await registrar(db,actor,si?'apartado':'devuelto',String(id));
+    });
+  }
+  async function apartados() {
+    return (await pool.query('SELECT id,canal,creado_en,apartado_en,apartado_por FROM nominas_archivo WHERE apartado_en IS NOT NULL ORDER BY apartado_en DESC LIMIT 100')).rows
+      .map(r=>({id:String(r.id),canal:r.canal,creadoEn:r.creado_en,apartadoEn:r.apartado_en,por:r.apartado_por}));
   }
   async function aceptarPeriodo(id,actor) {
     if(!/^\d{1,15}$/.test(String(id)))throw error('Selecciona un documento pendiente.');
@@ -468,5 +528,5 @@ export function crearArchivoNominas({ pool, clave, hoy, leer = leerTextoNominas,
       await registrar(db,actor,cerrar?'cierre de mes':'reapertura',fiscal+':'+periodo);
     });
   }
-  return {agregar,listar,ficha,personas,recibosAceptados,costesPersonas,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,propuestasBanco,propuestasIndividuales,costesPorLocal};
+  return {agregar,listar,ficha,personas,recibosAceptados,costesPersonas,original,reciboPdf,elegirVersion,proponerIban,aprobarIban,cambiarCierre,revisarRemesa,aceptarPeriodo,releer,apartar,apartados,propuestasBanco,propuestasIndividuales,costesPorLocal};
 }

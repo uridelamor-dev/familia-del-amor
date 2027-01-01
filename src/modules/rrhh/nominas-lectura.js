@@ -69,26 +69,47 @@ function leerRecibo(lineas,formato,h,titular) {
   const contrato=clase?.match(/(?:C[oó]digo cto|Codi contracte)\s*(\d{3})/i)?.[1]||null;
   const it=lineas.filter(l=>/\b(?:incapacidad temporal|incapacitat temporal|malaltia|complement.*\bI\.?T\.?|baixa)\b/i.test(l))
     .map(l=>dinero(l).at(-1)).filter(v=>v!=null);
+  // Un mes entero de baja que paga la Seguridad Social (un permiso de nacimiento) sale con el recibo en blanco: ni un solo importe
+  // entre el periodo y el líquido. Es una nómina de 0 €, no un fallo de lectura: bloqueaba las 32 de noviembre de 2026.
+  const desde=lineas.findIndex(l=>/Per[ií]od[oe] de Liquidaci[oó]/i.test(l)),hasta=lineas.findIndex(l=>/total a (?:percibir|percebre)/i.test(l));
+  const enBlanco=[liquido,devengado,deducciones].every(v=>v==null)&&desde>=0&&hasta>desde&&
+    !lineas.slice(desde,hasta+1).some(l=>dinero(l).length)&&lineas.some(l=>(a?/A\.\s+TOTAL DEVENGADO/i:/Total meritat/i).test(l));
   const dias=lineas.find(l=>/total d[ií][ae]s/i.test(l))?.match(/total d[ií][ae]s\s+(\d{1,2})(?!\d)/i)?.[1];
   return {nif,nombre,empleado:h.empleado!=null?codigo(h.empleado):null,ccc,contrato,dias:dias?Number(dias):null,
-    liquido,devengado,deducciones,coste,it,local:a?null:titular.locales[ccc]||null};
+    ...(enBlanco?{liquido:0,devengado:0,deducciones:0,enBlanco:true}:{liquido,devengado,deducciones}),coste,it,local:a?null:titular.locales[ccc]||null};
 }
-function resumenA(lineas) {
-  const centro=lineas.find(l=>/Totalización/i.test(l))?.match(/Ct\.\s*(\d+)/i)?.[1];
+// Con centros de trabajo hay dos sumas a la derecha (centro y empresa); sin centros, solo la de la empresa.
+function resumenA(lineas,{sinCentro=false}={}) {
+  const centro=lineas.find(l=>/Totalización/i.test(l))?.match(/Ct\.\s*(\d+)/i)?.[1]??(sinCentro?'':undefined);
   const empleados=lineas.find(l=>/^\s*Empleado\s/i.test(l))?.match(/\d+/g)||[];
-  const fila=(re)=>dinero(lineas.find(l=>re.test(l)));
+  const sumas=centro===''?1:2;
+  // El borde derecho de cada columna, por su fecha de alta: «(01/02/2025)» acaba un par de letras a la derecha de los importes.
+  const bordes=[...(lineas.find(l=>/^\s*Fecha\s+alta\s/i.test(l))||'').matchAll(/\(\d\d\/\d\d\/\d{4}\)/g)].map(m=>m.index+m[0].length);
+  const fila=(re)=>{
+    const linea=lineas.find(l=>re.test(l)),valores=dinero(linea);
+    // Quien no cobra ese mes deja su hueco en blanco: cada importe va a su columna, y el hueco es un 0. Si alguno no encaja, no se adivina.
+    if(linea==null||valores.length<=sumas||valores.length>=empleados.length+sumas||bordes.length!==empleados.length)return valores;
+    const puestos=Array(empleados.length).fill(0),usadas=new Set();
+    for(const m of [...linea.matchAll(moneda)].slice(0,-sumas)){
+      const fin=m.index+m[0].length,i=bordes.findIndex(b=>Math.abs(b-fin)<=4);
+      if(i<0||usadas.has(i))return valores;
+      usadas.add(i);puestos[i]=dinero(m[0])[0];
+    }
+    return [...puestos,...valores.slice(-sumas)];
+  };
   const devengados=fila(/^\s*TOTAL DEVENGOS\s/i),deducciones=fila(/^\s*TOTAL RETENCI[ÓO]N\s/i);
   const liquidos=fila(/^\s*TOTAL L[ÍI]QUIDO\s/i),costes=fila(/^\s*TOTAL\s+(?=[-+\d])/i);
   const costeSS=fila(/^\s*TOTAL COSTE S\.S\s/i);
-  if(!centro||!empleados.length||[devengados,deducciones,liquidos,costes].some(v=>v.length!==empleados.length+2))return null;
-  const centrosColumna=[...(lineas.find(l=>/^\s*TOTAL L[ÍI]QUIDO\s/i.test(l))||'').matchAll(moneda)]
-    .map(m=>m.index+m[0].length);
+  if(centro==null||!empleados.length||[devengados,deducciones,liquidos,costes].some(v=>v.length!==empleados.length+sumas))return null;
+  const columnasLiquido=[...(lineas.find(l=>/^\s*TOTAL L[ÍI]QUIDO\s/i.test(l))||'').matchAll(moneda)].map(m=>m.index+m[0].length);
+  // Con alguien en blanco, las columnas del líquido no son las de todos: se usan las de la fecha de alta.
+  const columnas=columnasLiquido.length===empleados.length+sumas?columnasLiquido:bordes;
   const conceptos=patron=>{
     const importes=Array(empleados.length).fill(0);
     for(const linea of lineas.filter(l=>patron.test(l))){
       for(const m of linea.matchAll(moneda)){
         const fin=m.index+m[0].length;
-        const pos=centrosColumna.findIndex(c=>Math.abs(fin-c)<=4);
+        const pos=columnas.findIndex(c=>Math.abs(fin-c)<=4);
         if(pos>=0&&pos<empleados.length)importes[pos]+=dinero(m[0])[0];
       }
     }
@@ -101,11 +122,11 @@ function resumenA(lineas) {
   const seguridadSocial=fila(/^\s*TOTAL COSTE S\.S\s/i);
   const trabajadores=empleados.map((e,i)=>({
     empleado:codigo(e),devengado:devengados[i],deducciones:deducciones[i],liquido:liquidos[i],coste:costes[i],
-    vacaciones:vacaciones[i],irpf:irpf[i],embargos:embargos[i],cuotas:cuotas[i],seguridadSocial:seguridadSocial[i]??null,
+    vacaciones:vacaciones[i],irpf:irpf[i],embargos:embargos[i],cuotas:cuotas[i],seguridadSocial:seguridadSocial.length===empleados.length+sumas?seguridadSocial[i]:null,
   }));
   const totales=indice=>({devengado:devengados.at(indice),deducciones:deducciones.at(indice),
     liquido:liquidos.at(indice),coste:costes.at(indice),seguridadSocial:costeSS.at(indice)??null});
-  return {centro,trabajadores,subtotal:totales(-2),acumulado:totales(-1)};
+  return {centro,trabajadores,subtotal:totales(-sumas),acumulado:totales(-1)};
 }
 function resumenB(lineas) {
   let ccc=null;
@@ -124,13 +145,28 @@ function resumenB(lineas) {
   const total=lineas.find(l=>/^\s*Total\s+(?:46533801|46535781)\s/i.test(l));
   return {trabajadores,subtotales,total:total?dinero(total).at(-1):null};
 }
+// Un resumen con muchos conceptos ocupa dos hojas: en la primera, hasta el líquido; en la segunda, las mismas personas con los costes.
+const esResumenA=p=>/TOTALIZACI[ÓO]N:?\s+Ct\./i.test(p)||/N\s?[ÓO]\s?M\s?I\s?N\s?A\s+C\s?O\s?N\s?T\s?A\s?B\s?L\s?E/i.test(p);
+const linea=(p,re)=>(p.split(/\r?\n/).find(l=>re.test(l))||'').trim().replace(/\s+/g,' ');
+function juntarHojas(paginas){
+  const salida=paginas.map((pagina,i)=>({pagina,numero:i+1}));
+  for(let i=0;i<salida.length-1;i++){
+    const a=salida[i].pagina,b=salida[i+1].pagina;
+    if(!esResumenA(a)||!esResumenA(b))continue;
+    const mismas=[/^\s*Empleado\s/i,/^\s*Totalización/i,/^\s*Empresa\s/i,/^\s*Proceso\s/i].every(re=>linea(a,re)===linea(b,re))&&linea(a,/^\s*Empleado\s/i);
+    const coste=/^\s*TOTAL\s+[-+\d]/im,liquido=/^\s*TOTAL L[ÍI]QUIDO\s/im;
+    if(mismas&&liquido.test(a)&&!coste.test(a)&&!liquido.test(b)&&coste.test(b)){salida[i].pagina=a+'\n'+b;salida.splice(i+1,1);}
+  }
+  return salida;
+}
 export function leerNominas(paginas,archivo,{otrasEmpresas=[]}={}) {
   const documentos=[],avisos=[];
   let formatoAnterior;
-  paginas.forEach((pagina,i)=>{
+  juntarHojas(paginas).forEach(({pagina,numero})=>{
+    const i=numero-1;
     const lineas=pagina.trim().split(/\r?\n/);
     const formato=/NIF\/CIF.*Codi treb\./i.test(pagina)?'reciboB':/RESUM COSTOS/i.test(pagina)?'resumenB':
-      /TOTALIZACI[ÓO]N:?\s+Ct\./i.test(pagina)?'resumenA':/TOTAL A PERCIBIR/i.test(pagina)?'reciboA':null;
+      esResumenA(pagina)?'resumenA':/TOTAL A PERCIBIR/i.test(pagina)?'reciboA':null;
     if(!formato){avisos.push({pagina:i+1,motivo:'Formato de página no reconocido'});return;}
     if(formatoAnterior&&formato!==formatoAnterior)avisos.push({pagina:i+1,motivo:'El archivo mezcla recibos y resúmenes'});
     formatoAnterior=formato;
@@ -143,7 +179,7 @@ export function leerNominas(paginas,archivo,{otrasEmpresas=[]}={}) {
     }
     const nombre=periodoArchivo(archivo);
     if(nombre&&nombre!==h.periodo)avisos.push({pagina:i+1,motivo:'El mes del nombre del PDF y el del documento no coinciden'});
-    const datos=formato.startsWith('recibo')?leerRecibo(lineas,formato,h,titular):formato==='resumenA'?resumenA(lineas):resumenB(lineas);
+    const datos=formato.startsWith('recibo')?leerRecibo(lineas,formato,h,titular):formato==='resumenA'?resumenA(lineas,{sinCentro:!!otra}):resumenB(lineas);
     if(!datos){avisos.push({pagina:i+1,motivo:'Faltan totales o columnas en el resumen'});return;}
     if(formato.startsWith('recibo')){
       if(!datos.nif||!datos.empleado||datos.liquido==null||datos.devengado==null||datos.deducciones==null||

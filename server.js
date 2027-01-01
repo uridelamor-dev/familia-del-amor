@@ -63,6 +63,7 @@ import { FIRMAS_PANEL_SCHEMA, registrarFirmasPanel } from './src/modules/rrhh/fi
 import { BASE_SCHEMA, sembrarBase, registrarDocumentosBase } from './src/modules/rrhh/documentos-base.js';
 import { REPARTO_SCHEMA, crearRepartoNominas } from './src/modules/rrhh/nominas-repartir.js';
 import { MASIVOS_SCHEMA, registrarDocumentosMasivos } from './src/modules/rrhh/documentos-masivos.js';
+import { crearCuadroNominas, crearJornadasNominas } from './src/routes/nominas-cuadro.js';
 import { configurarPerfilesNominas, permisoNominas, registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
 import { crearArchivoNominas, NOMINAS_SCHEMA } from './src/modules/rrhh/nominas-archivo.js';
 import { correspondeNominas } from './src/modules/rrhh/nominas-entrada.js';
@@ -216,7 +217,7 @@ import { plantillaSQL, esPlantilla as esPlantillaConContrato } from "./src/modul
 import { rellenoDeFusion } from "./src/modules/rrhh/fusion-relleno.js";
 import { queMandar, mensajeAcceso, telefonoOculto } from "./src/modules/usuarios/envio-acceso.js";
 import { crearColaAccesos, COLA_ACCESOS_SCHEMA } from "./src/modules/usuarios/cola-accesos.js";
-import { PENDIENTES_RRHH_SCHEMA, crearAvisoPendientes } from "./src/modules/rrhh/pendientes-rrhh.js";
+import { PENDIENTES_RRHH_SCHEMA, claveAviso, crearAvisoPendientes } from "./src/modules/rrhh/pendientes-rrhh.js";
 import { registrarPendientesRRHH } from "./src/routes/pendientes-rrhh.js";
 import { COPIAS_SCHEMA, crearCopias, aparte as copiaAparte } from "./src/modules/copias/servicio.js";
 import { crearDrive as crearDriveCopias } from "./src/modules/copias/drive.js";
@@ -244,7 +245,7 @@ import { construyeTimeline, antiguedad as rrhhAntiguedad, documentosPorCaducar, 
 import { primerUsuarioLibre } from "./src/modules/rrhh/usuario.js";
 import { planAltasDesdeNominas, fichasRepetidas, nombrePanelDeNomina, normalizarDni } from "./src/modules/rrhh/nominas-enlace.js";
 import { pdfsDeEml } from "./src/modules/facturas/eml.js";
-import { documentosQueFaltan, textoRecordatorio, textoConfirmacion, envioQueToca, mesAnterior as mesAnteriorNominas } from "./src/modules/rrhh/nominas-recordatorio.js";
+import { textoDocumentos, textoConfirmacion, envioQueToca, mesAnterior as mesAnteriorNominas } from "./src/modules/rrhh/nominas-recordatorio.js";
 import { PROMPT_CLASIFICAR, TIPOS_NOMINA, interpretarClasificacion } from "./src/modules/rrhh/nominas-ia.js";
 import { tocaRefrescar, sirveGuardado, edadEnPalabras, claveRango, CLAVE_VIVO,
          CADA_MIN as AG_CACHE_MIN } from "./src/modules/agora/cache.js";
@@ -12505,12 +12506,9 @@ async function rrhhCumpleSiToca() {
 }
 
 // Recordatorio mensual a Nerea de los documentos de nóminas que faltan (ver nominas-recordatorio.js).
-// Días 1 y 5 desde las 10:00 (Madrid), por WhatsApp al mismo número que el aviso de cumpleaños.
+// Días 1 y 5 desde las 10:00 (Madrid), por WhatsApp al mismo número que el aviso de cumpleaños. Con el enlace a /pendientes/.
 // Se reserva en la base ANTES de enviar: un reinicio a medias nunca repite el mensaje.
-async function nominasFaltasDe(periodo) {
-  const { resultados } = await archivoNominas.listar(null);
-  return documentosQueFaltan(resultados, periodo);
-}
+async function nominasDocumentos() { return archivoNominas ? (await cuadroNominasPanel()).documentos : []; }
 async function nominasRecordatorioSiToca() {
   if (!archivoNominas || !isReady()) return "inactivo";
   const ahora = instanteMadrid(Date.now());
@@ -12518,13 +12516,18 @@ async function nominasRecordatorioSiToca() {
   if (!envio) return "no_toca";
   const periodo = mesAnteriorNominas(ahora.fecha);
   if (await dbGet("SELECT 1 FROM nominas_recordatorios WHERE periodo = ? AND envio = ?", [periodo, envio])) return "hecho";
-  const faltas = await nominasFaltasDe(periodo);
+  const faltas = await nominasDocumentos();
   const marca = isoConOffset(Date.now());
   if (!faltas.length) {
     await dbRun("INSERT INTO nominas_recordatorios(periodo, envio, estado, actualizado_en) VALUES (?, ?, 'nada_falta', ?) ON CONFLICT DO NOTHING", [periodo, envio, marca]);
     return "nada_falta";
   }
-  const texto = textoRecordatorio(faltas, periodo, { segundo: envio !== "dia1" });
+  // Si es lunes y el aviso de los lunes está encendido, ese mensaje ya la lleva al mismo enlace: no recibe dos.
+  if (claveAviso(ahora.fecha) && await pendientesActivo()) {
+    await dbRun("INSERT INTO nominas_recordatorios(periodo, envio, estado, actualizado_en) VALUES (?, ?, 'con_lunes', ?) ON CONFLICT DO NOTHING", [periodo, envio, marca]);
+    return "con_lunes";
+  }
+  const texto = textoDocumentos("Nerea", faltas.length, { segundo: envio !== "dia1" });
   const reservado = await dbGet("INSERT INTO nominas_recordatorios(periodo, envio, estado, texto, actualizado_en) VALUES (?, ?, 'enviando', ?, ?) ON CONFLICT DO NOTHING RETURNING periodo", [periodo, envio, texto, marca]);
   if (!reservado) return "hecho";
   let estado = "enviado";
@@ -12533,7 +12536,7 @@ async function nominasRecordatorioSiToca() {
   // A Uriel, a la vez: que ya se le ha mandado y qué falta, en dos líneas.
   const telDir = await getConfig("nominas_tel_direccion").catch(() => null);
   if (estado === "enviado" && telDir) {
-    await sendMensajeLibre(telDir, textoConfirmacion(faltas, periodo, { segundo: envio !== "dia1" }), { interno: true })
+    await sendMensajeLibre(telDir, textoConfirmacion(faltas, { segundo: envio !== "dia1" }), { interno: true })
       .catch((e) => console.error("[nominas] confirmación a Dirección:", e.message));
   }
   await dbRun("UPDATE nominas_recordatorios SET estado = ?, actualizado_en = ? WHERE periodo = ? AND envio = ?", [estado, isoConOffset(Date.now()), periodo, envio]);
@@ -12542,11 +12545,11 @@ async function nominasRecordatorioSiToca() {
 app.get("/api/rrhh/nominas/recordatorio", requireAuth(["direccion"]), async (req, res) => {
   try {
     const periodo = mesAnteriorNominas(hoyISO());
-    const faltas = archivoNominas ? await nominasFaltasDe(periodo) : [];
+    const faltas = await nominasDocumentos();
     res.json({ ok: true, data: {
       historial: await dbAll("SELECT periodo, envio, estado, actualizado_en FROM nominas_recordatorios ORDER BY actualizado_en DESC LIMIT 6"),
-      vistaPrevia: { periodo, faltas, texto: faltas.length ? textoRecordatorio(faltas, periodo) : null,
-        confirmacion: faltas.length ? textoConfirmacion(faltas, periodo) : null },
+      vistaPrevia: { periodo, faltas, texto: faltas.length ? textoDocumentos("Nerea", faltas.length) : null,
+        confirmacion: faltas.length ? textoConfirmacion(faltas) : null },
       telefonoDireccion: (await getConfig("nominas_tel_direccion").catch(() => null)) || "",
     } });
   } catch { res.status(500).json({ ok: false, error: "No se pudo preparar el recordatorio." }); }
@@ -12873,6 +12876,8 @@ function rrhhPuedeLocal(req, local) {
 async function rrhhWorkerLocal(id) { const r = await dbGet("SELECT local FROM users WHERE id = ?", [id]); return r ? (r.local || "") : null; }
 
 const repartoNominas=crearRepartoNominas({pool,archivo:archivoNominas});
+const fichasNominas=async req=>(await dbAll(`SELECT id,nombre,local,dni,activo FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>!req||rrhhPuedeLocal(req,w.local));
+const cuadroNominasPanel=archivoNominas?crearCuadroNominas({archivo:archivoNominas,reparto:repartoNominas,fichas:fichasNominas,jornadas:crearJornadasNominas({dbAll}),hoy:hoyISO}):null;
 registrarFirmasPanel(app,{
  nominas:archivoNominas?repartoNominas:null,
  authAdmin:requireAuth(['direccion','rrhh']),authUser:requireAuth(),pool,puedeLocal:rrhhPuedeLocal,
@@ -12902,10 +12907,10 @@ registrarDocumentosBase(app,{
  },
 });
 registrarAnalisisNominas(app, {
- reparto:archivoNominas?repartoNominas:null,
+ reparto:archivoNominas?repartoNominas:null, cuadro:cuadroNominasPanel,
  auth:requireAuth(['direccion','rrhh','contabilidad']), perfiles:perfilesNominas, hoy:hoyISO, archivo:archivoNominas,
  // Fichas de Equipo que ve quien pregunta, con su DNI, para enlazarlas con los recibos.
- trabajadores:async req=>(await dbAll(`SELECT id,nombre,local,dni,activo FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>rrhhPuedeLocal(req,w.local)),
+ trabajadores:fichasNominas,
  alCambiar:actor=>crearFichasDesdeNominas(actor),
  ignorados:async()=>(await dbAll("SELECT nif, nombre, hecho_en FROM nominas_ignorados ORDER BY hecho_en DESC",[]).catch(()=>[])),
  locales:INV_LOCALES,
@@ -13318,10 +13323,12 @@ app.post("/api/rrhh/trabajador/:id/inicio-visto", requireAuth(["direccion", "rrh
 const pendientesActivo = async () => (await dbGet("SELECT value FROM config WHERE key = 'pendientes_rrhh_aviso'"))?.value === "1";
 const pendientesRRHH = registrarPendientesRRHH(app, { auth: requireAuth(["direccion", "rrhh"]), soloDireccion: requireAuth(["direccion"]), pool, dbAll,
   plantilla: plantillaSQL, hoy: hoyISO, puedeLocal: rrhhPuedeLocal, activo: pendientesActivo,
+  // Los documentos de nóminas que faltan, solo a quien tiene entrada en Nóminas.
+  documentos: async (req) => { const u = await dbGet("SELECT username,rol,modulos FROM users WHERE id = ?", [req.user.id]); return permisoNominas(u, perfilesNominas) ? nominasDocumentos() : []; },
   encender: (si) => dbRun(`INSERT INTO config (key, value, updated_at) VALUES ('pendientes_rrhh_aviso', ?, CURRENT_TIMESTAMP) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`, [si ? "1" : "0"]),
   auditar: (accion, autor) => ficAuditar("pendientes_rrhh", 0, accion, autor).catch(() => {}) });
 const avisarPendientesRRHH = crearAvisoPendientes({ pool, listo: () => isReady(), activo: pendientesActivo, reloj: () => instanteMadrid(new Date()),
-  enviar: (tel, texto) => sendMensajeLibre(tel, texto, { interno: true }), cuantas: async () => (await pendientesRRHH.lista("rrhh")).length,
+  enviar: (tel, texto) => sendMensajeLibre(tel, texto, { interno: true }), cuantas: async () => (await pendientesRRHH.lista("rrhh")).length + (await nominasDocumentos().catch(() => [])).length,
   // Lo lleva Nerea (Uriel, 31 dic 2026): solo ella, por ahora.
   quien: () => dbGet("SELECT nombre, telefono FROM users WHERE username = 'nerea' AND rol = 'rrhh' AND COALESCE(activo,1) = 1") });
 // ── Copia de seguridad de cada noche a Drive (31 dic 2026) ──────────────────
@@ -31235,6 +31242,8 @@ const server = app.listen(PORT, async () => {
   await cargarTarjetaActiva();
 
   setInterval(() => { rrhhCumpleSiToca().catch(() => console.error('[rrhh] No se pudo procesar el aviso de cumpleaños')); }, 60 * 1000);
+  // Los PDF de nóminas que no se entendieron se vuelven a leer una vez cada vez que el lector mejora.
+  if (archivoNominas) setTimeout(() => { archivoNominas.releer().then((r) => { if (r.leidos) console.log(`[nominas] ${r.leidos} PDF que no se entendían ya se leen`); }).catch((e) => console.error('[nominas] releer:', e.message)); }, 90 * 1000);
   setInterval(() => { nominasRecordatorioSiToca().catch((e) => console.error('[nominas] recordatorio:', e.message)); }, 60 * 1000);
 
   // La cola de captación. Cada 30 s porque a alguien se le prometió en pantalla que le
