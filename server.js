@@ -159,6 +159,7 @@ import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
 import { registrarMesas } from "./src/routes/reservas-mesas.js";
 import { registrarPreciosCompra, crearPreciosCompra, PRECIOS_COMPRA_SCHEMA } from "./src/routes/precios-compra.js";
 import { registrarHiloCompras } from "./src/routes/hilo-compras.js";
+import { registrarEnsayoLector } from "./src/routes/ensayo-lector.js";
 import { registrarRecuento, RECUENTO_SCHEMA } from "./src/routes/recuento.js";
 import { registrarCambiosTurno, CAMBIOS_TURNO_SCHEMA } from "./src/routes/cambios-turno.js";
 import { PRODUCTOS_SCHEMA, crearProductosDiarios } from "./src/modules/agora/productos-diarios.js";
@@ -4517,6 +4518,7 @@ registrarCalidadLectura(app,{auth:requireAuth(["direccion","contabilidad"]),db:{
  ambito:(req,columnas)=>filtroRevision({locales:localesScope(req),empresa:req.query.empresa,tipo:req.query.tipo},columnas),puedeAcceder:puedeAccederLocal});
 const RESERVA_AUTO_SQL = `EXISTS(SELECT 1 FROM facturas_recepciones p WHERE p.id IN(3147,3025)
  AND (p.resultado->>'facturaId'=f.id::text OR (NULLIF(p.hash,'') IS NOT NULL AND p.hash=f.file_hash)))`;
+registrarEnsayoLector(app,{auth:requireAuth(["direccion","contabilidad"]),soloDireccion:requireAuth(["direccion"]),dbGet,dbAll,dbRun,archivo:f=>archivoDeFactura(f),leer:extraerDatosDocumento});
 registrarAutoRegistro(app,{auth:requireAuth(["direccion","contabilidad"]),
  db:{get:dbGet,all:dbAll,run:dbRun},transaccion:transaccionPaginas,reservadaFactura:RESERVA_AUTO_SQL,
  scope:localesScope,actor:req=>String(req.user.nombre||req.user.username||req.user.id),conBloqueo:fn=>recepcionFacturas.conBloqueo(fn)});
@@ -4673,7 +4675,9 @@ app.post("/api/facturas/recepciones/:id/resolver", requireAuth(["direccion", "co
         typeof motivo!=='string' || !motivo.trim() || motivo.length>2000) {
       return res.status(400).json({ok:false,error:'Selecciona una acción e indica el motivo.'});
     }
-    if (!['revision','paginas'].includes(f.estado)) return res.status(409).json({ok:false,error:'El documento ya no está pendiente de revisión.'});
+    // Un catálogo o un logotipo que la lectura no supo leer se queda en «error»: también se puede apartar, pero solo como «no es una compra».
+    const estados=accion==='no_contable'?['revision','paginas','error']:['revision','paginas'];
+    if (!estados.includes(f.estado)) return res.status(409).json({ok:false,error:'El documento ya no está pendiente de revisión.'});
     let compra=null,referencia=null;
     if(accion==='duplicado'&&recepcionId){
       if(facturaId||!/^[1-9]\d{0,14}$/.test(String(recepcionId))||[String(req.params.id),'3147','3025'].includes(String(recepcionId)))
@@ -4696,8 +4700,8 @@ app.post("/api/facturas/recepciones/:id/resolver", requireAuth(["direccion", "co
     });
     const guardada=await dbRun(`UPDATE facturas_recepciones SET estado=?,
       resultado=jsonb_set(COALESCE(resultado,'{}'::jsonb),'{resolucion}',?::jsonb),error=NULL,actualizado=NOW()
-      WHERE id=? AND estado IN ('revision','paginas') AND xmin::text=? AND original IS NOT NULL RETURNING id`,
-    [accion==='duplicado'?'duplicado':'descartado',resolucion,req.params.id,f.version]);
+      WHERE id=? AND estado=ANY(?::text[]) AND xmin::text=? AND original IS NOT NULL RETURNING id`,
+    [accion==='duplicado'?'duplicado':'descartado',resolucion,req.params.id,estados,f.version]);
     if (!guardada?.id) return res.status(409).json({ok:false,error:'El documento cambió. Vuelve a abrirlo.'});
     res.json({ok:true});
   } catch(e) { next(e); }

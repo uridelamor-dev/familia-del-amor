@@ -1,3 +1,4 @@
+import { LECTORES, cupoRespuesta } from "../../src/modules/facturas/modelo-lector.js";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -115,9 +116,9 @@ describe("cableado con la lectura de facturas", () => {
     // 4096 se quedaba corto con un proveedor de treinta líneas y la respuesta llegaba cortada.
     // Haiku 4.5 admite hasta 64.000 de salida; 16.000 va sobrado y no arriesga el tiempo de
     // espera de una petición sin streaming.
-    const m = /max_tokens:\s*(\d+)/.exec(facturas);
-    assert.ok(m, "falta max_tokens");
-    assert.ok(Number(m[1]) >= 16000, `max_tokens es ${m[1]}, demasiado poco para una factura larga`);
+    assert.match(facturas, /max_tokens: cupoRespuesta\(modelo\)/);
+    for (const lector of Object.values(LECTORES)) for (const m of Object.values(lector))
+      assert.ok(cupoRespuesta(m) >= 16000, `${m}: demasiado poco para una factura larga`);
   });
 
   test("y se MIRA el aviso de que se ha cortado, en vez de dejar que reviente el parseo", () => {

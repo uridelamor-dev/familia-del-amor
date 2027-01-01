@@ -375,6 +375,9 @@ arregla solo lo demostrable (CIF que no pasa el dígito de control con el nombre
 nuevo, número/importe/fecha que no se leen igual en TODAS las lecturas, posible repetida, no cuadra con albaranes, local por historial dudoso, importe raro. **«Ensayar»** pasa las reglas por lo ya confirmado por una persona y dice en qué fallaría: mirarlo antes
 de encender o de tocar una regla. Tests `facturas-entrada-sola` y `tests/db/facturas-autoregistro`.
 
+**Con qué IA se leen (1 ene 2027; Uriel pidió «una opción más económica») — VIENE APAGADO** (`config.facturas_lector`, `PUT /api/facturas/lector`, Dirección): `modelo-lector.js`. «nuevo» = dos lecturas con Haiku 5.5 (diez veces más barato y ve las fotos con el triple de detalle) y solo si no coinciden, la tercera con Sonnet 5.6. Antes de encender:
+`POST /api/facturas/:id/ensayo-lector {modelo}` relee una compra ya confirmada y dice en qué falla, sin guardar la lectura. Las recepciones del 29-12 al 1-1 son buena muestra: las leyó mal el 4.5 y se cotejaron una a una con el original. Test `modelo-lector`.
+
 **Conversaciones, rápida (28 dic 2026):** la lista leía todos los mensajes por cada chat (6-11 s, cada 5 s). Ahora `archivoCTE` lee cada tabla una vez y, con un chat, solo los suyos. No poner subconsultas por fila sobre `eventos`
 ni quitar los `MATERIALIZED`. Test `conversaciones-rapidas`.
 
