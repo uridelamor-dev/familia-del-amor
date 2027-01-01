@@ -83,7 +83,7 @@ async function nominasRepartoPintar(datos) {
   if (!caja.isConnected || !Array.isArray(d.nuevas)) return;
   const vivas = new Set(d.nuevas.map((x) => x.k)); for (const k of NOM_REP.marcadas) if (!vivas.has(k)) NOM_REP.marcadas.delete(k);
   const n = d.nuevas.length, m = NOM_REP.marcadas.size, plano = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const quien = (x) => `<b>${esc(x.persona)}</b><small>${esc(fechaMesLargo(x.periodo))}${x.empresa ? " · " + esc(x.empresa) : ""}</small>${x.otra ? '<span class="pill warn">Hay otra de este mes</span>' : ""}${x.retirada ? '<span class="pill">Retirada antes</span>' : ""}`;
+  const quien = (x) => `<b>${esc(x.persona)}</b><small>${esc(fechaMesLargo(x.periodo))}${x.empresa ? " · " + esc(x.empresa) : ""}</small>${x.otra ? '<span class="pill warn">Hay otra de este mes</span>' : ""}${x.retirada ? '<span class="pill">Retirada antes</span>' : ""}${{ sube: '<span class="pill warn">Cobra bastante más que otros meses</span>', baja: '<span class="pill warn">Cobra bastante menos que otros meses</span>', primera: '<span class="pill">Su primera nómina</span>', blanco: '<span class="pill warn">En blanco</span>' }[NOMC.d?.avisos?.[x.k]] || ""}`;
   const fila = (x) => `<div class="nomr"><label><input type="checkbox" value="${esc(x.k)}" ${NOM_REP.marcadas.has(x.k) ? "checked" : ""}><span>${quien(x)}</span></label><button class="btn sm" type="button" data-nomr-ver="${esc(x.k)}">Ver</button></div>`;
   const q = plano(NOM_REP.q), hay = d.enviadas.filter((x) => plano(`${x.persona} ${fechaMesLargo(x.periodo)}`).includes(q));
   const abierto = caja.querySelector(".nomr-env")?.open, sitio = caja.querySelector(".nomr-lista")?.scrollTop || 0;

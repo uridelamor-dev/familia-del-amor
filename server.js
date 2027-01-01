@@ -63,7 +63,7 @@ import { FIRMAS_PANEL_SCHEMA, registrarFirmasPanel } from './src/modules/rrhh/fi
 import { BASE_SCHEMA, sembrarBase, registrarDocumentosBase } from './src/modules/rrhh/documentos-base.js';
 import { REPARTO_SCHEMA, crearRepartoNominas } from './src/modules/rrhh/nominas-repartir.js';
 import { MASIVOS_SCHEMA, registrarDocumentosMasivos } from './src/modules/rrhh/documentos-masivos.js';
-import { crearCuadroNominas, crearJornadasNominas } from './src/routes/nominas-cuadro.js';
+import { crearCuadroNominas, crearJornadasNominas, crearCobrosNominas } from './src/routes/nominas-cuadro.js';
 import { configurarPerfilesNominas, permisoNominas, registrarAnalisisNominas } from './src/modules/rrhh/nominas-panel.js';
 import { crearArchivoNominas, NOMINAS_SCHEMA } from './src/modules/rrhh/nominas-archivo.js';
 import { correspondeNominas } from './src/modules/rrhh/nominas-entrada.js';
@@ -12876,8 +12876,8 @@ function rrhhPuedeLocal(req, local) {
 async function rrhhWorkerLocal(id) { const r = await dbGet("SELECT local FROM users WHERE id = ?", [id]); return r ? (r.local || "") : null; }
 
 const repartoNominas=crearRepartoNominas({pool,archivo:archivoNominas});
-const fichasNominas=async req=>(await dbAll(`SELECT id,nombre,local,dni,activo FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>!req||rrhhPuedeLocal(req,w.local));
-const cuadroNominasPanel=archivoNominas?crearCuadroNominas({archivo:archivoNominas,reparto:repartoNominas,fichas:fichasNominas,jornadas:crearJornadasNominas({dbAll}),hoy:hoyISO}):null;
+const fichasNominas=async req=>(await dbAll(`SELECT id,nombre,local,dni,activo,fecha_baja,(SELECT f.empresa FROM facturas_locales f WHERE f.local=users.local LIMIT 1) AS empresa FROM users WHERE ${SQL_PLANTILLA} ORDER BY nombre`)).filter(w=>!req||rrhhPuedeLocal(req,w.local));
+const cuadroNominasPanel=archivoNominas?crearCuadroNominas({archivo:archivoNominas,reparto:repartoNominas,fichas:fichasNominas,jornadas:crearJornadasNominas({dbAll}),cobros:crearCobrosNominas({dbAll}),dbAll,hoy:hoyISO}):null;
 registrarFirmasPanel(app,{
  nominas:archivoNominas?repartoNominas:null,
  authAdmin:requireAuth(['direccion','rrhh']),authUser:requireAuth(),pool,puedeLocal:rrhhPuedeLocal,

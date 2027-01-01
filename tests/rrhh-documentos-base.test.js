@@ -12,6 +12,10 @@ test("cada recibo va a la única ficha con ese DNI exacto; por nombre, nunca", (
   assert.deepEqual(p.nuevos.map((n) => [n.worker_id, n.pagina]), [[1, 1]]);
   assert.equal(p.sinFicha.length, 1);
 });
+test("quien trabaja en dos locales recibe cada nómina en la ficha de su empresa", () => {
+  const dos = [{ id: 1, dni: A, empresa: "X" }, { id: 2, dni: A, empresa: "Y" }], r = (e) => planReparto({ fichas: dos, recibos: [{ ...rec(A, 9, "2026-01"), empresa: e }] }).nuevos.map((n) => n.worker_id);
+  assert.deepEqual([r("X"), r("Y"), r("Z")], [[1], [2], []]);
+});
 test("un DNI en dos fichas no se reparte a ninguna", () => {
   const p = planReparto({ fichas: [{ id: 1, dni: A }, { id: 2, dni: A }], recibos: [rec(A, 9, "2026-01")] });
   assert.equal(p.nuevos.length, 0); assert.match(p.sinFicha[0].motivo, /dos fichas/);

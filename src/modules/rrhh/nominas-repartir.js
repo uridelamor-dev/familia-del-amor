@@ -24,7 +24,9 @@ export function planReparto({ fichas = [], recibos = [], repartidos = new Set(),
     if (String(r.periodo) < desde || !Number.isInteger(r.pagina) || !r.archivoId) continue;
     const dni = normalizarDni(r.nif), todas = porDni.get(dni) || [];
     // Una cuenta archivada (`.antigua`, apagada) comparte DNI con la ficha viva: manda la viva.
-    const due = todas.length > 1 ? todas.filter((w) => Number(w.activo ?? 1) !== 0) : todas;
+    let due = todas.length > 1 ? todas.filter((w) => Number(w.activo ?? 1) !== 0) : todas;
+    // Quien trabaja en dos locales de empresas distintas tiene una ficha en cada uno (29 dic 2026): cada nómina va a la de su empresa.
+    if (due.length > 1) { const suya = due.filter((w) => w.empresa && w.empresa === r.empresa); if (suya.length === 1) due = suya; }
     if (repartidos.has(`${r.archivoId}:${r.pagina}`)) { ya++; continue; }
     if (due.length !== 1) { sinFicha.set(dni, { nombre: r.nombre, motivo: todas.length > 1 ? "El DNI está en dos fichas" : "Sin ficha activa con ese DNI" }); continue; }
     nuevos.push({ worker_id: due[0].id, persona: due[0].nombre || r.nombre, dni, archivo: String(r.archivoId), pagina: r.pagina, periodo: r.periodo, empresa: r.empresa || null });
