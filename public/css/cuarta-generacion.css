@@ -1,0 +1,13 @@
+/* «Nosotros»: la cuarta generación. El dibujo es de Lia; no se retoca. */
+.cuarta{max-width:860px;margin:0 auto}
+.cuarta h2{margin:0 0 .6rem;text-wrap:balance}
+.cuarta-intro{margin:0 0 2rem;max-width:56ch;line-height:1.65}
+.cuarta-fichas{display:grid;grid-template-columns:1fr 1fr;gap:3rem;align-items:center}
+.cuarta-dibujo{margin:0}
+.cuarta-dibujo img{display:block;width:100%;height:auto}
+.cuarta-dibujo figcaption{margin-top:.9rem;font-size:.85rem;opacity:.7}
+.cuarta-textos h3{margin:0;font-size:2rem;line-height:1.1}
+.cuarta-puesto{margin:.35rem 0 0;font-weight:600}
+.cuarta-textos ul{margin:.9rem 0 2rem;padding:0;list-style:none;display:grid;gap:.45rem;line-height:1.5}
+.cuarta-textos ul:last-child{margin-bottom:0}
+@media (max-width:640px){.cuarta-fichas{grid-template-columns:1fr;gap:2rem}.cuarta-dibujo{max-width:300px}}

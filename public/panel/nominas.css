@@ -6,7 +6,7 @@
 /* El hilo */
 .nomc-hilo{display:flex;margin:14px 0 2px;padding:0;list-style:none}.nomc-hilo li{position:relative;flex:1;min-width:0}.nomc-hilo li:not(:last-child)::after{content:"";position:absolute;top:22px;left:calc(50% + 26px);right:calc(-50% + 26px);height:2px;background:var(--border2)}.nomc-hilo .ok:not(:last-child)::after{background:var(--brand)}
 .nomc-hilo li>*{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;padding:0;background:none;border:0;color:inherit;font:inherit}.nomc-hilo button{cursor:pointer}
-.nomc-hilo b{display:grid;place-items:center;min-width:44px;height:44px;padding:0 6px;border-radius:22px;border:2px solid var(--border2);background:var(--surface);font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ink3)}.nomc-hilo .ok b{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}.nomc-hilo .no b{border-color:var(--warning);background:var(--warning-soft);color:var(--ink)}.nomc-hilo span{font-size:12.5px;color:var(--ink2)}
+.nomc-hilo b{display:grid;place-items:center;min-width:44px;height:44px;padding:0 6px;border-radius:22px;border:2px solid var(--border2);background:var(--surface);font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ink3)}.nomc-hilo .ok b{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}.nomc-hilo .no b{border-color:var(--warning);background:var(--warning-soft);color:var(--ink)}.nomc-hilo b{white-space:nowrap}.nomc-hilo span{font-size:12.5px;color:var(--ink2)}
 .nomc-banco{font-size:14px;color:var(--ink2)}
 /* Filas que se tocan */
 .nomc-fila{display:flex;align-items:center;gap:14px;width:100%;padding:13px 0;border:0;border-top:1px solid var(--border);background:none;color:inherit;font:inherit;text-align:left}button.nomc-fila,.nomc-per{cursor:pointer}.nomc-fila>div{flex:1;min-width:0;overflow-wrap:anywhere}.nomc-fila:last-child{padding-bottom:0}.nomc-fila>i{font-style:normal;font-size:20px;color:var(--ink3)}.nomc h2+.nomc-fila{margin-top:10px}
@@ -27,3 +27,7 @@
  .nomc-hoy h2{font-size:20px}.nomc-pdf{flex-direction:column;align-items:stretch}.nomc-pdf .acts{flex-wrap:wrap}.nomc-pdf .btn{flex:1;height:44px;justify-content:center}.nomc-todos{align-self:stretch;height:46px}.nomc-filtros .btn{height:44px}.nomc-filtros input{height:44px;min-width:100%}
  .nomc-anyo .card{padding:10px 12px}.nomc-anyo th,.nomc-anyo td{font-size:12px;padding:9px 2px}.nomc-anyo th:first-child{width:38px}.nomc-anyo .largo{display:none}.nomc-anyo .corto{display:inline}.nomc-una .acts .btn{flex:1;height:46px;justify-content:center}
 }
+
+/* «De un vistazo» de Compras lleva su propio mes: las fechas de arriba no mandan ahí. */
+.app:has(#hco) .topbar .seg,.app:has(#hco) .mobile-period{display:none}
+.nomc form .acts{display:flex;flex-wrap:wrap;gap:8px}

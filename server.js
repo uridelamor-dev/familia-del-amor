@@ -130,6 +130,8 @@ import { EMAIL_SCHEMA, validarCorreo, enviarPruebaCorreo, configuracionCorreo, c
 import { RECORRIDO_SCHEMA, destinatariosSeguimiento, permisoSeguimiento, telefono as telefonoRecorrido } from "./src/modules/campaigns/recorrido.js";
 import { PROMOCION_RESULTADOS_SCHEMA } from "./src/modules/campaigns/promocion-resultados.js";
 import { registrarRecorrido } from "./src/modules/campaigns/recorrido-rutas.js";
+import { registrarHiloMarketing } from "./src/routes/hilo-marketing.js";
+import { HILO_MARKETING_SCHEMA } from "./src/modules/campaigns/hilo-marketing.js";
 import { ENVIOS_SCHEMA, destinatariosCorreo, validarSeleccionCorreo, prepararCorreoResend, confirmarCorreoResend } from "./src/modules/campaigns/email-envios.js";
 import { PAGO_LOCAL_SCHEMA, clavePagoLocal, claveAmbitoPago, ambitosPagoLocal, validarPagoLocal, condicionesPagoLocal, pagoLocalAcordado, pagoLocalPredeterminado, leerPagoLocal, leerPagoLocalAcordado, reglaPagoLocalVigente, fechaPrevistaPorRegla } from './src/modules/facturas/pago-local.js';
 import { FICHA_COMERCIAL_SCHEMA, validarFichaComercial } from "./src/modules/facturas/ficha-comercial.js";
@@ -156,6 +158,7 @@ import { registrarSala } from "./src/routes/reservas-sala.js";
 import { MESAS_SCHEMA, crearMesas } from "./src/modules/reservas/mesas.js";
 import { registrarMesas } from "./src/routes/reservas-mesas.js";
 import { registrarPreciosCompra, crearPreciosCompra, PRECIOS_COMPRA_SCHEMA } from "./src/routes/precios-compra.js";
+import { registrarHiloCompras } from "./src/routes/hilo-compras.js";
 import { registrarRecuento, RECUENTO_SCHEMA } from "./src/routes/recuento.js";
 import { registrarCambiosTurno, CAMBIOS_TURNO_SCHEMA } from "./src/routes/cambios-turno.js";
 import { PRODUCTOS_SCHEMA, crearProductosDiarios } from "./src/modules/agora/productos-diarios.js";
@@ -2691,6 +2694,7 @@ async function initDB() {
     } catch (e) {
       console.error("[DB] Aviso: esquema de horarios no inicializado (no fatal):", e.message);
     }
+    try { await client.query(HILO_MARKETING_SCHEMA); } catch (e) { console.error("[DB] coste de campañas:", e.message); }
     try { await client.query(PRECIOS_COMPRA_SCHEMA); } catch (e) { console.error("[DB] precios de compra:", e.message); }
     try { await client.query(CAMBIOS_TURNO_SCHEMA); } catch (e) { console.error("[DB] cambios de turno:", e.message); }
     try { await client.query(COLA_ACCESOS_SCHEMA); } catch (e) { console.error("[DB] cola de accesos:", e.message); }
@@ -7284,6 +7288,8 @@ app.put("/api/facturas/umbral-producto",requireAuth(['direccion','contabilidad']
 // Productos → «Precios»: subidas, diferencias entre locales y entre proveedores (28 dic 2026).
 const preciosCompra = crearPreciosCompra({ dbAll: async (s, p) => (await pool.query(toPositional(s), p)).rows, hoy: hoyISO, cuenta: COMPRA_QUE_CUENTA });
 registrarPreciosCompra(app, { auth: [requireAuth(["direccion", "contabilidad"]), soloMandaContabilidad], precios: preciosCompra, dbRun, dbAll });
+// Compras → «De un vistazo»: inventario → pedido → albarán → factura → pago (1 ene 2027).
+registrarHiloCompras(app, { auth: requireAuth(["direccion", "contabilidad"]), dbAll, hoy: hoyISO, ambito: localesScope, cuenta: SIN_DUDAS, enRevision: RECEPCIONES_ACCION });
 registrarEscandallos(app, {
   auth: requireAuth(["direccion", "contabilidad"]), dbAll, dbGet, pool,
   albaranContado: ALBARAN_YA_CONTADO, hoy: hoyISO,
@@ -26994,6 +27000,7 @@ app.post("/api/campanas", requireAuth(["direccion", "marketing"]), async (req, r
   }
 });
 
+registrarHiloMarketing(app, { auth: requireAuth(["direccion", "marketing"]), manda: soloMandaMarketing, dbAll, dbGet, dbRun });
 registrarRecorrido(app,{auth:requireAuth(["direccion","marketing"]),all:dbAll,get:dbGet,run:dbRun,
  leerFacturaPromocion: cifrado => {
   const plano = leerSecreto(cifrado, DOMINIOS.FIDELIZACION, "fid_facturas");

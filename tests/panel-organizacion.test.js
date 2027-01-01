@@ -270,7 +270,7 @@ describe("cada sección lleva lo que se pidió", () => {
     // Las comunicaciones (los envíos) tienen su propia pestaña de Campañas desde dic 2026, y esta
     // sección remite a ella.
     assert.match(camp, /pestaña Envíos/);
-    assert.match(app, /\[\["envios","Envíos"\]/);
+    assert.match(app, /\["envios","Envíos"\]/);
   });
 
   test("Clientes enseña saldo, movimientos y promociones usadas", () => {

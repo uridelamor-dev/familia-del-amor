@@ -352,6 +352,13 @@ recordatorio el día antes (Uriel no lo quiere). Precios y platos, los de la car
 son 2 (`propuestaMenus`, texto fijo: no cambiarlo sin enseñárselo). **También en la confirmación de las reservas de la web y del panel** (`menusReserva`, 31 dic 2026: son casi todas y no lo llevaban). No sale si ya se habló de ellos o si la conversación pasa a una persona.
 Lo que Sara contesta después: `node tools/sara-probar-menu.mjs charla` (gasta IA).
 
+**Compras y Campañas, «De un vistazo» (1 ene 2027, Uriel):** el mismo dibujo que Nóminas (frase, hilo, qué hacer, por local; estilos en `nominas.css`). Solo leen.
+- **Compras** (primera pestaña; Dirección y contabilidad): INVENTARIO → PEDIDO → ALBARÁN → FACTURA → PAGADA, por proveedor y local. Cada local tiene SU factura y cada mes la suya: la de noviembre no vale para un albarán de octubre, ni la de Girona para Blanes. Una factura falta desde el día 11 del mes siguiente, y antes de decirlo se mira si está en «Pendientes de revisión».
+  Un pago «no se ve» solo si el extracto de TODAS las cuentas de esa empresa pasa de la fecha; si no, falta el extracto. Pura en `src/modules/facturas/hilo-compras.js`, ruta en `src/routes/hilo-compras.js`; test `hilo-compras`.
+- **Campañas** (Dirección y Marketing): COSTE → CAMPAÑA → ALTAS → HAN VENIDO. El coste se apunta a mano (`campana_costes`; 0 si no ha costado nada). Las visitas son las de «Resultados» (`recorrido.js`), que desde hoy cuentan también las **reservas que han venido**: haber venido después no es haber venido por ella, y así se dice. Con menos de 5 personas es una prueba y no sale. `src/modules/campaigns/hilo-marketing.js`; test `hilo-marketing`.
+
+**Web, «Nosotros»: la cuarta generación (1 ene 2027):** Lia y Rio, hijos de Nerea y Eric, con su visto bueno. El dibujo es de Lia (`public/assets/dibujo-lia.webp`): no se retoca. Son menores: solo nombre de pila, sin fotos, edad ni apellidos.
+
 **Precios de compra (28 dic 2026, trabajo 6 de la auditoría):** Productos → «Precios» (Dirección y quien manda en Contabilidad; siempre todos los locales): quién ha subido y cuánto cuesta al mes, qué local paga más al MISMO
 proveedor y dónde sale más barato. Solo líneas en las que cantidad × precio = importe; cada local contra su propio precio de antes; más de un 40 % se aparta como «puede estar mal leído»; lo que se compra al mes, por MESES ENTEROS (`alMes`: la factura mensual lleva fecha del día 30 y trae todo el mes); dos nombres distintos no se comparan hasta que alguien
 dice «Sí, es lo mismo» (`compras_mismo_producto`, no une productos ni cambia gastos). «Ya lo he hablado» guarda el precio (`compras_precios_vistos`) y calla hasta que vuelva a subir. En la campana de Dirección corre desde 50 €/mes.

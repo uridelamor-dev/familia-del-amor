@@ -12,6 +12,7 @@ test('SQL real: todos los orígenes, identidades, consumo, reseñas y seguimient
  CREATE TABLE leads(correo TEXT,telefono TEXT);CREATE TABLE pro_qr(id INTEGER,clase TEXT,telefono TEXT,creado_en TEXT);
  CREATE TABLE pro_canjes(id INTEGER,telefono TEXT,canjeado_en TEXT,local TEXT);CREATE TABLE fid_facturas(id INTEGER,es_prueba BOOLEAN);
  CREATE TABLE fid_movimientos(id INTEGER,qr_id INTEGER,concepto TEXT,creado_en TEXT,local TEXT,importe NUMERIC,unidades INTEGER,factura_id INTEGER);
+ CREATE TABLE reservas(id INTEGER,telefono TEXT,dia TEXT,hora TEXT,local TEXT,estado_sala TEXT);
  CREATE TABLE google_reviews(id TEXT,fecha TEXT,location_name TEXT);CREATE TABLE marketing_prefs(telefono TEXT,baja INTEGER,opt_in_wa INTEGER);
  INSERT INTO campanas_wa(nombre) VALUES('Girona octubre');
  INSERT INTO campana_envios(campana_id,nombre,telefono,estado,enviado_en) VALUES(1,'Ana','600111222','enviado','2026-10-01T10:00:00Z'),(1,'Luis','600111223','enviado','2026-10-01T10:00:00Z');
@@ -33,6 +34,11 @@ test('SQL real: todos los orígenes, identidades, consumo, reseñas y seguimient
  const f={desde:'2026-10-01',hasta:'2026-10-31'};let d=await obtenerRecorrido(db,'campana','1',{id:7},f);assert.equal(d.resumen.consumo,25);assert.equal(d.resumen.resenas,1);assert.equal(d.resumen.visitantes,1);assert.equal(d.resumen.altas,1);
  assert.equal((await obtenerRecorrido(db,'correo','11111111-1111-1111-1111-111111111111',{id:7},f)).resumen.visitantes,1);
  assert.equal(await obtenerRecorrido(db,'correo','11111111-1111-1111-1111-111111111111',{id:8},f),null);
+ // Quien viene con reserva también ha venido; la misma noche que otra visita es la misma, y cancelada o sin venir no cuenta.
+ await db.raw(`CREATE TABLE cap_campanas(clave TEXT,nombre TEXT,creado_en TEXT);CREATE TABLE fid_formularios(clave TEXT,titulo TEXT,creado_en TEXT,estado TEXT,version INTEGER);
+ INSERT INTO reservas VALUES(1,'600111223','2026-10-05','23:30','Girona','finalizada'),(2,'600111222','2026-10-03','14:00','Girona','llegada'),(3,'600111222','2026-10-09','21:00','Girona','no_presentada'),(4,'600111223','2026-10-06','mal','Girona','llegada');`);
+ d=await obtenerRecorrido(db,'campana','1',{id:7},f);assert.equal(d.resumen.visitantes,2);assert.deepEqual(d.filas.map(p=>p.visitas),[1,1]);assert.equal(d.filas[1].eventos[0].fecha,'2026-10-05T21:30:00Z');
+ await db.raw('DELETE FROM reservas');
  assert.equal((await obtenerRecorrido(db,'permiso','3',{id:7},f)).resumen.visitantes,1);
  const follow=await prepararSeguimiento(db,'campana','1',{id:7},{...f,grupo:'sin_visita'});const row=await db.get('SELECT * FROM campanas_wa WHERE id=?',[follow.id]);assert.equal(row.estado,'borrador');const ref=JSON.parse(row.segmento_json).seguimiento_id;
  assert.deepEqual([...await destinatariosSeguimiento(db,ref)],['34600111223']);

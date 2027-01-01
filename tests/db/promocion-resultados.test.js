@@ -13,6 +13,7 @@ test('promoción: versiones, envíos, derechos, tickets únicos, anulaciones y s
  CREATE TABLE fid_facturas(id INTEGER,importe_total NUMERIC,es_prueba BOOLEAN,devolucion BOOLEAN,revertida_en TEXT);
  CREATE TABLE fid_movimientos(id INTEGER,qr_id INTEGER,concepto TEXT,creado_en TEXT,local TEXT,importe NUMERIC,unidades INTEGER,factura_id INTEGER);
  CREATE TABLE pro_canjes(id INTEGER,telefono TEXT,canjeado_en TEXT,local TEXT);
+ CREATE TABLE reservas(id INTEGER,telefono TEXT,dia TEXT,hora TEXT,local TEXT,estado_sala TEXT);
  CREATE TABLE google_reviews(id TEXT,fecha TEXT,location_name TEXT);
  CREATE TABLE campanas_wa(id SERIAL,nombre TEXT,creado_en TEXT,mensaje TEXT,segmento_json TEXT,canal TEXT,estado TEXT,total_enviados INTEGER);
  CREATE TABLE campana_envios(id INTEGER,campana_id INTEGER,nombre TEXT,telefono TEXT,correo TEXT,estado TEXT,enviado_en TEXT);

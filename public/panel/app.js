@@ -10674,7 +10674,7 @@ function facHeader() {
   // así que el rótulo lo dice aparte: una pantalla que suma dos locales sin decirlo se lee
   // como si fuera la de uno.
   const donde = amb ? nombreCortoLocal(amb) : viendoVarios() ? etiquetaAmbito() : "";
-  const pestanas = [["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Facturas y sus albaranes"], ["seguimiento", "Seguimiento"], ["fiscal","Fiscal"]]
+  const pestanas = [["vistazo", "De un vistazo"], ["facturas", "Facturas"], ["albaranes", "Albaranes"], ["pagos", "Previsión de pagos"], ["conciliar", "Facturas y sus albaranes"], ["seguimiento", "Seguimiento"], ["fiscal","Fiscal"]]
     .map(([v, t]) => `<button class="btn ${FACTAB === v ? "primary" : ""}" data-act="fac-tab" data-tab="${v}">${t}</button>`).join("");
   const listado = FACTAB === "facturas" || FACTAB === "albaranes";
   const acciones = !listado ? "" : `
@@ -14978,6 +14978,7 @@ async function loadFacturas() {
       facCargarCategorias(); facDiagnosticoDrive(); facProvDuplicados();   // no se esperan: la configuración ya está
       return;
     }
+    if (FACTAB === "vistazo") return loadHiloCompras();
     if (FACTAB === "pagos") return loadPagos();
     if (FACTAB === "conciliar") return loadConciliacion();
     if (FACTAB === "seguimiento") return loadSeguimientoCompras();
@@ -21272,12 +21273,12 @@ function describirAudiencia(f = {}) {
 // La navegación agrupa pantallas; cada proceso conserva su cargador y sus permisos.
 let CAMP_SECCION = "envios";
 function marketingRestaurarRuta(view, sub) {
-  if (view === "campanas") CAMP_SECCION = ["envios","auto","formularios"].includes(sub) ? sub : "envios";
+  if (view === "campanas") CAMP_SECCION = ["vistazo","envios","auto","formularios"].includes(sub) ? sub : "envios";
   if (view === "promos") PROMO.tab = ["lista","emitir","qr","canjes","captacion","fidelizacion","tarjeta"].includes(sub) && (sub !== "tarjeta" || mandaMktFE()) ? sub : "lista";
   if (view === "fidelizacion") FIDV.seccion = FID_SECC.some(([k]) => k === sub) ? sub : "resumen";
 }
 function marketingCampNav(actual) {
-  return `<div class="tabs marketing-tabs" aria-label="Secciones de campañas">${[["envios","Envíos"],["captacion","Captación"],["auto","Automatizaciones"],["formularios","Configuración"]].filter(([k]) => puedeVer(k === "captacion" ? "promos" : "campanas")).map(([k,t])=>`<button class="tab${actual===k?" on":""}" data-act="marketing-camp-tab" data-tab="${k}">${t}</button>`).join("")}</div>`;
+  return `<div class="tabs marketing-tabs" aria-label="Secciones de campañas">${[["vistazo","De un vistazo"],["envios","Envíos"],["captacion","Captación"],["auto","Automatizaciones"],["formularios","Configuración"]].filter(([k]) => puedeVer(k === "captacion" ? "promos" : "campanas")).map(([k,t])=>`<button class="tab${actual===k?" on":""}" data-act="marketing-camp-tab" data-tab="${k}">${t}</button>`).join("")}</div>`;
 }
 function marketingBeneficiosNav(actual) {
   return `<div class="tabs marketing-tabs" aria-label="Tipos de beneficio">${[["lista","Cupones"],["fidelizacion","Promociones en caja"],["puntos","Programa de puntos"],...(!puedeVer("campanas") ? [["captacion","Captación"]] : []),...(mandaMktFE() ? [["tarjeta", "Tarjeta de cliente"]] : [])].filter(([k]) => puedeVer(k === "puntos" ? "fidelizacion" : "promos")).map(([k,t])=>`<button class="tab${actual===k?" on":""}" data-act="marketing-beneficio" data-tab="${k}">${t}</button>`).join("")}</div>`;
@@ -21328,7 +21329,7 @@ function renderCampanas() {
     <div id="campProp"></div></div>`;
   const editor = `<details class="card fold"><summary><h3>Preparar un mensaje con ayuda</h3></summary>${redactar}</details>`;
   const recursos = `<details class="card fold"><summary><h3>Plantillas y herramientas</h3></summary>${plantillas}<button class="btn" data-act="camp-detectar-idiomas">Detectar idiomas de los contactos</button><div id="campFaltan"></div></details>`;
-  const cuerpo = CAMP_SECCION === "auto" ? cumple : CAMP_SECCION === "formularios" ? `<div class="camp-config">${renderCampFidelizacion()}${recursos}</div>` : `${table}${editor}`;
+  const cuerpo = CAMP_SECCION === "vistazo" ? hmkVista() : CAMP_SECCION === "auto" ? cumple : CAMP_SECCION === "formularios" ? `<div class="camp-config">${renderCampFidelizacion()}${recursos}</div>` : `${table}${editor}`;
   return `${head}${marketingCampNav(CAMP_SECCION)}<div style="margin-top:16px">${cuerpo}</div>`;
 }
 
@@ -21446,7 +21447,9 @@ async function loadCampanas() {
   const vigente = () => carga === CAMP_LOAD_ID && CAMP_SECCION === seccion && document.getElementById("view") === view;
   view.innerHTML = skeleton();
   try {
-    if (seccion === "auto") {
+    if (seccion === "vistazo") {
+      await hmkCargar();
+    } else if (seccion === "auto") {
       CAMP.cfg = null;
       const cfg = await apiRaw("/api/campanas-config");
       if (!vigente()) return false;
@@ -21461,6 +21464,7 @@ async function loadCampanas() {
     }
     if (!vigente()) return false;
     view.innerHTML = renderCampanas();
+    if(seccion==='vistazo')hmkConectar();
     if(seccion==='formularios')campFaltan();
     if(seccion==='envios'){campConectarFiltros();const timer=setInterval(()=>{if(!vigente()||CURRENT!=='campanas'){clearInterval(timer);return;}if(!document.hidden)campRefrescarEnvios();},10000);CAMP_TIMER=timer;}
     return true;

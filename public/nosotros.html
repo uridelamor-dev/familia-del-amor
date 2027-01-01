@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/club-profile.css">
 <link rel="stylesheet" href="/club-birthday-picker.css">
 <link rel="stylesheet" href="/css/mile-art.css?v=20261127-retrato">
+<link rel="stylesheet" href="/css/cuarta-generacion.css?v=20270101">
 </head>
   <body data-mile-art data-public-club>
 
@@ -66,6 +67,21 @@
         </div>
       </section>
 
+      <!-- La cuarta generación (1 ene 2027): con el visto bueno de Nerea y Eric. Solo el nombre de pila: ni fotos, ni edad, ni apellidos. -->
+      <section class="block cuarta" aria-labelledby="cuartaTitulo">
+        <h2 id="cuartaTitulo" data-i18n="gen4_title">La cuarta generación ya ha pedido turno</h2>
+        <p class="cuarta-intro" data-i18n="gen4_intro">Lia y Rio, los hijos de Nerea y Eric, todavía no fichan. Pero ya lo tienen hablado.</p>
+        <div class="cuarta-fichas">
+          <figure class="cuarta-dibujo"><img src="/assets/dibujo-lia.webp" width="900" height="741" loading="lazy" decoding="async" alt="Una taza de café con un corazón, dibujada a mano, con los nombres de Lia y Rio"><figcaption data-i18n="gen4_dibujo">Dibujo de Lia</figcaption></figure>
+          <div class="cuarta-textos">
+            <h3>Lia</h3><p class="cuarta-puesto" data-i18n="gen4_lia">Futura jefa de casi todo</p>
+            <ul><li data-i18n="gen4_lia_1">Hará los mejores cafés</li><li data-i18n="gen4_lia_2">Cortará el jamón mejor que nadie</li><li data-i18n="gen4_lia_3">Y los postres serán cosa suya</li></ul>
+            <h3>Rio</h3><p class="cuarta-puesto" data-i18n="gen4_rio">Puesto por decidir</p>
+            <ul><li data-i18n="gen4_rio_1">De momento, prueba los postres de Lia</li></ul>
+          </div>
+        </div>
+      </section>
+
       <section class="block" style="max-width:860px;margin:0 auto">
         <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
           <a href="index.html#locales" class="card card-link" style="display:flex;flex-direction:column;gap:0.4rem;padding:1.2rem">
@@ -108,7 +124,7 @@
 
     <script src="datepicker.js"></script>
     <script src="/js/content-preview.js"></script>
-    <script src="app.js"></script>
+    <script src="app.js?v=20270101"></script>
       <script src="/js/consentimiento.js"></script>
     <script src="/js/meta.js"></script>
   <script src="/calendar.js"></script>
